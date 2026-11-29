@@ -799,6 +799,184 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Equal(["on", "off", "restored"], modes.Changes);
     }
 
+    [Fact]
+    public async Task VideoStartingDuringASwipeDoesNotPreventTabOrDirectTouch()
+    {
+        var rig = new Rig();
+        var video = new AndroidNodeBounds(0, 240, 300, 500);
+        var root = Node(0, Viewport);
+        var button = Node(1, Canvas) with { Text = "Fixture switch", Clickable = true, AccessibilityFocused = true };
+        var playerControl = Node(2, new(160, 300, 250, 365)) with { Text = "Fixture media control", Clickable = true };
+        var uncertain = new AndroidNodeBounds(45, 300, 125, 365);
+        rig.Publish(2, nodes: [root, button, playerControl], accessibilityFocused: true);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start,
+            [Proposal(button.Text, button.Bounds), Proposal(playerControl.Text, playerControl.Bounds), Proposal("Fixture painted glyph", uncertain)],
+            new("Fixture tree", [Match(button), Match(playerControl), NoMatch]));
+        var modes = new ModeRig();
+        var taps = new List<(int, int)>();
+        int swipes = 0, tabs = 0, observations = 0;
+        ulong frame = 1;
+        long phoneTime = Started;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tab)
+            {
+                tabs++;
+                PublishVideo();
+                return Task.FromResult(new CompanionNavigationReply(1, "ready", phoneTime));
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                taps.Add((point.X, point.Y));
+                var actionTime = phoneTime;
+                if (point.Y < video.Top)
+                {
+                    rig.Event("TYPE_VIEW_CLICKED", button, actionTime);
+                }
+                PublishVideo();
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", actionTime));
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", phoneTime));
+        }, () => modes, _ => Task.CompletedTask, (_, _, _) =>
+        {
+            swipes++;
+            PublishVideo();
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", phoneTime));
+        }, settleMotion: _ =>
+        {
+            observations++;
+            Assert.Equal(1, swipes);
+            Assert.Equal(0, tabs);
+            Assert.Empty(taps);
+            for (int i = 0; i < 4; i++)
+            {
+                PublishVideo();
+            }
+            return Task.CompletedTask;
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Equal(1, observations);
+        Assert.Equal(2, swipes);
+        Assert.Equal(2, tabs);
+        Assert.Equal([(125, 161), (205, 332)], taps);
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.Contains("Repeated visual motion", report.MotionNotice);
+        Assert.Contains("3 point samples completed", report.TalkBack);
+        Assert.Contains("2 swipes completed", report.Swipe);
+        Assert.Contains("2 Tab keys sent", report.Tab);
+        Assert.Contains("2 completed taps", report.DirectTouch);
+        Assert.Contains("click on the matched node", Assert.Single(report.Findings[0].DirectTouch));
+        Assert.Contains("motion at the sampled region prevented", Assert.Single(report.Findings[1].DirectTouch));
+        Assert.Empty(report.Findings[1].TapPictures);
+        Assert.Contains("fixed Android touch target could not be verified", Assert.Single(report.Findings[2].DirectTouch));
+        Assert.Equal(["on", "off", "restored"], modes.Changes);
+
+        void PublishVideo()
+        {
+            var level = frame % 2 == 1 ? (byte)210 : (byte)60;
+            phoneTime += 180_000_000;
+            rig.Preview.Publish(1, ++frame, 300, 500, Paint(video, level, level, level), phoneTime);
+        }
+    }
+
+    [Theory]
+    [InlineData("static replacement", "picture changed substantially during discovery")]
+    [InlineData("navigation during observation", "Android reported a window change")]
+    [InlineData("navigation", "Android reported a window change")]
+    [InlineData("scroll", "Android reported scrolling")]
+    [InlineData("physical input", "Physical phone input was detected")]
+    public async Task DetectedMotionDoesNotPermitUnrelatedDriftOrLostScope(string change, string reason)
+    {
+        var rig = new Rig();
+        var video = new AndroidNodeBounds(0, 240, 300, 500);
+        var button = Node(1, Canvas) with { Text = "Fixture switch", Clickable = true };
+        rig.Publish(2, nodes: [Node(0, Viewport), button]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(button.Text, button.Bounds)], new("Fixture tree", [Match(button)]));
+        var modes = new ModeRig();
+        int observations = 0;
+        var observe = change is "static replacement" or "navigation during observation";
+        service.ConfigureInvestigation((_, _, _, _) => throw new InvalidOperationException("Input was not safe"),
+            () => modes, _ => Task.CompletedTask, settleMotion: _ =>
+            {
+                observations++;
+                if (change == "navigation during observation")
+                {
+                    rig.Event(AndroidAccessibilityRecords.WindowStateChangedName, null);
+                }
+                return Task.CompletedTask;
+            });
+        for (ulong frame = 2; frame <= 7; frame++)
+        {
+            var picture = Paint(video, frame % 2 == 0 ? (byte)220 : (byte)60);
+            if (observe && frame == 7)
+            {
+                Colour(picture, new(0, 0, 300, 120), 255, 255, 255);
+            }
+            rig.Preview.Publish(1, frame, 300, 500, picture, Started + (long)frame * 180_000_000);
+        }
+        Assert.True(rig.Preview.MotionAt(rig.Preview.Current)!.AtPixel(150, 420));
+        Assert.False(rig.Preview.MotionAt(rig.Preview.Current)!.AtPixel(150, 60));
+        switch (change)
+        {
+            case "navigation": rig.Event(AndroidAccessibilityRecords.WindowStateChangedName, null); break;
+            case "scroll": rig.Event("TYPE_VIEW_SCROLLED", null); break;
+            case "physical input": rig.Input = new(1, 0, true); break;
+        }
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains(reason, report.Status);
+        Assert.Equal("Not run.", report.Tab);
+        Assert.Equal("Not run.", report.DirectTouch);
+        Assert.Equal(observe ? 1 : 0, observations);
+        Assert.Empty(modes.Changes);
+    }
+
+    [Fact]
+    public async Task MotionAwayFromAStaticTapDoesNotHideItsLocalPictureEvidence()
+    {
+        var rig = new Rig();
+        var video = new AndroidNodeBounds(0, 240, 300, 500);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start,
+            [Proposal("Fixture canvas control", Canvas), Proposal("Fixture painted glyph", new(45, 300, 125, 365))],
+            new("Fixture tree", [NoMatch, NoMatch]));
+        for (ulong frame = 2; frame <= 7; frame++)
+        {
+            rig.Preview.Publish(1, frame, 300, 500, Paint(video, frame % 2 == 0 ? (byte)220 : (byte)60),
+                Started + (long)frame * 180_000_000);
+        }
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            var actionTime = Started + 7 * 180_000_000;
+            if (kind is AndroidInvestigationInput.Explore or AndroidInvestigationInput.Tap)
+            {
+                Assert.Equal((125, 161), (point.X, point.Y));
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                var picture = Paint(video, 220);
+                Colour(picture, Canvas, 255, 255, 255);
+                rig.Preview.Publish(1, 8, 300, 500, picture, actionTime + 180_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", actionTime));
+        }, () => new ModeRig(), _ => Task.CompletedTask);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        var finding = report.Findings[0];
+        Assert.Contains("Pixels at the target changed after the tap", Assert.Single(finding.DirectTouch));
+        Assert.Single(finding.TapPictures);
+        Assert.Contains("1 local visual changes", report.DirectTouch);
+        Assert.Contains("motion covers the point", Assert.Single(report.Findings[1].ExploreByTouch));
+        Assert.Contains("motion covers the point", Assert.Single(report.Findings[1].DirectTouch));
+    }
+
     [Theory]
     [InlineData(false, "Most of the original matched controls moved")]
     [InlineData(true, "Android reported a window change")]
@@ -936,18 +1114,23 @@ public sealed class AndroidInteractionExplorationTests
         var rgb = new byte[300 * 500 * 3];
         if (box is not null)
         {
-            for (int row = box.Top; row < box.Bottom; row++)
-            {
-                for (int col = box.Left; col < box.Right; col++)
-                {
-                    var pos = (row * 300 + col) * 3;
-                    rgb[pos] = r;
-                    rgb[pos + 1] = g;
-                    rgb[pos + 2] = b;
-                }
-            }
+            Colour(rgb, box, r, g, b);
         }
         return rgb;
+    }
+
+    private static void Colour(byte[] rgb, AndroidNodeBounds box, byte r, byte g, byte b)
+    {
+        for (int row = box.Top; row < box.Bottom; row++)
+        {
+            for (int col = box.Left; col < box.Right; col++)
+            {
+                var pos = (row * 300 + col) * 3;
+                rgb[pos] = r;
+                rgb[pos + 1] = g;
+                rgb[pos + 2] = b;
+            }
+        }
     }
 
     private sealed class Rig

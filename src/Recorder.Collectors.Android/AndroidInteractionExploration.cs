@@ -263,11 +263,16 @@ public sealed partial class AndroidInteractionExploration
         string.Equals(source.PackageName, scope.PackageName, StringComparison.Ordinal) &&
         AndroidInteractionInventory.Contains(source.Bounds, new(x, y, x + 1, y + 1));
 
-    internal static bool PixelsChanged(AndroidLivePreviewFrame before, AndroidLivePreviewFrame after, AndroidNodeBounds box)
+    private static AndroidNodeBounds PointPictureRegion(AndroidNodeBounds box)
     {
         var (x, y) = Center(box);
-        var region = AndroidInteractionInventory.Intersection(box, new(x - 72, y - 40, x + 73, y + 41));
-        region = region is null ? null : AndroidInteractionInventory.Intersection(region, new(0, 0, before.Width, before.Height));
+        return new(Math.Max(box.Left, x - 72), Math.Max(box.Top, y - 40), Math.Min(box.Right, x + 73), Math.Min(box.Bottom, y + 41));
+    }
+
+    internal static bool PixelsChanged(AndroidLivePreviewFrame before, AndroidLivePreviewFrame after, AndroidNodeBounds box,
+        AndroidPreviewMotion? motion = null)
+    {
+        var region = AndroidInteractionInventory.Intersection(PointPictureRegion(box), new(0, 0, before.Width, before.Height));
         if (region is null || (before.Width, before.Height) != (after.Width, after.Height) ||
             before.Rgb.Length != (long)before.Width * before.Height * 3 || after.Rgb.Length != before.Rgb.Length)
         {
@@ -280,6 +285,10 @@ public sealed partial class AndroidInteractionExploration
         {
             for (var col = region.Left; col < region.Right; col += 2)
             {
+                if (motion?.AtPixel(col, row) == true)
+                {
+                    continue;
+                }
                 var offset = (row * before.Width + col) * 3;
                 samples++;
                 if (Math.Abs(first[offset] - second[offset]) + Math.Abs(first[offset + 1] - second[offset + 1]) +

@@ -10,7 +10,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot phase, AndroidLiveTreeItems original, List<Finding> findings, bool proposalsOnly,
         Action<string> summary, IProgress<string>? progress, CancellationToken token)
     {
-        var before = Verify(viewport, phase.Cursor);
+        var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
         if (!before.App.Window.AccessibilityFocused ||
             before.App.Items!.Nodes.Count(node => node.VisibleToUser && node.AccessibilityFocused) != 1)
         {
@@ -26,7 +26,7 @@ public sealed partial class AndroidInteractionExploration
         var observed = 0;
         for (var step = 1; step <= SwipeLimit; step++)
         {
-            before = Verify(viewport, before.Cursor);
+            before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
             var useRight = right;
             if (step == 1 || step % 5 == 0)
             {
@@ -46,8 +46,8 @@ public sealed partial class AndroidInteractionExploration
             }
             summary($"{step} swipes completed; {observed} focus stops observed before interruption.");
             await _settle(token).ConfigureAwait(false);
+            var after = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
             var events = Events(before);
-            var after = Verify(viewport, before.Cursor);
             var hit = VerifiedFocus(after, before, events, reply.Started, explore: true, allowHover: false,
                 compareLayer: !proposalsOnly);
             var previous = before.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray();

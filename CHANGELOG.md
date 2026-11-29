@@ -50,6 +50,10 @@ Changes on `main` since 1.1.0, not yet released.
   tree or refreshed unrelated nodes. A changed or obscured target can be
   skipped without blocking unchanged targets. The copyable report names
   the reason an input test stopped and why individual points were skipped.
+- Screen investigation detects repeated motion in the existing phone
+  preview, so video or animation does not by itself stop input testing.
+  A moving point still needs a unique, fixed Android touch target, and
+  motion is not reported as evidence of a response to a tap.
 
 ### Native Android accessibility preflight research
 

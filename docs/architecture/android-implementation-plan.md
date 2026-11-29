@@ -568,9 +568,9 @@ slice's full test goes into a validation plan,
   Android node, never a nearby box or an inline link's host. Unproposed
   stops do not become report entries.
   The live guard does not require identical tree order, indexes, or wrapper
-  depth. It checks the original app window and display, major pixel drift,
-  and whether most of the originally unique matched control identities were
-  lost (when at least two were available). An isolated change skips an
+  depth. It checks the original app window and display, major pixel drift
+  outside detected motion, and whether most of the original unique control
+  matches were lost (when at least two were available). An isolated change skips an
   exploration or tap point if its original matched Android node, touch
   declarations, link boxes or local picture no longer agree, or a live
   overlay covers it. Unmatched targets still need stable point evidence.
@@ -579,6 +579,19 @@ slice's full test goes into a validation plan,
   events can settle without treating them as app navigation. App window
   transitions, bounds changes, and scroll events still stop tests. The
   copyable report places the stop reason next to the four method summaries.
+  Motion is assessed deterministically from a short, bounded history of
+  sampled pixels from the same preview stream. Repeated local changes with
+  reversals identify moving regions. A single cut or one-way transition
+  alone does not establish motion. When a substantial change first appears
+  ambiguous, input waits once briefly while more frames can arrive. The
+  guard then rechecks the app, window, events, physical input and static
+  regions. Only confirmed moving pixels and the immediate area of a sent
+  tap can update the guard's comparison reference. The model screenshot,
+  matched tree and locations stay frozen. A point under motion requires a
+  unique, fixed Android touch target and the ordinary point safeguards.
+  Motion can block visual tap evidence in that region but never supplies
+  it. A scoped Android click can still corroborate a response, and motion
+  away from a static target does not suppress a local before/after image.
   The input phase has a three-minute limit, excluding bounded restoration.
   It samples up to 44 exploration points, sends up to 24 TalkBack swipes
   and 40 Tabs, and tries up to 36 direct-tap points. Direct taps can activate

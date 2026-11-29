@@ -3603,3 +3603,15 @@ Android identities. Tests separately check that a moved or duplicated
 node, changed local pixels or a new hit target skips the affected point,
 while lost events, scrolling, viewport-wide drift and navigation stop
 input with a specific reason.
+
+### Test 98: keep testing while video or animation plays
+
+1. Start Android recording on a synthetic test screen with looping video or animation beside harmless Android controls.
+2. In **Live Android preview...**, choose **Investigate this screen** once. Leave the phone untouched.
+3. Check that the report notes repeated motion and that stable controls still receive separate TalkBack, Tab and direct-touch results. Motion must not be reported as a tap response.
+4. If a proposed point lies in moving content without a fixed Android touch target, check that the reason is shown for that point rather than stopping the run.
+
+Automated tests also start playback during the swipe pass and check that
+Tab and direct touch still run. A cut or one-way fade is not classified as
+repeated motion, and actual navigation and scrolling still stop testing
+even when playback is present.

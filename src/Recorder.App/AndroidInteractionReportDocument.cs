@@ -36,6 +36,10 @@ internal static class AndroidInteractionReportDocument
             Line(document, $"TalkBack Explore by Touch: {tested.TalkBack}");
             Line(document, $"Keyboard Tab: {tested.Tab}");
             Line(document, $"Direct touch: {tested.DirectTouch}");
+            if (tested.MotionNotice is { } motion)
+            {
+                Line(document, motion);
+            }
             if (tested.Restoration is { } restoration)
             {
                 Line(document, restoration);

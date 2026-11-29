@@ -1,4 +1,5 @@
 using Recorder.Collectors.Android;
+using Recorder.Contracts;
 
 namespace Recorder.Tests;
 
@@ -83,5 +84,61 @@ public sealed class AndroidLivePreviewTests
         Assert.Equal(AndroidLivePreviewState.StreamUnavailable, preview.Current.State);
         preview.Stop();
         Assert.Equal(AndroidLivePreviewState.Stopped, preview.Current.State);
+    }
+
+    [Theory]
+    [InlineData("cut", false)]
+    [InlineData("fade", false)]
+    [InlineData("repeated", true)]
+    public void MotionRequiresRepeatedMeaningfulChangesAndNotJustASinglePresentation(string pattern, bool expected)
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        byte[] levels = pattern switch
+        {
+            "cut" => [0, 210, 210, 210, 210],
+            "fade" => [0, 50, 100, 150, 200],
+            _ => [0, 210, 50, 180, 60]
+        };
+        for (int i = 0; i < levels.Length; i++)
+        {
+            preview.Publish(1, (ulong)i + 1, 80, 128, Solid(levels[i]), 1_000_000_000 + i * 180_000_000L);
+        }
+        Assert.Equal(expected, preview.MotionAt(preview.Current)!.AtPixel(40, 60));
+    }
+
+    [Fact]
+    public void MotionPixelsMaySettleButLaterStaticReplacementIsStillDetected()
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        preview.Publish(1, 1, 80, 128, Solid(0), 1_000_000_000);
+        var start = preview.Current.Frame!;
+        var guard = new AndroidInvestigationPicture(start);
+        var viewport = new AndroidNodeBounds(0, 0, 80, 128);
+        for (ulong i = 2; i <= 6; i++)
+        {
+            preview.Publish(1, i, 80, 128, Solid(i % 2 == 0 ? (byte)200 : (byte)50), 1_000_000_000 + (long)i * 160_000_000);
+        }
+        Assert.True(guard.Check(preview.MotionAt(preview.Current), viewport, null));
+        Assert.True(guard.MotionAllowed);
+
+        preview.Publish(1, 7, 80, 128, Solid(200), 4_500_000_000);
+        Assert.False(preview.MotionAt(preview.Current)!.AtPixel(40, 60));
+        Assert.True(guard.Check(preview.MotionAt(preview.Current), viewport, null));
+        Assert.Equal((byte)0, start.Rgb.Span[0]);
+
+        preview.Publish(1, 8, 80, 128, Solid(0), 4_680_000_000);
+        Assert.False(guard.Check(preview.MotionAt(preview.Current), viewport, null));
+        preview.BeginSession(2);
+        preview.Publish(2, 9, 80, 128, Solid(255), 4_860_000_000);
+        Assert.False(preview.MotionAt(preview.Current)!.AtPixel(40, 60));
+    }
+
+    private static byte[] Solid(byte level)
+    {
+        var rgb = new byte[80 * 128 * 3];
+        Array.Fill(rgb, level);
+        return rgb;
     }
 }

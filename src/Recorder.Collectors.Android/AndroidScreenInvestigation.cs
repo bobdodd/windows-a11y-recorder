@@ -31,6 +31,7 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     IReadOnlyList<AndroidInvestigationFinding> Findings, string? Restoration, long? Tree, ulong? Frame)
 {
     public string Swipe { get; init; } = "Not run.";
+    public string? MotionNotice { get; init; }
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
 }
 
@@ -51,16 +52,22 @@ public sealed partial class AndroidInteractionExploration
     private Func<IAndroidInvestigationModes>? _investigationModes;
     private Func<bool> _investigationSupported = () => true;
     private Func<CancellationToken, Task> _modeSettle = token => Task.Delay(1200, token);
+    private Func<CancellationToken, Task> _motionSettle = token => Task.Delay(1100, token);
 
     internal void ConfigureInvestigation(
         Func<AndroidTalkBackScope, AndroidInteractionPoint, AndroidInvestigationInput, CancellationToken, Task<CompanionNavigationReply>> dispatch,
         Func<IAndroidInvestigationModes> modes, Func<CancellationToken, Task> settleMode,
-        Func<bool, AndroidTalkBackScope, CancellationToken, Task<CompanionNavigationReply>>? swipe = null)
+        Func<bool, AndroidTalkBackScope, CancellationToken, Task<CompanionNavigationReply>>? swipe = null,
+        Func<CancellationToken, Task>? settleMotion = null)
     {
         _investigationDispatch = dispatch;
         _investigationModes = modes;
         _modeSettle = settleMode;
         _investigationSwipe = swipe;
+        if (settleMotion is not null)
+        {
+            _motionSettle = settleMotion;
+        }
     }
 
     /// <summary>One recording-bound investigation of the viewport selected at invocation.</summary>
@@ -96,6 +103,7 @@ public sealed partial class AndroidInteractionExploration
         string? restoration = null;
         var modeTouched = false;
         var modelProposalsOnly = false;
+        InvestigationViewport? guardedViewport = null;
         var rows = new List<Finding>();
         var lastCount = Stopwatch.GetTimestamp();
         bool CountDue()
@@ -145,8 +153,8 @@ public sealed partial class AndroidInteractionExploration
                 throw new InvestigationStop("The starting app tree or input evidence feed was incomplete. No input was sent.");
             }
 
-            var viewport = new InvestigationViewport(start, original, modelProposalsOnly ? rows : null);
-            var verifiedStart = Verify(viewport, start.Cursor, beforeInput: true);
+            var viewport = guardedViewport = new InvestigationViewport(start, original, modelProposalsOnly ? rows : null);
+            var verifiedStart = await VerifyAsync(viewport, start.Cursor, token, beforeInput: true).ConfigureAwait(false);
             var explorePoints = Points(rows.Where(row => row.Candidate.SampleByTouch))
                 .OrderBy(entry => !entry.Row.Candidate.Tap).GroupBy(entry => Center(entry.Box))
                 .Select(group => (Box: group.First().Box, Rows: group.Select(entry => entry.Row).Distinct().ToArray())).ToArray();
@@ -163,7 +171,7 @@ public sealed partial class AndroidInteractionExploration
             modeTouched = true;
             var mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
             await _modeSettle(token).ConfigureAwait(false);
-            var phase = Verify(viewport, verifiedStart.Cursor, beforeMode: verifiedStart);
+            var phase = await VerifyAsync(viewport, verifiedStart.Cursor, token, beforeMode: verifiedStart).ConfigureAwait(false);
             if (mode is not null)
             {
                 talkBack = "Unavailable. " + mode;
@@ -172,6 +180,7 @@ public sealed partial class AndroidInteractionExploration
             else
             {
                 int sent = 0, observed = 0, reached = 0, skipped = 0;
+                var retriedMode = false;
                 talkBack = "Interrupted before a point was tested.";
                 foreach (var (box, targets) in explorePoints)
                 {
@@ -183,7 +192,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         progress?.Report($"TalkBack Explore by Touch: {sent} sampled, {skipped} skipped, {explorePoints.Length} planned.");
                     }
-                    var before = Verify(viewport, phase.Cursor);
+                    var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
                     if (ExplorePointProblem(viewport, before, box, targets, out var point) is { } problem)
                     {
                         skipped++;
@@ -193,10 +202,11 @@ public sealed partial class AndroidInteractionExploration
                     var reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
                     // Starting a service is asynchronous. Retry only a positive refusal
                     // that cannot have sent any input, and recheck the frozen scope.
-                    if (sent == 0 && reply.Status == "talkback-unavailable")
+                    if (sent == 0 && !retriedMode && reply.Status == "talkback-unavailable")
                     {
+                        retriedMode = true;
                         await _modeSettle(token).ConfigureAwait(false);
-                        before = Verify(viewport, before.Cursor);
+                        before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
                         if (ExplorePointProblem(viewport, before, box, targets, out point) is { } retryProblem)
                         {
                             skipped++;
@@ -219,8 +229,8 @@ public sealed partial class AndroidInteractionExploration
                     sent++;
                     talkBack = $"{sent} completed point samples; {reached} mapped focus observations. Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);
+                    phase = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
                     var events = Events(before);
-                    phase = Verify(viewport, before.Cursor);
                     var observedExplore = ExploreGesture(events, reply.Started, before.App.Window.Id);
                     if (observedExplore)
                     {
@@ -272,12 +282,12 @@ public sealed partial class AndroidInteractionExploration
                 }
             }
 
-            phase = Verify(viewport, phase.Cursor);
+            phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
             progress?.Report("Testing keyboard Tab without TalkBack intercepting it.");
             token.ThrowIfCancellationRequested();
             mode = await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
             await _modeSettle(token).ConfigureAwait(false);
-            phase = Verify(viewport, phase.Cursor, beforeMode: phase);
+            phase = await VerifyAsync(viewport, phase.Cursor, token, beforeMode: phase).ConfigureAwait(false);
             if (mode is not null)
             {
                 keyboard = direct = "Unavailable. " + mode;
@@ -293,7 +303,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         progress?.Report($"Keyboard Tab: {sent} keys sent, {seen.Count} input-focus stops verified.");
                     }
-                    var before = Verify(viewport, phase.Cursor);
+                    var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
                     if (!TryPoint(before, before.App.Window.Bounds, out var point, checkOverlay: false))
                     {
                         keyboard = "The app window or display could not be verified for Tab.";
@@ -303,7 +313,7 @@ public sealed partial class AndroidInteractionExploration
                     if (sent == 0 && reply.Status == "direct-touch-unavailable")
                     {
                         await _modeSettle(token).ConfigureAwait(false);
-                        before = Verify(viewport, before.Cursor);
+                        before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
                         reply = await SendAsync(before, point, AndroidInvestigationInput.Tab, token).ConfigureAwait(false);
                     }
                     if (reply.Status != "ready" || reply.Started <= 0)
@@ -316,7 +326,7 @@ public sealed partial class AndroidInteractionExploration
                         }
                         break;
                     }
-                    before = Verify(viewport, before.Cursor);
+                    before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
                     // Wait for a command already sent before restoring TalkBack.
                     // The mode implementation has its own short ADB timeout.
@@ -329,8 +339,8 @@ public sealed partial class AndroidInteractionExploration
                     sent++;
                     keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);
+                    phase = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
                     var events = Events(before);
-                    phase = Verify(viewport, before.Cursor);
                     if (VerifiedFocus(phase, before, events, reply.Started, explore: false, compareLayer: !modelProposalsOnly) is { } hit)
                     {
                         foreach (var matched in FocusTargets(rows, original, hit.Node, modelProposalsOnly))
@@ -367,7 +377,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         progress?.Report($"Direct touch: {tapped} completed, {skipped} skipped, {tapPoints.Length} planned.");
                     }
-                    var before = Verify(viewport, phase.Cursor, pictureBaseline: phase.Frame);
+                    var before = await VerifyAsync(viewport, phase.Cursor, token, pictureBaseline: phase.Frame).ConfigureAwait(false);
                     var at = Center(box);
                     var overlapping = rows.Where(row => (row.Candidate.OriginalProposalBox is { } originalBox
                         ? new[] { originalBox }
@@ -414,6 +424,7 @@ public sealed partial class AndroidInteractionExploration
                         Note(targets, AndroidInvestigationInput.Tap, $"Not tapped: {pointProblem}.");
                         continue;
                     }
+                    var beforeMotion = viewport.Motion;
                     var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
                     if (reply.Status != "dispatched" || reply.Started <= 0)
                     {
@@ -431,7 +442,9 @@ public sealed partial class AndroidInteractionExploration
                     await _settle(token).ConfigureAwait(false);
                     var events = Events(before);
                     var after = Capture();
-                    var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly);
+                    var afterMotion = modelProposalsOnly && after is not null ? _preview.MotionAt(after.Preview) : null;
+                    var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly,
+                        beforeMotion, afterMotion);
                     clicks += result.ClickEvent.HasValue ? 1 : 0;
                     visual += result.AfterFrame.HasValue ? 1 : 0;
                     foreach (var target in targets)
@@ -442,10 +455,10 @@ public sealed partial class AndroidInteractionExploration
                     direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} local visual changes." +
                         (skipped > 0 ? $" {skipped} points skipped." : "") +
                         (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "");
-                    phase = Verify(viewport, before.Cursor, afterTap: true, expectedClick: result.ClickEvent,
-                        pictureBaseline: before.Frame, tappedBox: box);
+                    phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: result.ClickEvent,
+                        pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
                     if (after is not null && result.AfterFrame.HasValue &&
-                        !FrameChangedOutside(before.Frame!, after.Frame!, before.App.Window.Bounds, box) &&
+                        !FrameChangedOutside(before.Frame!, after.Frame!, before.App.Window.Bounds, box, afterMotion) &&
                         AndroidInvestigationPictures.TapPair(before, after, box) is { } pictures)
                     {
                         foreach (var row in targets)
@@ -500,13 +513,55 @@ public sealed partial class AndroidInteractionExploration
             start?.App.Items?.SnapshotIndex, picture?.Frame?.Sequence)
         {
             Swipe = swipe,
+            MotionNotice = guardedViewport?.Picture?.MotionAllowed == true ?
+                "Repeated visual motion was detected and excluded from the screen-change check. It does not establish a response to input." : null,
             StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null
         };
     }
 
-    private AndroidInteractionSnapshot Verify(InvestigationViewport viewport, long since,
+    private async ValueTask<AndroidInteractionSnapshot> VerifyAsync(InvestigationViewport viewport, long since, CancellationToken token,
         bool afterTap = false, long? expectedClick = null, AndroidInteractionSnapshot? beforeMode = null, bool beforeInput = false,
         AndroidLivePreviewFrame? pictureBaseline = null, AndroidNodeBounds? tappedBox = null)
+    {
+        // One observation period for a suspected change. No input is sent while
+        // waiting, and all independent scope and event checks run again.
+        for (int attempt = 0; ; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var current = VerifyScope(viewport, since, afterTap, expectedClick, beforeMode);
+            var bounds = current.App.Window.Bounds;
+            bool valid;
+            if (viewport.Picture is { } reference)
+            {
+                viewport.ObserveMotion(_preview, current);
+                valid = reference.Check(viewport.Motion, bounds, tappedBox);
+            }
+            else
+            {
+                valid = !(beforeInput || beforeMode is not null || afterTap) ||
+                    !FrameChangedOutside(pictureBaseline ?? viewport.Start.Frame!, current.Frame!, bounds, tappedBox);
+            }
+            if (valid)
+            {
+                return current;
+            }
+            if (viewport.Picture is not null && attempt == 0)
+            {
+                await _motionSettle(token).ConfigureAwait(false);
+                continue;
+            }
+            if (beforeInput)
+            {
+                throw new InvestigationStop("The app picture changed substantially during discovery. No input was sent.");
+            }
+            var reason = beforeMode is not null ? "The app picture changed substantially while switching TalkBack modes." :
+                afterTap ? "The picture changed beyond the tapped target." : "The app picture changed substantially during input testing.";
+            throw new InvestigationStop(reason + " Remaining input was not sent.");
+        }
+    }
+
+    private AndroidInteractionSnapshot VerifyScope(InvestigationViewport viewport, long since,
+        bool afterTap, long? expectedClick, AndroidInteractionSnapshot? beforeMode)
     {
         var current = Capture();
         if (!_ready())
@@ -594,16 +649,6 @@ public sealed partial class AndroidInteractionExploration
         {
             throw Stop(viewport.ProposalsOnly ? "Most of the original matched controls moved or no longer match the live Android tree." :
                 "The visible app structure changed.");
-        }
-        if ((beforeInput || beforeMode is not null || viewport.ProposalsOnly || afterTap) &&
-            FrameChangedOutside(pictureBaseline ?? viewport.Start.Frame!, current.Frame!, activeWindow.Bounds, tappedBox))
-        {
-            if (beforeInput)
-            {
-                throw new InvestigationStop("The app picture changed substantially during discovery. No input was sent.");
-            }
-            throw Stop(beforeMode is not null ? "The app picture changed substantially while switching TalkBack modes." :
-                afterTap ? "The picture changed beyond the tapped target." : "The app picture changed substantially during input testing.");
         }
         return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor);
 
@@ -743,7 +788,7 @@ public sealed partial class AndroidInteractionExploration
 
     private static AndroidInteractionTapResult ClickOrPicture(AndroidInteractionSnapshot before, AndroidInteractionSnapshot? after,
         AndroidAccessibilityEvent[] events, long started, AndroidNodeBounds box, AndroidInteractionPoint point,
-        bool explicitProposal)
+        bool explicitProposal, AndroidPreviewMotion? beforeMotion, AndroidPreviewMotion? afterMotion)
     {
         var clicks = events.Where(entry => MatchesClick(entry, before.Scope, started, point.X, point.Y)).Take(2).ToArray();
         if (clicks.Length == 1)
@@ -758,12 +803,17 @@ public sealed partial class AndroidInteractionExploration
         {
             return new("Android reported a click, but its source could not be tied to the sampled point.");
         }
+        var responseArea = PointPictureRegion(box);
+        if (explicitProposal && (beforeMotion?.Intersects(responseArea) == true || afterMotion?.Intersects(responseArea) == true))
+        {
+            return new("Tap completed; motion at the sampled region prevented verification of a visual response. No Android click was matched.");
+        }
         if (after?.Frame is { } picture && after.HasScreenCoordinates && SameWindow(before, after.App, compareLayer: !explicitProposal) &&
             before.Preview.StreamSession == after.Preview.StreamSession && before.Display?.Rotation == after.Display?.Rotation &&
             picture.Sequence > before.Frame!.Sequence && picture.PhoneNanoseconds >= started + 55_000_000 &&
             PixelsChanged(before.Frame, picture, box))
         {
-            if (explicitProposal && FrameChangedOutside(before.Frame, picture, before.App.Window.Bounds, box))
+            if (explicitProposal && FrameChangedOutside(before.Frame, picture, before.App.Window.Bounds, box, afterMotion))
             {
                 return new($"The picture changed at and beyond the sampled region (frame {picture.Sequence}); no target activation was verified.");
             }
@@ -774,7 +824,7 @@ public sealed partial class AndroidInteractionExploration
     }
 
     internal static bool FrameChangedOutside(AndroidLivePreviewFrame before, AndroidLivePreviewFrame after,
-        AndroidNodeBounds viewport, AndroidNodeBounds? target = null)
+        AndroidNodeBounds viewport, AndroidNodeBounds? target = null, AndroidPreviewMotion? motion = null)
     {
         if (before.Sequence == after.Sequence)
         {
@@ -799,6 +849,10 @@ public sealed partial class AndroidInteractionExploration
                 }
                 var i = (y * before.Width + x) * 3;
                 samples++;
+                if (motion?.AtPixel(x, y) == true)
+                {
+                    continue;
+                }
                 if (Math.Abs(old[i] - next[i]) + Math.Abs(old[i + 1] - next[i + 1]) + Math.Abs(old[i + 2] - next[i + 2]) >= 60)
                 {
                     changed++;
@@ -966,6 +1020,7 @@ public sealed partial class AndroidInteractionExploration
         {
             Start = start;
             ProposalsOnly = proposals is not null;
+            Picture = ProposalsOnly && start.Frame is { } frame ? new(frame) : null;
             _original = _live = new(original);
             _last = original;
             _legacyNodes = ProposalsOnly ? [] : Nodes(original);
@@ -977,6 +1032,16 @@ public sealed partial class AndroidInteractionExploration
 
         public AndroidInteractionSnapshot Start { get; }
         public bool ProposalsOnly { get; }
+        public AndroidInvestigationPicture? Picture { get; }
+        public AndroidPreviewMotion? Motion { get; private set; }
+
+        public void ObserveMotion(AndroidLivePreview preview, AndroidInteractionSnapshot current)
+        {
+            if (Motion is null || Motion.Sample.Sequence != current.Frame?.Sequence)
+            {
+                Motion = preview.MotionAt(current.Preview);
+            }
+        }
 
         public bool Matches(AndroidLiveTreeItems items)
         {
@@ -1002,10 +1067,12 @@ public sealed partial class AndroidInteractionExploration
         {
             var (x, y) = Center(box);
             var at = new AndroidNodeBounds(x, y, x + 1, y + 1);
+            var fixedTouchControl = true;
             foreach (var target in targets)
             {
                 if (target.Candidate.Item.NodeIndex is not { } id)
                 {
+                    fixedTouchControl = false;
                     continue;
                 }
                 if (!_matchedTargets.TryGetValue(id, out var key) || _original.Unique(key) is not { } original ||
@@ -1014,6 +1081,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     return "the starting matched Android node changed or was not uniquely identifiable at the point";
                 }
+                fixedTouchControl &= target.Candidate.Item.Role != "Inline link" && AndroidProposalInputPlan.AcceptsTouch(live);
             }
 
             // Even an unchanged proposed node can acquire a different hit target
@@ -1027,7 +1095,11 @@ public sealed partial class AndroidInteractionExploration
             {
                 return "the Android touch targets at this point changed or were not unique";
             }
-            return PixelsChanged(Start.Frame!, current.Frame!, box) ? "the picture at this point changed" : null;
+            if (!fixedTouchControl && Motion?.Intersects(new(x - 1, y - 1, x + 2, y + 2)) == true)
+            {
+                return "motion covers the point and a fixed Android touch target could not be verified";
+            }
+            return PixelsChanged(Start.Frame!, current.Frame!, box, Motion) ? "the picture at this point changed outside detected motion" : null;
         }
 
         private static bool SamePointState(AndroidTreeNode a, AndroidTreeNode b) =>
