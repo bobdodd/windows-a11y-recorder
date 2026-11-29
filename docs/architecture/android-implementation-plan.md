@@ -581,7 +581,11 @@ slice's full test goes into a validation plan,
   points. Points in detected motion do not count toward that decision.
   An exploration or tap point can be skipped independently if its original
   matched Android node, touch declarations, link boxes or local picture no
-  longer agree, or a live overlay covers it. Unmatched targets still need
+  longer agree, or a live overlay covers it. The local picture check leaves out
+  focus highlights Android reports in the starting or current tree: the
+  focus band around a TalkBack-focused node, and the whole area of a node
+  with input focus, which apps commonly shade. The finding for that point
+  says when focus highlighting was left out. Unmatched targets still need
   stable point evidence. Swipe and Tab still require fresh focus evidence
   to report reachability.
   Layer and accessibility-focus flags alone do not mean the app navigated.

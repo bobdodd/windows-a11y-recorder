@@ -165,6 +165,16 @@ Changes on `main` since 1.1.0, not yet released.
   exactly, and the report gives the old and new label. The direct-touch
   count now reads "picture-only responses (no Android click)" instead of
   "local visual changes". Not yet validated on a phone.
+- Screen investigation no longer skips a tap or exploration point only
+  because a focus highlight appeared or disappeared there. On the motion
+  fixture, the title had TalkBack's outline in the starting picture but
+  not at tap time, and the Tab pass left FIRST MOTION ACTION shaded with
+  keyboard focus, so both taps were skipped. The point picture check now
+  leaves out the band around a node Android reports as TalkBack-focused,
+  and the whole area of a node with input focus, in the starting or
+  current tree. The point still needs the same unique Android touch
+  targets, and the finding says when focus highlighting was left out. Not
+  yet validated on a phone.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

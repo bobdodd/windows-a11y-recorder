@@ -1213,6 +1213,65 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Equal(source == "same place", touch.Contains("label changed from \"Pause motion\" to \"Resume motion\"", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FocusHighlightsAndroidReportsDoNotBlockTapPoints(bool reported)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var title = Node(1, new(15, 35, 285, 75)) with { Text = "Fixture title", AccessibilityFocused = reported };
+        var button = Node(2, new(100, 100, 200, 140)) with { Text = "Fixture action", Clickable = true };
+        // The starting picture has TalkBack's outline around the title.
+        var outlined = Paint(Viewport, 250, 250, 250);
+        Colour(outlined, title.Bounds, 0, 200, 0);
+        Colour(outlined, new(19, 39, 281, 71), 250, 250, 250);
+        rig.Preview.Publish(1, 2, 300, 500, outlined, Started - 40_000_000);
+        rig.Publish(2, nodes: [root, title, button], accessibilityFocused: reported);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(title.Text, title.Bounds), Proposal(button.Text, button.Bounds)],
+            new("Fixture tree", [Match(title), Match(button)]));
+        var taps = new List<int>();
+        ulong frame = 2;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tab && frame == 2)
+            {
+                // TalkBack is off: its outline is gone and the button shows keyboard focus shading.
+                var shaded = Paint(Viewport, 250, 250, 250);
+                Colour(shaded, button.Bounds, 190, 190, 190);
+                rig.Preview.Publish(1, ++frame, 300, 500, shaded, Started + 100_000_000);
+                rig.Publish(3, nodes: [root, title, button with { Focused = reported }], at: Started + 100_000_000,
+                    accessibilityFocused: reported);
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                taps.Add(point.Y);
+                rig.Event("TYPE_VIEW_CLICKED", point.Y < 80 ? title : button, Started + 200_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => new ModeRig(), _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        if (reported)
+        {
+            Assert.Equal([55, 120], taps);
+            Assert.All(report.Findings, finding =>
+                Assert.EndsWith("Focus highlighting reported by Android was left out of the picture check at this point.",
+                    Assert.Single(finding.DirectTouch)));
+        }
+        else
+        {
+            Assert.Empty(taps);
+            Assert.All(report.Findings, finding =>
+                Assert.Equal("Not tapped: the picture at this point changed outside detected motion.", Assert.Single(finding.DirectTouch)));
+        }
+    }
+
     [Fact]
     public async Task MotionAwayFromAStaticTapDoesNotHideItsLocalPictureEvidence()
     {

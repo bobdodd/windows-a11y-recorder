@@ -270,7 +270,7 @@ public sealed partial class AndroidInteractionExploration
     }
 
     internal static bool PixelsChanged(AndroidLivePreviewFrame before, AndroidLivePreviewFrame after, AndroidNodeBounds box,
-        AndroidPreviewMotion? motion = null)
+        AndroidPreviewMotion? motion = null, IReadOnlyList<AndroidPictureExclusion>? excluded = null)
     {
         var region = AndroidInteractionInventory.Intersection(PointPictureRegion(box), new(0, 0, before.Width, before.Height));
         if (region is null || (before.Width, before.Height) != (after.Width, after.Height) ||
@@ -285,7 +285,7 @@ public sealed partial class AndroidInteractionExploration
         {
             for (var col = region.Left; col < region.Right; col += 2)
             {
-                if (motion?.AtPixel(col, row) == true)
+                if (motion?.AtPixel(col, row) == true || excluded?.Any(area => area.Contains(col, row)) == true)
                 {
                     continue;
                 }

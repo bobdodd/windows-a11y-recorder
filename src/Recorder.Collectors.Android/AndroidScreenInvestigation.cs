@@ -238,6 +238,8 @@ public sealed partial class AndroidInteractionExploration
                         break;
                     }
                     sent++;
+                    var exploreFocusNote = viewport.FocusHighlightNote(before, box);
+                    var exploreCounts = targets.Select(target => target.Explore.Count).ToArray();
                     _lastAction = $"Explore by Touch at ({point.X}, {point.Y})";
                     talkBack = $"{sent} completed point samples; {reached} mapped focus observations. Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);
@@ -287,6 +289,13 @@ public sealed partial class AndroidInteractionExploration
                             hover == ExploreHoverKind.NoFocusEvent ?
                             $"At ({point.X}, {point.Y}), touch exploration was observed, but no TalkBack accessibility focus event followed." :
                             $"At ({point.X}, {point.Y}), exploration was observed but no app item focus was verified.");
+                    }
+                    foreach (var (target, count) in targets.Zip(exploreCounts))
+                    {
+                        if (exploreFocusNote.Length > 0 && target.Explore.Count > count)
+                        {
+                            target.Explore[^1] += exploreFocusNote;
+                        }
                     }
                     talkBack = ExploreSummary();
                 }
@@ -474,10 +483,11 @@ public sealed partial class AndroidInteractionExploration
                         beforeMotion, afterMotion);
                     clicks += result.ClickEvent.HasValue ? 1 : 0;
                     visual += result.AfterFrame.HasValue ? 1 : 0;
+                    var focusNote = viewport.FocusHighlightNote(before, box);
                     foreach (var target in targets)
                     {
                         var evidence = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) : result.Evidence;
-                        target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}");
+                        target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}{focusNote}");
                     }
                     direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
                         (skipped > 0 ? $" {skipped} points skipped." : "") +
@@ -1298,7 +1308,49 @@ public sealed partial class AndroidInteractionExploration
             {
                 return "motion covers the point and a fixed Android touch target could not be verified";
             }
-            return PixelsChanged(Start.Frame!, current.Frame!, box, Motion) ? "the picture at this point changed outside detected motion" : null;
+            return PixelsChanged(Start.Frame!, current.Frame!, box, Motion, FocusHighlights(current))
+                ? "the picture at this point changed outside detected motion" : null;
+        }
+
+        /// <summary>
+        /// Focus indicators Android reports at the start or now, left out of the point picture check:
+        /// the band around a TalkBack-focused node, where TalkBack draws its outline, and the whole
+        /// area of a node with input focus, which apps commonly shade as a focused state. The point
+        /// still needs the same unique Android touch targets.
+        /// </summary>
+        public IReadOnlyList<AndroidPictureExclusion> FocusHighlights(AndroidInteractionSnapshot current)
+        {
+            if (current.Frame is not { Width: > 0, Height: > 0 } frame)
+            {
+                return [];
+            }
+            return new[] { Start, current }
+                .SelectMany(snapshot => (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser)
+                    .SelectMany(node => (node.AccessibilityFocused ? [Highlight(snapshot, node, band: true)] : Array.Empty<AndroidPictureExclusion?>())
+                        .Concat(node.Focused ? [Highlight(snapshot, node, band: false)] : [])))
+                .OfType<AndroidPictureExclusion>().Distinct().ToArray();
+
+            AndroidPictureExclusion? Highlight(AndroidInteractionSnapshot snapshot, AndroidTreeNode node, bool band)
+            {
+                if (AndroidInteractionInventory.Intersection(node.Bounds, snapshot.App.Window.Bounds) is not { } bounds)
+                {
+                    return null;
+                }
+                var ring = AndroidPictureExclusion.Band(bounds, frame.Width, frame.Height);
+                return band ? ring : ring with { Inner = null };
+            }
+        }
+
+        /// <summary>A sentence for the finding when a focus highlight overlapped the point picture check.</summary>
+        public string FocusHighlightNote(AndroidInteractionSnapshot current, AndroidNodeBounds box)
+        {
+            var region = PointPictureRegion(box);
+            return ProposalsOnly && FocusHighlights(current).Any(area =>
+                area.Outer.Left < region.Right && area.Outer.Right > region.Left &&
+                area.Outer.Top < region.Bottom && area.Outer.Bottom > region.Top &&
+                !(area.Inner is { } inner && inner.Left <= region.Left && inner.Top <= region.Top &&
+                    inner.Right >= region.Right && inner.Bottom >= region.Bottom))
+                ? " Focus highlighting reported by Android was left out of the picture check at this point." : "";
         }
 
         private static bool SamePointState(AndroidTreeNode a, AndroidTreeNode b) =>
