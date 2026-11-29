@@ -36,6 +36,10 @@
     -App apk-fixtures builds the separate APK evidence fixture app with
     the same pinned tools, generated resource IDs and its own signing key.
 
+    -App motion-fixture builds the motion fixture app, a fixed screen with
+    a spinning indicator and a muted video that plays on its own, from
+    android\motion-fixture, with the same pinned tools and its own key.
+
     Runs on Windows PowerShell 5.1 and on PowerShell 7 on Windows or Linux.
 
     See docs\architecture\android-implementation-plan.md, part 0.
@@ -43,7 +47,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("companion", "fixtures", "apk-fixtures")] [string] $App = "companion",
+    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture")] [string] $App = "companion",
     [string] $WorkFolder = "",
     [string] $DownloadFolder = "",
     [string] $SigningFolder = "",
@@ -90,6 +94,17 @@ $apps = @{
         Title       = "APK evidence fixture app"
         DisplayName = "Windows A11y Recorder APK evidence fixtures"
         MakeR       = $true
+    }
+    "motion-fixture" = @{
+        Source      = "motion-fixture"
+        WorkFolder  = "motion-fixture-app"
+        Package     = "io.github.bobdodd.a11yrecorder.motionfixture"
+        Apk         = "a11yrecorder-motion-fixture.apk"
+        Info        = "motion-fixture-app.txt"
+        Key         = "motion-fixture"
+        Title       = "motion fixture app"
+        DisplayName = "Windows A11y Recorder motion fixture"
+        MakeR       = $false
     }
 }
 $chosen = $apps[$App]

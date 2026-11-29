@@ -145,6 +145,14 @@ Changes on `main` since 1.1.0, not yet released.
   native, WebView, Flutter, Compose and React Native package evidence.
   The existing fixture app and tour are unchanged. See
   `android/apk-fixtures/README.md` for build and coverage details.
+- Added a separate motion fixture app, built with
+  `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
+  screen keeps labelled controls still while a decorative arc spins and
+  a muted, looping synthetic video plays by itself in the bottom 35%, with
+  a button over the video. It tests that screen investigation continues
+  through ongoing motion and does not report the controls as moved. Other
+  fixtures and their test inputs are unchanged. See
+  `android/motion-fixture/README.md`.
 - The existing Android recording opt-in now saves bounded DEX call sites
   alongside APK declarations and symbols. **Checks > App details**
   distinguishes method-level code evidence from observed visits. Where

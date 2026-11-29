@@ -608,6 +608,10 @@ slice's full test goes into a validation plan,
   Motion can block visual tap evidence in that region but never supplies
   it. A scoped Android click can still corroborate a response, and motion
   away from a static target does not suppress a local before/after image.
+  The separate motion fixture app (`android/motion-fixture/README.md`)
+  checks this on a known screen: still native controls, a spinning arc, a
+  looping video in the bottom 35% with a cut every 2 seconds, and a button
+  over the video.
   A stop reason ends with the last action sent: a Tab key, an Explore by
   Touch point, a TalkBack swipe, a direct tap or a TalkBack mode switch. A
   scroll stop reports the event number and whether the scrolled view covers
