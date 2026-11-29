@@ -135,6 +135,66 @@ public sealed class AndroidLivePreviewTests
         Assert.False(preview.MotionAt(preview.Current)!.AtPixel(40, 60));
     }
 
+    [Theory]
+    [InlineData("video cuts", true)]
+    [InlineData("slow movement", true)]
+    [InlineData("one-time replacement", false)]
+    [InlineData("short fade", false)]
+    [InlineData("changes before the start", false)]
+    [InlineData("whole screen", false)]
+    public void OngoingChangeSinceTheStartIsMotionButSingleChangesAreNot(string pattern, bool expected)
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        const long interval = 150_000_000;
+        long time = 1_000_000_000;
+        ulong frame = 0;
+        long since = 0;
+        if (pattern == "changes before the start")
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                PublishLevel(i / 8 % 2 == 0 ? (byte)30 : (byte)220);
+            }
+        }
+        PublishLevel(30);
+        since = time - interval;
+        for (int i = 1; i <= 40; i++)
+        {
+            byte level = pattern switch
+            {
+                // A new scene every 1.2 seconds is never three short-term transitions.
+                "video cuts" => (byte)new[] { 30, 140, 230, 90, 200, 60 }[i / 8 % 6],
+                // Each step is below the short-term threshold, but the change accumulates.
+                "slow movement" => (byte)(30 + i * 5),
+                "one-time replacement" => i < 10 ? (byte)30 : (byte)220,
+                "short fade" => (byte)Math.Min(220, 30 + Math.Max(0, i - 10) * 64),
+                "whole screen" => (byte)new[] { 30, 140, 230, 90, 200, 60 }[i / 8 % 6],
+                _ => 30
+            };
+            PublishLevel(level);
+        }
+
+        Assert.False(preview.MotionAt(preview.Current)!.AtPixel(40, 110));
+        var motion = preview.MotionAt(preview.Current, since)!;
+        Assert.Equal(expected, motion.AtPixel(40, 110));
+        Assert.Equal(pattern == "whole screen" && expected, motion.AtPixel(40, 10));
+        if (expected)
+        {
+            // Change observed only after the end of discovery is not learned.
+            Assert.False(preview.MotionAt(preview.Current, since, since + interval)!.AtPixel(40, 110));
+        }
+
+        void PublishLevel(byte level)
+        {
+            var rgb = Solid(pattern == "whole screen" ? level : (byte)30);
+            // The lower area is a bounded player; the upper area is the static app.
+            Array.Fill(rgb, level, 80 * 80 * 3, 80 * 48 * 3);
+            preview.Publish(1, ++frame, 80, 128, rgb, time);
+            time += interval;
+        }
+    }
+
     private static byte[] Solid(byte level)
     {
         var rgb = new byte[80 * 128 * 3];

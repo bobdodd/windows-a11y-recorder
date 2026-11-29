@@ -59,6 +59,13 @@ Changes on `main` since 1.1.0, not yet released.
   To stop for control movement, Android bounds and local picture changes
   outside detected motion must agree. Uncertain points are skipped without
   blocking Tab or tests at stable points on the same screen.
+- Screen investigation no longer stops before input because a video kept
+  playing while the model was working. Video with scene cuts or slow
+  movement is now recognized from the whole discovery period, not only from
+  a brief flicker. A bounded area that kept changing is excluded from the
+  screen-change check, while a one-time change elsewhere still stops input.
+  The report gives the excluded share of the app window, and a stop reason
+  now gives how much of the static picture changed and where.
 
 ### Native Android accessibility preflight research
 

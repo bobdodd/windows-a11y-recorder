@@ -587,7 +587,18 @@ slice's full test goes into a validation plan,
   Motion is assessed deterministically from a short, bounded history of
   sampled pixels from the same preview stream. Repeated local changes with
   reversals identify moving regions. A single cut or one-way transition
-  alone does not establish motion. When a substantial change first appears
+  alone does not establish motion. Ongoing change is also recorded per tile
+  from the starting frame through discovery, up to the first TalkBack mode
+  change, comparing each tile with its last accepted state so gradual
+  movement accumulates. A tile that changed at least three times over at
+  least one second is ongoing, and each connected ongoing area is widened
+  to its bounding rectangle, as for a player in a feed card. An ongoing
+  area covering more than half the picture is not used. This covers video with
+  cuts and slow movement during a long model call. Changes after discovery
+  are not learned, so TalkBack focus outlines and tap responses never become
+  motion. A one-time replacement or short fade does not qualify. The stop
+  reason reports the changed share and area outside motion, and the motion
+  notice reports the excluded share. When a substantial change first appears
   ambiguous, input waits once briefly while more frames can arrive. The
   guard then rechecks the app, window, events, physical input and static
   regions. Only confirmed moving pixels and the immediate area of a sent

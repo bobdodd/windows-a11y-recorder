@@ -1037,6 +1037,85 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Empty(modes.Changes);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CardVideoWithCutsDuringDiscoveryDoesNotStopStableControls(bool staticChange)
+    {
+        var rig = new Rig();
+        // A feed card player. Its scenes change every 1.2 seconds, so the
+        // short history never sees three transitions with a reversal.
+        var video = new AndroidNodeBounds(50, 250, 250, 420);
+        var root = Node(0, Viewport);
+        var first = Node(1, new(15, 35, 103, 75)) with { Text = "First switch", Clickable = true };
+        var second = Node(2, Canvas) with { Text = "Second switch", Clickable = true };
+        rig.Publish(2, nodes: [root, first, second]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(first.Text, first.Bounds), Proposal(second.Text, second.Bounds)],
+            new("Fixture tree", [Match(first), Match(second)]));
+        byte[] scenes = [30, 140, 230, 90, 200, 60];
+        ulong frame = 1;
+        long phoneTime = Started;
+        // Discovery: the model call takes several seconds while the video plays.
+        for (int i = 0; i < 48; i++)
+        {
+            PublishVideo(staticChange && i >= 20);
+        }
+        Assert.False(rig.Preview.MotionAt(rig.Preview.Current)!.AtPixel(150, 330));
+        var modes = new ModeRig();
+        var taps = new List<int>();
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            PublishVideo(staticChange);
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                taps.Add(point.Y);
+                rig.Event("TYPE_VIEW_CLICKED", point.Y == 55 ? first : second, phoneTime);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", phoneTime));
+        }, () => modes, _ => Task.CompletedTask, (_, _, _) => throw new InvalidOperationException("No starting TalkBack focus"),
+            settleMotion: _ =>
+            {
+                PublishVideo(staticChange);
+                return Task.CompletedTask;
+            });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        if (staticChange)
+        {
+            Assert.Contains("picture changed substantially during discovery. About", report.Status);
+            var area = System.Text.RegularExpressions.Regex.Match(report.Status, @"within \((\d+), (\d+)\) to \((\d+), (\d+)\)");
+            Assert.True(area.Success, report.Status);
+            Assert.InRange(int.Parse(area.Groups[2].Value), 450, 460);
+            Assert.InRange(int.Parse(area.Groups[4].Value), 490, 500);
+            Assert.Equal("Not run.", report.TalkBack);
+            Assert.Equal("Not run.", report.Tab);
+            Assert.Equal("Not run.", report.DirectTouch);
+            Assert.Empty(modes.Changes);
+            return;
+        }
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.Contains("Repeated visual motion, such as video or animation, was detected over about", report.MotionNotice);
+        Assert.Contains("2 point samples completed", report.TalkBack);
+        Assert.DoesNotContain("Not run.", report.Tab);
+        Assert.Equal([55, 161], taps);
+        Assert.All(report.Findings, finding => Assert.Contains("click on the matched node", Assert.Single(finding.DirectTouch)));
+        Assert.Equal(["on", "off", "restored"], modes.Changes);
+
+        void PublishVideo(bool changedFooter)
+        {
+            phoneTime += 150_000_000;
+            var level = scenes[(int)(frame++ / 8 % (ulong)scenes.Length)];
+            var picture = Paint(video, level, level, level);
+            if (changedFooter)
+            {
+                Colour(picture, new(0, 450, 300, 500), 255, 255, 255);
+            }
+            rig.Preview.Publish(1, frame, 300, 500, picture, phoneTime);
+        }
+    }
+
     [Fact]
     public async Task MotionAwayFromAStaticTapDoesNotHideItsLocalPictureEvidence()
     {

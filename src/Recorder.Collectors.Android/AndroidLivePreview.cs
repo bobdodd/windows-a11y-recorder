@@ -26,6 +26,7 @@ public sealed class AndroidLivePreview
 {
     private readonly object _gate = new();
     private readonly Queue<AndroidPreviewSample> _samples = new();
+    private AndroidPreviewActivity? _activity;
     private AndroidLivePreviewSnapshot _current = new(AndroidLivePreviewState.WaitingForFrame, 0, null);
 
     public AndroidLivePreviewSnapshot Current => Volatile.Read(ref _current);
@@ -36,7 +37,7 @@ public sealed class AndroidLivePreview
         {
             if (Accepting && session > _current.StreamSession)
             {
-                _samples.Clear();
+                Clear();
                 Volatile.Write(ref _current, new(AndroidLivePreviewState.WaitingForFrame, session, null));
             }
         }
@@ -53,13 +54,13 @@ public sealed class AndroidLivePreview
                 if (_samples.TryPeek(out var first) && (first.Width != width || first.Height != height) ||
                     phoneNanoseconds is null or <= 0)
                 {
-                    _samples.Clear();
+                    Clear();
                 }
                 if (phoneNanoseconds is > 0 and var time)
                 {
                     if (_samples.LastOrDefault() is { } last && time < last.Time)
                     {
-                        _samples.Clear();
+                        Clear();
                     }
                     if ((_samples.LastOrDefault() is not { } latest || time - latest.Time >= AndroidPreviewSample.Interval) &&
                         AndroidPreviewSample.Read(frame) is { } sample)
@@ -70,6 +71,14 @@ public sealed class AndroidLivePreview
                             _samples.Dequeue();
                         }
                         _samples.Enqueue(sample);
+                        if (_activity is { } activity && activity.Width == width && activity.Height == height)
+                        {
+                            activity.Observe(sample);
+                        }
+                        else
+                        {
+                            _activity = new(sample);
+                        }
                     }
                 }
                 Volatile.Write(ref _current, new(AndroidLivePreviewState.ShowingFrames, session, frame));
@@ -77,19 +86,36 @@ public sealed class AndroidLivePreview
         }
     }
 
-    internal AndroidPreviewMotion? MotionAt(AndroidLivePreviewSnapshot preview)
+    /// <summary>
+    /// Short-term recurrent motion, plus ongoing change since <paramref name="activitySince"/>
+    /// (phone time) when given. Ongoing change after <paramref name="activityUntil"/> is not counted.
+    /// </summary>
+    internal AndroidPreviewMotion? MotionAt(AndroidLivePreviewSnapshot preview, long? activitySince = null, long? activityUntil = null)
     {
         if (preview.Frame is not { } frame)
         {
             return null;
         }
         AndroidPreviewSample[] earlier;
+        bool[]? ongoing = null;
         lock (_gate)
         {
-            earlier = preview.StreamSession == _current.StreamSession ? _samples.ToArray() : [];
+            var same = preview.StreamSession == _current.StreamSession;
+            earlier = same ? _samples.ToArray() : [];
+            if (same && activitySince is { } since && _activity is { } activity &&
+                activity.Width == frame.Width && activity.Height == frame.Height)
+            {
+                ongoing = activity.Active(since, activityUntil ?? long.MaxValue);
+            }
         }
         var current = earlier.FirstOrDefault(sample => sample.Sequence == frame.Sequence) ?? AndroidPreviewSample.Read(frame);
-        return current is null ? null : AndroidPreviewMotion.Detect(current, earlier);
+        return current is null ? null : AndroidPreviewMotion.Detect(current, earlier).With(ongoing);
+    }
+
+    private void Clear()
+    {
+        _samples.Clear();
+        _activity = null;
     }
 
     internal void StreamUnavailable() => End(AndroidLivePreviewState.StreamUnavailable);
@@ -106,7 +132,7 @@ public sealed class AndroidLivePreview
                 (_current.State == AndroidLivePreviewState.FramesUnavailable && state == AndroidLivePreviewState.StreamUnavailable) ||
                 (_current.State != AndroidLivePreviewState.Stopped && state == AndroidLivePreviewState.Stopped))
             {
-                _samples.Clear();
+                Clear();
                 Volatile.Write(ref _current, new(state, _current.StreamSession, null));
             }
         }

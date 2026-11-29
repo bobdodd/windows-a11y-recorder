@@ -168,6 +168,7 @@ public sealed partial class AndroidInteractionExploration
 
             progress?.Report($"Testing TalkBack Explore by Touch ({Math.Min(ExploreLimit, explorePoints.Length)} point limit). Leave the phone untouched.");
             token.ThrowIfCancellationRequested();
+            viewport.EndActivityObservation(verifiedStart);
             modeTouched = true;
             var mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
             await _modeSettle(token).ConfigureAwait(false);
@@ -442,7 +443,7 @@ public sealed partial class AndroidInteractionExploration
                     await _settle(token).ConfigureAwait(false);
                     var events = Events(before);
                     var after = Capture();
-                    var afterMotion = modelProposalsOnly && after is not null ? _preview.MotionAt(after.Preview) : null;
+                    var afterMotion = modelProposalsOnly && after is not null ? viewport.MotionAt(_preview, after) : null;
                     var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly,
                         beforeMotion, afterMotion);
                     clicks += result.ClickEvent.HasValue ? 1 : 0;
@@ -513,8 +514,9 @@ public sealed partial class AndroidInteractionExploration
             start?.App.Items?.SnapshotIndex, picture?.Frame?.Sequence)
         {
             Swipe = swipe,
-            MotionNotice = guardedViewport?.Picture?.MotionAllowed == true ?
-                "Repeated visual motion was detected and excluded from the screen-change check. It does not establish a response to input." : null,
+            MotionNotice = guardedViewport?.Picture is { MotionAllowed: true } moving ?
+                $"Repeated visual motion, such as video or animation, was detected over about {moving.MotionPercent}% of the app window " +
+                "and excluded from the screen-change check. It does not establish a response to input." : null,
             StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null
         };
     }
@@ -555,13 +557,16 @@ public sealed partial class AndroidInteractionExploration
             {
                 throw new InvestigationStop("Most tracked controls changed position in the Android tree, with matching picture changes at their original locations. Remaining input was not sent.");
             }
+            var where = viewport.Picture?.LastChange is { } change ?
+                $" About {change.Percent}% of sampled app points changed outside detected motion, within ({change.Area.Left}, {change.Area.Top}) to " +
+                $"({change.Area.Right}, {change.Area.Bottom}) in picture pixels." : "";
             if (beforeInput)
             {
-                throw new InvestigationStop("The app picture changed substantially during discovery. No input was sent.");
+                throw new InvestigationStop("The app picture changed substantially during discovery." + where + " No input was sent.");
             }
             var reason = beforeMode is not null ? "The app picture changed substantially while switching TalkBack modes." :
                 afterTap ? "The picture changed beyond the tapped target." : "The app picture changed substantially during input testing.";
-            throw new InvestigationStop(reason + " Remaining input was not sent.");
+            throw new InvestigationStop(reason + where + " Remaining input was not sent.");
         }
     }
 
@@ -1046,12 +1051,26 @@ public sealed partial class AndroidInteractionExploration
         public AndroidInvestigationPicture? Picture { get; }
         public AndroidPreviewMotion? Motion { get; private set; }
 
+        // Ongoing change is collected from the starting frame through discovery,
+        // and stops before the first mode change or input. Later TalkBack focus
+        // outlines and tap responses must not be learned as motion.
+        private long? _activityUntil;
+
         public void ObserveMotion(AndroidLivePreview preview, AndroidInteractionSnapshot current)
         {
             if (Motion is null || Motion.Sample.Sequence != current.Frame?.Sequence)
             {
-                Motion = preview.MotionAt(current.Preview);
+                Motion = MotionAt(preview, current);
             }
+        }
+
+        public AndroidPreviewMotion? MotionAt(AndroidLivePreview preview, AndroidInteractionSnapshot current) =>
+            preview.MotionAt(current.Preview, ProposalsOnly ? Start.Frame?.PhoneNanoseconds : null, _activityUntil);
+
+        public void EndActivityObservation(AndroidInteractionSnapshot current)
+        {
+            _activityUntil ??= current.Frame?.PhoneNanoseconds ?? Start.Frame?.PhoneNanoseconds;
+            Motion = null;
         }
 
         public bool UpdateTree(AndroidLiveTreeItems items)
