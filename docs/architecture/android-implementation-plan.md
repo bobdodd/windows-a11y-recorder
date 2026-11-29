@@ -608,6 +608,18 @@ slice's full test goes into a validation plan,
   Motion can block visual tap evidence in that region but never supplies
   it. A scoped Android click can still corroborate a response, and motion
   away from a static target does not suppress a local before/after image.
+  A stop reason ends with the last action sent: a Tab key, an Explore by
+  Touch point, a TalkBack swipe, a direct tap or a TalkBack mode switch. A
+  scroll stop reports the event number and whether the scrolled view covers
+  the whole app window. It reports a direction only when Android gives a
+  scroll range on one axis, because the reported delta is often -1
+  (unknown). A Tab that moves focus into off-screen pager content therefore
+  reads as a sideways scroll after that Tab. When an observed exploration
+  verifies no focus, the point note distinguishes a missing TalkBack
+  accessibility focus event from a hover reported only on a view covering
+  the whole app window. Only Android events are used for this, not
+  TalkBack's internal log. The Explore by Touch summary is recomputed after
+  skipped points, so trailing skips are counted as skipped.
   The input phase has a three-minute limit, excluding bounded restoration.
   It samples up to 44 exploration points, sends up to 24 TalkBack swipes
   and 40 Tabs, and tries up to 36 direct-tap points. Direct taps can activate

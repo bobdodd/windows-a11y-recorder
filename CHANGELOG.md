@@ -66,6 +66,19 @@ Changes on `main` since 1.1.0, not yet released.
   screen-change check, while a one-time change elsewhere still stops input.
   The report gives the excluded share of the app window, and a stop reason
   now gives how much of the static picture changed and where.
+- A screen-investigation stop now names the last action sent before it,
+  such as a Tab key, an Explore by Touch point, a TalkBack swipe, a direct
+  tap or a TalkBack mode switch. A scroll stop gives the event number,
+  whether the scrolled view covers the whole app window, and the scroll
+  direction when Android reports a range on one axis only. Android's
+  scroll delta is often unknown, so it is not used.
+- An Explore by Touch point that verifies no focus now says what Android
+  reported. Either no TalkBack accessibility focus event followed, or the
+  hover was reported only on a view covering the whole app window rather
+  than on an item at the point. The summary counts the second case.
+- The Explore by Touch summary is now recomputed after skipped points. It
+  previously reported points skipped after the last sample as not yet
+  sampled.
 
 ### Native Android accessibility preflight research
 

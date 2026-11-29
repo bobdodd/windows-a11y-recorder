@@ -44,6 +44,7 @@ public sealed partial class AndroidInteractionExploration
                 }
                 return before;
             }
+            _lastAction = $"TalkBack swipe {step} ({(useRight ? "right" : "left")})";
             summary($"{step} swipes completed; {observed} focus stops observed before interruption.");
             await _settle(token).ConfigureAwait(false);
             var after = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);

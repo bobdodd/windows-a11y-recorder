@@ -100,6 +100,7 @@ public sealed partial class AndroidInteractionExploration
         var keyboard = "Not run.";
         var direct = "Not run.";
         var status = "Investigation finished on the selected viewport.";
+        _lastAction = null;
         string? restoration = null;
         var modeTouched = false;
         var modelProposalsOnly = false;
@@ -170,6 +171,7 @@ public sealed partial class AndroidInteractionExploration
             token.ThrowIfCancellationRequested();
             viewport.EndActivityObservation(verifiedStart);
             modeTouched = true;
+            _lastAction = "the switch to TalkBack on";
             var mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
             await _modeSettle(token).ConfigureAwait(false);
             var phase = await VerifyAsync(viewport, verifiedStart.Cursor, token, beforeMode: verifiedStart).ConfigureAwait(false);
@@ -180,9 +182,17 @@ public sealed partial class AndroidInteractionExploration
             }
             else
             {
-                int sent = 0, observed = 0, reached = 0, skipped = 0;
+                int sent = 0, observed = 0, reached = 0, skipped = 0, wholeWindow = 0;
                 var retriedMode = false;
                 talkBack = "Interrupted before a point was tested.";
+                // Recomputed after skips too, so trailing skipped points are not
+                // reported as still to be sampled.
+                string ExploreSummary() =>
+                    $"{sent} point samples completed; {observed} corroborated as touch exploration; {reached} mapped focus observations." +
+                    (wholeWindow > 0 ? $" At {wholeWindow} of them, Android reported the hover only on a view covering the whole app window, " +
+                        "not on an item at the point, and no TalkBack accessibility focus event followed." : "") +
+                    (skipped > 0 ? $" {skipped} points skipped; see the individual reasons below." : "") +
+                    (sent + skipped < explorePoints.Length ? $" {explorePoints.Length - sent - skipped} planned points not yet sampled." : "");
                 foreach (var (box, targets) in explorePoints)
                 {
                     if (sent >= ExploreLimit)
@@ -228,6 +238,7 @@ public sealed partial class AndroidInteractionExploration
                         break;
                     }
                     sent++;
+                    _lastAction = $"Explore by Touch at ({point.X}, {point.Y})";
                     talkBack = $"{sent} completed point samples; {reached} mapped focus observations. Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);
                     phase = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
@@ -263,13 +274,25 @@ public sealed partial class AndroidInteractionExploration
                     }
                     else
                     {
-                        Note(targets, AndroidInvestigationInput.Explore, observedExplore ?
-                            $"At ({point.X}, {point.Y}), exploration was observed but no app item focus was verified." :
-                            $"At ({point.X}, {point.Y}), Android completed the gesture; touch-exploration events were not verified.");
+                        var hover = observedExplore ? ExploreHover(events, reply.Started, before) : ExploreHoverKind.Other;
+                        if (hover == ExploreHoverKind.WholeWindowOnly)
+                        {
+                            wholeWindow++;
+                        }
+                        Note(targets, AndroidInvestigationInput.Explore, !observedExplore ?
+                            $"At ({point.X}, {point.Y}), Android completed the gesture; touch-exploration events were not verified." :
+                            hover == ExploreHoverKind.WholeWindowOnly ?
+                            $"At ({point.X}, {point.Y}), touch exploration was observed, but Android reported the hover only on a view covering the whole app window, " +
+                            "not on an item at the point, and no TalkBack accessibility focus event followed." :
+                            hover == ExploreHoverKind.NoFocusEvent ?
+                            $"At ({point.X}, {point.Y}), touch exploration was observed, but no TalkBack accessibility focus event followed." :
+                            $"At ({point.X}, {point.Y}), exploration was observed but no app item focus was verified.");
                     }
-                    talkBack = $"{sent} point samples completed; {observed} corroborated as touch exploration; {reached} mapped focus observations." +
-                        (skipped > 0 ? $" {skipped} points skipped; see the individual reasons below." : "") +
-                        (sent + skipped < explorePoints.Length ? $" {explorePoints.Length - sent - skipped} planned points not yet sampled." : "");
+                    talkBack = ExploreSummary();
+                }
+                if (sent + skipped > 0)
+                {
+                    talkBack = ExploreSummary();
                 }
                 if (sent == 0 && skipped == explorePoints.Length)
                 {
@@ -286,6 +309,7 @@ public sealed partial class AndroidInteractionExploration
             phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
             progress?.Report("Testing keyboard Tab without TalkBack intercepting it.");
             token.ThrowIfCancellationRequested();
+            _lastAction = "the switch to TalkBack off for keyboard testing";
             mode = await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
             await _modeSettle(token).ConfigureAwait(false);
             phase = await VerifyAsync(viewport, phase.Cursor, token, beforeMode: phase).ConfigureAwait(false);
@@ -331,6 +355,7 @@ public sealed partial class AndroidInteractionExploration
                     token.ThrowIfCancellationRequested();
                     // Wait for a command already sent before restoring TalkBack.
                     // The mode implementation has its own short ADB timeout.
+                    _lastAction = $"Tab {step}";
                     var keyProblem = await modes.TabAsync(CancellationToken.None).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
                     if (keyProblem is { } problem)
@@ -438,6 +463,7 @@ public sealed partial class AndroidInteractionExploration
                         }
                         break;
                     }
+                    _lastAction = $"the direct tap at ({point.X}, {point.Y})";
                     tapped++;
                     direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} local visual changes. Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);
@@ -476,7 +502,7 @@ public sealed partial class AndroidInteractionExploration
         }
         catch (InvestigationStop exception)
         {
-            status = exception.Message;
+            status = exception.Message + (_lastAction is { } last ? $" The last action before this stop was {last}." : "");
         }
         catch (OperationCanceledException)
         {
@@ -647,7 +673,7 @@ public sealed partial class AndroidInteractionExploration
             }
             if (entry.EventTypeName == "TYPE_VIEW_SCROLLED")
             {
-                throw Stop("Android reported scrolling.");
+                throw Stop(ScrollReport(entry, current.App.Window.Bounds));
             }
             if (entry.EventTypeName is "TYPE_VIEW_LONG_CLICKED" or "TYPE_VIEW_TEXT_CHANGED" ||
                 entry.EventTypeName == "TYPE_VIEW_CLICKED" && (!afterTap || entry.Index != expectedClick))
@@ -662,6 +688,49 @@ public sealed partial class AndroidInteractionExploration
         return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor);
 
         static InvestigationStop Stop(string reason) => new(reason + " Remaining input was not sent.");
+    }
+
+    /// <summary>
+    /// Describes a scroll stop from the event alone. Android reports -1 for an
+    /// unknown scroll delta, so the axis comes from the scroll range: a range
+    /// on one axis only is that axis.
+    /// </summary>
+    internal static string ScrollReport(AndroidAccessibilityEvent entry, AndroidNodeBounds window)
+    {
+        var axis = entry.MaxScrollX > 0 && entry.MaxScrollY <= 0 ? " sideways" :
+            entry.MaxScrollY > 0 && entry.MaxScrollX <= 0 ? " vertically" : "";
+        var source = entry.Source?.Bounds is { } bounds && CoversWindow(bounds, window) ?
+            "a view covering the whole app window" : "an app view";
+        return $"Android reported {source} scrolling{axis} (event {entry.Index}).";
+    }
+
+    private static bool CoversWindow(AndroidNodeBounds bounds, AndroidNodeBounds window) =>
+        bounds.Left <= window.Left && bounds.Top <= window.Top && bounds.Right >= window.Right && bounds.Bottom >= window.Bottom;
+
+    internal enum ExploreHoverKind
+    {
+        Other,
+        NoFocusEvent,
+        WholeWindowOnly,
+    }
+
+    /// <summary>
+    /// Classifies an observed exploration that verified no focus. Only events
+    /// are used: hover-enter sources in the app window and the absence of any
+    /// TalkBack accessibility-focus event in the response window.
+    /// </summary>
+    internal static ExploreHoverKind ExploreHover(IReadOnlyList<AndroidAccessibilityEvent> events, long started,
+        AndroidInteractionSnapshot before)
+    {
+        var timed = events.Where(entry => Timed(entry, started)).ToArray();
+        if (timed.Any(entry => entry.EventTypeName == AndroidTalkBackSignals.Focus))
+        {
+            return ExploreHoverKind.Other;
+        }
+        var hovers = timed.Where(entry => entry.EventTypeName == HoverEnter && entry.WindowId == before.App.Window.Id &&
+            entry.PackageName == before.PackageName).ToArray();
+        return hovers.Length > 0 && hovers.All(entry => entry.Source?.Bounds is { } bounds &&
+            CoversWindow(bounds, before.App.Window.Bounds)) ? ExploreHoverKind.WholeWindowOnly : ExploreHoverKind.NoFocusEvent;
     }
 
     private static bool IsWindowChange(AndroidAccessibilityEvent entry, AndroidInteractionSnapshot current,
@@ -1239,4 +1308,7 @@ public sealed partial class AndroidInteractionExploration
     }
 
     private sealed class InvestigationStop(string message) : Exception(message);
+
+    /// <summary>The most recent input or mode change, named in a stop message.</summary>
+    private string? _lastAction;
 }

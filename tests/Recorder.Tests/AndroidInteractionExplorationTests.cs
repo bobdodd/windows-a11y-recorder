@@ -254,7 +254,7 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Contains("Reached at", Assert.Single(result.Findings[0].ExploreByTouch));
         Assert.Contains("input focus", Assert.Single(result.Findings[0].Tab));
         Assert.Contains("Android click source", Assert.Single(result.Findings[0].DirectTouch));
-        Assert.Contains("no app item focus was verified", Assert.Single(result.Findings[1].ExploreByTouch));
+        Assert.Contains("touch exploration was observed, but no TalkBack accessibility focus event followed", Assert.Single(result.Findings[1].ExploreByTouch));
         Assert.Contains("Not verified by Tab", Assert.Single(result.Findings[1].Tab));
         Assert.Contains("no Android click was matched", Assert.Single(result.Findings[1].DirectTouch));
         Assert.Equal(1UL, result.StartingPicture?.Sequence);
@@ -586,7 +586,7 @@ public sealed class AndroidInteractionExplorationTests
     [Theory]
     [InlineData("empty", "No model proposals")]
     [InlineData("physical", "Physical phone input was detected")]
-    [InlineData("scroll", "Android reported scrolling")]
+    [InlineData("scroll", "Android reported an app view scrolling (event")]
     [InlineData("picture", "picture changed substantially during discovery")]
     [InlineData("feeds", "starting app tree or input evidence feed was incomplete")]
     [InlineData("unaligned", "No model proposals")]
@@ -746,6 +746,74 @@ public sealed class AndroidInteractionExplorationTests
                 Focused = !accessibility && node.Bounds == target.Bounds
             }).ToArray(), at: started + 70_000_000, accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
         }
+    }
+
+    [Fact]
+    public async Task WholeWindowHoverTrailingSkipAndScrollAfterTabAreReportedWithTheirCause()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var first = Node(1, new(15, 35, 103, 75)) with { Text = "First switch", Clickable = true };
+        var second = Node(2, Canvas) with { Text = "Second switch", Clickable = true };
+        rig.Publish(2, nodes: [root, first, second]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(first.Text, first.Bounds), Proposal(second.Text, second.Bounds)],
+            new("Fixture tree", [Match(first), Match(second)]));
+        long started = Started;
+        var explored = 0;
+        var modes = new ModeRig
+        {
+            // A pager brings off-screen content in after the key: no focus
+            // event, only a scroll of a view covering the whole window.
+            OnTab = () => rig.Event("TYPE_VIEW_SCROLLED", root, started, maxScrollX: 300)
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                explored++;
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                rig.Event(AndroidInteractionExploration.HoverEnter, root, started);
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ => Task.CompletedTask);
+        // The later point no longer matches uniquely, so it is skipped after
+        // the only sampled point.
+        rig.Publish(3, nodes: [root, first, second with { Bounds = new(75, 300, 175, 332) }]);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Equal(1, explored);
+        Assert.Contains("1 point samples completed; 1 corroborated as touch exploration; 0 mapped focus observations.", report.TalkBack);
+        Assert.Contains("At 1 of them, Android reported the hover only on a view covering the whole app window", report.TalkBack);
+        Assert.Contains("1 points skipped", report.TalkBack);
+        Assert.DoesNotContain("not yet sampled", report.TalkBack);
+        Assert.Contains("hover only on a view covering the whole app window, not on an item at the point, " +
+            "and no TalkBack accessibility focus event followed", Assert.Single(report.Findings[0].ExploreByTouch));
+        Assert.Contains("Android reported a view covering the whole app window scrolling sideways (event", report.Status);
+        Assert.EndsWith("Remaining input was not sent. The last action before this stop was Tab 1.", report.Status);
+        Assert.Contains("1 Tab keys sent", report.Tab);
+        Assert.Equal("Not run.", report.DirectTouch);
+        Assert.Equal(["on", "off", "restored"], modes.Changes);
+    }
+
+    [Theory]
+    [InlineData(0, 400, 0, 0, 300, 500, "Android reported a view covering the whole app window scrolling vertically (event 7).")]
+    [InlineData(300, 0, 0, 0, 300, 500, "Android reported a view covering the whole app window scrolling sideways (event 7).")]
+    [InlineData(300, 400, 0, 0, 300, 500, "Android reported a view covering the whole app window scrolling (event 7).")]
+    [InlineData(0, 400, 0, 100, 300, 300, "Android reported an app view scrolling vertically (event 7).")]
+    public void ScrollStopsDescribeTheScrolledViewWithoutGuessingTheAxis(int maxX, int maxY, int left, int top, int right,
+        int bottom, string expected)
+    {
+        var entry = new AndroidAccessibilityEvent
+        {
+            Index = 7, EventType = 4096, EventTypeName = "TYPE_VIEW_SCROLLED", EventTimeMilliseconds = 1, ReceivedPhoneNanoseconds = 1,
+            HandledPhoneNanoseconds = 1, WindowId = App.Id, MaxScrollX = maxX, MaxScrollY = maxY, ScrollDeltaX = -1, ScrollDeltaY = -1,
+            Source = Node(0, new(left, top, right, bottom))
+        };
+        Assert.Equal(expected, AndroidInteractionExploration.ScrollReport(entry, App.Bounds));
     }
 
     [Theory]
@@ -987,7 +1055,7 @@ public sealed class AndroidInteractionExplorationTests
     [InlineData("static replacement", "picture changed substantially during discovery")]
     [InlineData("navigation during observation", "Android reported a window change")]
     [InlineData("navigation", "Android reported a window change")]
-    [InlineData("scroll", "Android reported scrolling")]
+    [InlineData("scroll", "Android reported an app view scrolling (event")]
     [InlineData("physical input", "Physical phone input was detected")]
     public async Task DetectedMotionDoesNotPermitUnrelatedDriftOrLostScope(string change, string reason)
     {
@@ -1371,8 +1439,9 @@ public sealed class AndroidInteractionExplorationTests
         }
 
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,
-            int windowChanges = 0, int? windowId = null, string package = PackageName) => Signals.Observe(new()
+            int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0) => Signals.Observe(new()
         {
+            MaxScrollX = maxScrollX,
             Index = ++_eventIndex, EventType = 1, EventTypeName = name, EventTimeMilliseconds = started / 1_000_000 + 60,
             ReceivedPhoneNanoseconds = started + 61_000_000, HandledPhoneNanoseconds = started + 63_000_000,
             WindowId = windowId ?? App.Id, DisplayId = 0, PackageName = package, Source = source, WindowChanges = windowChanges
