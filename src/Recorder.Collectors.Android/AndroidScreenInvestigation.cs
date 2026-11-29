@@ -541,7 +541,8 @@ public sealed partial class AndroidInteractionExploration
                 valid = !(beforeInput || beforeMode is not null || afterTap) ||
                     !FrameChangedOutside(pictureBaseline ?? viewport.Start.Frame!, current.Frame!, bounds, tappedBox);
             }
-            if (valid)
+            var controlsRelocated = valid && viewport.ControlsRelocated(current.Frame!);
+            if (valid && !controlsRelocated)
             {
                 return current;
             }
@@ -549,6 +550,10 @@ public sealed partial class AndroidInteractionExploration
             {
                 await _motionSettle(token).ConfigureAwait(false);
                 continue;
+            }
+            if (controlsRelocated)
+            {
+                throw new InvestigationStop("Most tracked controls changed position in the Android tree, with matching picture changes at their original locations. Remaining input was not sent.");
             }
             if (beforeInput)
             {
@@ -645,10 +650,9 @@ public sealed partial class AndroidInteractionExploration
                 throw Stop($"Android reported an unexpected action ({entry.EventTypeName}).");
             }
         }
-        if (!viewport.Matches(current.App.Items))
+        if (!viewport.UpdateTree(current.App.Items))
         {
-            throw Stop(viewport.ProposalsOnly ? "Most of the original matched controls moved or no longer match the live Android tree." :
-                "The visible app structure changed.");
+            throw Stop("The visible app structure changed.");
         }
         return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor);
 
@@ -1010,11 +1014,12 @@ public sealed partial class AndroidInteractionExploration
     {
         private readonly VisibleTree _original;
         private readonly Dictionary<int, NodeKey> _matchedTargets;
-        private readonly NodeKey[] _anchors;
+        private readonly (NodeKey Identity, AndroidNodeBounds Box)[] _anchors;
         private readonly ViewportNode[] _legacyNodes;
         private AndroidLiveTreeItems _last;
         private VisibleTree _live;
-        private bool _matched = true;
+        private bool _legacyMatches = true;
+        private HashSet<NodeKey> _relocated = [];
 
         public InvestigationViewport(AndroidInteractionSnapshot start, AndroidLiveTreeItems original, List<Finding>? proposals)
         {
@@ -1027,7 +1032,13 @@ public sealed partial class AndroidInteractionExploration
             var ids = proposals?.Select(finding => finding.Candidate.Item.NodeIndex).OfType<int>().ToHashSet() ?? [];
             _matchedTargets = _original.Nodes.Where(node => ids.Contains(node.Index))
                 .ToDictionary(node => node.Index, NodeKey.Of);
-            _anchors = _matchedTargets.Values.Where(key => _original.Unique(key) is not null).ToArray();
+            var controlIds = proposals?.Where(finding => finding.Candidate.Item.Role != "Inline link")
+                .Select(finding => finding.Candidate.Item.NodeIndex).OfType<int>().ToHashSet() ?? [];
+            _anchors = controlIds.Count < 2 ? [] : UniqueLocations(_original.Nodes)
+                .Where(entry => controlIds.Contains(entry.Value.Index))
+                .Select(entry => (Identity: entry.Key, Box: AndroidInteractionInventory.Intersection(entry.Value.Bounds, start.App.Window.Bounds)))
+                .Where(entry => entry.Box is not null)
+                .Select(entry => (entry.Identity, entry.Box!)).ToArray();
         }
 
         public AndroidInteractionSnapshot Start { get; }
@@ -1043,25 +1054,70 @@ public sealed partial class AndroidInteractionExploration
             }
         }
 
-        public bool Matches(AndroidLiveTreeItems items)
+        public bool UpdateTree(AndroidLiveTreeItems items)
         {
             if (!ReferenceEquals(_last, items))
             {
                 if (ProposalsOnly)
                 {
                     _live = new(items);
-                    // Node indexes, order and accessibility wrappers are not stable
-                    // across snapshots. Count only distinct, originally unique nodes.
-                    _matched = _anchors.Length < 2 || _anchors.Count(key => _live.Unique(key) is not null) * 2 >= _anchors.Length;
+                    if (_anchors.Length >= 2)
+                    {
+                        var locations = UniqueLocations(_live.Nodes);
+                        _relocated = _anchors.Where(anchor => locations.TryGetValue(anchor.Identity, out var live) &&
+                            !AndroidInteractionInventory.Contains(live.Bounds, CenterPixel(anchor.Box)))
+                            .Select(anchor => anchor.Identity).ToHashSet();
+                    }
                 }
                 else
                 {
-                    _matched = _legacyNodes.SequenceEqual(Nodes(items));
+                    _legacyMatches = _legacyNodes.SequenceEqual(Nodes(items));
                 }
                 _last = items;
             }
-            return _matched;
+            return _legacyMatches;
         }
+
+        public bool ControlsRelocated(AndroidLivePreviewFrame frame)
+        {
+            if (_relocated.Count == 0)
+            {
+                return false;
+            }
+            // An unrecognizable node is not evidence of movement. Look for the
+            // same uniquely identifiable node away from its original point and
+            // require a local picture change outside ongoing motion. A region
+            // with ongoing motion at its original point does not vote.
+            int comparable = 0, changed = 0;
+            foreach (var (identity, box) in _anchors)
+            {
+                var (x, y) = Center(box);
+                if (Motion?.AtPixel(x, y) == true)
+                {
+                    continue;
+                }
+                comparable++;
+                if (_relocated.Contains(identity) && PixelsChanged(Start.Frame!, frame, box, Motion))
+                {
+                    changed++;
+                }
+            }
+            return comparable >= 2 && changed * 2 > comparable;
+        }
+
+        private static AndroidNodeBounds CenterPixel(AndroidNodeBounds box)
+        {
+            var (x, y) = Center(box);
+            return new(x, y, x + 1, y + 1);
+        }
+
+        private static readonly AndroidNodeBounds IgnoredBounds = new(0, 0, 0, 0);
+
+        private static Dictionary<NodeKey, AndroidTreeNode> UniqueLocations(IEnumerable<AndroidTreeNode> nodes) => nodes
+            .GroupBy(node => NodeKey.Of(node) with { Bounds = IgnoredBounds })
+            .Where(group => !string.IsNullOrWhiteSpace(group.Key.UniqueId ?? group.Key.ViewId ??
+                group.Key.Text ?? group.Key.Description ?? group.Key.Hint) && group.Count() == 1)
+            .ToDictionary(group => group.Key, group => group.Single());
 
         public string? PointProblem(AndroidInteractionSnapshot current, AndroidNodeBounds box, IReadOnlyList<Finding> targets)
         {
@@ -1079,7 +1135,7 @@ public sealed partial class AndroidInteractionExploration
                     _live.Unique(key) is not { } live || !AndroidInteractionInventory.Contains(live.Bounds, at) ||
                     !SamePointState(original, live))
                 {
-                    return "the starting matched Android node changed or was not uniquely identifiable at the point";
+                    return "the starting Android match could not be uniquely reverified at this point";
                 }
                 fixedTouchControl &= target.Candidate.Item.Role != "Inline link" && AndroidProposalInputPlan.AcceptsTouch(live);
             }

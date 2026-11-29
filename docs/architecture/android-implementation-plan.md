@@ -568,12 +568,17 @@ slice's full test goes into a validation plan,
   Android node, never a nearby box or an inline link's host. Unproposed
   stops do not become report entries.
   The live guard does not require identical tree order, indexes, or wrapper
-  depth. It checks the original app window and display, major pixel drift
-  outside detected motion, and whether most of the original unique control
-  matches were lost (when at least two were available). An isolated change skips an
-  exploration or tap point if its original matched Android node, touch
-  declarations, link boxes or local picture no longer agree, or a live
-  overlay covers it. Unmatched targets still need stable point evidence.
+  depth. It checks the original app window and display and major pixel drift
+  outside detected motion. Failing to reverify a starting node match is not
+  evidence of movement. The control movement guard requires at least two
+  comparable controls, and a majority must be uniquely identifiable away
+  from their original points with corroborating pixel changes near those
+  points. Points in detected motion do not count toward that decision.
+  An exploration or tap point can be skipped independently if its original
+  matched Android node, touch declarations, link boxes or local picture no
+  longer agree, or a live overlay covers it. Unmatched targets still need
+  stable point evidence. Swipe and Tab still require fresh focus evidence
+  to report reachability.
   Layer and accessibility-focus flags alone do not mean the app navigated.
   During the requested TalkBack mode switch, recognized overlay lifecycle
   events can settle without treating them as app navigation. App window

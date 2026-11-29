@@ -749,8 +749,8 @@ public sealed class AndroidInteractionExplorationTests
     }
 
     [Theory]
-    [InlineData("moved", "matched Android node changed")]
-    [InlineData("duplicate", "not uniquely identifiable")]
+    [InlineData("moved", "Android match could not be uniquely reverified")]
+    [InlineData("duplicate", "Android match could not be uniquely reverified")]
     [InlineData("local pixels", "picture at this point changed")]
     [InlineData("new hit", "Android touch targets at this point changed")]
     public async Task ProposalWithLocalDriftIsSkippedWithoutBlockingAnUnchangedPoint(string change, string reason)
@@ -797,6 +797,107 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Contains(reason, Assert.Single(report.Findings[0].ExploreByTouch));
         Assert.Contains(reason, Assert.Single(report.Findings[0].DirectTouch));
         Assert.Equal(["on", "off", "restored"], modes.Changes);
+    }
+
+    [Theory]
+    [InlineData("labels and identifiers")]
+    [InlineData("video positions")]
+    [InlineData("tree-only positions")]
+    public async Task BottomVideoAndUnverifiableTreeMatchesDoNotStopStableControls(string change)
+    {
+        var rig = new Rig();
+        var video = new AndroidNodeBounds(0, 360, 300, 500);
+        var first = Node(1, new(15, 35, 104, 75)) with { Text = "First fixture switch", Clickable = true };
+        var second = Node(2, Canvas) with { Text = "Second fixture switch", Clickable = true };
+        var boxes = Enumerable.Range(0, 3).Select(i =>
+            new AndroidNodeBounds(10 + i * 90, change == "video positions" ? 375 : 230, 85 + i * 90,
+                change == "video positions" ? 405 : 260)).ToArray();
+        var changing = boxes.Select((box, i) => Node(i + 3, box) with
+            { Text = $"Fixture item {i}", UniqueId = $"fixture-original-{i}", Clickable = true }).ToArray();
+        var root = Node(0, Viewport);
+        AndroidTreeNode[] original = [first, second, .. changing];
+        var updated = changing.Select((node, i) => change == "labels and identifiers"
+            ? i switch
+            {
+                0 => node with { Text = "Updated fixture item" },
+                1 => node with { UniqueId = "fixture-recreated" },
+                _ => node with { ContentDescription = "Updated fixture description" }
+            }
+            : node with
+            {
+                Bounds = node.Bounds with { Top = node.Bounds.Top + 60, Bottom = node.Bounds.Bottom + 60 }
+            }).ToArray();
+        long tree = 2;
+        rig.Publish(tree, nodes: [root, .. original]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, original.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+            new("Fixture tree", original.Select(Match).ToArray()));
+        ulong frame = 1;
+        for (int i = 0; i < 6; i++)
+        {
+            PublishVideo();
+        }
+        var explore = new List<int>();
+        var taps = new List<int>();
+        var tabs = 0;
+        long actionTime = Started;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 1)
+                {
+                    rig.Event(AndroidInteractionExploration.InputFocus, second, actionTime);
+                    PublishTree(focusSecond: true);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            actionTime += 2_000_000_000;
+            PublishVideo();
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                explore.Add(point.Y);
+                // The first sample causes a refresh. Three of five original
+                // exact keys disappear while the static picture is unchanged.
+                if (explore.Count == 1)
+                {
+                    PublishTree();
+                }
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                taps.Add(point.Y);
+                rig.Event("TYPE_VIEW_CLICKED", point.Y == 55 ? first : second, actionTime);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", actionTime));
+        }, () => modes, _ => Task.CompletedTask, (_, _, _) => throw new InvalidOperationException("No starting TalkBack focus"));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.Contains("Repeated visual motion", report.MotionNotice);
+        Assert.Contains("no single starting TalkBack focus", report.Swipe);
+        Assert.Equal([55, 161], explore);
+        Assert.Contains("on Tab 1; input focus", Assert.Single(report.Findings[1].Tab));
+        Assert.Equal([55, 161], taps);
+        Assert.All(report.Findings.Take(2), finding => Assert.Contains("click on the matched node", Assert.Single(finding.DirectTouch)));
+        Assert.All(report.Findings.Skip(2), finding =>
+        {
+            Assert.Contains("Android match could not be uniquely reverified", Assert.Single(finding.ExploreByTouch));
+            Assert.Contains("Android match could not be uniquely reverified", Assert.Single(finding.DirectTouch));
+        });
+        Assert.Equal(["on", "off", "restored"], modes.Changes);
+
+        void PublishTree(bool focusSecond = false) =>
+            rig.Publish(++tree, nodes: [root, first, second with { Focused = focusSecond }, .. updated], at: actionTime + 70_000_000);
+
+        void PublishVideo()
+        {
+            var level = frame % 2 == 1 ? (byte)220 : (byte)60;
+            rig.Preview.Publish(1, ++frame, 300, 500, Paint(video, level, level, level), Started + (long)frame * 180_000_000);
+        }
     }
 
     [Fact]
@@ -978,7 +1079,7 @@ public sealed class AndroidInteractionExplorationTests
     }
 
     [Theory]
-    [InlineData(false, "Most of the original matched controls moved")]
+    [InlineData(false, "Most tracked controls changed position in the Android tree, with matching picture changes")]
     [InlineData(true, "Android reported a window change")]
     public async Task InvestigationDoesNotSendInputWhenTheScreenChangesWhileTalkBackSettles(bool navigation, string reason)
     {
@@ -992,6 +1093,7 @@ public sealed class AndroidInteractionExplorationTests
         var plan = AndroidProposalInputPlan.Build(start, [Proposal(first.Text, first.Bounds), Proposal(second.Text, second.Bounds)],
             new("Fixture tree", [Match(first), Match(second)]));
         var modes = new ModeRig();
+        int observations = 0;
         service.ConfigureInvestigation((_, _, _, _) => throw new InvalidOperationException("Unexpected input"), () => modes, _ =>
         {
             if (navigation)
@@ -1000,14 +1102,25 @@ public sealed class AndroidInteractionExplorationTests
             }
             else
             {
-                rig.Publish(3, nodes: [root, first with { Bounds = new(15, 80, 103, 120) }, second with { Text = "Replacement" }]);
+                rig.Publish(3, nodes: [root, first with { Bounds = new(15, 80, 103, 120) },
+                    second with { Bounds = new(80, 190, 170, 230) }]);
+                // Small local changes (less than 6% of the viewport) support
+                // the move independently of the broad picture-change guard.
+                var picture = Paint(new(19, 40, 98, 70));
+                Colour(picture, new(91, 152, 156, 169), 255, 255, 255);
+                rig.Preview.Publish(1, 2, 300, 500, picture, Started);
             }
+            return Task.CompletedTask;
+        }, settleMotion: _ =>
+        {
+            observations++;
             return Task.CompletedTask;
         });
         var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
         Assert.Contains(reason, report.Status);
         Assert.Equal("Not run.", report.TalkBack);
         Assert.Equal("Not run.", report.Tab);
+        Assert.Equal(navigation ? 0 : 1, observations);
         Assert.Equal(["on", "restored"], modes.Changes);
     }
 

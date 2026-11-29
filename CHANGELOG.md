@@ -54,6 +54,11 @@ Changes on `main` since 1.1.0, not yet released.
   preview, so video or animation does not by itself stop input testing.
   A moving point still needs a unique, fixed Android touch target, and
   motion is not reported as evidence of a response to a tap.
+- Screen investigation no longer reports movement or stops all remaining
+  tests just because starting Android node matches could not be reverified.
+  To stop for control movement, Android bounds and local picture changes
+  outside detected motion must agree. Uncertain points are skipped without
+  blocking Tab or tests at stable points on the same screen.
 
 ### Native Android accessibility preflight research
 
