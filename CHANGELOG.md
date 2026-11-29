@@ -156,6 +156,15 @@ Changes on `main` since 1.1.0, not yet released.
   A Python replay of the new rules over that recording's frames gave at
   most 1.3% changed points, against the 6% stop threshold. It is not yet
   validated on a phone.
+- Screen investigation reporting fixes from a motion fixture phone run.
+  A model box on a Switch's track now matches its Switch row, but only for
+  a checkable node whose indicator sits at the start or end of its row, so
+  swipe and Tab stops on that Switch are credited. A click from a button
+  that relabelled itself (Pause motion to Resume motion) is now attributed
+  to the starting node when window, class, identifiers and bounds all match
+  exactly, and the report gives the old and new label. The direct-touch
+  count now reads "picture-only responses (no Android click)" instead of
+  "local visual changes". Not yet validated on a phone.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

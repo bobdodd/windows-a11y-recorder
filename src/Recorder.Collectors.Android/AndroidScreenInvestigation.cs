@@ -456,7 +456,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         var unavailable = InputProblem(reply.Status);
                         Note(targets, AndroidInvestigationInput.Tap, unavailable);
-                        direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} local visual changes. {unavailable}";
+                        direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click). {unavailable}";
                         if (UnsafeReply(reply))
                         {
                             throw new InvestigationStop(unavailable);
@@ -465,7 +465,7 @@ public sealed partial class AndroidInteractionExploration
                     }
                     _lastAction = $"the direct tap at ({point.X}, {point.Y})";
                     tapped++;
-                    direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} local visual changes. Pass interrupted.";
+                    direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click). Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);
                     var events = Events(before);
                     var after = Capture();
@@ -479,7 +479,7 @@ public sealed partial class AndroidInteractionExploration
                         var evidence = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) : result.Evidence;
                         target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}");
                     }
-                    direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} local visual changes." +
+                    direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
                         (skipped > 0 ? $" {skipped} points skipped." : "") +
                         (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "");
                     phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: result.ClickEvent,
@@ -974,12 +974,31 @@ public sealed partial class AndroidInteractionExploration
         }
         var key = NodeKey.Of(source);
         var nodes = original.Nodes.Where(node => node.VisibleToUser && NodeKey.Of(node) == key).Take(2).ToArray();
+        var relabelled = "";
+        if (nodes.Length == 0 && !source.Password)
+        {
+            // A click handler often changes the control's own label, such as Pause
+            // becoming Resume, before Android reports the click. Accept only a unique
+            // starting node with the same window, package, class, identifiers and bounds.
+            nodes = original.Nodes.Where(node => node.VisibleToUser && !node.Password && SamePlace(node, source)).Take(2).ToArray();
+            if (nodes.Length == 1 && Label(nodes[0]) is var before && Label(source) is var after && before != after)
+            {
+                relabelled = $" Its reported label changed from \"{before}\" to \"{after}\".";
+            }
+        }
         if (nodes.Length != 1)
         {
             return $"Android reported a click at the point (event {index}), but the matched Android node was not uniquely identified.";
         }
-        return nodes[0].Index == expected ? $"Android reported a click on the matched node (event {index})." :
-            $"Android reported a click on another starting node ({nodes[0].Index}, event {index}), not on the matched node.";
+        return nodes[0].Index == expected ? $"Android reported a click on the matched node (event {index}).{relabelled}" :
+            $"Android reported a click on another starting node ({nodes[0].Index}, event {index}), not on the matched node.{relabelled}";
+
+        static bool SamePlace(AndroidAccessibilityNode a, AndroidAccessibilityNode b) =>
+            a.WindowId == b.WindowId && a.PackageName == b.PackageName && a.ClassName == b.ClassName &&
+            a.UniqueId == b.UniqueId && a.ViewId == b.ViewId && a.Bounds == b.Bounds;
+
+        static string Label(AndroidAccessibilityNode node) =>
+            string.Join(", ", new[] { node.Text, node.ContentDescription }.Where(part => !string.IsNullOrWhiteSpace(part)));
     }
 
     private static string? TreeTapRestriction(AndroidInteractionSnapshot start, (int X, int Y) point)

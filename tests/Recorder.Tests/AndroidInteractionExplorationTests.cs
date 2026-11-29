@@ -248,7 +248,7 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Equal((2, 3, 1, 1), (touchTests, tabs, nativeTaps, canvasTaps));
         Assert.Contains("2 corroborated as touch exploration", result.TalkBack);
         Assert.Contains("1 items verified", result.Tab);
-        Assert.Contains("1 matched clicks; 1 local visual changes", result.DirectTouch);
+        Assert.Contains("1 matched clicks; 1 picture-only responses (no Android click)", result.DirectTouch);
         Assert.Contains("matched to Android", result.Findings[0].Item.Evidence);
         Assert.Contains("no matching Android tree node", result.Findings[1].Item.Evidence);
         Assert.Contains("Reached at", Assert.Single(result.Findings[0].ExploreByTouch));
@@ -1184,6 +1184,35 @@ public sealed class AndroidInteractionExplorationTests
         }
     }
 
+    [Theory]
+    [InlineData("same place", "click on the matched node (event")]
+    [InlineData("other bounds", "the matched Android node was not uniquely identified")]
+    public async Task ClickFromAControlThatRelabelledItselfIsAttributedOnlyByItsExactPlace(string source, string expected)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var pause = Node(1, new(15, 35, 103, 75)) with { Text = "Pause motion", Clickable = true };
+        rig.Publish(2, nodes: [root, pause]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(pause.Text, pause.Bounds)], new("Fixture tree", [Match(pause)]));
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                // The click handler relabels the button before Android reports the click.
+                var resumed = pause with { Text = "Resume motion" };
+                rig.Event("TYPE_VIEW_CLICKED", source == "same place" ? resumed : resumed with { Bounds = new(15, 35, 103, 76) }, Started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started));
+        }, () => new ModeRig(), _ => Task.CompletedTask, (_, _, _) => throw new InvalidOperationException("No starting TalkBack focus"));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        var touch = Assert.Single(Assert.Single(report.Findings).DirectTouch);
+        Assert.Contains(expected, touch);
+        Assert.Equal(source == "same place", touch.Contains("label changed from \"Pause motion\" to \"Resume motion\"", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task MotionAwayFromAStaticTapDoesNotHideItsLocalPictureEvidence()
     {
@@ -1220,7 +1249,7 @@ public sealed class AndroidInteractionExplorationTests
         var finding = report.Findings[0];
         Assert.Contains("Pixels at the target changed after the tap", Assert.Single(finding.DirectTouch));
         Assert.Single(finding.TapPictures);
-        Assert.Contains("1 local visual changes", report.DirectTouch);
+        Assert.Contains("1 picture-only responses (no Android click)", report.DirectTouch);
         Assert.Contains("motion covers the point", Assert.Single(report.Findings[1].ExploreByTouch));
         Assert.Contains("motion covers the point", Assert.Single(report.Findings[1].DirectTouch));
     }

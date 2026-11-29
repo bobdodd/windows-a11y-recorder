@@ -77,7 +77,7 @@ public static class AndroidProposalTreeMatching
                     .OfType<AndroidNodeBounds>().ToArray();
                 var directTarget = item.Role == "Inline link" || node.Clickable || node.Checkable || node.Editable ||
                     node.LongClickable || node.Actions.Any(action => action.Id is 16 or 32);
-                return (Item: item, Names: names, Boxes: boxes, DirectTarget: directTarget);
+                return (Item: item, Names: names, Boxes: boxes, DirectTarget: directTarget, Checkable: node.Checkable);
             })
             .Where(entry => entry.Boxes.Length > 0).ToArray();
 
@@ -91,7 +91,7 @@ public static class AndroidProposalTreeMatching
                 {
                     // An inline link can have several reported boxes, but counts once.
                     var best = entry.Boxes.Select(part =>
-                        (Bounds: part, Score: Score(box, part, entry.Names.Contains(name), entry.DirectTarget)))
+                        (Bounds: part, Score: Score(box, part, entry.Names.Contains(name), entry.DirectTarget, entry.Checkable)))
                         .MaxBy(part => part.Score);
                     return (entry.Item, best.Bounds, best.Score);
                 })
@@ -125,7 +125,8 @@ public static class AndroidProposalTreeMatching
 
     private static AndroidProposalTreeReport Unavailable(string reason) => new($"Android tree matching unavailable. {reason}", []);
 
-    private static double Score(AndroidNodeBounds model, AndroidNodeBounds tree, bool sameName, bool directTarget)
+    private static double Score(AndroidNodeBounds model, AndroidNodeBounds tree, bool sameName, bool directTarget,
+        bool checkable = false)
     {
         if (AndroidInteractionInventory.Intersection(model, tree) is not { } common)
         {
@@ -144,12 +145,24 @@ public static class AndroidProposalTreeMatching
         {
             return iou;
         }
+        var centredVertically = Math.Abs((double)model.Top + model.Bottom - tree.Top - tree.Bottom) <= .40 * (tree.Bottom - tree.Top);
         // A small glyph may sit inside a larger declared touch target. Require
         // that it is near the center and large enough not to be a tiny fragment.
-        return directTarget && ratio >= .20 && overlap >= .90 * a &&
-            Math.Abs((double)model.Left + model.Right - tree.Left - tree.Right) <= .40 * (tree.Right - tree.Left) &&
-            Math.Abs((double)model.Top + model.Bottom - tree.Top - tree.Bottom) <= .40 * (tree.Bottom - tree.Top)
-            ? .35 + .25 * iou : 0;
+        if (directTarget && ratio >= .20 && overlap >= .90 * a && centredVertically &&
+            Math.Abs((double)model.Left + model.Right - tree.Left - tree.Right) <= .40 * (tree.Right - tree.Left))
+        {
+            return .35 + .25 * iou;
+        }
+        // An on/off control such as a Switch, CheckBox or RadioButton draws its own
+        // indicator at one end of its row, inside its own bounds. Accept a proposal
+        // for that indicator alone when it lies within the row, at its start or end,
+        // and is not a sliver of it.
+        var width = (double)tree.Right - tree.Left;
+        var height = (double)tree.Bottom - tree.Top;
+        return checkable && directTarget && overlap >= .90 * a && centredVertically &&
+            model.Bottom - model.Top >= .25 * height && model.Right - model.Left <= .50 * width &&
+            (model.Left - tree.Left <= .15 * width || tree.Right - model.Right <= .15 * width)
+            ? .30 + .25 * iou : 0;
     }
 
     private static double Area(AndroidNodeBounds box) => ((double)box.Right - box.Left) * ((double)box.Bottom - box.Top);

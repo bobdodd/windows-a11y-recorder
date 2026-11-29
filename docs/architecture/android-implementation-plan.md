@@ -541,6 +541,11 @@ slice's full test goes into a validation plan,
   evidence. It does not assert frame-exact synchronization.
   The original proposal remains separate from a clear match, plausible
   alternatives, or a lack of a clear match in the captured app tree.
+  A small box can match a larger node in two narrow cases: a glyph centred
+  in its declared hit area, or the on/off indicator of a checkable node
+  (such as a Switch track or a check box) that sits vertically centred at
+  the start or end of that node's own row. A box in the middle of a row,
+  or at the end of a row that is not checkable, does not match this way.
   Clear matches add a dashed outline to the original solid model box
   and report the Android label, class, declared actions and enabled
   state. Tree-only items do not become proposals.
@@ -644,7 +649,14 @@ slice's full test goes into a validation plan,
   labels and actionable Android nodes for disabled or consequential actions.
   Clicks from the matched node, clicks with another or unknown source,
   local pixel changes without a matched click, and no corroborated response
-  are distinct. Bounded before/after crops may illustrate a local change.
+  are distinct. A control can relabel itself before Android reports the
+  click (Pause becoming Resume). Such a click is still attributed to the
+  starting node when exactly one visible starting node has the same window,
+  package, class, identifiers and bounds, and the report gives the old and
+  new label. Any other difference leaves the source not uniquely
+  identified. The direct-touch summary counts "picture-only responses (no
+  Android click)", so a click that also changed the picture is not counted
+  there. Bounded before/after crops may illustrate a local change.
   The run stops on navigation, scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

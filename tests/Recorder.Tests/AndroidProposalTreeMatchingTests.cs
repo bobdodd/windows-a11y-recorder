@@ -72,6 +72,24 @@ public sealed class AndroidProposalTreeMatchingTests
         Assert.Equal(AndroidProposalTreeMatchKind.NoMatch, report.Matches[1].Kind);
     }
 
+    [Theory]
+    [InlineData("switch track", true, 800, 940, true)]
+    [InlineData("leading check box", true, 60, 180, true)]
+    [InlineData("middle of the row", true, 400, 540, false)]
+    [InlineData("plain clickable row", false, 800, 940, false)]
+    public void OnOffIndicatorAtTheEndOfItsOwnRowMatchesThatRow(string fixture, bool checkable, int left, int right, bool expected)
+    {
+        // A full-width Switch row 460 by 60 pixels; the proposal covers its indicator only.
+        var row = Node(1, "Fixture setting", 20, 300, 480, 360) with { Clickable = true, Checkable = checkable };
+        var report = Compare(Tree([row]), [new($"{fixture} toggle", new(left, 310, right, 350))]);
+        var match = Assert.Single(report.Matches);
+        Assert.Equal(expected ? AndroidProposalTreeMatchKind.Matched : AndroidProposalTreeMatchKind.NoMatch, match.Kind);
+        if (expected)
+        {
+            Assert.Equal(row.Bounds, Assert.Single(match.Candidates).Bounds);
+        }
+    }
+
     [Fact]
     public void InlineLinkUsesTheReportedPartAndDoesNotMatchWhereBoundsAreMissing()
     {
