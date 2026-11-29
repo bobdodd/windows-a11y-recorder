@@ -154,8 +154,10 @@ Changes on `main` since 1.1.0, not yet released.
   changed points: TalkBack's focus outline, TalkBack's on-screen speech
   caption over the navigation bar, and an unlearned strip of the video.
   A Python replay of the new rules over that recording's frames gave at
-  most 1.3% changed points, against the 6% stop threshold. It is not yet
-  validated on a phone.
+  most 1.3% changed points, against the 6% stop threshold. Validated on a
+  phone: later motion fixture runs completed all four input passes with
+  the video playing, with motion detected over about 49% of the app
+  window.
 - Screen investigation reporting fixes from a motion fixture phone run.
   A model box on a Switch's track now matches its Switch row, but only for
   a checkable node whose indicator sits at the start or end of its row, so
@@ -164,7 +166,10 @@ Changes on `main` since 1.1.0, not yet released.
   to the starting node when window, class, identifiers and bounds all match
   exactly, and the report gives the old and new label. The direct-touch
   count now reads "picture-only responses (no Android click)" instead of
-  "local visual changes". Not yet validated on a phone.
+  "local visual changes". Validated on a phone with the f3ca934 build:
+  all 5 proposals matched, including the Switch, which swipe, Explore by
+  Touch and Tab each reached, and the PAUSE MOTION click was attributed
+  with its label change to RESUME MOTION.
 - Screen investigation no longer skips a tap or exploration point only
   because a focus highlight appeared or disappeared there. On the motion
   fixture, the title had TalkBack's outline in the starting picture but
@@ -173,8 +178,12 @@ Changes on `main` since 1.1.0, not yet released.
   leaves out the band around a node Android reports as TalkBack-focused,
   and the whole area of a node with input focus, in the starting or
   current tree. The point still needs the same unique Android touch
-  targets, and the finding says when focus highlighting was left out. Not
-  yet validated on a phone.
+  targets, and the finding says when focus highlighting was left out.
+  Validated on a phone with the f3ca934 build: all 5 taps were made with 5
+  clicks on the matched nodes, including FIRST MOTION ACTION while it
+  still had keyboard focus from the Tab pass. The note also appears on
+  some Explore by Touch points where only the focus band of the item
+  explored before them reaches the edge of the checked area.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

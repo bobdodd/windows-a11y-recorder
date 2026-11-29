@@ -585,7 +585,11 @@ slice's full test goes into a validation plan,
   focus highlights Android reports in the starting or current tree: the
   focus band around a TalkBack-focused node, and the whole area of a node
   with input focus, which apps commonly shade. The finding for that point
-  says when focus highlighting was left out. Unmatched targets still need
+  says when focus highlighting was left out. A motion fixture phone run on
+  the f3ca934 build validated this with the Switch track match and the
+  relabelled-click attribution: 5 of 5 proposals matched, every method
+  reached all 5, and all 5 taps produced clicks on the matched nodes, with
+  no point skipped. Unmatched targets still need
   stable point evidence. Swipe and Tab still require fresh focus evidence
   to report reachability.
   Layer and accessibility-focus flags alone do not mean the app navigated.
