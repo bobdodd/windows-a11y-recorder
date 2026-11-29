@@ -195,6 +195,139 @@ public sealed class AndroidLivePreviewTests
         }
     }
 
+    [Theory]
+    [InlineData("discovery only", false)]
+    [InlineData("later, untouched", true)]
+    [InlineData("later, touched by input", false)]
+    [InlineData("later, too large", false)]
+    public void OngoingChangeAfterDiscoveryIsLearnedOnlyOutsideInputTiles(string pattern, bool expected)
+    {
+        // A player whose scenes cut every 1.2 seconds: discovery lasted under
+        // two cuts, so only change after the first input can complete the pattern.
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        const long interval = 150_000_000;
+        long time = 1_000_000_000;
+        ulong frame = 0;
+        var whole = pattern == "later, too large";
+        Publish(30, 30);
+        var since = time - interval;
+        for (int i = 1; i <= 8; i++)
+        {
+            Publish(30, 30);
+        }
+        var until = time - interval;
+        for (int i = 9; i <= 40; i++)
+        {
+            var level = (byte)new[] { 30, 140, 230, 90, 200, 60 }[i / 8 % 6];
+            Publish(level, whole && i > 8 ? level : (byte)30);
+        }
+        var excluded = new bool[AndroidPreviewSample.Columns * AndroidPreviewSample.Rows];
+        if (pattern == "later, touched by input")
+        {
+            new AndroidPictureExclusion(new(0, 80, 80, 128)).Mark(excluded, 80, 128);
+        }
+        var motion = preview.MotionAt(preview.Current, since, until, pattern == "discovery only" ? null : excluded)!;
+        // Later change across the whole screen is not a bounded player, so only
+        // the discovery area counts, and nothing moved during discovery.
+        Assert.Equal(expected, motion.AtPixel(40, 110));
+        Assert.False(motion.AtPixel(40, 10));
+
+        void Publish(byte lower, byte upper)
+        {
+            var rgb = Solid(upper);
+            Array.Fill(rgb, lower, 80 * 80 * 3, 80 * 48 * 3);
+            preview.Publish(1, ++frame, 80, 128, rgb, time);
+            time += interval;
+        }
+    }
+
+    [Fact]
+    public void LargerLaterAreaFallsBackToTheDiscoveryArea()
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        const long interval = 150_000_000;
+        long time = 1_000_000_000;
+        ulong frame = 0;
+        Publish(30, 30);
+        var since = time - interval;
+        for (int i = 1; i <= 40; i++)
+        {
+            var level = (byte)new[] { 30, 140, 230, 90, 200, 60 }[i / 8 % 6];
+            // The lower player moves throughout; the upper area only after discovery.
+            Publish(level, i > 24 ? level : (byte)30);
+        }
+        var until = 1_000_000_000 + 24 * interval;
+        var excluded = new bool[AndroidPreviewSample.Columns * AndroidPreviewSample.Rows];
+        var motion = preview.MotionAt(preview.Current, since, until, excluded)!;
+        Assert.True(motion.AtPixel(40, 110));
+        Assert.False(motion.AtPixel(40, 10));
+
+        void Publish(byte lower, byte upper)
+        {
+            var rgb = Solid(upper);
+            Array.Fill(rgb, lower, 80 * 80 * 3, 80 * 48 * 3);
+            preview.Publish(1, ++frame, 80, 128, rgb, time);
+            time += interval;
+        }
+    }
+
+    [Fact]
+    public void FocusBandsAndSystemWindowsAreLeftOutOfTheScreenChangeCheck()
+    {
+        const int width = 400, height = 640;
+        var start = new AndroidLivePreviewFrame(1, width, height, Solid(width, height, 30)) { PhoneNanoseconds = 1_000_000_000 };
+        var window = new AndroidNodeBounds(0, 0, width, height);
+        var button = new AndroidNodeBounds(40, 200, 360, 300);
+        var band = AndroidPictureExclusion.Band(button, width, height);
+        Assert.Equal(new AndroidNodeBounds(24, 184, 376, 316), band.Outer);
+        Assert.Equal(new AndroidNodeBounds(56, 216, 344, 284), band.Inner);
+        var bar = new AndroidPictureExclusion(new(0, 560, width, height));
+
+        // A focus outline drawn around the button and a caption over the navigation bar.
+        var outlined = Solid(width, height, 30);
+        Paint(outlined, width, new(24, 184, 376, 200), 220);
+        Paint(outlined, width, new(24, 300, 376, 316), 220);
+        Paint(outlined, width, new(24, 184, 40, 316), 220);
+        Paint(outlined, width, new(360, 184, 376, 316), 220);
+        Paint(outlined, width, new(0, 560, width, height), 220);
+        Assert.False(Check(outlined, []));
+        Assert.True(Check(outlined, [band, bar]));
+
+        // The inside of the band is still checked.
+        var replaced = Solid(width, height, 30);
+        Paint(replaced, width, new(56, 216, 344, 284), 220);
+        Assert.False(Check(replaced, [band, bar]));
+
+        var tiles = new bool[AndroidPreviewSample.Columns * AndroidPreviewSample.Rows];
+        band.Mark(tiles, width, height);
+        Assert.True(tiles[9 * AndroidPreviewSample.Columns + 1]);
+        Assert.False(tiles[12 * AndroidPreviewSample.Columns + 10]);
+
+        bool Check(byte[] rgb, IReadOnlyList<AndroidPictureExclusion> excluded)
+        {
+            var frame = new AndroidLivePreviewFrame(2, width, height, rgb) { PhoneNanoseconds = 1_200_000_000 };
+            var motion = AndroidPreviewMotion.Detect(AndroidPreviewSample.Read(frame)!, []);
+            return new AndroidInvestigationPicture(start).Check(motion, window, null, excluded);
+        }
+    }
+
+    private static byte[] Solid(int width, int height, byte level)
+    {
+        var rgb = new byte[width * height * 3];
+        Array.Fill(rgb, level);
+        return rgb;
+    }
+
+    private static void Paint(byte[] rgb, int width, AndroidNodeBounds box, byte level)
+    {
+        for (int y = box.Top; y < box.Bottom; y++)
+        {
+            Array.Fill(rgb, level, (y * width + box.Left) * 3, (box.Right - box.Left) * 3);
+        }
+    }
+
     private static byte[] Solid(byte level)
     {
         var rgb = new byte[80 * 128 * 3];

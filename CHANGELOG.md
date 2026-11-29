@@ -145,6 +145,17 @@ Changes on `main` since 1.1.0, not yet released.
   native, WebView, Flutter, Compose and React Native package evidence.
   The existing fixture app and tour are unchanged. See
   `android/apk-fixtures/README.md` for build and coverage details.
+- Screen investigation no longer stops when a video cuts only every
+  few seconds and the model call ended before its pattern was learned.
+  Ongoing motion keeps being learned during input testing, except where a
+  focus outline or a tap has touched. The screen-change check now leaves
+  out the status and navigation bar windows and the focus outline band
+  around the focused node. On the motion fixture, a run stopped at 7%
+  changed points: TalkBack's focus outline, TalkBack's on-screen speech
+  caption over the navigation bar, and an unlearned strip of the video.
+  A Python replay of the new rules over that recording's frames gave at
+  most 1.3% changed points, against the 6% stop threshold. It is not yet
+  validated on a phone.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

@@ -176,7 +176,8 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
     /// <summary>Changed share and area outside motion from the latest failed check.</summary>
     public (int Percent, AndroidNodeBounds Area)? LastChange { get; private set; }
 
-    public bool Check(AndroidPreviewMotion? motion, AndroidNodeBounds window, AndroidNodeBounds? tapped)
+    public bool Check(AndroidPreviewMotion? motion, AndroidNodeBounds window, AndroidNodeBounds? tapped,
+        IReadOnlyList<AndroidPictureExclusion>? excluded = null)
     {
         if (_reference is null || motion is null)
         {
@@ -196,7 +197,8 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
             for (int col = 0; col < AndroidPreviewSample.Across; col++)
             {
                 var x = frame.X(col);
-                if (x < window.Left || x >= window.Right || InTap(x, y, tapped))
+                if (x < window.Left || x >= window.Right || InTap(x, y, tapped) ||
+                    excluded?.Any(area => area.Contains(x, y)) == true)
                 {
                     continue;
                 }
@@ -246,6 +248,50 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         static bool InTap(int x, int y, AndroidNodeBounds? box) => box is { } region &&
             x >= region.Left - 8 && x < region.Right + 8 && y >= region.Top - 8 && y < region.Bottom + 8;
     }
+}
+
+/// <summary>
+/// Picture area left out of the screen-change check: a system window above the app,
+/// or the band around a focused node where TalkBack or the app draws a focus indicator.
+/// The inside of a band stays checked.
+/// </summary>
+internal sealed record AndroidPictureExclusion(AndroidNodeBounds Outer, AndroidNodeBounds? Inner = null)
+{
+    public bool Contains(int x, int y) => Within(Outer, x, y) && !(Inner is { } inner && Within(inner, x, y));
+
+    /// <summary>The focus band, as wide as about 2.5% of the shorter picture side, at least 16 pixels.</summary>
+    public static AndroidPictureExclusion Band(AndroidNodeBounds bounds, int width, int height)
+    {
+        var margin = Math.Max(16, Math.Min(width, height) / 40);
+        var inner = new AndroidNodeBounds(bounds.Left + margin, bounds.Top + margin, bounds.Right - margin, bounds.Bottom - margin);
+        return new(new(bounds.Left - margin, bounds.Top - margin, bounds.Right + margin, bounds.Bottom + margin),
+            inner.Right > inner.Left && inner.Bottom > inner.Top ? inner : null);
+    }
+
+    /// <summary>Marks every motion tile the area touches.</summary>
+    public void Mark(bool[] tiles, int width, int height)
+    {
+        const int columns = AndroidPreviewSample.Columns, rows = AndroidPreviewSample.Rows;
+        for (int row = 0; row < rows; row++)
+        {
+            int top = row * height / rows, bottom = (row + 1) * height / rows;
+            for (int col = 0; col < columns; col++)
+            {
+                int left = col * width / columns, right = (col + 1) * width / columns;
+                if (Overlaps(Outer, left, top, right, bottom) &&
+                    !(Inner is { } inner && inner.Left <= left && inner.Top <= top && inner.Right >= right && inner.Bottom >= bottom))
+                {
+                    tiles[row * columns + col] = true;
+                }
+            }
+        }
+    }
+
+    private static bool Within(AndroidNodeBounds box, int x, int y) =>
+        x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom;
+
+    private static bool Overlaps(AndroidNodeBounds box, int left, int top, int right, int bottom) =>
+        box.Left < right && box.Right > left && box.Top < bottom && box.Bottom > top;
 }
 
 /// <summary>
@@ -312,8 +358,12 @@ internal sealed class AndroidPreviewActivity
         }
     }
 
-    /// <summary>Ongoing tiles in the period, filled to the rectangle around each connected area.</summary>
-    public bool[]? Active(long since, long until)
+    /// <summary>
+    /// Ongoing tiles in the period, filled to the rectangle around each connected area.
+    /// When <paramref name="later"/> is given, changes after <paramref name="until"/> and up to it
+    /// also count, except in <paramref name="laterExcluded"/> tiles.
+    /// </summary>
+    public bool[]? Active(long since, long until, long? later = null, bool[]? laterExcluded = null)
     {
         const int columns = AndroidPreviewSample.Columns, rows = AndroidPreviewSample.Rows;
         var active = new bool[Tiles];
@@ -322,9 +372,10 @@ internal sealed class AndroidPreviewActivity
         {
             long first = 0, last = 0;
             int count = 0;
+            var end = later is { } extended && laterExcluded?[tile] != true ? Math.Max(until, extended) : until;
             foreach (var time in _changes[tile])
             {
-                if (time <= since || time > until)
+                if (time <= since || time > end)
                 {
                     continue;
                 }

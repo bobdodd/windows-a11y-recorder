@@ -561,8 +561,9 @@ public sealed partial class AndroidInteractionExploration
             bool valid;
             if (viewport.Picture is { } reference)
             {
+                var excluded = viewport.PictureExclusions(current, tappedBox);
                 viewport.ObserveMotion(_preview, current);
-                valid = reference.Check(viewport.Motion, bounds, tappedBox);
+                valid = reference.Check(viewport.Motion, bounds, tappedBox, excluded);
             }
             else
             {
@@ -1120,10 +1121,44 @@ public sealed partial class AndroidInteractionExploration
         public AndroidInvestigationPicture? Picture { get; }
         public AndroidPreviewMotion? Motion { get; private set; }
 
-        // Ongoing change is collected from the starting frame through discovery,
-        // and stops before the first mode change or input. Later TalkBack focus
-        // outlines and tap responses must not be learned as motion.
+        // Ongoing change is collected from the starting frame through discovery.
+        // After the first mode change or input it continues, so a video whose
+        // scenes cut only every few seconds is still learned, but never in a tile
+        // that a focus band or tapped target has touched: TalkBack focus outlines,
+        // keyboard focus indicators and tap responses must not be learned as motion.
         private long? _activityUntil;
+        private readonly bool[] _inputTiles = new bool[AndroidPreviewSample.Columns * AndroidPreviewSample.Rows];
+        private AndroidNodeBounds[] _focusBands = [];
+
+        /// <summary>
+        /// Areas left out of the screen-change check: system windows above the app, such as the status
+        /// and navigation bars, and the focus band around each node focused now or at the previous check.
+        /// The previous focus stays excluded because the picture can lag behind the tree.
+        /// </summary>
+        public IReadOnlyList<AndroidPictureExclusion> PictureExclusions(AndroidInteractionSnapshot current, AndroidNodeBounds? tapped)
+        {
+            if (current.Frame is not { Width: > 0, Height: > 0 } frame)
+            {
+                return [];
+            }
+            var focused = (current.App.Items?.Nodes ?? [])
+                .Where(node => node.VisibleToUser && (node.AccessibilityFocused || node.Focused))
+                .Select(node => AndroidInteractionInventory.Intersection(node.Bounds, current.App.Window.Bounds))
+                .OfType<AndroidNodeBounds>().ToArray();
+            var bands = focused.Concat(_focusBands).Distinct()
+                .Select(box => AndroidPictureExclusion.Band(box, frame.Width, frame.Height)).ToArray();
+            _focusBands = focused;
+            foreach (var band in bands)
+            {
+                band.Mark(_inputTiles, frame.Width, frame.Height);
+            }
+            if (tapped is { } box)
+            {
+                new AndroidPictureExclusion(new(box.Left - 8, box.Top - 8, box.Right + 8, box.Bottom + 8))
+                    .Mark(_inputTiles, frame.Width, frame.Height);
+            }
+            return current.Occluders.Select(area => new AndroidPictureExclusion(area)).Concat(bands).ToArray();
+        }
 
         public void ObserveMotion(AndroidLivePreview preview, AndroidInteractionSnapshot current)
         {
@@ -1134,7 +1169,8 @@ public sealed partial class AndroidInteractionExploration
         }
 
         public AndroidPreviewMotion? MotionAt(AndroidLivePreview preview, AndroidInteractionSnapshot current) =>
-            preview.MotionAt(current.Preview, ProposalsOnly ? Start.Frame?.PhoneNanoseconds : null, _activityUntil);
+            preview.MotionAt(current.Preview, ProposalsOnly ? Start.Frame?.PhoneNanoseconds : null, _activityUntil,
+                _activityUntil is null ? null : _inputTiles);
 
         public void EndActivityObservation(AndroidInteractionSnapshot current)
         {

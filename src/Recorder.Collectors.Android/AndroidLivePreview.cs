@@ -88,9 +88,12 @@ public sealed class AndroidLivePreview
 
     /// <summary>
     /// Short-term recurrent motion, plus ongoing change since <paramref name="activitySince"/>
-    /// (phone time) when given. Ongoing change after <paramref name="activityUntil"/> is not counted.
+    /// (phone time) when given. Ongoing change after <paramref name="activityUntil"/> is not counted,
+    /// unless <paramref name="laterExcluded"/> is given: then later change counts in every other tile.
+    /// If that later area grows beyond a bounded player or animation, only the earlier area is used.
     /// </summary>
-    internal AndroidPreviewMotion? MotionAt(AndroidLivePreviewSnapshot preview, long? activitySince = null, long? activityUntil = null)
+    internal AndroidPreviewMotion? MotionAt(AndroidLivePreviewSnapshot preview, long? activitySince = null, long? activityUntil = null,
+        bool[]? laterExcluded = null)
     {
         if (preview.Frame is not { } frame)
         {
@@ -105,7 +108,9 @@ public sealed class AndroidLivePreview
             if (same && activitySince is { } since && _activity is { } activity &&
                 activity.Width == frame.Width && activity.Height == frame.Height)
             {
-                ongoing = activity.Active(since, activityUntil ?? long.MaxValue);
+                var until = activityUntil ?? long.MaxValue;
+                ongoing = (activityUntil is not null && laterExcluded is not null ?
+                    activity.Active(since, until, long.MaxValue, laterExcluded) : null) ?? activity.Active(since, until);
             }
         }
         var current = earlier.FirstOrDefault(sample => sample.Sequence == frame.Sequence) ?? AndroidPreviewSample.Read(frame);

@@ -594,9 +594,21 @@ slice's full test goes into a validation plan,
   least one second is ongoing, and each connected ongoing area is widened
   to its bounding rectangle, as for a player in a feed card. An ongoing
   area covering more than half the picture is not used. This covers video with
-  cuts and slow movement during a long model call. Changes after discovery
-  are not learned, so TalkBack focus outlines and tap responses never become
-  motion. A one-time replacement or short fade does not qualify. The stop
+  cuts and slow movement during a long model call. Learning continues after
+  discovery, because a fast model call can end before a video has cut three
+  times, but never in a tile touched by the focus band of a node focused at a
+  check or by a tapped target (plus 8 pixels). So TalkBack focus outlines,
+  keyboard focus indicators and tap responses never become motion. If the
+  later area would exceed half the picture, only the discovery area is used.
+  The screen-change check also leaves out two kinds of area that are not app
+  content. The first is each system window above the app in the Android
+  window list, such as the status and navigation bars. The second is the
+  focus band, about 2.5% of the shorter picture side (at least 16 pixels) on
+  either side of the bounds of each node focused now or at the previous check.
+  The inside of the band stays checked. TalkBack's optional on-screen speech
+  caption is not in the window list. Over the navigation bar it is left out
+  with that window. Any part over app content still counts, but it is small
+  next to the 6% threshold. A one-time replacement or short fade does not qualify. The stop
   reason reports the changed share and area outside motion, and the motion
   notice reports the excluded share. When a substantial change first appears
   ambiguous, input waits once briefly while more frames can arrive. The
