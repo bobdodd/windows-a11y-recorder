@@ -5,10 +5,50 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Recorder.Analysis;
+using Recorder.Analysis.Android;
 using Recorder.Collectors.Android;
 using Recorder.Contracts;
 
 namespace Recorder.App;
+
+/// <summary>A rendered picture for the report. Size is in device-independent pixels, 96 to the inch.</summary>
+internal sealed record ReportPicture(byte[] Png, double Width, double Height, string Caption, string Alternative);
+
+/// <summary>
+/// One report, built once, so the window and the saved Word document show the same
+/// text and pictures. Each picture's caption is a paragraph before it and its text
+/// alternative is the picture block's text.
+/// </summary>
+internal sealed class InvestigationReport
+{
+    private int _lists;
+
+    public List<ReportBlock> Blocks { get; } = [];
+    public Dictionary<string, ReportPicture> Pictures { get; } = [];
+
+    public void Heading(int level, string text) => Blocks.Add(new(ReportBlockKind.Heading, level, text, [], []));
+
+    public void Paragraph(string text) => Blocks.Add(new(ReportBlockKind.Paragraph, 0, text, [], []));
+
+    // Each call is its own list, even when two lists follow each other.
+    public void List(IReadOnlyList<string> items)
+    {
+        var list = ++_lists;
+        Blocks.AddRange(items.Select(item => new ReportBlock(ReportBlockKind.ListItem, list, item, [], [])));
+    }
+
+    public void Table(string caption, IReadOnlyList<string> headers, IReadOnlyList<IReadOnlyList<string>> rows) =>
+        Blocks.Add(new(ReportBlockKind.Table, 0, caption, [], [headers, .. rows]));
+
+    public void Add(ReportPicture picture)
+    {
+        Paragraph(picture.Caption);
+        var key = $"picture-{Pictures.Count + 1}.png";
+        Pictures[key] = picture;
+        Blocks.Add(new(ReportBlockKind.Image, 0, picture.Alternative, [], [], key));
+    }
+}
 
 internal static class AndroidInteractionReportDocument
 {
@@ -22,74 +62,75 @@ internal static class AndroidInteractionReportDocument
     public const string Title = "Screen investigation report";
 
     /// <summary>Builds the report once, so the window and a saved file show the same content and pictures.</summary>
-    public static IReadOnlyList<AndroidReportBlock> Compose(AndroidModelDiscoveryReport report, DateTimeOffset created)
+    public static InvestigationReport Compose(AndroidModelDiscoveryReport report, DateTimeOffset created)
     {
-        var blocks = new List<AndroidReportBlock> { new AndroidReportHeading(1, Title) };
+        var blocks = new InvestigationReport();
+        blocks.Heading(1, Title);
         var context = $"Created {created:yyyy-MM-dd HH:mm} (UTC{created:zzz})." +
             (report.Frame is { } frame ? $" Recording frame {frame}." : "") +
             (report.Model is { } model ? $" Complex vision model: {model}." : "");
-        blocks.Add(new AndroidReportParagraph(context));
+        blocks.Paragraph(context);
 
         var proposals = report.Proposals ?? [];
         var summary = AndroidInvestigationSummary.Build(proposals, report.Tree, report.Input, report.InputUnavailable);
-        blocks.Add(new AndroidReportHeading(2, "Summary"));
+        blocks.Heading(2, "Summary");
         if (report.Input is { } run)
         {
-            blocks.Add(new AndroidReportParagraph($"Run status: {run.Status}"));
+            blocks.Paragraph($"Run status: {run.Status}");
         }
         else if (report.Proposals is null)
         {
-            blocks.Add(new AndroidReportParagraph(report.Status));
+            blocks.Paragraph(report.Status);
         }
         if (report.Proposals is not null)
         {
-            blocks.Add(new AndroidReportParagraph(summary.Headline));
+            blocks.Paragraph(summary.Headline);
         }
         if (summary.Counts.Count > 0)
         {
-            blocks.Add(new AndroidReportList(summary.Counts));
+            blocks.List(summary.Counts);
         }
         if (report.Input is not null && summary.NeedsReview.Count > 0)
         {
-            blocks.Add(new AndroidReportHeading(3, "Needs manual review"));
+            blocks.Heading(3, "Needs manual review");
             foreach (var group in summary.NeedsReview)
             {
-                blocks.Add(new AndroidReportHeading(4, group.Method));
-                blocks.Add(new AndroidReportList(group.Targets));
+                blocks.Heading(4, group.Method);
+                blocks.List(group.Targets);
             }
         }
         if (summary.Rows.Count > 0)
         {
-            blocks.Add(new AndroidReportHeading(2, "Results by vision target"));
-            blocks.Add(new AndroidReportTable("Outcome of each method for each vision target",
+            blocks.Heading(2, "Results by vision target");
+            blocks.Table("Outcome of each method for each vision target",
                 ["Vision target", "Android tree match", "TalkBack swipe", "Explore by Touch", "Keyboard Tab", "Direct touch"],
                 summary.Rows.Select(row => (IReadOnlyList<string>)[$"{row.Number}. {row.Target}", row.TreeMatch,
-                    row.Swipe, row.Explore, row.Tab, row.Touch]).ToArray()));
-            blocks.Add(new AndroidReportParagraph("Reached: Android reported focus on the matched node. Click: Android reported " +
+                    row.Swipe, row.Explore, row.Tab, row.Touch]).ToArray());
+            blocks.Paragraph("Reached: Android reported focus on the matched node. Click: Android reported " +
                 "a click on the matched node. Unclear: something happened that could not be tied to this target. " +
                 "No tree match: there was no clear Android node, so swipe and Tab stops could not be credited to it. " +
-                "Not tested: the method did not reach this target before it ended or stopped. Each target's details follow below."));
+                "Not tested: the method did not reach this target before it ended or stopped. Each target's details follow below.");
         }
 
-        blocks.Add(new AndroidReportHeading(2, "How the test ran"));
-        blocks.Add(new AndroidReportParagraph("Model proposals and Android declarations are not proof of interaction. Focus is not activation. " +
-            "Proposals that share an Android node are not verified as separate controls. Untested or unverified does not mean unreachable."));
-        blocks.Add(new AndroidReportParagraph(report.Tree?.Summary ?? "Android tree matching not run. There was no usable model proposal list."));
+        blocks.Heading(2, "How the test ran");
+        blocks.Paragraph("Model proposals and Android declarations are not proof of interaction. Focus is not activation. " +
+            "Proposals that share an Android node are not verified as separate controls. Untested or unverified does not mean unreachable.");
+        blocks.Paragraph(report.Tree?.Summary ?? "Android tree matching not run. There was no usable model proposal list.");
         var observed = new Dictionary<int, AndroidInvestigationFinding>();
         if (report.Input is { } tested)
         {
-            blocks.Add(new AndroidReportList([
+            blocks.List([
                 $"{AndroidInvestigationSummary.SwipeMethod}: {tested.Swipe}",
                 $"{AndroidInvestigationSummary.ExploreMethod}: {tested.TalkBack}",
                 $"{AndroidInvestigationSummary.TabMethod}: {tested.Tab}",
-                $"{AndroidInvestigationSummary.TouchMethod}: {tested.DirectTouch}"]));
+                $"{AndroidInvestigationSummary.TouchMethod}: {tested.DirectTouch}"]);
             if (tested.MotionNotice is { } motion)
             {
-                blocks.Add(new AndroidReportParagraph(motion));
+                blocks.Paragraph(motion);
             }
             if (tested.Restoration is { } restoration)
             {
-                blocks.Add(new AndroidReportParagraph(restoration));
+                blocks.Paragraph(restoration);
             }
             foreach (var finding in tested.Findings)
             {
@@ -101,7 +142,7 @@ internal static class AndroidInteractionReportDocument
         }
         else
         {
-            blocks.Add(new AndroidReportParagraph(report.InputUnavailable ?? "No input was tested."));
+            blocks.Paragraph(report.InputUnavailable ?? "No input was tested.");
         }
         if (report.InputPng is not { } png)
         {
@@ -112,7 +153,7 @@ internal static class AndroidInteractionReportDocument
         using var stream = new MemoryStream(png, writable: false);
         var bitmap = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         var full = new AndroidNodeBounds(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
-        blocks.Add(new AndroidReportHeading(2, "Model input screenshot"));
+        blocks.Heading(2, "Model input screenshot");
         var input = $"Model input screenshot: recording frame {report.Frame}, {full.Right} by {full.Bottom} pixels.";
         blocks.Add(Picture(input, "The phone screenshot sent to the vision model.", bitmap, full, null, null, maxHeight: 500));
 
@@ -120,14 +161,14 @@ internal static class AndroidInteractionReportDocument
         {
             return blocks;
         }
-        blocks.Add(new AndroidReportHeading(2, "Vision target details"));
-        blocks.Add(new AndroidReportParagraph("Solid outlines show model proposals. Dashed outlines show Android tree bounds for clear matches. " +
-            "Overlapping and repeated proposals are shown as returned."));
+        blocks.Heading(2, "Vision target details");
+        blocks.Paragraph("Solid outlines show model proposals. Dashed outlines show Android tree bounds for clear matches. " +
+            "Overlapping and repeated proposals are shown as returned.");
         for (var index = 0; index < proposals.Count; index++)
         {
             var proposal = proposals[index];
             var title = $"{index + 1}. {proposal.Label}";
-            blocks.Add(new AndroidReportHeading(3, title));
+            blocks.Heading(3, title);
             var bounds = proposal.NormalizedBox;
             var caption = $"Model box (0 to 1000): [{bounds.Left}, {bounds.Top}, {bounds.Right}, {bounds.Bottom}].";
             var outline = proposal.ImageBounds(full.Right, full.Bottom);
@@ -137,7 +178,7 @@ internal static class AndroidInteractionReportDocument
             if (match is { Kind: AndroidProposalTreeMatchKind.Matched })
             {
                 var candidate = match.Candidates[0];
-                blocks.Add(new AndroidReportParagraph($"Android tree match: {Describe(candidate)}"));
+                blocks.Paragraph($"Android tree match: {Describe(candidate)}");
                 treeOutline = Scale(candidate.Bounds, report.ScreenSize, full);
                 alt = $"Screenshot crop around vision target {title}, with the model box outlined in solid lines " +
                     "and the matched Android tree bounds in dashed lines.";
@@ -145,19 +186,19 @@ internal static class AndroidInteractionReportDocument
             else if (match is { Kind: AndroidProposalTreeMatchKind.Ambiguous })
             {
                 var shown = match.PlausibleCount > match.Candidates.Count ? $" Showing {match.Candidates.Count}." : "";
-                blocks.Add(new AndroidReportParagraph($"Android tree match ambiguous: {match.PlausibleCount} plausible candidates.{shown}"));
-                blocks.Add(new AndroidReportList(match.Candidates.Select(Describe).ToArray()));
+                blocks.Paragraph($"Android tree match ambiguous: {match.PlausibleCount} plausible candidates.{shown}");
+                blocks.List(match.Candidates.Select(Describe).ToArray());
             }
             else if (match is not null)
             {
-                blocks.Add(new AndroidReportParagraph("No clear match in the captured app tree."));
+                blocks.Paragraph("No clear match in the captured app tree.");
             }
             observed.TryGetValue(index, out var finding);
-            blocks.Add(new AndroidReportList([
+            blocks.List([
                 $"{AndroidInvestigationSummary.SwipeMethod}: {Evidence(finding?.Swipe)}",
                 $"{AndroidInvestigationSummary.ExploreMethod}: {Evidence(finding?.ExploreByTouch)}",
                 $"{AndroidInvestigationSummary.TabMethod}: {Evidence(finding?.Tab)}",
-                $"{AndroidInvestigationSummary.TouchMethod}: {Evidence(finding?.DirectTouch)}"]));
+                $"{AndroidInvestigationSummary.TouchMethod}: {Evidence(finding?.DirectTouch)}"]);
             var tight = treeOutline is { } treeBox
                 ? new AndroidNodeBounds(Math.Min(outline.Left, treeBox.Left), Math.Min(outline.Top, treeBox.Top),
                     Math.Max(outline.Right, treeBox.Right), Math.Max(outline.Bottom, treeBox.Bottom))
@@ -178,19 +219,25 @@ internal static class AndroidInteractionReportDocument
         return blocks;
     }
 
-    /// <summary>Shows the blocks as selectable text, with headings and a table exposed to assistive technology.</summary>
-    public static FlowDocument Render(IReadOnlyList<AndroidReportBlock> blocks)
+    /// <summary>Shows the report as selectable text, with headings and a table exposed to assistive technology.</summary>
+    public static FlowDocument Render(InvestigationReport report)
     {
         var document = new FlowDocument { PagePadding = new Thickness(0) };
-        foreach (var block in blocks)
+        List? items = null;
+        var listNumber = -1;
+        foreach (var block in report.Blocks)
         {
-            switch (block)
+            if (block.Kind != ReportBlockKind.ListItem)
             {
-                case AndroidReportHeading heading:
-                    var paragraph = Line(document, heading.Text, top: heading.Level == 1 ? 0 : 13, bottom: 4);
+                items = null;
+            }
+            switch (block.Kind)
+            {
+                case ReportBlockKind.Heading:
+                    var paragraph = Line(document, block.Text, top: block.Level == 1 ? 0 : 13, bottom: 4);
                     paragraph.FontWeight = FontWeights.SemiBold;
-                    paragraph.FontSize = heading.Level switch { 1 => 20, 2 => 17, _ => 14 };
-                    AutomationProperties.SetHeadingLevel(paragraph, heading.Level switch
+                    paragraph.FontSize = block.Level switch { 1 => 20, 2 => 17, _ => 14 };
+                    AutomationProperties.SetHeadingLevel(paragraph, block.Level switch
                     {
                         1 => AutomationHeadingLevel.Level1,
                         2 => AutomationHeadingLevel.Level2,
@@ -198,22 +245,19 @@ internal static class AndroidInteractionReportDocument
                         _ => AutomationHeadingLevel.Level4
                     });
                     break;
-                case AndroidReportParagraph text:
-                    Line(document, text.Text, bottom: 4);
-                    break;
-                case AndroidReportList list:
-                    var items = new List { MarkerStyle = TextMarkerStyle.Disc, Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(20, 0, 0, 0) };
-                    foreach (var item in list.Items)
+                case ReportBlockKind.ListItem:
+                    if (items is null || block.Level != listNumber)
                     {
-                        items.ListItems.Add(new ListItem(new Paragraph(new Run(item)) { Margin = new Thickness(0, 0, 0, 2) }));
+                        items = new List { MarkerStyle = TextMarkerStyle.Disc, Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(20, 0, 0, 0) };
+                        document.Blocks.Add(items);
+                        listNumber = block.Level;
                     }
-                    document.Blocks.Add(items);
+                    items.ListItems.Add(new ListItem(new Paragraph(new Run(block.Text)) { Margin = new Thickness(0, 0, 0, 2) }));
                     break;
-                case AndroidReportTable table:
-                    document.Blocks.Add(ResultsTable(table));
+                case ReportBlockKind.Table:
+                    document.Blocks.Add(ResultsTable(block.Text, block.Rows));
                     break;
-                case AndroidReportPicture picture:
-                    Line(document, picture.Caption, top: 4, bottom: 2);
+                case ReportBlockKind.Image when block.Source is { } key && report.Pictures.TryGetValue(key, out var picture):
                     using (var stream = new MemoryStream(picture.Png, writable: false))
                     {
                         var image = new Image
@@ -222,31 +266,39 @@ internal static class AndroidInteractionReportDocument
                             Stretch = Stretch.Uniform, Focusable = false, MaxWidth = picture.Width,
                             StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left
                         };
-                        AutomationProperties.SetName(image, picture.Alternative);
+                        AutomationProperties.SetName(image, block.Text);
                         document.Blocks.Add(new BlockUIContainer(image) { Margin = new Thickness(0, 1, 0, 5) });
                     }
+                    break;
+                default:
+                    Line(document, block.Text, bottom: 4);
                     break;
             }
         }
         return document;
     }
 
-    private static Table ResultsTable(AndroidReportTable source)
+    /// <summary>The report as a Word document with its pictures embedded and their descriptions as alternative text.</summary>
+    public static byte[] Word(InvestigationReport report) =>
+        WordReport.Write(Title, report.Blocks, key => report.Pictures.TryGetValue(key, out var picture)
+            ? new WordPicture(picture.Png, picture.Width / 96) : null, ["Run status:"], contents: false);
+
+    private static Table ResultsTable(string caption, IReadOnlyList<IReadOnlyList<string>> rows)
     {
         var table = new Table { CellSpacing = 0, Margin = new Thickness(0, 4, 0, 6) };
-        AutomationProperties.SetName(table, source.Caption);
-        foreach (var width in new[] { 2.2, 2.2, 1.0, 1.0, 1.0, 1.1 }.Take(source.Headers.Count))
+        AutomationProperties.SetName(table, caption);
+        var columns = rows.Count == 0 ? 0 : rows.Max(row => row.Count);
+        foreach (var width in new[] { 2.2, 2.2, 1.0, 1.0, 1.0, 1.1 }.Concat(Enumerable.Repeat(1.0, columns)).Take(columns))
         {
             table.Columns.Add(new TableColumn { Width = new GridLength(width, GridUnitType.Star) });
         }
         var header = new TableRowGroup();
-        header.Rows.Add(Row(source.Headers, isHeader: true));
-        table.RowGroups.Add(header);
         var body = new TableRowGroup();
-        foreach (var row in source.Rows)
+        for (var index = 0; index < rows.Count; index++)
         {
-            body.Rows.Add(Row(row, isHeader: false));
+            (index == 0 ? header : body).Rows.Add(Row(rows[index], isHeader: index == 0));
         }
+        table.RowGroups.Add(header);
         table.RowGroups.Add(body);
         return table;
 
@@ -273,7 +325,7 @@ internal static class AndroidInteractionReportDocument
     private static string Evidence(IReadOnlyList<string>? evidence) =>
         evidence is { Count: > 0 } ? string.Join(" ", evidence) : "Not tested for this proposal.";
 
-    private static AndroidReportPicture TapCrop(AndroidLivePreviewFrame frame, AndroidInvestigationCrop crop, string caption, string target)
+    private static ReportPicture TapCrop(AndroidLivePreviewFrame frame, AndroidInvestigationCrop crop, string caption, string target)
     {
         var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Rgb24, null,
             frame.Rgb.ToArray(), frame.Width * 3);
@@ -303,7 +355,7 @@ internal static class AndroidInteractionReportDocument
             (int)(((long)bounds.Right * target.Right + source.Width - 1) / source.Width),
             (int)(((long)bounds.Bottom * target.Bottom + source.Height - 1) / source.Height));
 
-    private static AndroidReportPicture Picture(string caption, string alternative, BitmapSource bitmap,
+    private static ReportPicture Picture(string caption, string alternative, BitmapSource bitmap,
         AndroidNodeBounds region, AndroidNodeBounds? box, AndroidNodeBounds? treeBox, double maxHeight)
     {
         var drawing = Draw(bitmap, region, box, treeBox, maxHeight);

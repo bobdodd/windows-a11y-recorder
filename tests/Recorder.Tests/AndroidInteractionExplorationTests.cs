@@ -878,31 +878,6 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Empty(untested.Counts);
     }
 
-    [Fact]
-    public void SavedReportIsOneAccessibleSelfContainedPage()
-    {
-        byte[] png = [0x89, 0x50, 0x4E, 0x47];
-        var html = AndroidInvestigationReportHtml.Write("Screen investigation report", [
-            new AndroidReportHeading(1, "Screen investigation report"),
-            new AndroidReportHeading(2, "Summary"),
-            new AndroidReportParagraph("Fixture <b>label</b> & \"quote\""),
-            new AndroidReportList(["1. Fixture play: not reached."]),
-            new AndroidReportTable("Outcome of each method", ["Vision target", "Direct touch"], [["1. Fixture play", "Click"]]),
-            new AndroidReportPicture(png, 120.4, 60, "Model box (0 to 1000): [1, 2, 3, 4].", "Crop with the model box outlined.")]);
-        Assert.StartsWith("<!DOCTYPE html>\n<html lang=\"en\">", html);
-        Assert.Contains("<title>Screen investigation report</title>", html);
-        Assert.Contains("<h1>Screen investigation report</h1>", html);
-        Assert.Contains("<h2>Summary</h2>", html);
-        Assert.Contains("<p>Fixture &lt;b&gt;label&lt;/b&gt; &amp; &quot;quote&quot;</p>", html);
-        Assert.Contains("<li>1. Fixture play: not reached.</li>", html);
-        Assert.Contains("<caption>Outcome of each method</caption>", html);
-        Assert.Contains("<th scope=\"col\">Direct touch</th>", html);
-        Assert.Contains("<tr><th scope=\"row\">1. Fixture play</th><td>Click</td></tr>", html);
-        Assert.Contains("<figcaption>Model box (0 to 1000): [1, 2, 3, 4].</figcaption>", html);
-        Assert.Contains($"<img src=\"data:image/png;base64,{Convert.ToBase64String(png)}\" width=\"120\" height=\"60\" alt=\"Crop with the model box outlined.\">", html);
-        Assert.DoesNotContain("http", html);
-    }
-
     [Theory]
     [InlineData(0, 400, 0, 0, 300, 500, "Android reported a view covering the whole app window scrolling vertically (event 7).")]
     [InlineData(300, 0, 0, 0, 300, 500, "Android reported a view covering the whole app window scrolling sideways (event 7).")]

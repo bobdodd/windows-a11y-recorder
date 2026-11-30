@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Input;
@@ -15,7 +14,7 @@ public partial class AndroidInteractionWindow : Window
     private readonly CancellationTokenSource _closed = new();
     private bool _running = true;
     private bool _isClosed;
-    private IReadOnlyList<AndroidReportBlock>? _saved;
+    private InvestigationReport? _saved;
     private string _savedName = "";
 
     public AndroidInteractionWindow(AndroidLivePreviewFrame? frame,
@@ -57,10 +56,10 @@ public partial class AndroidInteractionWindow : Window
                 if (!_isClosed)
                 {
                     var created = DateTimeOffset.Now;
-                    var blocks = AndroidInteractionReportDocument.Compose(result, created);
-                    Report.Document = AndroidInteractionReportDocument.Render(blocks);
-                    _saved = blocks;
-                    _savedName = $"screen-investigation-{(result.Frame is { } shown ? $"frame-{shown}-" : "")}{created:yyyyMMdd-HHmmss}.html";
+                    var composed = AndroidInteractionReportDocument.Compose(result, created);
+                    Report.Document = AndroidInteractionReportDocument.Render(composed);
+                    _saved = composed;
+                    _savedName = $"screen-investigation-{(result.Frame is { } shown ? $"frame-{shown}-" : "")}{created:yyyyMMdd-HHmmss}.docx";
                     SaveReport.IsEnabled = true;
                     ShowStatus(result.Status);
                 }
@@ -156,7 +155,7 @@ public partial class AndroidInteractionWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_saved is not { } blocks)
+        if (_saved is not { } report)
         {
             return;
         }
@@ -165,8 +164,8 @@ public partial class AndroidInteractionWindow : Window
         var dialog = new SaveFileDialog
         {
             Title = "Save the screen investigation report",
-            Filter = "Web page (*.html)|*.html",
-            DefaultExt = ".html",
+            Filter = "Word document (*.docx)|*.docx",
+            DefaultExt = ".docx",
             AddExtension = true,
             OverwritePrompt = true,
             FileName = _savedName,
@@ -178,8 +177,7 @@ public partial class AndroidInteractionWindow : Window
         }
         try
         {
-            File.WriteAllText(dialog.FileName, AndroidInvestigationReportHtml.Write(AndroidInteractionReportDocument.Title, blocks),
-                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.WriteAllBytes(dialog.FileName, AndroidInteractionReportDocument.Word(report));
             ShowStatus($"Report saved to {dialog.FileName}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

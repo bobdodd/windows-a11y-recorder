@@ -197,10 +197,12 @@ Changes on `main` since 1.1.0, not yet released.
   and a pass that stopped early reports its untested targets as not
   tested rather than not reached. Not yet validated on a phone.
 - **Save report...** (Ctrl+S) in the screen investigation window saves
-  the finished report as one self-contained HTML page, with headings, the
-  results table and the outlined screenshots embedded with text
-  alternatives. It offers Documents\Windows A11y Recorder and a file name
-  with the recording frame and time. Not yet validated on Windows.
+  the finished report as a Word document (.docx), with headings, the
+  results table with a repeated header row, and the outlined screenshots
+  embedded as pictures with text alternatives. The summary starts on page
+  1, with no table of contents or heading numbers. It offers
+  Documents\Windows A11y Recorder and a file name with the recording
+  frame and time. Not yet validated on Windows.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

@@ -685,9 +685,11 @@ slice's full test goes into a validation plan,
   so an unmatched target reads "no tree match", and a target is "not
   reached" only when that pass ran to its own end; otherwise it is "not
   tested". **Save report...** (Ctrl+S) writes the finished report, built
-  from the same blocks as the window, as one self-contained HTML page with
-  headings, a table with column and row headers, and the outlined
-  screenshots embedded as PNG with text alternatives. It does not prove completeness
+  from the same blocks as the window, as a Word document through the
+  shared Word writer: headings, a captioned table whose header row repeats
+  on each page, and the outlined screenshots embedded as pictures at their
+  on-screen width with text alternatives. The summary starts on page 1,
+  with no table of contents or heading numbers. It does not prove completeness
   or negative reachability and does not test screen-reader activation,
   off-screen targets or long presses.
 - **Player.** The phone's frame takes the desktop's place, fitted to the

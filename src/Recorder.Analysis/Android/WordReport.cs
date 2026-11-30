@@ -23,6 +23,9 @@ namespace Recorder.Analysis.Android;
 /// properties; on Letter paper with one inch margins. Word updates the
 /// contents' page numbers when it opens the document.
 /// </summary>
+/// <summary>A picture held in memory for <see cref="WordReport"/>, with its width on the page when known.</summary>
+public sealed record WordPicture(byte[] Png, double? WidthInches = null);
+
 public static partial class WordReport
 {
     private const long EmuPerInch = 914400;
@@ -42,7 +45,24 @@ public static partial class WordReport
         ArgumentNullException.ThrowIfNull(markdown);
         ArgumentNullException.ThrowIfNull(boldLabels);
         var report = ReportDocument.Parse(markdown);
-        var title = report.Title ?? "Android accessibility report";
+        return Write(report.Title ?? "Android accessibility report", report.Blocks, source =>
+        {
+            var path = Path.GetFullPath(Path.Combine(folder, source.Replace('/', Path.DirectorySeparatorChar)));
+            return File.Exists(path) ? new WordPicture(File.ReadAllBytes(path)) : null;
+        }, boldLabels, contents: true);
+    }
+
+    /// <summary>
+    /// Blocks as a Word document, each picture's source looked up by <paramref name="pictures"/>.
+    /// Without contents there is no table of contents, no page break before the first heading
+    /// and no heading numbers, so a short report starts with its first section.
+    /// </summary>
+    public static byte[] Write(string title, IReadOnlyList<ReportBlock> blocks, Func<string, WordPicture?> pictures,
+        IReadOnlyList<string> boldLabels, bool contents)
+    {
+        ArgumentNullException.ThrowIfNull(blocks);
+        ArgumentNullException.ThrowIfNull(pictures);
+        ArgumentNullException.ThrowIfNull(boldLabels);
         using var stream = new MemoryStream();
         using (var document = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document))
         {
@@ -50,13 +70,13 @@ public static partial class WordReport
             document.PackageProperties.Language = "en-CA";
             document.PackageProperties.Creator = "Windows A11y Recorder";
             var main = document.AddMainDocumentPart();
-            AddStyles(main);
-            AddNumbering(main);
+            AddStyles(main, contents);
+            AddNumbering(main, contents);
             AddSettings(main);
             var body = new Body();
             main.Document = new Document(body);
-            var writer = new BodyWriter(main, body, folder, boldLabels, Contents(report.Blocks));
-            foreach (var block in report.Blocks)
+            var writer = new BodyWriter(main, body, pictures, boldLabels, contents ? Contents(blocks) : null);
+            foreach (var block in blocks)
             {
                 writer.Add(block);
             }
@@ -106,7 +126,8 @@ public static partial class WordReport
         return numbered;
     }
 
-    private sealed class BodyWriter(MainDocumentPart main, Body body, string folder, IReadOnlyList<string> boldLabels, List<(ReportBlock Heading, string Number)> contents)
+    private sealed class BodyWriter(MainDocumentPart main, Body body, Func<string, WordPicture?> pictures, IReadOnlyList<string> boldLabels,
+        List<(ReportBlock Heading, string Number)>? contents)
     {
         private uint _pictures;
         private int _headings;
@@ -184,14 +205,14 @@ public static partial class WordReport
         private void Heading(ReportBlock block)
         {
             var index = _headings++;
-            if (index == 0)
+            if (index == 0 && contents is not null)
             {
                 Contents();
             }
 
             var level = Math.Clamp(block.Level - 1, 1, 6);
             var properties = new ParagraphProperties(new ParagraphStyleId { Val = "Heading" + level.ToString(System.Globalization.CultureInfo.InvariantCulture) });
-            if (index == 0)
+            if (index == 0 && contents is not null)
             {
                 properties.Append(new PageBreakBefore());
             }
@@ -215,7 +236,7 @@ public static partial class WordReport
         private void Contents()
         {
             body.Append(Paragraph("TOCHeading", [new Run(Text("Contents"))]));
-            var entries = contents.Select((entry, index) => (entry.Heading, entry.Number, Index: index))
+            var entries = contents!.Select((entry, index) => (entry.Heading, entry.Number, Index: index))
                 .Where(entry => entry.Heading.Level - 1 <= ContentsLevels)
                 .ToList();
             if (entries.Count == 0)
@@ -385,13 +406,12 @@ public static partial class WordReport
 
         private Paragraph Picture(string description, string source)
         {
-            var path = Path.GetFullPath(Path.Combine(folder, source.Replace('/', Path.DirectorySeparatorChar)));
-            if (!File.Exists(path))
+            if (pictures(source) is not { } picture)
             {
                 return Paragraph("Normal", Runs($"The picture {source} is missing. It showed: {description}"));
             }
 
-            var bytes = File.ReadAllBytes(path);
+            var bytes = picture.Png;
             var (width, height) = PngSize(bytes);
             var part = main.AddImagePart(ImagePartType.Png);
             using (var data = new MemoryStream(bytes))
@@ -402,12 +422,14 @@ public static partial class WordReport
             // A picture taller than wide, a phone's screen, is shown at most
             // 3 inches wide; a zoomed crop at most 6; neither more than 5.5
             // inches high.
-            var maxWidth = height > width ? 3.0 : 6.0;
+            // A picture with a known width keeps it, within the 6.5 inch
+            // text width and the same height limit.
+            var maxWidth = picture.WidthInches is { } inches ? Math.Min(inches, 6.5) : height > width ? 3.0 : 6.0;
             var scale = Math.Min(maxWidth / Math.Max(1, width), 5.5 / Math.Max(1, height));
             var cx = (long)(width * scale * EmuPerInch);
             var cy = (long)(height * scale * EmuPerInch);
             var id = ++_pictures;
-            var name = Path.GetFileName(path);
+            var name = Path.GetFileName(source);
             var inline = new DW.Inline(
                 new DW.Extent { Cx = cx, Cy = cy },
                 new DW.EffectExtent { LeftEdge = 0L, TopEdge = 0L, RightEdge = 0L, BottomEdge = 0L },
@@ -436,7 +458,7 @@ public static partial class WordReport
             png.Length >= 24 ? (BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20))) : (1, 1);
     }
 
-    private static void AddStyles(MainDocumentPart main)
+    private static void AddStyles(MainDocumentPart main, bool numbered)
     {
         var part = main.AddNewPart<StyleDefinitionsPart>();
         var styles = new Styles(
@@ -466,12 +488,14 @@ public static partial class WordReport
                 new BasedOn { Val = "Normal" },
                 new NextParagraphStyle { Val = "Normal" },
                 new PrimaryStyle(),
-                new StyleParagraphProperties(
-                    new KeepNext(),
-                    new KeepLines(),
-                    new NumberingProperties(new NumberingLevelReference { Val = level - 1 }, new NumberingId { Val = HeadingNumbering }),
-                    new SpacingBetweenLines { Before = level == 1 ? "360" : "240", After = "80" },
-                    new OutlineLevel { Val = level - 1 }),
+                new StyleParagraphProperties(new OpenXmlElement[]
+                    {
+                        new KeepNext(),
+                        new KeepLines(),
+                        numbered ? new NumberingProperties(new NumberingLevelReference { Val = level - 1 }, new NumberingId { Val = HeadingNumbering }) : null!,
+                        new SpacingBetweenLines { Before = level == 1 ? "360" : "240", After = "80" },
+                        new OutlineLevel { Val = level - 1 },
+                    }.Where(element => element is not null)),
                 new StyleRunProperties(
                     new Bold(),
                     new Color { Val = "1F3864" },
@@ -575,7 +599,7 @@ public static partial class WordReport
         part.Settings.Save();
     }
 
-    private static void AddNumbering(MainDocumentPart main)
+    private static void AddNumbering(MainDocumentPart main, bool numbered)
     {
         var part = main.AddNewPart<NumberingDefinitionsPart>();
         var headings = new AbstractNum(new MultiLevelType { Val = MultiLevelValues.Multilevel }) { AbstractNumberId = HeadingNumbering };
@@ -602,10 +626,19 @@ public static partial class WordReport
                     new LevelJustification { Val = LevelJustificationValues.Left },
                     new PreviousParagraphProperties(new Indentation { Left = "720", Hanging = "360" }))
                 { LevelIndex = 0 })
-            { AbstractNumberId = 1 },
-            headings,
-            new NumberingInstance(new AbstractNumId { Val = 1 }) { NumberID = 1 },
-            new NumberingInstance(new AbstractNumId { Val = HeadingNumbering }) { NumberID = HeadingNumbering });
+            { AbstractNumberId = 1 });
+        // Abstract definitions come before the instances that use them.
+        if (numbered)
+        {
+            part.Numbering.Append(headings);
+        }
+
+        part.Numbering.Append(new NumberingInstance(new AbstractNumId { Val = 1 }) { NumberID = 1 });
+        if (numbered)
+        {
+            part.Numbering.Append(new NumberingInstance(new AbstractNumId { Val = HeadingNumbering }) { NumberID = HeadingNumbering });
+        }
+
         part.Numbering.Save();
     }
 }

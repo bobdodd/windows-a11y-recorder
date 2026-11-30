@@ -206,6 +206,54 @@ public sealed class AndroidReportTests : IDisposable
     }
 
     [Fact]
+    public void WordDocumentFromBlocks_EmbedsPicturesAtTheirWidthWithoutContentsOrHeadingNumbers()
+    {
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+        ReportBlock[] blocks =
+        [
+            new(ReportBlockKind.Heading, 1, "Screen investigation report", [], []),
+            new(ReportBlockKind.Heading, 2, "Summary", [], []),
+            new(ReportBlockKind.Paragraph, 0, "Run status: Investigation finished on the selected viewport.", [], []),
+            new(ReportBlockKind.ListItem, 1, "TalkBack swipe: 1 of 2 reached.", [], []),
+            new(ReportBlockKind.Heading, 2, "Results by vision target", [], []),
+            new(ReportBlockKind.Table, 0, "Outcome of each method", [], [["Vision target", "Direct touch"], ["1. Fixture play", "Click"]]),
+            new(ReportBlockKind.Paragraph, 0, "Model box (0 to 1000): [1, 2, 3, 4].", [], []),
+            new(ReportBlockKind.Image, 0, "Screenshot crop with the model box outlined.", [], [], "picture-1.png"),
+            new(ReportBlockKind.Image, 0, "A picture that was not rendered.", [], [], "picture-2.png"),
+        ];
+
+        var bytes = WordReport.Write("Screen investigation report", blocks,
+            key => key == "picture-1.png" ? new WordPicture(png, 2) : null, ["Run status:"], contents: false);
+
+        using var stream = new MemoryStream(bytes);
+        using var word = WordprocessingDocument.Open(stream, false);
+        var errors = new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2016)
+            .Validate(word, TestContext.Current.CancellationToken)
+            .Select(error => error.Description + " at " + error.Path?.XPath);
+        Assert.Equal("", string.Join("\n", errors));
+        var main = word.MainDocumentPart!;
+        var body = main.Document!.Body!;
+        var styles = body.Descendants<ParagraphStyleId>().Select(style => style.Val!.Value).ToList();
+        Assert.Equal("Title", styles[0]);
+        Assert.DoesNotContain(styles, style => style!.StartsWith("TOC", StringComparison.Ordinal));
+        Assert.Empty(body.Descendants<PageBreakBefore>());
+        Assert.Null(main.StyleDefinitionsPart!.Styles!.Elements<Style>().Single(style => style.StyleId == "Heading1")
+            .StyleParagraphProperties!.NumberingProperties);
+        // The summary is the first heading, straight after the title.
+        Assert.Equal("Summary", body.Elements<Paragraph>().First(paragraph =>
+            paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value == "Heading1").InnerText);
+        Assert.Contains(body.Descendants<Run>(), run => run.RunProperties?.Bold is not null && run.InnerText == "Run status:");
+        Assert.Equal("Results by vision target", body.Descendants<TableCaption>().Single().Val!.Value);
+        Assert.Single(body.Descendants<TableHeader>());
+        var picture = body.Descendants<DW.DocProperties>().Single();
+        Assert.Equal("Screenshot crop with the model box outlined.", picture.Description!.Value);
+        Assert.Equal(2 * 914400L, body.Descendants<DW.Extent>().Single().Cx!.Value);
+        Assert.Single(main.ImageParts);
+        Assert.Contains(body.Descendants<Paragraph>(), paragraph =>
+            paragraph.InnerText == "The picture picture-2.png is missing. It showed: A picture that was not rendered.");
+    }
+
+    [Fact]
     public void WordDocument_IsValid_WithHeadingsRepeatedHeaderRowsPicturesAltTextLinksAndLanguage()
     {
         var (input, guidance, evidence) = Recording();
