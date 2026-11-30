@@ -203,6 +203,16 @@ Changes on `main` since 1.1.0, not yet released.
   1, with no table of contents or heading numbers. It offers
   Documents\Windows A11y Recorder and a file name with the recording
   frame and time. Not yet validated on Windows.
+- Added a separate failure fixture app, built with
+  `scripts/Build-CompanionApp.ps1 -App failure-fixture`. Its still native
+  screen has controls that each fail screen investigation in one known
+  way: a custom view that handles raw touch only, an icon button the
+  keyboard cannot focus, two buttons drawn on a canvas hidden from
+  accessibility, a button under a transparent clickable layer, an icon
+  whose only touch target is a 16 dp corner, and a pair whose look
+  contradicts their enabled state. The README lists the result each should
+  produce in the report. These are expected results, not yet confirmed on a
+  phone. See `android/failure-fixture/README.md`.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

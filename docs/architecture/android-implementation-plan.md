@@ -637,6 +637,13 @@ slice's full test goes into a validation plan,
   checks this on a known screen: still native controls, a spinning arc, a
   looping video in the bottom 35% with a cut every 2 seconds, and a button
   over the video.
+  The separate failure fixture app (`android/failure-fixture/README.md`)
+  is the matching negative case: a still screen whose controls each fail
+  one method in a known way, so every Needs manual review group and each
+  outcome word (not reached, no tree match, picture change only, click on
+  another control, no response, skipped) has a known cause. Its README
+  gives the expected row for each control, read from the matching and
+  outcome rules, not yet observed on a phone.
   A stop reason ends with the last action sent: a Tab key, an Explore by
   Touch point, a TalkBack swipe, a direct tap or a TalkBack mode switch. A
   scroll stop reports the event number and whether the scrolled view covers

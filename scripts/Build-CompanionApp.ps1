@@ -40,6 +40,10 @@
     a spinning indicator and a muted video that plays on its own, from
     android\motion-fixture, with the same pinned tools and its own key.
 
+    -App failure-fixture builds the failure fixture app, a still screen of
+    controls that each fail screen investigation in one known way, from
+    android\failure-fixture, with the same pinned tools and its own key.
+
     Runs on Windows PowerShell 5.1 and on PowerShell 7 on Windows or Linux.
 
     See docs\architecture\android-implementation-plan.md, part 0.
@@ -47,7 +51,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture")] [string] $App = "companion",
+    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture")] [string] $App = "companion",
     [string] $WorkFolder = "",
     [string] $DownloadFolder = "",
     [string] $SigningFolder = "",
@@ -104,6 +108,17 @@ $apps = @{
         Key         = "motion-fixture"
         Title       = "motion fixture app"
         DisplayName = "Windows A11y Recorder motion fixture"
+        MakeR       = $false
+    }
+    "failure-fixture" = @{
+        Source      = "failure-fixture"
+        WorkFolder  = "failure-fixture-app"
+        Package     = "io.github.bobdodd.a11yrecorder.failurefixture"
+        Apk         = "a11yrecorder-failure-fixture.apk"
+        Info        = "failure-fixture-app.txt"
+        Key         = "failure-fixture"
+        Title       = "failure fixture app"
+        DisplayName = "Windows A11y Recorder failure fixture"
         MakeR       = $false
     }
 }

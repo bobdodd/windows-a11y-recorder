@@ -1,0 +1,53 @@
+# Android failure fixture
+
+A small installable **Failure Fixture** app for testing that screen investigation reports failures, not only passes. Each control on its one screen looks like something to press and fails in one known way, built the way that failure is commonly built in real apps. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs are unchanged. The motion fixture stays the passing baseline.
+
+## Build
+
+From a Windows checkout, build it with the existing pinned Android toolchain:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+.\scripts\Build-CompanionApp.ps1 -App failure-fixture
+```
+
+The output is `artifacts\failure-fixture-app\output\a11yrecorder-failure-fixture.apk`, signed with its own key in `%LOCALAPPDATA%\Windows A11y Recorder Build\failure-fixture-signing`. The app requests no permissions and makes no network requests.
+
+## Screen
+
+One native Views screen, portrait only, with no scrolling and no motion. From top to bottom:
+
+| Case | Control | How it is built |
+| --- | --- | --- |
+| | **Failure fixture** heading, then status text | The status text is not exposed. Every response writes to it, for example "Card layer activated". |
+| 1 | **Touch only action**, a full-width blue bar | A custom view that turns orange or back on each touch, through `onTouchEvent` only. It is not clickable or focusable, has no label and never calls `performClick`. |
+| 2 | **Display options**, a gear icon button | An `ImageButton` with a content description and a click handler, set not focusable, so TalkBack can reach it but the keyboard cannot. |
+| 5 | **Add item**, a round plus icon beside it | A 48 dp icon drawn on a container. Its only touch target is a labelled 16 dp view in the icon's top-left corner, so a touch at the icon's centre does nothing. |
+| 3 | **Zoom in**, **Zoom out**, two green buttons | Drawn on one canvas view hidden from accessibility. A touch on either turns it purple or back. Nothing is declared for either button. |
+| 4 | **Card details**, a button in a bordered **Fixture card** | A transparent clickable layer covers the whole card, above the button, so every touch on the card reaches the layer ("Card layer activated"). TalkBack's double tap still reaches the button. |
+| 6 | **Continue**, grey on light grey | Looks disabled but is enabled and clickable. |
+| 6 | **Next step**, white on blue | Looks enabled but is disabled. Its colours are fixed, so they do not change with its state. |
+
+## Expected results
+
+These are what the recorder's rules should produce on this screen, read from its matching and outcome code. They are expectations, not phone observations, until a run confirms them. A row assumes the vision model proposes the control with a box close to its visible bounds.
+
+| Control | Android tree match | TalkBack swipe | Explore by Touch | Keyboard Tab | Direct touch |
+| --- | --- | --- | --- | --- | --- |
+| Touch only action | Matched, by position, to its unlabelled view | Not reached | Not reached | Not reached | Picture change only |
+| Display options | Matched | Reached | Reached | Not reached | Click |
+| Add item | No tree match: the declared target is a ninth of the icon's area | No tree match | No tree match | No tree match | No response |
+| Zoom in, Zoom out | No tree match: each is under half of one undeclared canvas | No tree match | No tree match | No tree match | Picture change only |
+| Card details | Matched | Reached | Not reached: TalkBack focuses the layer | Reached | Click on another control |
+| Continue | Matched | Reached | Reached | Reached | Click |
+| Next step | Matched | Reached | Reached | Not reached | Skipped: Android reports disabled |
+
+**Continue** is expected to pass every method. Its failure is visual: it looks disabled. The report cannot see that, so the tester checks it against the screenshot. It is here to confirm that the report does not hide a control that looks unavailable.
+
+## What it tests
+
+- **Every review group fills.** The summary's Needs manual review lists for TalkBack, keyboard Tab and direct touch each have entries, which the motion fixture never produces.
+- **Each outcome word appears.** Not reached, No tree match, Picture change only, Click on another control, No response and Skipped each come from a known cause.
+- **A picture change is not a click.** Touch only action, Zoom in and Zoom out change only their own pixels and the status text. Android reports no click, so the report must not say Click.
+- **A click on the wrong control.** The tap on Card details produces an Android click on the transparent layer. The report should say Click on another control, not Click.
+- **A visible control with no matching target.** Add item's declared target is too small to match the icon, and the tap at the icon's centre misses it.
