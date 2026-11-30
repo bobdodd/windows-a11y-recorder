@@ -216,8 +216,9 @@ Changes on `main` since 1.1.0, not yet released.
   chevron, so the report shows proposals that look like controls but are
   not. The README lists the result each should produce in the report. The
   first phone run confirmed most rows; the README corrects Add item and
-  Explore by Touch for Zoom in and Zoom out. The look-alikes are not yet
-  confirmed on a phone. See `android/failure-fixture/README.md`.
+  Explore by Touch for Zoom in and Zoom out. A later run confirmed every
+  row, including the four look-alikes, each of which the model proposed.
+  See `android/failure-fixture/README.md`.
 - The screen investigation summary has a new **Looks like a control,
   but isn't** group under Needs manual review, with a count line. It
   lists each vision target whose tap produced no response where the
@@ -235,7 +236,8 @@ Changes on `main` since 1.1.0, not yet released.
   the 260aeef build and the earlier fixture without look-alikes: the run
   finished, Tab reached CARD DETAILS and Continue past the card layer, and
   the group listed only the plus icon (Add item), whose centre tap found
-  no Android touch action.
+  no Android touch action. With the fixture build with the look-alikes,
+  the group listed Add item and all four look-alikes, and nothing else.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

@@ -662,7 +662,11 @@ slice's full test goes into a validation plan,
   reached CARD DETAILS and Continue past the card layer, and the
   look-alike group listed only the plus icon, as expected. The model also
   proposed the card itself, which matched the card container; its tap was
-  skipped because it overlaps CARD DETAILS.
+  skipped because it overlaps CARD DETAILS. A third run, on the fixture
+  build with the look-alikes, finished and matched every expected row. The
+  model proposed all four look-alikes; each matched its own Android node,
+  got no response to its tap and was listed in the look-alike group with
+  Add item, and nothing else was.
   A stop reason ends with the last action sent: a Tab key, an Explore by
   Touch point, a TalkBack swipe, a direct tap or a TalkBack mode switch. A
   scroll stop reports the event number and whether the scrolled view covers
