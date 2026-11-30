@@ -403,7 +403,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     if (CountDue())
                     {
-                        progress?.Report($"Keyboard Tab: {sent} keys sent, {seen.Count} input-focus stops verified.");
+                        progress?.Report($"Keyboard Tab: {sent} keys sent, {seen.Count} stops verified.");
                     }
                     var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
                     if (!TryPoint(before, before.App.Window.Bounds, out var point, checkOverlay: false))
@@ -444,17 +444,32 @@ public sealed partial class AndroidInteractionExploration
                     await _settle(token).ConfigureAwait(false);
                     phase = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
                     var events = Events(before);
+                    // A list keeps input focus and moves its selection with Tab, so an item selected in the focused
+                    // list is a stop of its own, reported as selection rather than input focus.
+                    var stops = new List<(AndroidTreeNode Node, long Event, long Tree, bool Selection)>();
                     if (VerifiedFocus(phase, before, events, reply.Started, explore: false, compareLayer: !modelProposalsOnly) is { } hit)
                     {
-                        foreach (var matched in FocusTargets(rows, original, hit.Node, modelProposalsOnly))
+                        stops.Add((hit.Node, hit.Event, hit.Tree, false));
+                    }
+                    if (VerifiedSelection(phase, before, events, reply.Started, compareLayer: !modelProposalsOnly) is { } chosen)
+                    {
+                        stops.Add((chosen.Node, chosen.Event, chosen.Tree, true));
+                    }
+                    if (stops.Count > 0)
+                    {
+                        foreach (var stop in stops)
                         {
-                            matched.Tabbed();
-                            matched.Tab.Add($"{(modelProposalsOnly ? "Matched Android node reached" : "Reached")} on Tab {step}; " +
-                                $"input focus (event {hit.Event}, tree {hit.Tree}).");
+                            foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly))
+                            {
+                                matched.Tabbed();
+                                matched.Tab.Add($"{(modelProposalsOnly ? "Matched Android node reached" : "Reached")} on Tab {step}; " +
+                                    (stop.Selection ? $"selected in the list that had input focus (event {stop.Event}, tree {stop.Tree})."
+                                        : $"input focus (event {stop.Event}, tree {stop.Tree})."));
+                            }
                         }
-                        if (!seen.Add(NodeKey.Of(hit.Node)))
+                        if (!stops.Select(stop => seen.Add(NodeKey.Of(stop.Node))).ToArray().Any(added => added))
                         {
-                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. A previous input-focus stop was revisited.";
+                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. A previous stop was revisited.";
                             tabCompleted = true;
                             break;
                         }
@@ -462,7 +477,8 @@ public sealed partial class AndroidInteractionExploration
                     }
                     else if (++consecutiveUnverified == 2)
                     {
-                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. Two successive keys did not establish a new input-focus stop.";
+                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. Two successive keys did not establish a new " +
+                            "input-focus or list-selection stop.";
                         tabCompleted = true;
                         break;
                     }
@@ -598,7 +614,9 @@ public sealed partial class AndroidInteractionExploration
                         string? reason = null;
                         if (left is not null && outcome is not (AndroidTouchOutcome.Click or AndroidTouchOutcome.ClickElsewhere))
                         {
-                            (evidence, outcome, reason) = ($"No Android click was matched; after the tap {left}.", AndroidTouchOutcome.LeftScreen, left);
+                            // A click that was seen but not tied to this target keeps its evidence.
+                            (evidence, outcome, reason) = (outcome == AndroidTouchOutcome.Unclear ? $"{evidence} After the tap {left}." :
+                                $"No Android click was matched; after the tap {left}.", AndroidTouchOutcome.LeftScreen, left);
                         }
                         else if (left is not null)
                         {
@@ -1165,6 +1183,40 @@ public sealed partial class AndroidInteractionExploration
             (focused[0], candidates[0].Index, items.SnapshotIndex) : null;
     }
 
+    /// <summary>
+    /// An item a Tab key selected inside the node with input focus, as Android's lists do: the list keeps input focus and
+    /// sends a selection event from the item. Verified only when the after tree has one input-focused node, exactly one
+    /// item inside it was reported selected in time, and that item is one visible node of the after tree.
+    /// </summary>
+    internal static (AndroidTreeNode Node, long Event, long Tree)? VerifiedSelection(AndroidInteractionSnapshot after,
+        AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool compareLayer = true)
+    {
+        if (after.App.Items is not { } items || items.SnapshotIndex <= before.App.Items!.SnapshotIndex ||
+            !SameWindow(before, after.App, compareLayer) || !after.App.Window.Focused)
+        {
+            return null;
+        }
+        var focused = items.Nodes.Where(node => node.Focused).Take(2).ToArray();
+        if (focused.Length != 1 || !focused[0].VisibleToUser || focused[0].PackageName != before.PackageName)
+        {
+            return null;
+        }
+        var list = NodeKey.Of(focused[0]);
+        var selected = events.Where(entry => Timed(entry, started) && entry.EventTypeName == AndroidTalkBackSignals.Selected &&
+                entry.WindowId == before.App.Window.Id && entry.PackageName == before.PackageName &&
+                entry.Source is { } source && !source.Password && NodeKey.Of(source) != list &&
+                entry.ReceivedPhoneNanoseconds <= items.StartedPhoneNanoseconds &&
+                AndroidInteractionInventory.Contains(focused[0].Bounds, source.Bounds))
+            .ToArray();
+        if (selected.Select(entry => NodeKey.Of(entry.Source!)).Distinct().Count() != 1)
+        {
+            return null;
+        }
+        var key = NodeKey.Of(selected[^1].Source!);
+        var nodes = items.Nodes.Where(node => node.VisibleToUser && NodeKey.Of(node) == key).Take(2).ToArray();
+        return nodes.Length == 1 ? (nodes[0], selected[^1].Index, items.SnapshotIndex) : null;
+    }
+
     private static AndroidInteractionTapResult ClickOrPicture(AndroidInteractionSnapshot before, AndroidInteractionSnapshot? after,
         AndroidAccessibilityEvent[] events, long started, AndroidNodeBounds box, AndroidInteractionPoint point,
         bool explicitProposal, AndroidPreviewMotion? beforeMotion, AndroidPreviewMotion? afterMotion)
@@ -1177,6 +1229,13 @@ public sealed partial class AndroidInteractionExploration
         if (clicks.Length > 1)
         {
             return new("More than one matching click followed the tap; attribution is uncertain.") { Outcome = AndroidTouchOutcome.Unclear };
+        }
+        var sourceless = events.Where(entry => entry.EventTypeName == "TYPE_VIEW_CLICKED" && Timed(entry, started)).ToArray();
+        if (sourceless.Length == 1 && SourcelessClickNode(sourceless[0], before, started, point.X, point.Y) is { } labelled)
+        {
+            return new($"Android reported a click (event {sourceless[0].Index}) without its source node, as when the click closes " +
+                $"its window first; its window, class and text match only node {labelled.Index}, which covers the point.",
+                sourceless[0].Index) { SourcelessNode = labelled.Index };
         }
         if (explicitProposal && events.Any(entry => entry.EventTypeName == "TYPE_VIEW_CLICKED" && Timed(entry, started)))
         {
@@ -1266,6 +1325,19 @@ public sealed partial class AndroidInteractionExploration
     private static (string Evidence, AndroidTouchOutcome Outcome) AttributeClick(AndroidInteractionTapResult result,
         AndroidAccessibilityEvent[] events, AndroidLiveTreeItems original, AndroidInvestigationCandidate candidate)
     {
+        if (result is { ClickEvent: { } clicked, SourcelessNode: { } labelled })
+        {
+            if (candidate.Item.NodeIndex is not { } wanted || candidate.Item.Role == "Inline link")
+            {
+                return ($"{result.Evidence} This establishes a click at the sampled point, not the identity of a separate control.",
+                    AndroidTouchOutcome.Unclear);
+            }
+            const string ByFields = " The event had no source node, so this is matched by the event's window, class and text, not by the node itself.";
+            return labelled == wanted ?
+                ($"Android reported a click on the matched node (event {clicked}).{ByFields}", AndroidTouchOutcome.Click) :
+                ($"Android reported a click on another starting node ({labelled}, event {clicked}), not on the matched node.{ByFields}",
+                    AndroidTouchOutcome.ClickElsewhere);
+        }
         if (result.ClickEvent is not { } index || events.FirstOrDefault(item => item.Index == index)?.Source is not { } source)
         {
             return (result.Evidence, result.ClickEvent.HasValue ? AndroidTouchOutcome.Unclear : result.Outcome);

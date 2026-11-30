@@ -41,6 +41,12 @@ public sealed class AndroidInteractionSnapshot
 
 public sealed record AndroidInteractionTapResult(string Evidence, long? ClickEvent = null, ulong? AfterFrame = null)
 {
+    /// <summary>
+    /// The starting node a click event without a source node was matched to by its window, package, class and text,
+    /// as when the window closed before Android could give the source. Null when the event had its source.
+    /// </summary>
+    public int? SourcelessNode { get; init; }
+
     public AndroidTouchOutcome Outcome { get; init; } = ClickEvent.HasValue ? AndroidTouchOutcome.Click :
         AfterFrame.HasValue ? AndroidTouchOutcome.PictureOnly : AndroidTouchOutcome.NoResponse;
 }
@@ -266,6 +272,37 @@ public sealed partial class AndroidInteractionExploration
         change.Source is { } source && source.WindowId == scope.Window.Id &&
         string.Equals(source.PackageName, scope.PackageName, StringComparison.Ordinal) &&
         AndroidInteractionInventory.Contains(source.Bounds, new(x, y, x + 1, y + 1));
+
+    /// <summary>
+    /// A click event Android sent without its source node, as when the click closed its window first, matched to the one
+    /// visible starting node in the same window with the event's class and text (or description) that covers the point.
+    /// Null when the event has a source, lacks a label, or the fields match no node or several.
+    /// </summary>
+    internal static AndroidTreeNode? SourcelessClickNode(AndroidAccessibilityEvent change, AndroidInteractionSnapshot before,
+        long started, int x, int y)
+    {
+        if (change.EventTypeName != "TYPE_VIEW_CLICKED" || change.Source is not null || change.WindowId != before.Scope.Window.Id ||
+            change.DisplayId is not (null or 0) || !string.Equals(change.PackageName, before.PackageName, StringComparison.Ordinal) ||
+            change.ReceivedPhoneNanoseconds < started || change.ReceivedPhoneNanoseconds - started > 1_700_000_000 ||
+            change.EventTimeMilliseconds < (started - 500_000) / 1_000_000 || string.IsNullOrEmpty(change.ClassName) ||
+            before.App.Items is not { } items)
+        {
+            return null;
+        }
+        var text = string.Join(" ", change.Text);
+        var description = change.ContentDescription;
+        if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(description))
+        {
+            return null;
+        }
+        var labelled = items.Nodes.Where(node => node.VisibleToUser && !node.Password && node.WindowId == change.WindowId &&
+            string.Equals(node.ClassName, change.ClassName, StringComparison.Ordinal) &&
+            (string.IsNullOrWhiteSpace(text) || string.Equals(node.Text, text, StringComparison.Ordinal)) &&
+            (string.IsNullOrWhiteSpace(description) || string.Equals(node.ContentDescription, description, StringComparison.Ordinal)))
+            .Take(2).ToArray();
+        return labelled.Length == 1 && AndroidInteractionInventory.Contains(labelled[0].Bounds, new(x, y, x + 1, y + 1)) ?
+            labelled[0] : null;
+    }
 
     private static AndroidNodeBounds PointPictureRegion(AndroidNodeBounds box)
     {

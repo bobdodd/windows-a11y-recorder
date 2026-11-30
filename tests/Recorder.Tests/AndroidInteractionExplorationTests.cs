@@ -1671,6 +1671,119 @@ public sealed class AndroidInteractionExplorationTests
         }
     }
 
+    [Theory]
+    [InlineData("unique")]
+    [InlineData("ambiguous")]
+    [InlineData("elsewhere")]
+    public async Task AClickWhoseWindowClosedFirstIsMatchedByItsWindowClassAndText(string kind)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var ok = Node(1, new(20, 200, 200, 250)) with { ClassName = "android.widget.Button", Text = "Fixture ok", Clickable = true };
+        // The same label on another visible button makes the event ambiguous; a label elsewhere does not cover the point.
+        var other = Node(2, new(20, 300, 200, 350)) with { ClassName = "android.widget.Button", Clickable = true,
+            Text = kind == "ambiguous" ? "Fixture ok" : "Fixture other" };
+        rig.Publish(2, nodes: [root, ok, other]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        AndroidVisionProposal[] proposals = [Proposal(ok.Text, ok.Bounds)];
+        var plan = AndroidProposalInputPlan.Build(start, proposals, new("Fixture tree", [Match(ok)]));
+        service.ConfigureInvestigation((_, _, input, _) =>
+        {
+            if (input == AndroidInvestigationInput.Tap)
+            {
+                // The dialog closes before Android can read the clicked node, so the event has no source.
+                rig.Event("TYPE_VIEW_CLICKED", null, Started + 200_000_000, className: "android.widget.Button",
+                    text: [kind == "elsewhere" ? "Fixture other" : "Fixture ok"]);
+                rig.PublishInFront(3, 30, PackageName);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, input == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => new ModeRig(), _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        var finding = Assert.Single(report.Findings);
+        if (kind == "unique")
+        {
+            Assert.Equal(AndroidTouchOutcome.Click, finding.TouchOutcome);
+            Assert.Contains("Android reported a click on the matched node (event ", finding.DirectTouch[0]);
+            Assert.Contains("matched by the event's window, class and text, not by the node itself", finding.DirectTouch[0]);
+        }
+        else
+        {
+            Assert.Equal(AndroidTouchOutcome.LeftScreen, finding.TouchOutcome);
+            Assert.Contains("Android reported a click, but its source could not be tied to the sampled point. After the tap ",
+                finding.DirectTouch[0]);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ItemsATabKeySelectsInTheFocusedListAreReportedAsSelectionStops(bool inList)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var list = Node(1, inList ? new(20, 100, 280, 260) : new(20, 300, 280, 350)) with
+            { ClassName = "android.widget.ListView", Focusable = true };
+        AndroidTreeNode Item(int index) => Node(index + 2, new(20, 100 + index * 50, 280, 150 + index * 50)) with
+            { ClassName = "android.widget.TextView", Text = $"Fixture item {index + 1}", Clickable = true };
+        AndroidTreeNode[] items = [Item(0), Item(1), Item(2)];
+        rig.Publish(2, nodes: [root, list, .. items]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, items.Select(item => Proposal(item.Text, item.Bounds)).ToArray(),
+            new("Fixture tree", items.Select(Match).ToArray()));
+        var tabs = 0;
+        var now = Started;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                // The list takes input focus on the first key; each key then moves the list's selection.
+                rig.Publish(2 + ++tabs, nodes: [root, list with { Focused = true }, .. items], at: now + 100_000_000);
+                if (tabs == 1)
+                {
+                    rig.Event("TYPE_VIEW_FOCUSED", list, now);
+                }
+                if (tabs <= 3)
+                {
+                    rig.Event("TYPE_VIEW_SELECTED", items[tabs - 1], now);
+                    rig.Event("TYPE_VIEW_SELECTED", list, now);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            now += 2_000_000_000;
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", now));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) =>
+            {
+                now += 2_000_000_000;
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", now));
+            });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        if (inList)
+        {
+            Assert.Equal([1, 2, 3], report.Findings.Select(finding => Assert.Single(finding.Tab)).Select(line =>
+            {
+                Assert.Contains("selected in the list that had input focus (event ", line);
+                return int.Parse(line[(line.IndexOf("on Tab ", StringComparison.Ordinal) + 7)..].Split(';')[0]);
+            }));
+            Assert.StartsWith("5 Tab keys sent; 4 items verified. Two successive keys did not establish a new input-focus or " +
+                "list-selection stop.", report.Tab);
+        }
+        else
+        {
+            // A selection outside the node with input focus is not a Tab stop.
+            Assert.All(report.Findings, finding => Assert.Equal("Not verified by Tab in this run.", Assert.Single(finding.Tab)));
+            Assert.StartsWith("3 Tab keys sent; 1 items verified.", report.Tab);
+        }
+    }
+
     [Fact]
     public async Task AFailedReturnAfterAConfirmedOneIsNotReportedAsConfirmed()
     {
@@ -2269,9 +2382,9 @@ public sealed class AndroidInteractionExplorationTests
 
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,
             int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0,
-            int itemCount = 0, int toIndex = 0) => Signals.Observe(new()
+            int itemCount = 0, int toIndex = 0, string? className = null, IReadOnlyList<string>? text = null) => Signals.Observe(new()
         {
-            MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex,
+            MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex, ClassName = className, Text = text ?? [],
             Index = ++_eventIndex, EventType = 1, EventTypeName = name, EventTimeMilliseconds = started / 1_000_000 + 60,
             ReceivedPhoneNanoseconds = started + 61_000_000, HandledPhoneNanoseconds = started + 63_000_000,
             WindowId = windowId ?? App.Id, DisplayId = 0, PackageName = package, Source = source, WindowChanges = windowChanges

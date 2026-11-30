@@ -300,6 +300,21 @@ Changes on `main` since 1.1.0, not yet released.
   time the phone repeated its current picture, observed evidence that
   the screen still looked like it then, and the screen checks use that
   time.
+- Fixed a dialog button's tap being reported as no Android click when
+  the click closed the dialog. Android sent the click event after the
+  dialog's window had gone, so the event had no source node. A click
+  with no source is now tied to a node when its window, class and text
+  match exactly one visible node of the starting screen and that node
+  covers the tapped point. The report says the match is by those fields,
+  not by the node itself. A click seen but not tied to the target keeps
+  its evidence when the tap then leaves the screen.
+- The Tab pass now counts a list item that a Tab key selects. Android's
+  lists keep input focus themselves and move their selection with Tab,
+  so the items never get input focus, and the pass stopped after two
+  keys with no new stop. An item is credited only when the list has input
+  focus, Android reports that one item inside it was selected after the
+  key, and the item is one visible node of the tree. The report says
+  "selected in the list that had input focus", not input focus.
 - When Back on a screen closes the app, as Back does on the first
   screen of an app's task, exploration opens the app again once from its
   launcher entry, as from its icon, and records where it opened. It

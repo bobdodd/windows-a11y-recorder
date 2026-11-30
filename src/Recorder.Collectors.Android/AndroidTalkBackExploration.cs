@@ -27,6 +27,12 @@ internal sealed class AndroidTalkBackSignals
 
     public long Cursor { get { lock (_gate) { return _cursor; } } }
 
+    /// <summary>
+    /// A list's selection moving, which is how a focused list answers Tab. Kept for the screen investigation's Tab pass;
+    /// the TalkBack swipe pass below passes over it, as it did before these events were kept.
+    /// </summary>
+    internal const string Selected = "TYPE_VIEW_SELECTED";
+
     public void Observe(AndroidAccessibilityEvent? item)
     {
         lock (_gate)
@@ -39,7 +45,7 @@ internal sealed class AndroidTalkBackSignals
             if (item is not null && (item.EventTypeName is Focus or "TYPE_VIEW_FOCUSED" or "TYPE_VIEW_HOVER_ENTER" or
                 "TYPE_TOUCH_EXPLORATION_GESTURE_START" or "TYPE_TOUCH_EXPLORATION_GESTURE_END" or "TYPE_VIEW_SCROLLED" or
                 AndroidAccessibilityRecords.WindowStateChangedName or "TYPE_VIEW_CLICKED" or "TYPE_VIEW_LONG_CLICKED" or
-                "TYPE_VIEW_TEXT_CHANGED" or "TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED" ||
+                "TYPE_VIEW_TEXT_CHANGED" or "TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED" or Selected ||
                 // Window accessibility focus alone is an expected TalkBack response.
                 (item.EventTypeName == AndroidAccessibilityRecords.WindowsChangedName && item.WindowChanges != 0x80)))
             {
@@ -192,7 +198,7 @@ public sealed class AndroidTalkBackExploration
                             break;
                         }
                         var pending = _signals.After(cursor);
-                        if (pending.Gap || pending.Events.Length > 0)
+                        if (pending.Gap || pending.Events.Any(entry => entry?.EventTypeName != AndroidTalkBackSignals.Selected))
                         {
                             reason = "Uncommanded focus, phone changes or missing evidence between swipes.";
                             break;
@@ -354,6 +360,10 @@ public sealed class AndroidTalkBackExploration
             foreach (var entry in changes.Events)
             {
                 var change = entry!;
+                if (change.EventTypeName == AndroidTalkBackSignals.Selected)
+                {
+                    continue;
+                }
                 if (change.EventTypeName == "TYPE_VIEW_SCROLLED")
                 {
                     return new(cursor, Problem: "The phone scrolled. The scan did not continue beyond the starting viewport.");

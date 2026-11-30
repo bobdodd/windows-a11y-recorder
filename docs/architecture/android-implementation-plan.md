@@ -791,8 +791,15 @@ slice's full test goes into a validation plan,
   first screen showed that Back can close the app; exploration then opens
   the app once from its launcher entry, records where it opened, and asks
   the tester only if that is not home. The tester's request names home by
-  title and number and says where the phone is now. Stage 3 is activation
-  by TalkBack and keyboard as edges of their own.
+  title and number and says where the phone is now. The next run walked
+  the whole fixture graph. It showed that a click which closes a dialog
+  arrives with no source node, so such a click is tied to a node only by
+  its window, class and text matching one starting node that covers the
+  point, and the report says so. It also showed that Android's lists keep
+  input focus and move their selection with Tab, so the Tab pass counts
+  an item selected inside the list that has input focus, reported as
+  selection, not input focus. Stage 3 is activation by TalkBack and
+  keyboard as edges of their own.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
