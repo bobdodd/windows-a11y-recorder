@@ -314,7 +314,18 @@ Changes on `main` since 1.1.0, not yet released.
   keys with no new stop. An item is credited only when the list has input
   focus, Android reports that one item inside it was selected after the
   key, and the item is one visible node of the tree. The report says
-  "selected in the list that had input focus", not input focus.
+  "selected in the list that had input focus", not input focus. The
+  companion reads a new tree for focus events, not selection events, so
+  the tree after a key can come before the selection event; the item
+  then still counts if that tree already shows it selected.
+- Fixed the TalkBack swipe pass never reaching the control it started
+  on when that control was the last stop, as when Explore by Touch
+  had left TalkBack focus on a dialog's OK. The pass swipes right until
+  no new stop, then left; from the last stop the right swipes cannot
+  move, and the left swipes go away from it. If the left swipes end
+  without having reached the starting focus, the pass now swipes right
+  again until it does, or until a swipe gives no new stop, within the
+  same swipe limit.
 - When Back on a screen closes the app, as Back does on the first
   screen of an app's task, exploration opens the app again once from its
   launcher entry, as from its icon, and records where it opened. It

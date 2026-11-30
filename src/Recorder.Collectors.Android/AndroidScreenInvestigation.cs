@@ -1186,7 +1186,8 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>
     /// An item a Tab key selected inside the node with input focus, as Android's lists do: the list keeps input focus and
     /// sends a selection event from the item. Verified only when the after tree has one input-focused node, exactly one
-    /// item inside it was reported selected in time, and that item is one visible node of the after tree.
+    /// item inside it was reported selected in time, and that item is one visible node of a tree read after the event or
+    /// showing the item selected.
     /// </summary>
     internal static (AndroidTreeNode Node, long Event, long Tree)? VerifiedSelection(AndroidInteractionSnapshot after,
         AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool compareLayer = true)
@@ -1205,7 +1206,6 @@ public sealed partial class AndroidInteractionExploration
         var selected = events.Where(entry => Timed(entry, started) && entry.EventTypeName == AndroidTalkBackSignals.Selected &&
                 entry.WindowId == before.App.Window.Id && entry.PackageName == before.PackageName &&
                 entry.Source is { } source && !source.Password && NodeKey.Of(source) != list &&
-                entry.ReceivedPhoneNanoseconds <= items.StartedPhoneNanoseconds &&
                 AndroidInteractionInventory.Contains(focused[0].Bounds, source.Bounds))
             .ToArray();
         if (selected.Select(entry => NodeKey.Of(entry.Source!)).Distinct().Count() != 1)
@@ -1214,7 +1214,10 @@ public sealed partial class AndroidInteractionExploration
         }
         var key = NodeKey.Of(selected[^1].Source!);
         var nodes = items.Nodes.Where(node => node.VisibleToUser && NodeKey.Of(node) == key).Take(2).ToArray();
-        return nodes.Length == 1 ? (nodes[0], selected[^1].Index, items.SnapshotIndex) : null;
+        // The companion refreshes the tree for focus, not selection, so the tree may have been read before the selection
+        // event arrived; it then still counts when it already shows the item selected.
+        return nodes.Length == 1 && (selected[^1].ReceivedPhoneNanoseconds <= items.StartedPhoneNanoseconds || nodes[0].Selected) ?
+            (nodes[0], selected[^1].Index, items.SnapshotIndex) : null;
     }
 
     private static AndroidInteractionTapResult ClickOrPicture(AndroidInteractionSnapshot before, AndroidInteractionSnapshot? after,

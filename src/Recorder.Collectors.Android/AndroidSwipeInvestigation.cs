@@ -21,7 +21,12 @@ public sealed partial class AndroidInteractionExploration
         progress?.Report("Testing TalkBack reachability with right and left swipes. Leave the phone untouched.");
         var right = true;
         var starting = before.App.Items.Nodes.Single(node => node.VisibleToUser && node.AccessibilityFocused);
-        var seen = new HashSet<NodeKey> { NodeKey.Of(starting) };
+        var startKey = NodeKey.Of(starting);
+        var seen = new HashSet<NodeKey> { startKey };
+        // The starting focus is reached by a swipe only when another swipe returns to it, so if the right sweep could
+        // not move off it (it was the last stop), a final right sweep after the left one returns to it.
+        var startReached = false;
+        var returning = false;
         var matched = 0;
         var observed = 0;
         for (var step = 1; step <= SwipeLimit; step++)
@@ -73,11 +78,31 @@ public sealed partial class AndroidInteractionExploration
                     }
                 }
                 moved = seen.Add(NodeKey.Of(focus.Node));
+                startReached |= NodeKey.Of(focus.Node) == startKey;
             }
 
             summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items." +
                 (step == SwipeLimit ? $" Stopped at the {SwipeLimit}-swipe limit." : ""));
-            if (!moved)
+            if (returning && (startReached || !moved))
+            {
+                summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items. " +
+                    (startReached ? "The left swipes ended without reaching the starting TalkBack focus, so right swipes " +
+                        "returned to it." : "The left swipes ended without reaching the starting TalkBack focus, and right " +
+                        "swipes did not return to it. This is not proof of a traversal boundary."));
+                completed();
+                return after;
+            }
+            if (!moved && !right && !startReached && observed > 0)
+            {
+                right = returning = true;
+                seen = [];
+                if (after.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray()
+                    is [var last])
+                {
+                    seen.Add(NodeKey.Of(last));
+                }
+            }
+            else if (!moved)
             {
                 if (!right)
                 {

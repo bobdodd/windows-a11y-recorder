@@ -737,7 +737,8 @@ public sealed class AndroidInteractionExplorationTests
         }, (right, _, _) =>
         {
             started += 2_000_000_000;
-            Assert.Equal(swipe < 2, right);
+            // Swipe 5 returns right, because the left swipes never reached the starting focus.
+            Assert.Equal(swipe is < 2 or 4, right);
             switch (++swipe)
             {
                 case 1: Focus(refreshed[1], AndroidTalkBackSignals.Focus, true); break;
@@ -748,7 +749,7 @@ public sealed class AndroidInteractionExplorationTests
             return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
         });
         var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
-        Assert.Equal((2, 4, 4, 2), (explored, swipe, tab, tap));
+        Assert.Equal((2, 5, 4, 2), (explored, swipe, tab, tap));
         Assert.Equal(["on", "off", "restored"], modes.Changes);
         Assert.Equal([0, 1, 2], report.Findings.Select(finding => finding.ProposalIndex!.Value));
         Assert.Contains("2 focus stops observed; 1 matched", report.Swipe);
@@ -803,6 +804,71 @@ public sealed class AndroidInteractionExplorationTests
                 AccessibilityFocused = accessibility && node.Bounds == target.Bounds,
                 Focused = !accessibility && node.Bounds == target.Bounds
             }).ToArray(), at: started + 70_000_000, accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
+        }
+    }
+
+    [Fact]
+    public async Task ASwipePassStartingOnTheLastStopReturnsRightToReachIt()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var title = Node(1, new(20, 100, 280, 140)) with { Text = "Fixture title" };
+        var cancel = Node(2, new(150, 210, 210, 290)) with { Text = "Fixture cancel", Clickable = true, Focusable = true };
+        var ok = Node(3, new(215, 210, 275, 290)) with { Text = "Fixture ok", Clickable = true, Focusable = true };
+        AndroidTreeNode[] nodes = [root, title, cancel, ok];
+        AndroidTreeNode[] order = [title, cancel, ok];
+        int tree = 2, explored = 0, swipes = 0, at = -1;
+        long started = Started;
+        rig.Publish(tree, nodes: nodes);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(cancel.Text, cancel.Bounds), Proposal(ok.Text, ok.Bounds)],
+            new("Fixture tree", [Match(cancel), Match(ok)]));
+        var modes = new ModeRig();
+        var directions = new List<bool>();
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                // Explore by Touch leaves TalkBack focus on OK, the last stop in swipe order.
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                Focus(at = ++explored);
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ =>
+        {
+            rig.Publish(++tree, nodes: nodes, layer: modes.Changes[^1] == "on" ? 2 : 0);
+            rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, started, windowChanges: 0x90);
+            return Task.CompletedTask;
+        }, (right, _, _) =>
+        {
+            started += 2_000_000_000;
+            swipes++;
+            directions.Add(right);
+            var next = at + (right ? 1 : -1);
+            if (next >= 0 && next < order.Length)
+            {
+                Focus(at = next);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Equal([true, false, false, false, true, true], directions);
+        Assert.Contains("on swipe 2 (left)", Assert.Single(report.Findings[0].Swipe, line => line.Contains("left", StringComparison.Ordinal)));
+        Assert.Contains("on swipe 6 (right); accessibility focus", Assert.Single(report.Findings[1].Swipe));
+        Assert.Equal(AndroidReachOutcome.Reached, report.Findings[1].SwipeOutcome);
+        Assert.EndsWith("The left swipes ended without reaching the starting TalkBack focus, so right swipes returned to it.",
+            report.Swipe);
+
+        void Focus(int index)
+        {
+            var target = order[index];
+            rig.Event(AndroidTalkBackSignals.Focus, target, started);
+            rig.Publish(++tree, nodes: nodes.Select(node => node with { AccessibilityFocused = node.Bounds == target.Bounds }).ToArray(),
+                at: started + 70_000_000, accessibilityFocused: true, layer: 2);
         }
     }
 
@@ -1719,10 +1785,13 @@ public sealed class AndroidInteractionExplorationTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ItemsATabKeySelectsInTheFocusedListAreReportedAsSelectionStops(bool inList)
+    [InlineData("late")]
+    [InlineData("early-selected")]
+    [InlineData("early-unselected")]
+    [InlineData("outside")]
+    public async Task ItemsATabKeySelectsInTheFocusedListAreReportedAsSelectionStops(string kind)
     {
+        var inList = kind != "outside";
         var rig = new Rig();
         var root = Node(0, Viewport);
         var list = Node(1, inList ? new(20, 100, 280, 260) : new(20, 300, 280, 350)) with
@@ -1742,10 +1811,16 @@ public sealed class AndroidInteractionExplorationTests
             OnTab = () =>
             {
                 // The list takes input focus on the first key; each key then moves the list's selection.
-                rig.Publish(2 + ++tabs, nodes: [root, list with { Focused = true }, .. items], at: now + 100_000_000);
+                // The companion refreshes the tree for focus, so on the first key its tree can come before the selection
+                // event; it still counts when that tree already shows the item selected.
+                var early = ++tabs == 1 && kind != "late";
+                rig.Publish(2 + tabs, nodes: [root, list with { Focused = true },
+                    .. items.Select((item, index) => item with { Selected = early && kind == "early-selected" && index == 0 })],
+                    at: now + (early ? 50_000_000 : 100_000_000));
                 if (tabs == 1)
                 {
-                    rig.Event("TYPE_VIEW_FOCUSED", list, now);
+                    // Received before either tree, as the focus event that makes the companion read one.
+                    rig.Event("TYPE_VIEW_FOCUSED", list, now - 30_000_000);
                 }
                 if (tabs <= 3)
                 {
@@ -1766,7 +1841,12 @@ public sealed class AndroidInteractionExplorationTests
             });
 
         var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
-        if (inList)
+        if (kind == "early-unselected")
+        {
+            Assert.Equal("Not verified by Tab in this run.", Assert.Single(report.Findings[0].Tab));
+            Assert.All(report.Findings.Skip(1), finding => Assert.Contains("selected in the list that had input focus", Assert.Single(finding.Tab)));
+        }
+        else if (inList)
         {
             Assert.Equal([1, 2, 3], report.Findings.Select(finding => Assert.Single(finding.Tab)).Select(line =>
             {
