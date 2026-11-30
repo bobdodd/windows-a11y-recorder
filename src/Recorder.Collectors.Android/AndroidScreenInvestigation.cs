@@ -25,6 +25,38 @@ public sealed record AndroidInvestigationFinding(AndroidInteractionCandidate Ite
     public IReadOnlyList<string> Swipe { get; init; } = [];
     public AndroidInvestigationCrop? StartingLocation { get; init; }
     public IReadOnlyList<AndroidInvestigationTapPictures> TapPictures { get; init; } = [];
+    public AndroidReachOutcome SwipeOutcome { get; init; }
+    public AndroidReachOutcome ExploreOutcome { get; init; }
+    public AndroidReachOutcome TabOutcome { get; init; }
+    public AndroidTouchOutcome TouchOutcome { get; init; }
+    /// <summary>Short reasons for outcomes other than reached or clicked, when the run recorded one.</summary>
+    public string? SwipeReason { get; init; }
+    public string? ExploreReason { get; init; }
+    public string? TabReason { get; init; }
+    public string? TouchReason { get; init; }
+}
+
+/// <summary>What one focus method established for one target. Later values outrank earlier ones.</summary>
+public enum AndroidReachOutcome
+{
+    NotRun,
+    Skipped,
+    NoTreeMatch,
+    NotReached,
+    Unclear,
+    Reached
+}
+
+/// <summary>What one direct tap established for one target. Later values outrank earlier ones.</summary>
+public enum AndroidTouchOutcome
+{
+    NotRun,
+    Skipped,
+    NoResponse,
+    Unclear,
+    PictureOnly,
+    ClickElsewhere,
+    Click
 }
 
 public sealed record AndroidInvestigationReport(string Status, string Coverage, string TalkBack, string Tab, string DirectTouch,
@@ -99,6 +131,7 @@ public sealed partial class AndroidInteractionExploration
         var swipe = "Not run.";
         var keyboard = "Not run.";
         var direct = "Not run.";
+        bool swipeCompleted = false, tabCompleted = false;
         var status = "Investigation finished on the selected viewport.";
         _lastAction = null;
         string? restoration = null;
@@ -207,7 +240,7 @@ public sealed partial class AndroidInteractionExploration
                     if (ExplorePointProblem(viewport, before, box, targets, out var point) is { } problem)
                     {
                         skipped++;
-                        Note(targets, AndroidInvestigationInput.Explore, $"Not sampled: {problem}.");
+                        NoteExplore(targets, $"Not sampled: {problem}.", AndroidReachOutcome.Skipped, problem);
                         continue;
                     }
                     var reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
@@ -221,7 +254,7 @@ public sealed partial class AndroidInteractionExploration
                         if (ExplorePointProblem(viewport, before, box, targets, out point) is { } retryProblem)
                         {
                             skipped++;
-                            Note(targets, AndroidInvestigationInput.Explore, $"Not sampled: {retryProblem}.");
+                            NoteExplore(targets, $"Not sampled: {retryProblem}.", AndroidReachOutcome.Skipped, retryProblem);
                             continue;
                         }
                         reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
@@ -229,7 +262,7 @@ public sealed partial class AndroidInteractionExploration
                     if (reply.Status != "dispatched" || reply.Started <= 0)
                     {
                         var unavailable = InputProblem(reply.Status);
-                        Note(targets, AndroidInvestigationInput.Explore, unavailable);
+                        NoteExplore(targets, unavailable, AndroidReachOutcome.NotRun, unavailable.TrimEnd('.'));
                         talkBack = $"{sent} completed point samples; {reached} mapped focus observations. {unavailable}";
                         if (UnsafeReply(reply))
                         {
@@ -265,14 +298,21 @@ public sealed partial class AndroidInteractionExploration
                             reached++;
                             foreach (var target in matched)
                             {
+                                target.Explored(AndroidReachOutcome.Reached);
                                 target.Explore.Add(modelProposalsOnly
                                     ? $"Matched Android node reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}."
                                     : $"Reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}.");
                             }
                         }
-                        Note(targets.Except(matched), AndroidInvestigationInput.Explore,
-                            $"At ({point.X}, {point.Y}), TalkBack reached {AndroidTalkBackExploration.ItemLabel(hit.Node)} " +
-                            $"(event {hit.Event}, tree {hit.Tree}); this proposal was not verified.");
+                        var elsewhere = $"TalkBack focused {AndroidTalkBackExploration.ItemLabel(hit.Node)} at the point";
+                        var detail = $"At ({point.X}, {point.Y}), TalkBack reached {AndroidTalkBackExploration.ItemLabel(hit.Node)} " +
+                            $"(event {hit.Event}, tree {hit.Tree}); this proposal was not verified.";
+                        foreach (var target in targets.Except(matched))
+                        {
+                            // Without a unique matched node, the focused item might be this target.
+                            NoteExplore([target], detail, target.Candidate.Item.NodeIndex is null ?
+                                AndroidReachOutcome.Unclear : AndroidReachOutcome.NotReached, elsewhere);
+                        }
                     }
                     else
                     {
@@ -281,14 +321,18 @@ public sealed partial class AndroidInteractionExploration
                         {
                             wholeWindow++;
                         }
-                        Note(targets, AndroidInvestigationInput.Explore, !observedExplore ?
+                        NoteExplore(targets, !observedExplore ?
                             $"At ({point.X}, {point.Y}), Android completed the gesture; touch-exploration events were not verified." :
                             hover == ExploreHoverKind.WholeWindowOnly ?
                             $"At ({point.X}, {point.Y}), touch exploration was observed, but Android reported the hover only on a view covering the whole app window, " +
                             "not on an item at the point, and no TalkBack accessibility focus event followed." :
                             hover == ExploreHoverKind.NoFocusEvent ?
                             $"At ({point.X}, {point.Y}), touch exploration was observed, but no TalkBack accessibility focus event followed." :
-                            $"At ({point.X}, {point.Y}), exploration was observed but no app item focus was verified.");
+                            $"At ({point.X}, {point.Y}), exploration was observed but no app item focus was verified.",
+                            observedExplore ? AndroidReachOutcome.NotReached : AndroidReachOutcome.Unclear,
+                            !observedExplore ? "touch-exploration events were not verified" :
+                            hover == ExploreHoverKind.WholeWindowOnly ? "Android reported the hover only on a view covering the whole app window" :
+                            "no TalkBack focus on an item at the point was verified");
                     }
                     foreach (var (target, count) in targets.Zip(exploreCounts))
                     {
@@ -311,7 +355,7 @@ public sealed partial class AndroidInteractionExploration
                 if (_investigationSwipe is not null)
                 {
                     phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
-                        summary => swipe = summary, progress, token).ConfigureAwait(false);
+                        summary => swipe = summary, () => swipeCompleted = true, progress, token).ConfigureAwait(false);
                 }
             }
 
@@ -380,12 +424,14 @@ public sealed partial class AndroidInteractionExploration
                     {
                         foreach (var matched in FocusTargets(rows, original, hit.Node, modelProposalsOnly))
                         {
+                            matched.Tabbed();
                             matched.Tab.Add($"{(modelProposalsOnly ? "Matched Android node reached" : "Reached")} on Tab {step}; " +
                                 $"input focus (event {hit.Event}, tree {hit.Tree}).");
                         }
                         if (!seen.Add(NodeKey.Of(hit.Node)))
                         {
                             keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. A previous input-focus stop was revisited.";
+                            tabCompleted = true;
                             break;
                         }
                         consecutiveUnverified = 0;
@@ -393,10 +439,12 @@ public sealed partial class AndroidInteractionExploration
                     else if (++consecutiveUnverified == 2)
                     {
                         keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. Two successive keys did not establish a new input-focus stop.";
+                        tabCompleted = true;
                         break;
                     }
                     keyboard = $"{sent} Tab keys sent; {seen.Count} items verified." +
                         (step == TabLimit ? $" Stopped at the {TabLimit}-key limit." : "");
+                    tabCompleted = step == TabLimit;
                 }
 
                 progress?.Report($"Testing apparent controls with direct taps ({Math.Min(TapLimit, tapPoints.Length)} tap limit). The app can react.");
@@ -422,32 +470,32 @@ public sealed partial class AndroidInteractionExploration
                         is { } restriction)
                     {
                         skipped++;
-                        Note(targets, AndroidInvestigationInput.Tap, $"Not tapped: {restriction}.");
+                        NoteTap(targets, $"Not tapped: {restriction}.", AndroidTouchOutcome.Skipped, restriction);
                         continue;
                     }
                     if (overlapping.Any(row => row.Candidate.Item.Enabled == false))
                     {
                         skipped++;
-                        Note(targets, AndroidInvestigationInput.Tap, "Not tapped: the location overlaps a disabled Android item.");
+                        NoteTap(targets, "Not tapped: the location overlaps a disabled Android item.", AndroidTouchOutcome.Skipped, "the location overlaps a disabled Android item");
                         continue;
                     }
                     if (overlapping.Any(row => SensitiveAction(row.Candidate.Item.Label) ||
                         (row.Candidate.VisionLabel is { } label && SensitiveAction(label))))
                     {
                         skipped++;
-                        Note(targets, AndroidInvestigationInput.Tap, "Not tapped: label suggests a consequential action.");
+                        NoteTap(targets, "Not tapped: label suggests a consequential action.", AndroidTouchOutcome.Skipped, "label suggests a consequential action");
                         continue;
                     }
                     if (modelProposalsOnly && TreeTapRestriction(before, at) is { } treeRestriction)
                     {
                         skipped++;
-                        Note(targets, AndroidInvestigationInput.Tap, $"Not tapped: {treeRestriction}.");
+                        NoteTap(targets, $"Not tapped: {treeRestriction}.", AndroidTouchOutcome.Skipped, treeRestriction);
                         continue;
                     }
                     if (!TryPoint(before, box, out var point))
                     {
                         skipped++;
-                        Note(targets, AndroidInvestigationInput.Tap, "Not tapped: the point was covered or outside the app.");
+                        NoteTap(targets, "Not tapped: the point was covered or outside the app.", AndroidTouchOutcome.Skipped, "the point was covered or outside the app");
                         continue;
                     }
                     var pointProblem = modelProposalsOnly ? viewport.PointProblem(before, box, targets) :
@@ -456,7 +504,7 @@ public sealed partial class AndroidInteractionExploration
                     if (pointProblem is not null)
                     {
                         skipped++;
-                        Note(targets, AndroidInvestigationInput.Tap, $"Not tapped: {pointProblem}.");
+                        NoteTap(targets, $"Not tapped: {pointProblem}.", AndroidTouchOutcome.Skipped, pointProblem);
                         continue;
                     }
                     var beforeMotion = viewport.Motion;
@@ -464,7 +512,7 @@ public sealed partial class AndroidInteractionExploration
                     if (reply.Status != "dispatched" || reply.Started <= 0)
                     {
                         var unavailable = InputProblem(reply.Status);
-                        Note(targets, AndroidInvestigationInput.Tap, unavailable);
+                        NoteTap(targets, unavailable, AndroidTouchOutcome.NotRun, unavailable.TrimEnd('.'));
                         direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click). {unavailable}";
                         if (UnsafeReply(reply))
                         {
@@ -486,8 +534,10 @@ public sealed partial class AndroidInteractionExploration
                     var focusNote = viewport.FocusHighlightNote(before, box);
                     foreach (var target in targets)
                     {
-                        var evidence = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) : result.Evidence;
+                        var (evidence, outcome) = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) :
+                            (result.Evidence, result.Outcome);
                         target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}{focusNote}");
+                        target.Touched(outcome);
                     }
                     direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
                         (skipped > 0 ? $" {skipped} points skipped." : "") +
@@ -545,7 +595,7 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         var picture = !modelProposalsOnly && start is not null && AndroidInvestigationPictures.CanUse(start) ? start : null;
-        var findings = rows.Select(row => row.Result(picture)).ToArray();
+        var findings = rows.Select(row => row.Result(picture, swipeCompleted, tabCompleted)).ToArray();
         return new(status, coverage, talkBack, keyboard, direct, findings, restoration,
             start?.App.Items?.SnapshotIndex, picture?.Frame?.Sequence)
         {
@@ -886,16 +936,17 @@ public sealed partial class AndroidInteractionExploration
         }
         if (clicks.Length > 1)
         {
-            return new("More than one matching click followed the tap; attribution is uncertain.");
+            return new("More than one matching click followed the tap; attribution is uncertain.") { Outcome = AndroidTouchOutcome.Unclear };
         }
         if (explicitProposal && events.Any(entry => entry.EventTypeName == "TYPE_VIEW_CLICKED" && Timed(entry, started)))
         {
-            return new("Android reported a click, but its source could not be tied to the sampled point.");
+            return new("Android reported a click, but its source could not be tied to the sampled point.") { Outcome = AndroidTouchOutcome.Unclear };
         }
         var responseArea = PointPictureRegion(box);
         if (explicitProposal && (beforeMotion?.Intersects(responseArea) == true || afterMotion?.Intersects(responseArea) == true))
         {
-            return new("Tap completed; motion at the sampled region prevented verification of a visual response. No Android click was matched.");
+            return new("Tap completed; motion at the sampled region prevented verification of a visual response. No Android click was matched.")
+                { Outcome = AndroidTouchOutcome.Unclear };
         }
         if (after?.Frame is { } picture && after.HasScreenCoordinates && SameWindow(before, after.App, compareLayer: !explicitProposal) &&
             before.Preview.StreamSession == after.Preview.StreamSession && before.Display?.Rotation == after.Display?.Rotation &&
@@ -904,7 +955,8 @@ public sealed partial class AndroidInteractionExploration
         {
             if (explicitProposal && FrameChangedOutside(before.Frame, picture, before.App.Window.Bounds, box, afterMotion))
             {
-                return new($"The picture changed at and beyond the sampled region (frame {picture.Sequence}); no target activation was verified.");
+                return new($"The picture changed at and beyond the sampled region (frame {picture.Sequence}); no target activation was verified.")
+                    { Outcome = AndroidTouchOutcome.Unclear };
             }
             return new($"Pixels at the target changed after the tap (frame {picture.Sequence}); no Android click was matched.",
                 AfterFrame: picture.Sequence);
@@ -971,16 +1023,17 @@ public sealed partial class AndroidInteractionExploration
             finding.Candidate.Item.Role != "Inline link").ToArray();
     }
 
-    private static string AttributeClick(AndroidInteractionTapResult result, AndroidAccessibilityEvent[] events,
-        AndroidLiveTreeItems original, AndroidInvestigationCandidate candidate)
+    private static (string Evidence, AndroidTouchOutcome Outcome) AttributeClick(AndroidInteractionTapResult result,
+        AndroidAccessibilityEvent[] events, AndroidLiveTreeItems original, AndroidInvestigationCandidate candidate)
     {
         if (result.ClickEvent is not { } index || events.FirstOrDefault(item => item.Index == index)?.Source is not { } source)
         {
-            return result.Evidence;
+            return (result.Evidence, result.ClickEvent.HasValue ? AndroidTouchOutcome.Unclear : result.Outcome);
         }
         if (candidate.Item.NodeIndex is not { } expected || candidate.Item.Role == "Inline link")
         {
-            return $"{result.Evidence} This establishes a click at the sampled point, not the identity of a separate control.";
+            return ($"{result.Evidence} This establishes a click at the sampled point, not the identity of a separate control.",
+                AndroidTouchOutcome.Unclear);
         }
         var key = NodeKey.Of(source);
         var nodes = original.Nodes.Where(node => node.VisibleToUser && NodeKey.Of(node) == key).Take(2).ToArray();
@@ -998,10 +1051,12 @@ public sealed partial class AndroidInteractionExploration
         }
         if (nodes.Length != 1)
         {
-            return $"Android reported a click at the point (event {index}), but the matched Android node was not uniquely identified.";
+            return ($"Android reported a click at the point (event {index}), but the matched Android node was not uniquely identified.",
+                AndroidTouchOutcome.Unclear);
         }
-        return nodes[0].Index == expected ? $"Android reported a click on the matched node (event {index}).{relabelled}" :
-            $"Android reported a click on another starting node ({nodes[0].Index}, event {index}), not on the matched node.{relabelled}";
+        return nodes[0].Index == expected ? ($"Android reported a click on the matched node (event {index}).{relabelled}", AndroidTouchOutcome.Click) :
+            ($"Android reported a click on another starting node ({nodes[0].Index}, event {index}), not on the matched node.{relabelled}",
+                AndroidTouchOutcome.ClickElsewhere);
 
         static bool SamePlace(AndroidAccessibilityNode a, AndroidAccessibilityNode b) =>
             a.WindowId == b.WindowId && a.PackageName == b.PackageName && a.ClassName == b.ClassName &&
@@ -1049,11 +1104,21 @@ public sealed partial class AndroidInteractionExploration
         return result;
     }
 
-    private static void Note(IEnumerable<Finding> rows, AndroidInvestigationInput input, string detail)
+    private static void NoteExplore(IEnumerable<Finding> rows, string detail, AndroidReachOutcome outcome, string? reason = null)
     {
         foreach (var row in rows)
         {
-            (input == AndroidInvestigationInput.Explore ? row.Explore : row.Touch).Add(detail);
+            row.Explore.Add(detail);
+            row.Explored(outcome, reason);
+        }
+    }
+
+    private static void NoteTap(IEnumerable<Finding> rows, string detail, AndroidTouchOutcome outcome, string? reason = null)
+    {
+        foreach (var row in rows)
+        {
+            row.Touch.Add(detail);
+            row.Touched(outcome, reason);
         }
     }
 
@@ -1098,20 +1163,82 @@ public sealed partial class AndroidInteractionExploration
         public List<string> Tab { get; } = [];
         public List<string> Touch { get; } = [];
         public List<AndroidInvestigationTapPictures> Pictures { get; } = [];
+        private (AndroidReachOutcome Outcome, string? Reason) _explore, _swipe, _tab;
+        private (AndroidTouchOutcome Outcome, string? Reason) _touch;
 
-        public AndroidInvestigationFinding Result(AndroidInteractionSnapshot? picture) => new(Candidate.Item,
-            Explore.Count > 0 ? Explore : [Candidate.SampleByTouch ? "Not sampled in this run." : "Not sampled for this item."],
-            Tab.Count > 0 ? Tab : ["Not verified by Tab in this run."],
-            Touch.Count > 0 ? Touch : [Candidate.TapSkipReason is { } reason ? $"Not tapped: {reason}." :
-                Candidate.Item.Enabled == false ? "Not tapped: Android reports disabled." :
-                Candidate.Tap ? "Not tested in this run." : "Not a direct-tap candidate."])
+        // A target sampled at more than one point keeps its strongest result.
+        public void Explored(AndroidReachOutcome outcome, string? reason = null) => Raise(ref _explore, outcome, reason);
+        public void Swiped() => Raise(ref _swipe, AndroidReachOutcome.Reached, null);
+        public void Tabbed() => Raise(ref _tab, AndroidReachOutcome.Reached, null);
+
+        public void Touched(AndroidTouchOutcome outcome, string? reason = null)
         {
-            ProposalIndex = Candidate.ProposalIndex,
-            Swipe = Swipe.Count > 0 ? Swipe : ["Not verified by TalkBack swipe in this run."],
-            StartingLocation = HasStartingLocation && picture is not null ?
-                AndroidInvestigationPictures.Locate(picture, Candidate.Item.Boxes) : null,
-            TapPictures = Pictures.ToArray()
-        };
+            if (outcome > _touch.Outcome || _touch.Reason is null && outcome == _touch.Outcome)
+            {
+                _touch = (outcome, reason);
+            }
+        }
+
+        private static void Raise(ref (AndroidReachOutcome Outcome, string? Reason) current, AndroidReachOutcome outcome, string? reason)
+        {
+            if (outcome > current.Outcome || current.Reason is null && outcome == current.Outcome)
+            {
+                current = (outcome, reason);
+            }
+        }
+
+        // Swipe and Tab stops are attributed only to a unique matched Android node,
+        // so absence means "not reached" only when that pass ran to its own end.
+        private (AndroidReachOutcome, string?) Traversal((AndroidReachOutcome Outcome, string? Reason) reached,
+            bool completed, string pass)
+        {
+            if (reached.Outcome == AndroidReachOutcome.Reached)
+            {
+                return reached;
+            }
+            if (Candidate.ProposalIndex is not null && Candidate.Item.NodeIndex is null)
+            {
+                return (AndroidReachOutcome.NoTreeMatch, $"no clear Android tree match, so a {pass} stop could not be tied to it");
+            }
+            if (Candidate.ProposalIndex is not null && Candidate.Item.Role == "Inline link")
+            {
+                return (AndroidReachOutcome.Unclear,
+                    $"an inline link shares its Android node with surrounding text, so a {pass} stop could not be tied to it");
+            }
+            return (completed ? AndroidReachOutcome.NotReached : AndroidReachOutcome.NotRun, null);
+        }
+
+        public AndroidInvestigationFinding Result(AndroidInteractionSnapshot? picture, bool swipeCompleted, bool tabCompleted)
+        {
+            var swipe = Traversal(_swipe, swipeCompleted, "swipe");
+            var tab = Traversal(_tab, tabCompleted, "Tab");
+            (AndroidTouchOutcome Outcome, string? Reason) touch = _touch.Outcome != AndroidTouchOutcome.NotRun || _touch.Reason is not null ? _touch :
+                Candidate.TapSkipReason is { } skip ? (AndroidTouchOutcome.Skipped, skip) :
+                Candidate.Item.Enabled == false ? (AndroidTouchOutcome.Skipped, "Android reports disabled") :
+                Candidate.Tap ? (AndroidTouchOutcome.NotRun, null) : (AndroidTouchOutcome.Skipped, "not a direct-tap candidate");
+            return new(Candidate.Item,
+                Explore.Count > 0 ? Explore : [Candidate.SampleByTouch ? "Not sampled in this run." : "Not sampled for this item."],
+                Tab.Count > 0 ? Tab : [tab.Item2 is { } tabReason ? $"Not verified by Tab: {tabReason}." : "Not verified by Tab in this run."],
+                Touch.Count > 0 ? Touch : [Candidate.TapSkipReason is { } reason ? $"Not tapped: {reason}." :
+                    Candidate.Item.Enabled == false ? "Not tapped: Android reports disabled." :
+                    Candidate.Tap ? "Not tested in this run." : "Not a direct-tap candidate."])
+            {
+                ProposalIndex = Candidate.ProposalIndex,
+                Swipe = Swipe.Count > 0 ? Swipe : [swipe.Item2 is { } swipeReason ? $"Not verified by TalkBack swipe: {swipeReason}." :
+                    "Not verified by TalkBack swipe in this run."],
+                StartingLocation = HasStartingLocation && picture is not null ?
+                    AndroidInvestigationPictures.Locate(picture, Candidate.Item.Boxes) : null,
+                TapPictures = Pictures.ToArray(),
+                SwipeOutcome = swipe.Item1,
+                SwipeReason = swipe.Item2,
+                ExploreOutcome = _explore.Outcome,
+                ExploreReason = _explore.Reason,
+                TabOutcome = tab.Item1,
+                TabReason = tab.Item2,
+                TouchOutcome = touch.Item1,
+                TouchReason = touch.Item2
+            };
+        }
     }
 
     private sealed class InvestigationViewport

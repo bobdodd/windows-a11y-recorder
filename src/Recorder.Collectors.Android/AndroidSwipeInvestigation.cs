@@ -8,7 +8,7 @@ public sealed partial class AndroidInteractionExploration
 
     private async Task<AndroidInteractionSnapshot> InvestigateSwipesAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot phase, AndroidLiveTreeItems original, List<Finding> findings, bool proposalsOnly,
-        Action<string> summary, IProgress<string>? progress, CancellationToken token)
+        Action<string> summary, Action completed, IProgress<string>? progress, CancellationToken token)
     {
         var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
         if (!before.App.Window.AccessibilityFocused ||
@@ -66,6 +66,7 @@ public sealed partial class AndroidInteractionExploration
                     matched++;
                     foreach (var target in targets)
                     {
+                        target.Swiped();
                         target.Swipe.Add($"{(proposalsOnly ? "Matched Android node reached" : "Reached")} " +
                             $"on swipe {step} ({(useRight ? "right" : "left")}); " +
                             $"accessibility focus (event {focus.Event}, tree {focus.Tree}).");
@@ -82,6 +83,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items. " +
                         "No new verified stop on the last left swipe. This is not proof of a traversal boundary.");
+                    completed();
                     return after;
                 }
                 right = false;
@@ -95,11 +97,13 @@ public sealed partial class AndroidInteractionExploration
                 {
                     summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items. " +
                         "No single current TalkBack focus was available for left swipes.");
+                    completed();
                     return after;
                 }
             }
             before = after;
         }
+        completed();
         return before;
     }
 

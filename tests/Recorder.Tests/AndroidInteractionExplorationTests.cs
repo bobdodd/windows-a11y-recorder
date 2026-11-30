@@ -680,9 +680,10 @@ public sealed class AndroidInteractionExplorationTests
         };
         var service = rig.Service(() => throw new InvalidOperationException());
         var start = service.Capture()!;
-        var plan = AndroidProposalInputPlan.Build(start,
-            [Proposal(first.Text, first.Bounds), Proposal(second.Text, second.Bounds), Proposal("Overlay glyph", first.Bounds)],
-            new("Fixture tree", [Match(first), Match(second), NoMatch]));
+        AndroidVisionProposal[] proposals =
+            [Proposal(first.Text, first.Bounds), Proposal(second.Text, second.Bounds), Proposal("Overlay glyph", first.Bounds)];
+        var matching = new AndroidProposalTreeReport("Fixture tree", [Match(first), Match(second), NoMatch]);
+        var plan = AndroidProposalInputPlan.Build(start, proposals, matching);
         // A fresh tree during discovery reindexes siblings, changes depth and
         // refreshes an unrelated focusable label outside the proposal points.
         rig.Publish(++tree, nodes: refreshed);
@@ -736,6 +737,37 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Contains("click on another starting node", Assert.Single(report.Findings[1].DirectTouch));
         Assert.Contains("overlaps proposal 1", Assert.Single(report.Findings[2].DirectTouch));
         Assert.All(rig.Markers, marker => Assert.DoesNotContain("Fixture other", marker));
+
+        // The structured outcomes behind the summary come from the same observations, not from the text.
+        Assert.Equal((AndroidReachOutcome.Reached, AndroidReachOutcome.Reached, AndroidReachOutcome.NotReached, AndroidTouchOutcome.Click),
+            Outcomes(report.Findings[0]));
+        Assert.Equal((AndroidReachOutcome.NotReached, AndroidReachOutcome.Reached, AndroidReachOutcome.Reached, AndroidTouchOutcome.ClickElsewhere),
+            Outcomes(report.Findings[1]));
+        Assert.Equal((AndroidReachOutcome.NoTreeMatch, AndroidReachOutcome.Unclear, AndroidReachOutcome.NoTreeMatch, AndroidTouchOutcome.Skipped),
+            Outcomes(report.Findings[2]));
+        Assert.StartsWith("TalkBack focused First switch", report.Findings[2].ExploreReason);
+        Assert.Contains("overlaps proposal 1", report.Findings[2].TouchReason);
+
+        var summary = AndroidInvestigationSummary.Build(proposals, matching, report, null);
+        Assert.Equal("3 of 3 vision targets need manual review. Each is listed below under the method that did not verify it.", summary.Headline);
+        Assert.Equal([
+            "TalkBack swipe: 1 of 3 reached.",
+            "TalkBack Explore by Touch: 2 of 3 reached.",
+            "Keyboard Tab: 1 of 3 reached.",
+            "Direct touch: 1 of 3 produced an Android click on the matched control."], summary.Counts);
+        Assert.Equal(["TalkBack: swipe or Explore by Touch", "Keyboard Tab", "Direct touch"],
+            summary.NeedsReview.Select(group => group.Method));
+        Assert.Equal([
+            "2. Second switch: swipe not reached; Explore by Touch reached.",
+            "3. Overlay glyph: swipe no tree match (no clear Android tree match, so a swipe stop could not be tied to it); " +
+                "Explore by Touch unclear (TalkBack focused First switch (item) at the point)."], summary.NeedsReview[0].Targets);
+        Assert.Equal("1. First switch: not reached.", summary.NeedsReview[1].Targets[0]);
+        Assert.Equal("2. Second switch: click on another control.", summary.NeedsReview[2].Targets[0]);
+        Assert.StartsWith("3. Overlay glyph: skipped (", summary.NeedsReview[2].Targets[1]);
+        Assert.Equal(new AndroidInvestigationSummaryRow(3, "Overlay glyph", "No clear match", "No tree match", "Unclear", "No tree match", "Skipped"),
+            summary.Rows[2]);
+        Assert.Equal("Reached", summary.Rows[0].Explore);
+        Assert.StartsWith("First switch (", summary.Rows[0].TreeMatch);
 
         void Focus(AndroidTreeNode target, string eventName, bool accessibility)
         {
@@ -797,6 +829,78 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Contains("1 Tab keys sent", report.Tab);
         Assert.Equal("Not run.", report.DirectTouch);
         Assert.Equal(["on", "off", "restored"], modes.Changes);
+        // A pass that stopped early, or never ran, is "not tested" rather than "not reached".
+        Assert.Equal((AndroidReachOutcome.NotRun, AndroidReachOutcome.NotReached, AndroidReachOutcome.NotRun, AndroidTouchOutcome.NotRun),
+            Outcomes(report.Findings[0]));
+        Assert.Equal("Android reported the hover only on a view covering the whole app window", report.Findings[0].ExploreReason);
+        Assert.Equal(AndroidReachOutcome.Skipped, report.Findings[1].ExploreOutcome);
+        Assert.NotNull(report.Findings[1].ExploreReason);
+    }
+
+    private static (AndroidReachOutcome, AndroidReachOutcome, AndroidReachOutcome, AndroidTouchOutcome) Outcomes(
+        AndroidInvestigationFinding finding) => (finding.SwipeOutcome, finding.ExploreOutcome, finding.TabOutcome, finding.TouchOutcome);
+
+    [Fact]
+    public void SummaryReportsEveryTargetReachedOnlyWhenAllFourMethodsVerifiedIt()
+    {
+        var item = new AndroidInteractionCandidate("Fixture play", "Click", [new(0, 0, 10, 10)], true, 4, "Button");
+        AndroidInvestigationFinding Finding(int index, AndroidTouchOutcome touch) => new(item, [], [], [])
+        {
+            ProposalIndex = index,
+            SwipeOutcome = AndroidReachOutcome.Reached,
+            ExploreOutcome = AndroidReachOutcome.Reached,
+            TabOutcome = AndroidReachOutcome.Reached,
+            TouchOutcome = touch
+        };
+        AndroidVisionProposal[] proposals = [Proposal("Fixture play", new(0, 0, 10, 10)), Proposal("Fixture stop", new(10, 0, 20, 10))];
+        AndroidInvestigationReport Run(params AndroidInvestigationFinding[] findings) =>
+            new("Investigation finished on the selected viewport.", "", "", "", "", findings, null, null, null);
+
+        var all = AndroidInvestigationSummary.Build(proposals, null,
+            Run(Finding(0, AndroidTouchOutcome.Click), Finding(1, AndroidTouchOutcome.Click)), null);
+        Assert.StartsWith("All 2 vision targets were reached by TalkBack swipe, Explore by Touch and Tab, and each tap", all.Headline);
+        Assert.Empty(all.NeedsReview);
+        Assert.All(all.Rows, row => Assert.Equal("Not compared", row.TreeMatch));
+
+        var pictureOnly = AndroidInvestigationSummary.Build(proposals, null,
+            Run(Finding(0, AndroidTouchOutcome.Click), Finding(1, AndroidTouchOutcome.PictureOnly) with { TouchReason = null }), null);
+        Assert.StartsWith("1 of 2 vision targets needs manual review.", pictureOnly.Headline);
+        Assert.Equal("2. Fixture stop: picture change only.", Assert.Single(Assert.Single(pictureOnly.NeedsReview).Targets));
+
+        // A proposal with no input finding at all is listed, never assumed reached.
+        var missing = AndroidInvestigationSummary.Build(proposals, null, Run(Finding(0, AndroidTouchOutcome.Click)), null);
+        Assert.Equal(new AndroidInvestigationSummaryRow(2, "Fixture stop", "Not compared", "Not tested", "Not tested", "Not tested", "Not tested"),
+            missing.Rows[1]);
+        Assert.Equal(3, missing.NeedsReview.Count);
+
+        var untested = AndroidInvestigationSummary.Build(proposals, null, null, "No phone input was sent.");
+        Assert.Equal("No input was tested on the 2 vision targets. No phone input was sent.", untested.Headline);
+        Assert.Empty(untested.Counts);
+    }
+
+    [Fact]
+    public void SavedReportIsOneAccessibleSelfContainedPage()
+    {
+        byte[] png = [0x89, 0x50, 0x4E, 0x47];
+        var html = AndroidInvestigationReportHtml.Write("Screen investigation report", [
+            new AndroidReportHeading(1, "Screen investigation report"),
+            new AndroidReportHeading(2, "Summary"),
+            new AndroidReportParagraph("Fixture <b>label</b> & \"quote\""),
+            new AndroidReportList(["1. Fixture play: not reached."]),
+            new AndroidReportTable("Outcome of each method", ["Vision target", "Direct touch"], [["1. Fixture play", "Click"]]),
+            new AndroidReportPicture(png, 120.4, 60, "Model box (0 to 1000): [1, 2, 3, 4].", "Crop with the model box outlined.")]);
+        Assert.StartsWith("<!DOCTYPE html>\n<html lang=\"en\">", html);
+        Assert.Contains("<title>Screen investigation report</title>", html);
+        Assert.Contains("<h1>Screen investigation report</h1>", html);
+        Assert.Contains("<h2>Summary</h2>", html);
+        Assert.Contains("<p>Fixture &lt;b&gt;label&lt;/b&gt; &amp; &quot;quote&quot;</p>", html);
+        Assert.Contains("<li>1. Fixture play: not reached.</li>", html);
+        Assert.Contains("<caption>Outcome of each method</caption>", html);
+        Assert.Contains("<th scope=\"col\">Direct touch</th>", html);
+        Assert.Contains("<tr><th scope=\"row\">1. Fixture play</th><td>Click</td></tr>", html);
+        Assert.Contains("<figcaption>Model box (0 to 1000): [1, 2, 3, 4].</figcaption>", html);
+        Assert.Contains($"<img src=\"data:image/png;base64,{Convert.ToBase64String(png)}\" width=\"120\" height=\"60\" alt=\"Crop with the model box outlined.\">", html);
+        Assert.DoesNotContain("http", html);
     }
 
     [Theory]

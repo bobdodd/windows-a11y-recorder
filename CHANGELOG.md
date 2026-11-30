@@ -184,6 +184,23 @@ Changes on `main` since 1.1.0, not yet released.
   still had keyboard focus from the Tab pass. The note also appears on
   some Explore by Touch points where only the focus band of the item
   explored before them reaches the edge of the checked area.
+- The screen investigation report now opens with a summary for quick
+  review. It counts how many vision targets TalkBack swipe, Explore by
+  Touch and keyboard Tab each reached, and how many taps produced an
+  Android click on the matched control. Under **Needs manual review** it
+  lists, by method, each target that a method did not verify, in words
+  such as not reached, unclear, skipped (with the reason), no tree match
+  or not tested. A results table follows with one row per target and one
+  column per method. The run details, model input screenshot and
+  per-target evidence with outlined crops follow as before. The summary
+  reads outcomes the run recorded for each target, not the report text,
+  and a pass that stopped early reports its untested targets as not
+  tested rather than not reached. Not yet validated on a phone.
+- **Save report...** (Ctrl+S) in the screen investigation window saves
+  the finished report as one self-contained HTML page, with headings, the
+  results table and the outlined screenshots embedded with text
+  alternatives. It offers Documents\Windows A11y Recorder and a file name
+  with the recording frame and time. Not yet validated on Windows.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

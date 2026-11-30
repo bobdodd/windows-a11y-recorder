@@ -670,7 +670,24 @@ slice's full test goes into a validation plan,
   TalkBack service, verifies restoration or reports a warning, and does not
   overwrite separate settings changes or restore app state. Paired markers
   summarize stages; the copyable per-proposal report remains live and is not
-  automatically filed under playback Checks. It does not prove completeness
+  automatically filed under playback Checks. The report opens with a
+  summary for quick review: per-method counts of reached targets and of
+  taps that produced an Android click on the matched control, a **Needs
+  manual review** list grouped by TalkBack (swipe or Explore by Touch),
+  keyboard Tab and direct touch, and a results table with one row per
+  vision target and one column per method. The summary reads outcomes
+  recorded per target as each observation is made, not the report text.
+  Reach outcomes are reached, unclear, not reached, no tree match, skipped
+  and not tested; touch outcomes are click on the matched control, click
+  on another control, picture change only, unclear, no response, skipped
+  and not tested. A target sampled more than once keeps its strongest
+  outcome. Swipe and Tab stops are credited only to a unique matched node,
+  so an unmatched target reads "no tree match", and a target is "not
+  reached" only when that pass ran to its own end; otherwise it is "not
+  tested". **Save report...** (Ctrl+S) writes the finished report, built
+  from the same blocks as the window, as one self-contained HTML page with
+  headings, a table with column and row headers, and the outlined
+  screenshots embedded as PNG with text alternatives. It does not prove completeness
   or negative reachability and does not test screen-reader activation,
   off-screen targets or long presses.
 - **Player.** The phone's frame takes the desktop's place, fitted to the

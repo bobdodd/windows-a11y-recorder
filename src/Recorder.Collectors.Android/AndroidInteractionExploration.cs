@@ -39,7 +39,11 @@ public sealed class AndroidInteractionSnapshot
     internal bool FeedsReady { get; }
 }
 
-public sealed record AndroidInteractionTapResult(string Evidence, long? ClickEvent = null, ulong? AfterFrame = null);
+public sealed record AndroidInteractionTapResult(string Evidence, long? ClickEvent = null, ulong? AfterFrame = null)
+{
+    public AndroidTouchOutcome Outcome { get; init; } = ClickEvent.HasValue ? AndroidTouchOutcome.Click :
+        AfterFrame.HasValue ? AndroidTouchOutcome.PictureOnly : AndroidTouchOutcome.NoResponse;
+}
 
 /// <summary>Reads a live viewport independently of TalkBack and optionally tests one confirmed point.</summary>
 public sealed partial class AndroidInteractionExploration

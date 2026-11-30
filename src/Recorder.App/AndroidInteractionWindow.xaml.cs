@@ -1,7 +1,10 @@
 using System.Diagnostics;
+using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Input;
+using Microsoft.Win32;
 using Recorder.Analysis;
 using Recorder.Collectors.Android;
 
@@ -12,6 +15,8 @@ public partial class AndroidInteractionWindow : Window
     private readonly CancellationTokenSource _closed = new();
     private bool _running = true;
     private bool _isClosed;
+    private IReadOnlyList<AndroidReportBlock>? _saved;
+    private string _savedName = "";
 
     public AndroidInteractionWindow(AndroidLivePreviewFrame? frame,
         AndroidLiveTreeSnapshot tree, IPhoneDisplay? display,
@@ -51,7 +56,12 @@ public partial class AndroidInteractionWindow : Window
                 var result = await task;
                 if (!_isClosed)
                 {
-                    Report.Document = AndroidInteractionReportDocument.Create(result);
+                    var created = DateTimeOffset.Now;
+                    var blocks = AndroidInteractionReportDocument.Compose(result, created);
+                    Report.Document = AndroidInteractionReportDocument.Render(blocks);
+                    _saved = blocks;
+                    _savedName = $"screen-investigation-{(result.Frame is { } shown ? $"frame-{shown}-" : "")}{created:yyyyMMdd-HHmmss}.html";
+                    SaveReport.IsEnabled = true;
                     ShowStatus(result.Status);
                 }
             }
@@ -144,8 +154,52 @@ public partial class AndroidInteractionWindow : Window
         }
     }
 
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        if (_saved is not { } blocks)
+        {
+            return;
+        }
+        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var folder = Path.Combine(documents, "Windows A11y Recorder");
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save the screen investigation report",
+            Filter = "Web page (*.html)|*.html",
+            DefaultExt = ".html",
+            AddExtension = true,
+            OverwritePrompt = true,
+            FileName = _savedName,
+            InitialDirectory = Directory.Exists(folder) ? folder : documents
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+        try
+        {
+            File.WriteAllText(dialog.FileName, AndroidInvestigationReportHtml.Write(AndroidInteractionReportDocument.Title, blocks),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            ShowStatus($"Report saved to {dialog.FileName}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("The Android investigation report could not be saved: {0}", ex.GetType().Name);
+            ShowStatus($"The report could not be saved. {ex.Message}");
+        }
+    }
+
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            if (SaveReport.IsEnabled)
+            {
+                Save_Click(sender, e);
+            }
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
