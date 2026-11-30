@@ -287,8 +287,11 @@ public sealed class AndroidNavigationGraph
             (inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotExplored) is var skipped and > 0 ? $", {skipped} not explored." : "."));
         foreach (var screen in _screens)
         {
+            var back = _edges.FirstOrDefault(edge => ReferenceEquals(edge.To, screen) && !edge.StaysOnScreen &&
+                edge.Method == AndroidNavigationMethod.Back);
             var found = screen.FoundBy is { } by ? $"first reached from {by.From.Name} by {by.Action} ({Word(by.Method)})" :
-                ReferenceEquals(screen, Home) ? "home" : "reached only by Back, the launcher or the tester";
+                ReferenceEquals(screen, Home) ? "home" :
+                back is not null ? $"first reached with Back on {back.From.Name}" : "reached only by the launcher entry or the tester";
             var line = screen.Kind == AndroidScreenKind.OutsideApp ?
                 $"{screen.Name}: {screen.Signature.PackageName}, {found}; not explored." :
                 $"{screen.Name}, {screen.Label}: {found}; {Word(screen.Progress)}" +
@@ -315,8 +318,17 @@ public sealed class AndroidNavigationGraph
         {
             lines.Add($"Back on {edge.From.Name} went to {edge.To.Name}, not {edge.Expected!.Name} as expected.");
         }
+        foreach (var from in _testerReturns)
+        {
+            lines.Add($"The recorder asked the tester to return the app to {Home.Name}" +
+                (from is null ? "" : $" from {from.Name}") + ", and the tester did so; the recorder confirmed it.");
+        }
         return lines;
     }
+
+    /// <summary>Notes that the tester put the app back on home when asked, from a screen when one is known.</summary>
+    public void TesterReturned(AndroidScreenNode? from) => _testerReturns.Add(from);
+    private readonly List<AndroidScreenNode?> _testerReturns = [];
 
     private AndroidScreenNode Add(AndroidScreenSignature signature, string label)
     {

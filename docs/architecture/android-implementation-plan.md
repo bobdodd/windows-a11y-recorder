@@ -774,8 +774,15 @@ slice's full test goes into a validation plan,
   home and select Continue; home is checked, with at most 3 requests. The
   run stops after 12 screen investigations or 60 minutes. The report has
   a per-screen summary, the navigation from the graph, and one section per
-  screen with headings a level lower than a single investigation. Stage 3
-  is activation by TalkBack and keyboard as edges of their own.
+  screen with headings a level lower than a single investigation. The
+  first phone run walked the navigation fixture as its README expects and
+  asked the tester for home after the caught Back. It also showed two
+  false stops, now fixed. A scroll event with both distances exactly 0,
+  from a list showing every item, whose items the tree shows unmoved, is
+  let through and noted as inference. The areas focused in the starting
+  tree stay out of the picture check for the whole investigation, because
+  the starting picture holds their focus shading. Stage 3 is activation by
+  TalkBack and keyboard as edges of their own.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

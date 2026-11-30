@@ -325,6 +325,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     graph.Record(from, "Tester", AndroidNavigationMethod.Tester, graph.Home);
                 }
+                graph.TesterReturned(from);
                 marker($"Recorder app exploration {tag}: {graph.Home.Name} was confirmed after the tester's return.");
                 stack.Clear();
                 stack.Add(graph.Home);
@@ -344,7 +345,7 @@ public sealed partial class AndroidInteractionExploration
         Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
     {
         progress?.Report($"Going to {route.Target.Name}.");
-        marker($"Recorder app exploration {tag}: going to {route.Target.Name} in {route.Steps.Count} steps.");
+        marker($"Recorder app exploration {tag}: going to {route.Target.Name} in {route.Steps.Count} {(route.Steps.Count == 1 ? "step" : "steps")}.");
         touched();
         if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
         {

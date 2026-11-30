@@ -104,8 +104,10 @@ internal static class AndroidInteractionReportDocument
                 continue;
             }
             var summary = AndroidInvestigationSummary.Build(detail.Proposals ?? [], detail.Tree, visit.Input, null);
-            var review = summary.NeedsReview.Sum(group => group.Targets.Count);
-            lines.Add($"{name}: {summary.Headline}" + (review == 0 ? "" : $" {review} entries need manual review; see its section."));
+            var headline = summary.Headline.EndsWith(AndroidInvestigationSummary.ListedBelow, StringComparison.Ordinal) ?
+                summary.Headline[..^AndroidInvestigationSummary.ListedBelow.Length] + "See its section for which methods did not verify them." :
+                summary.Headline;
+            lines.Add($"{name}: {headline}");
         }
         if (lines.Count > 0)
         {
@@ -117,7 +119,8 @@ internal static class AndroidInteractionReportDocument
             blocks.Paragraph("Screens are told apart by their window and the shape of their Android tree, not by their words, so " +
                 "two screens with the same shape are taken to be one: this is inference. Back was sent only on app screens " +
                 "other than home, and every arrival was checked. Returns by the launcher entry or the tester are the " +
-                "recorder's, not the app's.");
+                "recorder's, not the app's. A screen reached with Back counts as reached by each method that reached the " +
+                "screen Back was sent from, because Back is open to every user.");
             blocks.List(graph.Describe());
         }
         foreach (var visit in exploration.Screens)
@@ -201,6 +204,10 @@ internal static class AndroidInteractionReportDocument
             if (tested.MotionNotice is { } motion)
             {
                 blocks.Paragraph(motion);
+            }
+            if (tested.StillScrollNotice is { } still)
+            {
+                blocks.Paragraph(still);
             }
             if (tested.Restoration is { } restoration)
             {

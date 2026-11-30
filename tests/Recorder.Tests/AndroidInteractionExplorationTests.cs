@@ -1419,6 +1419,118 @@ public sealed class AndroidInteractionExplorationTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FocusShadingInTheStartingPictureDoesNotStopInputOnceFocusMovesOn(bool startFocused)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        // A dialog's button bar, shaded whole in the starting picture because it holds input focus.
+        var bar = Node(1, new(20, 200, 280, 300)) with { Focusable = true, Focused = startFocused };
+        var cancel = Node(2, new(150, 210, 210, 290)) with { Text = "Fixture cancel", Clickable = true, Focusable = true };
+        var ok = Node(3, new(215, 210, 275, 290)) with { Text = "Fixture ok", Clickable = true, Focusable = true };
+        rig.Preview.Publish(1, 2, 300, 500, Paint(bar.Bounds, 190, 190, 190), Started - 40_000_000);
+        rig.Publish(2, nodes: [root, bar, cancel, ok]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(cancel.Text, cancel.Bounds), Proposal(ok.Text, ok.Bounds)],
+            new("Fixture tree", [Match(cancel), Match(ok)]));
+        ulong frame = 2;
+        long tree = 2;
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                // Focus moves to a button: the bar loses its shading, and the focused button is shaded.
+                var focused = ++tabs == 1 ? cancel : ok;
+                rig.Preview.Publish(1, ++frame, 300, 500, Paint(focused.Bounds, 190, 190, 190), Started + 100_000_000);
+                rig.Publish(++tree, nodes: [root, bar with { Focused = false }, cancel with { Focused = focused == cancel },
+                    ok with { Focused = focused == ok }], at: Started + 100_000_000);
+                rig.Event("TYPE_VIEW_FOCUSED", focused, Started + 40_000_000);
+            }
+        };
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event("TYPE_VIEW_CLICKED", point.X < 213 ? cancel : ok, Started + 200_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        if (startFocused)
+        {
+            Assert.Contains("Investigation finished", report.Status);
+            Assert.StartsWith("2 Tab keys sent", report.Tab);
+            Assert.All(report.Findings, finding => Assert.Equal(AndroidTouchOutcome.Click, finding.TouchOutcome));
+        }
+        else
+        {
+            // Shading that Android does not explain by focus is still a change of screen.
+            Assert.Contains("changed outside detected motion", report.Status);
+            Assert.Contains("The last action before this stop was Tab 1.", report.Status);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task AScrollEventWithNoMovementOfAFullyShownListDoesNotStopInput(bool wholeList, bool itemsMove)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var list = Node(1, new(20, 100, 280, 400)) with { ClassName = "android.widget.ListView", Focusable = true };
+        AndroidTreeNode Item(int index, int top) => Node(index + 2, new(20, top, 280, top + 50)) with
+            { Text = $"Fixture item {index + 1}", Clickable = true };
+        AndroidTreeNode[] items = [Item(0, 100), Item(1, 150), Item(2, 200)];
+        rig.Publish(2, nodes: [root, list, .. items]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, items.Select(item => Proposal(item.Text, item.Bounds)).ToArray(),
+            new("Fixture tree", items.Select(Match).ToArray()));
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs > 1)
+                {
+                    return;
+                }
+                // Keyboard focus lays the list out, and Android's list reports a scroll with no distance.
+                rig.Publish(3, nodes: [root, list with { Focused = true },
+                    .. itemsMove ? items.Select(item => item with { Bounds = item.Bounds with { Top = item.Bounds.Top + 5 } }) : items],
+                    at: Started + 100_000_000);
+                rig.Event("TYPE_VIEW_FOCUSED", list, Started + 40_000_000);
+                rig.Event("TYPE_VIEW_SCROLLED", list, Started + 40_000_000, itemCount: 3, toIndex: wholeList ? 2 : 1);
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+            Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        if (wholeList && !itemsMove)
+        {
+            Assert.DoesNotContain("scrolling", report.Status);
+            Assert.True(tabs > 1);
+            Assert.StartsWith("Android reported a list scrolling (event ", report.StillScrollNotice);
+        }
+        else
+        {
+            Assert.Contains("Android reported an app view scrolling", report.Status);
+            Assert.Contains("The last action before this stop was Tab 1.", report.Status);
+            Assert.Null(report.StillScrollNotice);
+        }
+    }
+
     [Fact]
     public async Task ATapOnTextWithNoTouchActionIsReportedAsALookAlike()
     {
@@ -1820,6 +1932,11 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Equal(1, modes.Backs);
         Assert.Equal(0, app.BackOnHome);
         Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Tester && edge.To == graph.Home);
+        var lines = graph.Describe();
+        Assert.Contains(lines, line => line.StartsWith("Dialog 3, ", StringComparison.Ordinal) &&
+            line.Contains(": first reached with Back on Screen 2; ", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.StartsWith("The recorder asked the tester to return the app to Screen 1", StringComparison.Ordinal) &&
+            line.EndsWith(", and the tester did so; the recorder confirmed it.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -2043,9 +2160,10 @@ public sealed class AndroidInteractionExplorationTests
             });
 
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,
-            int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0) => Signals.Observe(new()
+            int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0,
+            int itemCount = 0, int toIndex = 0) => Signals.Observe(new()
         {
-            MaxScrollX = maxScrollX,
+            MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex,
             Index = ++_eventIndex, EventType = 1, EventTypeName = name, EventTimeMilliseconds = started / 1_000_000 + 60,
             ReceivedPhoneNanoseconds = started + 61_000_000, HandledPhoneNanoseconds = started + 63_000_000,
             WindowId = windowId ?? App.Id, DisplayId = 0, PackageName = package, Source = source, WindowChanges = windowChanges

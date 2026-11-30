@@ -274,7 +274,29 @@ Changes on `main` since 1.1.0, not yet released.
   screen's headline and review count, the app navigation as found, then a
   section per screen in the screen investigation layout, and saves as
   `app-exploration-<date>-<time>.docx`. Activation by TalkBack and keyboard
-  as routes is not built yet. Not yet run on a phone.
+  as routes is not built yet. First run on a phone with the navigation
+  fixture: the walk and the tester prompt worked, with the two early stops
+  below.
+- Fixed Tab stopping on a list that did not move. Android's list sends a
+  scroll event when it lays out, such as when Tab gives it focus. A scroll
+  event no longer stops input when both scroll distances are exactly 0,
+  the list shows every item from the first to the last, and the tree shows
+  the items inside it where they started. The picture and anchor checks
+  keep running, and the report notes each event let through, as
+  inference.
+- Fixed Tab stopping when focus left the control that had it in the
+  starting picture. Android shades a focused view, such as a dialog's
+  button bar, and every later picture is compared with the starting one,
+  so the shading going looked like a change of screen. The areas focused
+  in the starting tree now stay out of the picture check, under the same
+  half-window limit as other focus shading.
+- The exploration report's summary now says how many vision targets on
+  each screen need manual review without repeating the per-screen
+  pointer, the App navigation section says when the tester was asked for
+  home and that a screen reached with Back counts for each method that
+  reached the screen Back was sent from, a screen first reached with Back
+  says so, and a Back that lands on another screen or dialog says that
+  rather than describing a launcher reopen. Markers say "1 step".
 - The navigation fixture's Next screen now leads on: Open list opens a
   list whose three items open one item screen, Show dialog shows a
   dialog, Open caught Back screen opens a screen whose Back asks Leave

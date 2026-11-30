@@ -72,6 +72,7 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
 {
     public string Swipe { get; init; } = "Not run.";
     public string? MotionNotice { get; init; }
+    public string? StillScrollNotice { get; init; }
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
 }
 
@@ -701,6 +702,9 @@ public sealed partial class AndroidInteractionExploration
             start?.App.Items?.SnapshotIndex, picture?.Frame?.Sequence)
         {
             Swipe = swipe,
+            StillScrollNotice = guardedViewport?.StillScrolls is { Count: > 0 } still ?
+                $"Android reported a list scrolling ({Events(still)}) with no scroll distance while the list showed all of its items, " +
+                "and its items had not moved, so testing continued. This is inferred from the event and the tree; picture checks kept running." : null,
             MotionNotice = guardedViewport?.Picture is { MotionAllowed: true } moving ?
                 $"Repeated visual motion, such as video or animation, was detected over about {moving.MotionPercent}% of the app window " +
                 "and excluded from the screen-change check. It does not establish a response to input." : null,
@@ -766,7 +770,7 @@ public sealed partial class AndroidInteractionExploration
         for (var attempt = 0; attempt < 3; attempt++)
         {
             current = Capture();
-            mismatch = ReturnMismatch(viewport, current) ??
+            mismatch = ReturnMismatch(viewport, current, reopened.ByBack) ??
                 (current!.HasScreenCoordinates ? null : "the phone picture was not aligned with the reopened app window");
             if (mismatch is null)
             {
@@ -777,7 +781,8 @@ public sealed partial class AndroidInteractionExploration
         if (mismatch is not null)
         {
             marker($"Recorder screen investigation {tag}: the starting screen was not confirmed after the return.");
-            throw new InvestigationStop($"{opened} The starting screen was not confirmed: {mismatch}. Remaining input was not sent.");
+            throw new InvestigationStop($"{opened} The starting screen was not confirmed: {mismatch}." + (host?.ResumesLater == true ?
+                " Testing of this screen stopped here; any taps not yet sent continue on a later visit." : " Remaining input was not sent."));
         }
         viewport.Returned(current!);
         try
@@ -795,7 +800,7 @@ public sealed partial class AndroidInteractionExploration
         }
     }
 
-    private static string? ReturnMismatch(InvestigationViewport viewport, AndroidInteractionSnapshot? current)
+    private static string? ReturnMismatch(InvestigationViewport viewport, AndroidInteractionSnapshot? current, bool byBack = false)
     {
         var start = viewport.Start;
         if (current is null)
@@ -807,6 +812,11 @@ public sealed partial class AndroidInteractionExploration
             return "another app was still in front";
         }
         var window = current.App.Window;
+        if ((window.Id != start.App.Window.Id || window.DisplayId != start.App.Window.DisplayId) && byBack)
+        {
+            return "after Back the app was in a different window, such as another screen or a dialog of the app, " +
+                "so Back did not return to the starting screen";
+        }
         if (window.Id != start.App.Window.Id || window.DisplayId != start.App.Window.DisplayId)
         {
             return "the app came back in a different window, so it was not shown to be the same screen. " +
@@ -947,7 +957,11 @@ public sealed partial class AndroidInteractionExploration
             }
             if (entry.EventTypeName == "TYPE_VIEW_SCROLLED")
             {
-                throw Stop(ScrollReport(entry, current.App.Window.Bounds));
+                if (!IsStillScroll(entry) || !viewport.ItemsUnmoved(entry.Source!.Bounds, current.App.Items))
+                {
+                    throw Stop(ScrollReport(entry, current.App.Window.Bounds));
+                }
+                viewport.NoteStillScroll(entry.Index);
             }
             if (entry.EventTypeName is "TYPE_VIEW_LONG_CLICKED" or "TYPE_VIEW_TEXT_CHANGED" ||
                 entry.EventTypeName == "TYPE_VIEW_CLICKED" && (!afterTap || entry.Index != expectedClick))
@@ -963,6 +977,19 @@ public sealed partial class AndroidInteractionExploration
 
         static InvestigationStop Stop(string reason) => new(reason + " Remaining input was not sent.");
     }
+
+    /// <summary>
+    /// True for a scroll event that reports no movement: both scroll distances are exactly 0, not the -1 of
+    /// an unknown distance, and the list shows every item, from the first to the last. Android's AbsListView
+    /// sends one when it lays out, for example when it gains keyboard focus. The caller must still find the
+    /// items inside the scrolled view where they started; picture and anchor checks keep running.
+    /// </summary>
+    private static string Events(IReadOnlyList<long> indexes) => indexes.Count == 1 ? $"event {indexes[0]}" :
+        $"events {string.Join(", ", indexes.Take(indexes.Count - 1))} and {indexes[^1]}";
+
+    internal static bool IsStillScroll(AndroidAccessibilityEvent entry) =>
+        entry.Source is not null && entry.ScrollDeltaX == 0 && entry.ScrollDeltaY == 0 &&
+        entry.ItemCount > 0 && entry.FromIndex == 0 && entry.ToIndex == entry.ItemCount - 1;
 
     /// <summary>
     /// Describes a scroll stop from the event alone. Android reports -1 for an
@@ -1484,6 +1511,7 @@ public sealed partial class AndroidInteractionExploration
             Picture = ProposalsOnly && start.Frame is { } frame ? new(frame) : null;
             _original = _live = new(original);
             _last = original;
+            _startFocusAreas = FocusAreas(original.Nodes, start.App.Window.Bounds);
             _legacyNodes = ProposalsOnly ? [] : Nodes(original);
             var ids = proposals?.Select(finding => finding.Candidate.Item.NodeIndex).OfType<int>().ToHashSet() ?? [];
             _matchedTargets = _original.Nodes.Where(node => ids.Contains(node.Index))
@@ -1499,6 +1527,38 @@ public sealed partial class AndroidInteractionExploration
 
         public AndroidInteractionSnapshot Start { get; }
         public bool ProposalsOnly { get; }
+
+        /// <summary>The scroll events let through because they reported no movement; see <see cref="IsStillScroll"/>.</summary>
+        public IReadOnlyList<long> StillScrolls => _stillScrolls;
+        private readonly List<long> _stillScrolls = [];
+
+        public void NoteStillScroll(long index)
+        {
+            if (!_stillScrolls.Contains(index))
+            {
+                _stillScrolls.Add(index);
+            }
+        }
+
+        /// <summary>
+        /// True when the visible items inside a scrolled view are where they were on the starting screen:
+        /// the same items, by identity, at the same bounds. A view with no items inside it is not accepted.
+        /// </summary>
+        public bool ItemsUnmoved(AndroidNodeBounds scrolled, AndroidLiveTreeItems? items)
+        {
+            if (items is null)
+            {
+                return false;
+            }
+            // A node key includes its bounds, so equal keys are the same items at the same places.
+            static NodeKey[] Inside(IEnumerable<AndroidTreeNode> nodes, AndroidNodeBounds scrolled) => nodes
+                .Where(node => node.VisibleToUser && node.Bounds != scrolled && AndroidInteractionInventory.Contains(scrolled, node.Bounds))
+                .Select(NodeKey.Of).ToArray();
+            var before = Inside(_original.Nodes, scrolled);
+            var now = Inside(items.Nodes, scrolled);
+            return before.Length > 0 && before.Length == now.Length &&
+                before.ToHashSet().SetEquals(now);
+        }
 
         /// <summary>
         /// The window transition time Android reports for the screen under test. It starts as the starting
@@ -1527,6 +1587,7 @@ public sealed partial class AndroidInteractionExploration
         private long? _activityUntil;
         private readonly bool[] _inputTiles = new bool[AndroidPreviewSample.Columns * AndroidPreviewSample.Rows];
         private (AndroidNodeBounds Bounds, bool Whole)[] _focusAreas = [];
+        private readonly (AndroidNodeBounds Bounds, bool Whole)[] _startFocusAreas;
 
         /// <summary>
         /// Areas left out of the screen-change check: system windows above the app, such as the status
@@ -1534,7 +1595,9 @@ public sealed partial class AndroidInteractionExploration
         /// A node with input focus is left out whole, as in the point check, because Android and apps
         /// commonly shade a keyboard-focused view's whole area, unless it covers more than half of the
         /// app window, where a real change inside it must still be seen. The previous focus stays
-        /// excluded because the picture can lag behind the tree.
+        /// excluded because the picture can lag behind the tree. The focus of the starting tree stays
+        /// excluded throughout, because the starting picture, which every later picture is compared with,
+        /// holds its shading: once focus moves on, that shading goes, and its going is not a change of screen.
         /// </summary>
         public IReadOnlyList<AndroidPictureExclusion> PictureExclusions(AndroidInteractionSnapshot current, AndroidNodeBounds? tapped)
         {
@@ -1542,13 +1605,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 return [];
             }
-            var window = current.App.Window.Bounds;
-            var focused = (current.App.Items?.Nodes ?? [])
-                .Where(node => node.VisibleToUser && (node.AccessibilityFocused || node.Focused))
-                .Select(node => AndroidInteractionInventory.Intersection(node.Bounds, window) is { } box ?
-                    (Bounds: box, Whole: node.Focused && 2 * AreaOf(box) <= AreaOf(window)) : ((AndroidNodeBounds Bounds, bool Whole)?)null)
-                .OfType<(AndroidNodeBounds Bounds, bool Whole)>().ToArray();
-            var bands = focused.Concat(_focusAreas).Distinct()
+            var focused = FocusAreas(current.App.Items?.Nodes ?? [], current.App.Window.Bounds);
+            var bands = focused.Concat(_focusAreas).Concat(_startFocusAreas).Distinct()
                 .Select(area => AndroidPictureExclusion.Band(area.Bounds, frame.Width, frame.Height) is var ring && area.Whole ?
                     ring with { Inner = null } : ring)
                 .Distinct().ToArray();
@@ -1564,6 +1622,12 @@ public sealed partial class AndroidInteractionExploration
             }
             return current.Occluders.Select(area => new AndroidPictureExclusion(area)).Concat(bands).ToArray();
         }
+
+        private static (AndroidNodeBounds Bounds, bool Whole)[] FocusAreas(IEnumerable<AndroidTreeNode> nodes, AndroidNodeBounds window) => nodes
+            .Where(node => node.VisibleToUser && (node.AccessibilityFocused || node.Focused))
+            .Select(node => AndroidInteractionInventory.Intersection(node.Bounds, window) is { } box ?
+                (Bounds: box, Whole: node.Focused && 2 * AreaOf(box) <= AreaOf(window)) : ((AndroidNodeBounds Bounds, bool Whole)?)null)
+            .OfType<(AndroidNodeBounds Bounds, bool Whole)>().ToArray();
 
         private static long AreaOf(AndroidNodeBounds box) => (long)(box.Right - box.Left) * (box.Bottom - box.Top);
 

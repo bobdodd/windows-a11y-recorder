@@ -81,7 +81,7 @@ That is 5 screens and 2 dialogs inside the app, plus the other-app node. Every n
 
 ## Expected exploration walk
 
-Not yet run on a phone. With the first screen as home, the walk should go:
+First run on a phone at 9f317b9: steps 1 to 3 went as below, and the tester was asked for home after the caught Back. Two early stops on Tab 1 then left **List** and **Fixture dialog** partly investigated, so **Item** was never found. On **List**, Android's list sent a scroll event with no scroll distance when Tab focused it. On **Fixture dialog**, the button bar was shaded for input focus in the starting picture, and the shading went when Tab moved focus to Cancel. Both are fixed; a rerun should follow every step. With the first screen as home, the walk should go:
 
 1. **Home** gets every pass. Both Settings controls reopen the app from its launcher entry, Count taps stays, and Open next screen adds **Next screen**, which Back returns from.
 2. **Next screen** gets every pass. Return to start goes to home, which is on the way there, so the taps after it wait for a later visit.

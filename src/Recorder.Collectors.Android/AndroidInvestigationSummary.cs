@@ -14,6 +14,8 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     public const string ExploreMethod = "TalkBack Explore by Touch";
     public const string TabMethod = "Keyboard Tab";
     public const string TouchMethod = "Direct touch";
+    /// <summary>Ends the headline when targets need review; a summary of several screens leaves it out.</summary>
+    public const string ListedBelow = "Each is listed below under the method that did not verify it.";
     public const string LookAlikeGroup = "Looks like a control, but isn't";
     public const string LookAlikeNote = "Android declares no touch action where these were tapped, and nothing " +
         "responded to the tap. Each may be a control that does not work, or something that should not look like a control.";
@@ -113,7 +115,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         }
         else
         {
-            headline = $"{review} of {Targets(total)} {(review == 1 ? "needs" : "need")} manual review. Each is listed below under the method that did not verify it.";
+            headline = $"{review} of {Targets(total)} {(review == 1 ? "needs" : "need")} manual review. " + ListedBelow;
         }
         var counts = total == 0 || input is null ? Array.Empty<string>() : new[]
         {
