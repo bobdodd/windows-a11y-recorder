@@ -67,7 +67,7 @@ Every screen after the first is a native Views screen in the app's own task, por
 
 ## Expected navigation graph
 
-App exploration is not built yet. When it is, these are the nodes and edges it should find from the first screen as home, read from the recorder's screen-matching rule (window kind, type and title plus the shape of the Android tree). Node numbers follow the order found, so they can differ.
+**Explore app** in the live preview should find these nodes and edges from the first screen as home, read from the recorder's screen-matching rule (window kind, type and title plus the shape of the Android tree). Node numbers follow the order found, so they can differ.
 
 - **Home**: Open Android settings and Date and time each lead to one other-app node for Android Settings, which is never explored. Count taps stays on home. Open next screen leads to **Next screen**.
 - **Next screen**: Return to start leads to home. Open list, Show dialog and Open caught Back screen lead to **List**, **Fixture dialog** and **Caught Back**. Back leads to home, as expected.
@@ -79,3 +79,14 @@ App exploration is not built yet. When it is, these are the nodes and edges it s
 
 That is 5 screens and 2 dialogs inside the app, plus the other-app node. Every node but **Leave this screen?** is first reached by a direct tap; that dialog is reached only by Back.
 
+## Expected exploration walk
+
+Not yet run on a phone. With the first screen as home, the walk should go:
+
+1. **Home** gets every pass. Both Settings controls reopen the app from its launcher entry, Count taps stays, and Open next screen adds **Next screen**, which Back returns from.
+2. **Next screen** gets every pass. Return to start goes to home, which is on the way there, so the taps after it wait for a later visit.
+3. The recorder taps Open next screen and sends the remaining taps, touch only. Open list and Show dialog add **List** and **Fixture dialog**, each left with Back. Open caught Back screen adds **Caught Back**, but its Back arrives at **Leave this screen?**, so the window asks the tester to put the app back on home and select Continue. That Back is not sent again.
+4. **List**, **Item**, **Fixture dialog** and **Caught Back** are investigated, nearest first. A control that goes to a screen on the way, such as Return to list or OK, leaves the rest for a short touch-only visit.
+5. The run ends with every app screen investigated except **Leave this screen?**, which is never routed to and is listed as not investigated.
+
+The order in step 4 can differ with the model's proposal order. The report's App navigation section should match the graph above.

@@ -252,7 +252,29 @@ Changes on `main` since 1.1.0, not yet released.
   to home rather than restart the app, which might log them out. The
   graph records each input method separately and says per screen whether
   touch, TalkBack and keyboard reached it from home or were not tested.
-  The exploration loop that uses it is not built yet.
+  The exploration loop that uses it follows.
+- Added **Explore app** to the live Android preview, the second stage of
+  app exploration, for test apps only. The screen the app is on is home.
+  The recorder investigates it as **Investigate this screen** does, then
+  moves breadth first to the nearest screen not yet investigated and
+  investigates that, with no further input from the tester. A tap that
+  opens another screen of the app adds it to the graph, and the recorder
+  goes back with Android Back, never on home, and checks where Back
+  arrived. A tap that goes to a screen on the way there, such as home,
+  leaves the remaining taps for a later visit, which taps only and does
+  not ask the model again. Routes to the next screen turn TalkBack off and
+  tap the one Android node that matches the control that first reached
+  it; with no match or several, the recorder does not guess and tries
+  another way. When a Back arrives elsewhere, or the recorder cannot
+  tell how to return safely, a prompt in the window asks the tester to put
+  the app back on home without restarting it and select **Continue**; the
+  recorder checks home before going on and never sends that Back again.
+  Exploration stops after 12 screen investigations, 60 minutes, 3 tester
+  requests for one return or **Stop exploration**. The report gives each
+  screen's headline and review count, the app navigation as found, then a
+  section per screen in the screen investigation layout, and saves as
+  `app-exploration-<date>-<time>.docx`. Activation by TalkBack and keyboard
+  as routes is not built yet. Not yet run on a phone.
 - The navigation fixture's Next screen now leads on: Open list opens a
   list whose three items open one item screen, Show dialog shows a
   dialog, Open caught Back screen opens a screen whose Back asks Leave

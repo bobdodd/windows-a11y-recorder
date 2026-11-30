@@ -174,7 +174,12 @@ public partial class AndroidLivePreviewWindow : Window
         Close();
     }
 
-    private void InteractionsButton_Click(object sender, RoutedEventArgs e)
+    private void InteractionsButton_Click(object sender, RoutedEventArgs e) => OpenInvestigation(exploreApp: false);
+
+    private void ExploreButton_Click(object sender, RoutedEventArgs e) => OpenInvestigation(exploreApp: true);
+
+    // One investigation or exploration at a time: both send phone input through the same exploration service.
+    private void OpenInvestigation(bool exploreApp)
     {
         if (_interactionsWindow is { } open)
         {
@@ -191,7 +196,7 @@ public partial class AndroidLivePreviewWindow : Window
         var picture = start is null ? _preview.Current.Frame : start.Frame;
         var tree = start?.Tree ?? _liveTree.Current;
         var window = new AndroidInteractionWindow(picture, tree, _display, _exploration, start,
-            _visionProfile, _recordMarker, _trackExploration) { Owner = this };
+            _visionProfile, _recordMarker, _trackExploration, exploreApp) { Owner = this };
         PlaceTreeWindow(window);
         _interactionsWindow = window;
         window.Closed += (_, _) =>
@@ -201,7 +206,7 @@ public partial class AndroidLivePreviewWindow : Window
             {
                 if (IsActive && IsVisible)
                 {
-                    InteractionsButton.Focus();
+                    (exploreApp ? ExploreButton : InteractionsButton).Focus();
                 }
             }));
         };

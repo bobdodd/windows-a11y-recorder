@@ -757,9 +757,25 @@ slice's full test goes into a validation plan,
   screen was reached from home, not reached although every action on the
   way was tried, or not tested. Stage 1 is the graph model, the
   screen-matching rule and a larger navigation fixture, whose README
-  gives the expected graph. Then come the exploration loop with Back and
-  the tester prompt, activation by TalkBack and keyboard, and the report
-  section.
+  gives the expected graph. Stage 2 is the exploration loop, started by
+  **Explore app** in the live preview with no further input. Each screen
+  gets one model read and every investigation pass on its first visit. A
+  tap that opens a new app screen adds a node and the recorder returns
+  with Back; a tap that goes to a screen lower on the route, such as
+  home, marks the screen partly investigated, and its remaining taps are
+  sent on a later, touch-only visit that matches the first visit's
+  proposals to the fresh tree (at most 6 visits per screen). Route steps
+  turn TalkBack off and tap the single Android node that matches the
+  recorded control's class, resource name, text, description and bounds;
+  with none or several the step fails, and after 2 failures the screen is
+  marked not explored. Every arrival is checked. A Back that arrives
+  elsewhere is recorded as its own edge, that screen's Back is never sent
+  again, and the tester is asked, in the window, to return the app to
+  home and select Continue; home is checked, with at most 3 requests. The
+  run stops after 12 screen investigations or 60 minutes. The report has
+  a per-screen summary, the navigation from the graph, and one section per
+  screen with headings a level lower than a single investigation. Stage 3
+  is activation by TalkBack and keyboard as edges of their own.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

@@ -153,6 +153,30 @@ public sealed class AndroidNavigationGraphTests
         Assert.Equal("Screen 1, Start: home; investigated. Leads to Screen 2, Dialog 3, Other app 4.", lines[2]);
     }
 
+    [Fact]
+    public void PendingTapsMakeAPartlyInvestigatedScreenARouteTargetUntilSentAndGivingUpEndsIt()
+    {
+        var (graph, home, next, dialog) = Explored();
+        var control = new AndroidNavigationControl("Open next screen", new(0, 0, 10, 10)) { Text = "Open next screen" };
+        graph.Record(home, "Open next screen", AndroidNavigationMethod.Touch, next, control: control);
+        Assert.Null(graph.Record(next, "Back", AndroidNavigationMethod.Back, home, expected: home).Control);
+        graph.Finish(home);
+        graph.Finish(next, pending: [1, 2]);
+        Assert.Equal(AndroidScreenProgress.PartlyInvestigated, next.Progress);
+        graph.GiveUp(dialog, "the route to it went elsewhere 2 times");
+        Assert.Equal(AndroidScreenProgress.NotExplored, dialog.Progress);
+        var route = graph.NextRoute([home])!;
+        Assert.Same(next, route.Target);
+        Assert.Equal([1, 2], next.Pending.Order());
+        graph.Finish(next);
+        Assert.Equal((AndroidScreenProgress.Investigated, 2), (next.Progress, next.Visits));
+        Assert.Null(graph.NextRoute([home]));
+        var lines = graph.Describe();
+        Assert.Contains("2 investigated, 0 partly investigated, 0 not yet investigated, 1 not explored.", lines);
+        Assert.Contains(lines, line => line.StartsWith("Dialog 3, Leave?: first reached from Screen 1 by Show dialog (direct touch); " +
+            "not explored (the route to it went elsewhere 2 times).", StringComparison.Ordinal));
+    }
+
     private static (AndroidNavigationGraph, AndroidScreenNode, AndroidScreenNode, AndroidScreenNode) Explored()
     {
         var graph = new AndroidNavigationGraph(Sig("home"), "Start");

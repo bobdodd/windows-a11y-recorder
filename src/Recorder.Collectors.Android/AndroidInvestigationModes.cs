@@ -10,6 +10,7 @@ internal interface IAndroidInvestigationModes
     Task<string?> SetTalkBackAsync(bool on, CancellationToken cancellation);
     Task<string?> TabAsync(CancellationToken cancellation);
     Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation);
+    Task<string?> BackAsync(CancellationToken cancellation);
     Task<string?> RestoreAsync();
 }
 
@@ -17,7 +18,16 @@ internal interface IAndroidInvestigationModes
 /// The result of opening the app again from its launcher entry. Problem is null when Android accepted the request;
 /// Detail states what Android reported, such as bringing the app's existing task to the front.
 /// </summary>
-internal sealed record AndroidReopenResult(string? Problem, string Detail);
+internal sealed record AndroidReopenResult(string? Problem, string Detail)
+{
+    /// <summary>What the recorder did, for markers and the run status.</summary>
+    public string Way { get; init; } = "opened the app again from its launcher entry";
+
+    /// <summary>The start of the per-target sentence once the starting screen was confirmed.</summary>
+    public string Then { get; init; } = "The app was then opened again from its launcher entry";
+
+    public bool ByBack { get; init; }
+}
 
 /// <summary>Temporarily changes one known service without changing the other services or the global switch.</summary>
 internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial) : IAndroidInvestigationModes
@@ -99,9 +109,24 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
     }
 
     /// <summary>
+    /// Sends Android Back to the active user. App exploration sends it only on an app screen other than home,
+    /// because Back can end an app, and checks the screen it lands on.
+    /// </summary>
+    public async Task<string?> BackAsync(CancellationToken cancellation)
+    {
+        if (_user is null)
+        {
+            return "The active Android user was not verified for Back.";
+        }
+        var result = await ShellAsync($"[ \"$(am get-current-user)\" = '{_user}' ] && input -d 0 keyevent KEYCODE_BACK",
+            cancellation).ConfigureAwait(false);
+        return result.ExitCode == 0 && string.IsNullOrWhiteSpace(result.Text) ? null : "Android did not confirm the Back key command.";
+    }
+
+    /// <summary>
     /// Opens the app again with the same intent a launcher icon sends: the main action, the launcher category,
     /// and a new task that is reset only when the app asks for it. Android brings an existing task to the front
-    /// in the state it was last in. Back is never used, because Back can end an app. The app is never force-stopped.
+    /// in the state it was last in. Back is not used here, because Back can end an app. The app is never force-stopped.
     /// </summary>
     public async Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation)
     {

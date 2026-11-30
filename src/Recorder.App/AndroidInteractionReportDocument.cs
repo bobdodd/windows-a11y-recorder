@@ -60,6 +60,7 @@ internal static class AndroidInteractionReportDocument
     private static readonly Pen TreeCenter = Stroke(Brushes.Cyan, 2, dashed: true);
 
     public const string Title = "Screen investigation report";
+    public const string ExplorationTitle = "App exploration report";
 
     /// <summary>Builds the report once, so the window and a saved file show the same content and pictures.</summary>
     public static InvestigationReport Compose(AndroidModelDiscoveryReport report, DateTimeOffset created)
@@ -70,10 +71,79 @@ internal static class AndroidInteractionReportDocument
             (report.Frame is { } frame ? $" Recording frame {frame}." : "") +
             (report.Model is { } model ? $" Complex vision model: {model}." : "");
         blocks.Paragraph(context);
+        ComposeScreen(blocks, report, 2);
+        return blocks;
+    }
 
+    /// <summary>
+    /// The exploration report: a summary of each screen's targets that need manual review, the navigation the
+    /// exploration found, then one section per screen with the same content as a screen investigation report.
+    /// </summary>
+    public static InvestigationReport ComposeExploration(AndroidAppExplorationReport exploration, DateTimeOffset created)
+    {
+        var blocks = new InvestigationReport();
+        blocks.Heading(1, ExplorationTitle);
+        var model = exploration.Screens.Select(visit => (visit.Discovery.Detail as AndroidModelDiscoveryReport)?.Model)
+            .FirstOrDefault(name => name is not null);
+        blocks.Paragraph($"Created {created:yyyy-MM-dd HH:mm} (UTC{created:zzz})." +
+            (model is null ? "" : $" Complex vision model: {model}.") +
+            " The screen the app was on when the exploration started is taken as home.");
+        blocks.Heading(2, "Summary");
+        blocks.Paragraph($"Run status: {exploration.Status}");
+        if (exploration.Restoration is { } restoration)
+        {
+            blocks.Paragraph(restoration);
+        }
+        var lines = new List<string>();
+        foreach (var visit in exploration.Screens)
+        {
+            var name = $"{visit.Screen.Name}, {visit.Screen.Label}";
+            if (visit.Discovery.Detail is not AndroidModelDiscoveryReport detail || visit.Input is null)
+            {
+                lines.Add($"{name}: input not tested. {visit.InputUnavailable ?? visit.Discovery.Problem ?? ""}".TrimEnd());
+                continue;
+            }
+            var summary = AndroidInvestigationSummary.Build(detail.Proposals ?? [], detail.Tree, visit.Input, null);
+            var review = summary.NeedsReview.Sum(group => group.Targets.Count);
+            lines.Add($"{name}: {summary.Headline}" + (review == 0 ? "" : $" {review} entries need manual review; see its section."));
+        }
+        if (lines.Count > 0)
+        {
+            blocks.List(lines);
+        }
+        if (exploration.Graph is { } graph)
+        {
+            blocks.Heading(2, "App navigation");
+            blocks.Paragraph("Screens are told apart by their window and the shape of their Android tree, not by their words, so " +
+                "two screens with the same shape are taken to be one: this is inference. Back was sent only on app screens " +
+                "other than home, and every arrival was checked. Returns by the launcher entry or the tester are the " +
+                "recorder's, not the app's.");
+            blocks.List(graph.Describe());
+        }
+        foreach (var visit in exploration.Screens)
+        {
+            blocks.Heading(2, $"{visit.Screen.Name}: {visit.Screen.Label}");
+            if (visit.Discovery.Detail is AndroidModelDiscoveryReport detail)
+            {
+                ComposeScreen(blocks, detail with
+                {
+                    Status = visit.Input?.Status ?? detail.Status, Input = visit.Input, InputUnavailable = visit.InputUnavailable
+                }, 3);
+            }
+            else
+            {
+                blocks.Paragraph(visit.InputUnavailable ?? visit.Discovery.Problem ?? "Not investigated.");
+            }
+        }
+        return blocks;
+    }
+
+    /// <summary>One screen's sections, with the top heading at the given level.</summary>
+    private static void ComposeScreen(InvestigationReport blocks, AndroidModelDiscoveryReport report, int level)
+    {
         var proposals = report.Proposals ?? [];
         var summary = AndroidInvestigationSummary.Build(proposals, report.Tree, report.Input, report.InputUnavailable);
-        blocks.Heading(2, "Summary");
+        blocks.Heading(level, "Summary");
         if (report.Input is { } run)
         {
             blocks.Paragraph($"Run status: {run.Status}");
@@ -92,10 +162,10 @@ internal static class AndroidInteractionReportDocument
         }
         if (report.Input is not null && summary.NeedsReview.Count > 0)
         {
-            blocks.Heading(3, "Needs manual review");
+            blocks.Heading(level + 1, "Needs manual review");
             foreach (var group in summary.NeedsReview)
             {
-                blocks.Heading(4, group.Method);
+                blocks.Heading(level + 2, group.Method);
                 if (group.Method == AndroidInvestigationSummary.LookAlikeGroup)
                 {
                     blocks.Paragraph(AndroidInvestigationSummary.LookAlikeNote);
@@ -105,7 +175,7 @@ internal static class AndroidInteractionReportDocument
         }
         if (summary.Rows.Count > 0)
         {
-            blocks.Heading(2, "Results by vision target");
+            blocks.Heading(level, "Results by vision target");
             blocks.Table("Outcome of each method for each vision target",
                 ["Vision target", "Android tree match", "TalkBack swipe", "Explore by Touch", "Keyboard Tab", "Direct touch"],
                 summary.Rows.Select(row => (IReadOnlyList<string>)[$"{row.Number}. {row.Target}", row.TreeMatch,
@@ -116,7 +186,7 @@ internal static class AndroidInteractionReportDocument
                 "Not tested: the method did not reach this target before it ended or stopped. Each target's details follow below.");
         }
 
-        blocks.Heading(2, "How the test ran");
+        blocks.Heading(level, "How the test ran");
         blocks.Paragraph("Model proposals and Android declarations are not proof of interaction. Focus is not activation. " +
             "Proposals that share an Android node are not verified as separate controls. Untested or unverified does not mean unreachable.");
         blocks.Paragraph(report.Tree?.Summary ?? "Android tree matching not run. There was no usable model proposal list.");
@@ -150,29 +220,29 @@ internal static class AndroidInteractionReportDocument
         }
         if (report.InputPng is not { } png)
         {
-            return blocks;
+            return;
         }
 
         // Decode exactly the PNG submitted to the model, not a later live frame.
         using var stream = new MemoryStream(png, writable: false);
         var bitmap = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         var full = new AndroidNodeBounds(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
-        blocks.Heading(2, "Model input screenshot");
+        blocks.Heading(level, "Model input screenshot");
         var input = $"Model input screenshot: recording frame {report.Frame}, {full.Right} by {full.Bottom} pixels.";
         blocks.Add(Picture(input, "The phone screenshot sent to the vision model.", bitmap, full, null, null, maxHeight: 500));
 
         if (proposals.Count == 0)
         {
-            return blocks;
+            return;
         }
-        blocks.Heading(2, "Vision target details");
+        blocks.Heading(level, "Vision target details");
         blocks.Paragraph("Solid outlines show model proposals. Dashed outlines show Android tree bounds for clear matches. " +
             "Overlapping and repeated proposals are shown as returned.");
         for (var index = 0; index < proposals.Count; index++)
         {
             var proposal = proposals[index];
             var title = $"{index + 1}. {proposal.Label}";
-            blocks.Heading(3, title);
+            blocks.Heading(level + 1, title);
             var bounds = proposal.NormalizedBox;
             var caption = $"Model box (0 to 1000): [{bounds.Left}, {bounds.Top}, {bounds.Right}, {bounds.Bottom}].";
             var outline = proposal.ImageBounds(full.Right, full.Bottom);
@@ -220,7 +290,6 @@ internal static class AndroidInteractionReportDocument
                 }
             }
         }
-        return blocks;
     }
 
     /// <summary>Shows the report as selectable text, with headings and a table exposed to assistive technology.</summary>
@@ -246,7 +315,9 @@ internal static class AndroidInteractionReportDocument
                         1 => AutomationHeadingLevel.Level1,
                         2 => AutomationHeadingLevel.Level2,
                         3 => AutomationHeadingLevel.Level3,
-                        _ => AutomationHeadingLevel.Level4
+                        4 => AutomationHeadingLevel.Level4,
+                        5 => AutomationHeadingLevel.Level5,
+                        _ => AutomationHeadingLevel.Level6
                     });
                     break;
                 case ReportBlockKind.ListItem:
@@ -283,8 +354,8 @@ internal static class AndroidInteractionReportDocument
     }
 
     /// <summary>The report as a Word document with its pictures embedded and their descriptions as alternative text.</summary>
-    public static byte[] Word(InvestigationReport report) =>
-        WordReport.Write(Title, report.Blocks, key => report.Pictures.TryGetValue(key, out var picture)
+    public static byte[] Word(InvestigationReport report, string title = Title) =>
+        WordReport.Write(title, report.Blocks, key => report.Pictures.TryGetValue(key, out var picture)
             ? new WordPicture(picture.Png, picture.Width / 96) : null, ["Run status:"], contents: false);
 
     private static Table ResultsTable(string caption, IReadOnlyList<IReadOnlyList<string>> rows)

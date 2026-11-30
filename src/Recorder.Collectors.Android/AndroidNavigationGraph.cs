@@ -1,3 +1,5 @@
+using Recorder.Contracts;
+
 namespace Recorder.Collectors.Android;
 
 /// <summary>How an action in the navigation graph was taken.</summary>
@@ -46,6 +48,18 @@ public sealed class AndroidScreenNode
     /// <summary>The action that first reached this screen; null for home.</summary>
     public AndroidNavigationEdge? FoundBy { get; internal set; }
 
+    /// <summary>
+    /// Proposal indices whose direct tap was planned but not sent, because an earlier tap went back to a screen
+    /// on the way here and Back cannot return. A later visit taps only these.
+    /// </summary>
+    public IReadOnlySet<int> Pending { get; internal set; } = new HashSet<int>();
+
+    /// <summary>How many times this screen was investigated, including later visits.</summary>
+    public int Visits { get; internal set; }
+
+    /// <summary>Why the screen was not explored or not fully investigated, for the report.</summary>
+    public string? Note { get; internal set; }
+
     public string Name => Kind switch
     {
         AndroidScreenKind.Dialog => $"Dialog {Number}",
@@ -62,6 +76,9 @@ public sealed class AndroidScreenNode
 public sealed record AndroidNavigationEdge(AndroidScreenNode From, string Action, AndroidNavigationMethod Method,
     AndroidScreenNode To)
 {
+    /// <summary>The control the action was taken on, so a route can take it again; null for Back and the recorder's returns.</summary>
+    public AndroidNavigationControl? Control { get; init; }
+
     /// <summary>For Back, the screen it was expected to return to; null for other methods.</summary>
     public AndroidScreenNode? Expected { get; init; }
 
@@ -70,8 +87,25 @@ public sealed record AndroidNavigationEdge(AndroidScreenNode From, string Action
     public int Times { get; internal set; } = 1;
 }
 
+/// <summary>
+/// The control an action was taken on: the label shown for it, where it was on the screen, and the Android node
+/// matched to it, if any. A route finds the one node on the current screen with the same class, view id, text and
+/// description, and uses the box only when the control had no Android node.
+/// </summary>
+public sealed record AndroidNavigationControl(string Label, AndroidNodeBounds Box)
+{
+    public string? ClassName { get; init; }
+    public string? ViewId { get; init; }
+    public string? Text { get; init; }
+    public string? Description { get; init; }
+    public bool HasNode => ClassName is not null || ViewId is not null || Text is not null || Description is not null;
+}
+
 /// <summary>One step of a route: Back to the screen below, or an action that first reached the next screen.</summary>
-public sealed record AndroidNavigationStep(AndroidNavigationMethod Method, string Action, AndroidScreenNode Expected);
+public sealed record AndroidNavigationStep(AndroidNavigationMethod Method, string Action, AndroidScreenNode Expected)
+{
+    public AndroidNavigationControl? Control { get; init; }
+}
 
 /// <summary>The steps from where the phone is to the next screen to investigate, each checked on arrival.</summary>
 public sealed record AndroidNavigationRoute(AndroidScreenNode Target, IReadOnlyList<AndroidNavigationStep> Steps);
@@ -109,12 +143,15 @@ public sealed class AndroidNavigationGraph
     public (AndroidScreenNode Screen, bool Found) Arrive(AndroidScreenSignature signature, string label) =>
         _byKey.TryGetValue(signature.Key, out var known) ? (known, false) : (Add(signature, label), true);
 
+    /// <summary>The known screen with this signature, or null; nothing is added.</summary>
+    public AndroidScreenNode? Find(AndroidScreenSignature signature) => _byKey.GetValueOrDefault(signature.Key);
+
     /// <summary>
     /// Records that an action taken with one method left the phone on a screen. The first edge that reaches a
     /// screen other than by Back, the launcher or the tester is how the screen was found, and routes use it.
     /// </summary>
     public AndroidNavigationEdge Record(AndroidScreenNode from, string action, AndroidNavigationMethod method,
-        AndroidScreenNode to, AndroidScreenNode? expected = null)
+        AndroidScreenNode to, AndroidScreenNode? expected = null, AndroidNavigationControl? control = null)
     {
         _attempts.Add((from, action, method));
         if (_edges.FirstOrDefault(edge => ReferenceEquals(edge.From, from) && edge.Action == action && edge.Method == method &&
@@ -123,7 +160,11 @@ public sealed class AndroidNavigationGraph
             same.Times++;
             return same;
         }
-        var edge = new AndroidNavigationEdge(from, action, method, to) { Expected = method == AndroidNavigationMethod.Back ? expected : null };
+        var edge = new AndroidNavigationEdge(from, action, method, to)
+        {
+            Expected = method == AndroidNavigationMethod.Back ? expected : null,
+            Control = Activations.Contains(method) ? control : null
+        };
         _edges.Add(edge);
         if (to.FoundBy is null && !ReferenceEquals(to, Home) && !ReferenceEquals(from, to) && Activations.Contains(method))
         {
@@ -132,8 +173,29 @@ public sealed class AndroidNavigationGraph
         return edge;
     }
 
-    public void Finish(AndroidScreenNode screen, bool partly = false) =>
-        screen.Progress = partly ? AndroidScreenProgress.PartlyInvestigated : AndroidScreenProgress.Investigated;
+    /// <summary>
+    /// Marks a screen investigated, or partly investigated. Pending taps make a partly investigated screen a
+    /// route target again, until a later visit has sent them.
+    /// </summary>
+    public void Finish(AndroidScreenNode screen, bool partly = false, IEnumerable<int>? pending = null, string? note = null)
+    {
+        var left = pending?.ToHashSet() ?? [];
+        screen.Pending = left;
+        screen.Visits++;
+        screen.Progress = partly || left.Count > 0 ? AndroidScreenProgress.PartlyInvestigated : AndroidScreenProgress.Investigated;
+        screen.Note = note ?? screen.Note;
+    }
+
+    /// <summary>Marks a screen the exploration will not route to again, with the reason for the report.</summary>
+    public void GiveUp(AndroidScreenNode screen, string note)
+    {
+        screen.Pending = new HashSet<int>();
+        screen.Note = note;
+        if (screen.Progress == AndroidScreenProgress.NotInvestigated)
+        {
+            screen.Progress = AndroidScreenProgress.NotExplored;
+        }
+    }
 
     /// <summary>The screens from home to this one along the actions that first reached each, home first.</summary>
     public IReadOnlyList<AndroidScreenNode> PathTo(AndroidScreenNode screen)
@@ -148,7 +210,7 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>
     /// The route from the screens that led to where the phone is (home first) to the nearest screen not yet
-    /// investigated, or null when none is left. The stack must start at home; after an unexpected arrival the
+    /// investigated, or partly investigated with taps pending, or null when none is left. The stack must start at home; after an unexpected arrival the
     /// caller asks the tester to return to home and passes home alone.
     /// </summary>
     public AndroidNavigationRoute? NextRoute(IReadOnlyList<AndroidScreenNode> stack)
@@ -158,7 +220,8 @@ public sealed class AndroidNavigationGraph
             throw new ArgumentException("The route must start from home.", nameof(stack));
         }
         AndroidNavigationRoute? best = null;
-        foreach (var target in _screens.Where(screen => screen.Progress == AndroidScreenProgress.NotInvestigated))
+        foreach (var target in _screens.Where(screen => screen.Progress == AndroidScreenProgress.NotInvestigated ||
+            screen.Progress == AndroidScreenProgress.PartlyInvestigated && screen.Pending.Count > 0))
         {
             var path = PathTo(target);
             if (!ReferenceEquals(path[0], Home))
@@ -178,7 +241,7 @@ public sealed class AndroidNavigationGraph
             for (var at = shared; at < path.Count; at++)
             {
                 var edge = path[at].FoundBy!;
-                steps.Add(new(edge.Method, edge.Action, path[at]));
+                steps.Add(new(edge.Method, edge.Action, path[at]) { Control = edge.Control });
             }
             if (best is null || steps.Count < best.Steps.Count)
             {
@@ -220,14 +283,16 @@ public sealed class AndroidNavigationGraph
             $"{Home.Name}, {Home.Label}, taken as home" + (outside > 0 ? $", and {Count(outside, "other app")} opened from it." : "."));
         lines.Add($"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.Investigated)} investigated, " +
             $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.PartlyInvestigated)} partly investigated, " +
-            $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotInvestigated)} not yet investigated.");
+            $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotInvestigated)} not yet investigated" +
+            (inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotExplored) is var skipped and > 0 ? $", {skipped} not explored." : "."));
         foreach (var screen in _screens)
         {
             var found = screen.FoundBy is { } by ? $"first reached from {by.From.Name} by {by.Action} ({Word(by.Method)})" :
                 ReferenceEquals(screen, Home) ? "home" : "reached only by Back, the launcher or the tester";
             var line = screen.Kind == AndroidScreenKind.OutsideApp ?
                 $"{screen.Name}: {screen.Signature.PackageName}, {found}; not explored." :
-                $"{screen.Name}, {screen.Label}: {found}; {Word(screen.Progress)}.";
+                $"{screen.Name}, {screen.Label}: {found}; {Word(screen.Progress)}" +
+                (screen.Note is { } note ? $" ({note})." : ".");
             var stays = _edges.Where(edge => ReferenceEquals(edge.From, screen) && edge.StaysOnScreen).Select(edge => edge.Action).Distinct().Count();
             // Returns by the launcher entry or the tester are the recorder's, not the app's, so they lead nowhere.
             var leads = _edges.Where(edge => ReferenceEquals(edge.From, screen) && !edge.StaysOnScreen &&

@@ -16,15 +16,28 @@ public partial class AndroidInteractionWindow : Window
     private bool _isClosed;
     private InvestigationReport? _saved;
     private string _savedName = "";
+    private string _savedTitle = AndroidInteractionReportDocument.Title;
+    private readonly bool _exploreApp;
+    private TaskCompletionSource<bool>? _tester;
 
     public AndroidInteractionWindow(AndroidLivePreviewFrame? frame,
         AndroidLiveTreeSnapshot tree, IPhoneDisplay? display,
         AndroidInteractionExploration? exploration, AndroidInteractionSnapshot? start,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem)>> vision,
-        Func<string, bool> marker, Action<Task> track)
+        Func<string, bool> marker, Action<Task> track, bool exploreApp = false)
     {
         InitializeComponent();
+        _exploreApp = exploreApp;
         RunStatus.Text = "Preparing one screenshot for model discovery.";
+        if (exploreApp)
+        {
+            Title = "App exploration";
+            RunStatus.Text = "Preparing to explore the app. The screen it is on now is taken as home.";
+            Report.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, AndroidInteractionReportDocument.ExplorationTitle);
+            Report.SetValue(System.Windows.Automation.AutomationProperties.HelpTextProperty,
+                "Select text and use Ctrl+C to copy. The summary lists each screen found, the app navigation, then one section per screen with its vision targets and separate swipe, Explore by Touch, Tab, and direct-touch findings.");
+            CloseReport.Content = "_Stop exploration";
+        }
         Closed += (_, _) =>
         {
             _isClosed = true;
@@ -47,6 +60,11 @@ public partial class AndroidInteractionWindow : Window
                     ShowStatus(status);
                 }
             });
+            if (exploreApp)
+            {
+                await ExploreAsync(progress);
+                return;
+            }
             var task = RunAsync(progress);
             track(task.ContinueWith(_ => { }, CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
@@ -89,6 +107,96 @@ public partial class AndroidInteractionWindow : Window
                 }
             }
         }
+
+        async Task ExploreAsync(IProgress<string> progress)
+        {
+            var task = exploration is null
+                ? Task.FromResult(new AndroidAppExplorationReport("No live app viewport was available. No input was sent.", null, [], null))
+                : exploration.ExploreAppAsync(start, (snapshot, token) => DiscoverAsync(snapshot, progress, token), RematchAsync, AskTesterAsync, marker, progress, _closed.Token);
+            track(task.ContinueWith(_ => { }, CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
+            try
+            {
+                var result = await task;
+                if (!_isClosed)
+                {
+                    var created = DateTimeOffset.Now;
+                    var composed = AndroidInteractionReportDocument.ComposeExploration(result, created);
+                    Report.Document = AndroidInteractionReportDocument.Render(composed);
+                    _saved = composed;
+                    _savedTitle = AndroidInteractionReportDocument.ExplorationTitle;
+                    _savedName = $"app-exploration-{created:yyyyMMdd-HHmmss}.docx";
+                    SaveReport.IsEnabled = true;
+                    ShowStatus(result.Status);
+                }
+            }
+            catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+            {
+                if (!_isClosed)
+                {
+                    ShowStatus("App exploration was cancelled.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning("Android app exploration stopped: {0}", ex.GetType().Name);
+                if (!_isClosed)
+                {
+                    ShowStatus("The app exploration report could not be completed.");
+                }
+            }
+            finally
+            {
+                _running = false;
+                if (!_isClosed)
+                {
+                    HideTesterPrompt();
+                    CloseReport.Content = "_Close report";
+                    CloseReport.IsEnabled = true;
+                }
+            }
+        }
+
+        // One model read per screen, on the screen's own frame, then the same tree matching as a single investigation.
+        async Task<AndroidScreenDiscovery> DiscoverAsync(AndroidInteractionSnapshot snapshot, IProgress<string> progress, CancellationToken token)
+        {
+            if (snapshot.Frame is not { } shown)
+            {
+                return new(null, null, "Visual discovery not assessed. No recorded phone screenshot was available.");
+            }
+            var tag = Guid.NewGuid().ToString("N")[..8];
+            if (!marker($"Recorder model discovery {tag}: started; frame {shown.Sequence}."))
+            {
+                return new(null, null, "Visual discovery not assessed. The recording no longer accepts annotations.");
+            }
+            AndroidModelDiscoveryReport discovered;
+            try
+            {
+                discovered = await AndroidInteractionScan.ReadAsync(shown, vision, progress, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (discovered.Proposals is { } modelProposals)
+                {
+                    var matching = await Task.Run(() => AndroidProposalTreeMatching.Compare(shown, snapshot.Tree, display, modelProposals, token), token)
+                        .ConfigureAwait(false);
+                    discovered = discovered with { ScreenSize = (shown.Width, shown.Height), Tree = matching };
+                }
+            }
+            finally
+            {
+                marker($"Recorder model discovery {tag}: ended; frame {shown.Sequence}.");
+            }
+            return new(discovered.Proposals, discovered.Tree, discovered.Proposals is null ? discovered.Status : null)
+            {
+                Detail = discovered
+            };
+        }
+
+        // A later visit matches the first visit's proposals against the fresh tree; the model is not asked again.
+        Task<AndroidProposalTreeReport?> RematchAsync(AndroidInteractionSnapshot snapshot,
+            IReadOnlyList<AndroidVisionProposal> proposals, CancellationToken token) =>
+            snapshot.Frame is not { } shown
+                ? Task.FromResult<AndroidProposalTreeReport?>(null)
+                : Task.Run<AndroidProposalTreeReport?>(() => AndroidProposalTreeMatching.Compare(shown, snapshot.Tree, display, proposals, token), token);
 
         async Task<AndroidModelDiscoveryReport> RunAsync(IProgress<string> progress)
         {
@@ -137,7 +245,51 @@ public partial class AndroidInteractionWindow : Window
         }
     }
 
-    internal void Stop() => _closed.Cancel();
+    internal void Stop()
+    {
+        _closed.Cancel();
+        _tester?.TrySetResult(false);
+    }
+
+    // Shows the request on the window and waits for Continue. Stop exploration or closing the window ends it.
+    private Task<bool> AskTesterAsync(string message, CancellationToken token)
+    {
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registration = token.Register(() => answer.TrySetResult(false));
+        _ = answer.Task.ContinueWith(_ => registration.Dispose(), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_isClosed || token.IsCancellationRequested)
+            {
+                answer.TrySetResult(false);
+                return;
+            }
+            _tester = answer;
+            TesterMessage.Text = message;
+            TesterPrompt.Visibility = Visibility.Visible;
+            TesterContinue.IsEnabled = true;
+            TesterContinue.Focus();
+            var peer = UIElementAutomationPeer.FromElement(TesterMessage) ?? UIElementAutomationPeer.CreatePeerForElement(TesterMessage);
+            peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }));
+        return answer.Task;
+    }
+
+    private void TesterContinue_Click(object sender, RoutedEventArgs e)
+    {
+        var answer = _tester;
+        HideTesterPrompt();
+        RunStatus.Focus();
+        answer?.TrySetResult(true);
+    }
+
+    private void HideTesterPrompt()
+    {
+        _tester = null;
+        TesterPrompt.Visibility = Visibility.Collapsed;
+        TesterMessage.Text = "";
+    }
 
     private void Close_Click(object sender, RoutedEventArgs e)
     {
@@ -145,7 +297,7 @@ public partial class AndroidInteractionWindow : Window
         {
             Stop();
             CloseReport.IsEnabled = false;
-            ShowStatus("Stopping screen investigation.");
+            ShowStatus(_exploreApp ? "Stopping app exploration." : "Stopping screen investigation.");
         }
         else
         {
@@ -163,7 +315,7 @@ public partial class AndroidInteractionWindow : Window
         var folder = Path.Combine(documents, "Windows A11y Recorder");
         var dialog = new SaveFileDialog
         {
-            Title = "Save the screen investigation report",
+            Title = _exploreApp ? "Save the app exploration report" : "Save the screen investigation report",
             Filter = "Word document (*.docx)|*.docx",
             DefaultExt = ".docx",
             AddExtension = true,
@@ -177,7 +329,7 @@ public partial class AndroidInteractionWindow : Window
         }
         try
         {
-            File.WriteAllBytes(dialog.FileName, AndroidInteractionReportDocument.Word(report));
+            File.WriteAllBytes(dialog.FileName, AndroidInteractionReportDocument.Word(report, _savedTitle));
             ShowStatus($"Report saved to {dialog.FileName}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

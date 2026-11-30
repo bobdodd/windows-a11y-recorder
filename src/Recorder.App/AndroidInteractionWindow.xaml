@@ -10,19 +10,31 @@
   <Grid Margin="14">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
     <local:SelectableText x:Name="RunStatus" Margin="0,0,0,10" TextWrapping="Wrap" IsTabStop="True"
                           FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
-    <RichTextBox Grid.Row="1" x:Name="Report" IsReadOnly="True" IsUndoEnabled="False" AllowDrop="False"
+    <Border Grid.Row="1" x:Name="TesterPrompt" Visibility="Collapsed" Margin="0,0,0,10" Padding="10"
+            BorderThickness="2" BorderBrush="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}">
+      <StackPanel>
+        <local:SelectableText x:Name="TesterMessage" TextWrapping="Wrap" IsTabStop="True"
+                              AutomationProperties.LiveSetting="Assertive"
+                              AutomationProperties.Name="Tester help needed" />
+        <Button x:Name="TesterContinue" MinHeight="44" Padding="14,0" Margin="0,8,0,0" HorizontalAlignment="Left"
+                Content="C_ontinue" Click="TesterContinue_Click"
+                AutomationProperties.HelpText="Select after you have put the app back on its home screen. The recorder checks the screen before it continues." />
+      </StackPanel>
+    </Border>
+    <RichTextBox Grid.Row="2" x:Name="Report" IsReadOnly="True" IsUndoEnabled="False" AllowDrop="False"
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="9"
                  CommandManager.PreviewExecuted="Report_PreviewExecuted"
                  AutomationProperties.Name="Screen investigation report"
                  AutomationProperties.HelpText="Select text and use Ctrl+C to copy. The summary lists vision targets that need manual review by method, then a results table and each proposal's Android tree match and separate swipe, Explore by Touch, Tab, and direct-touch findings.">
       <FlowDocument PagePadding="0" />
     </RichTextBox>
-    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
       <Button x:Name="SaveReport" MinHeight="44" Padding="14,0" Margin="0,0,10,0" IsEnabled="False"
               Content="_Save report..." Click="Save_Click" ToolTip="Save this report as a Word document with its screenshots (Ctrl+S)"
               AutomationProperties.HelpText="Saves one Word document with the summary, results table, details and screenshots. Available when the investigation ends." />

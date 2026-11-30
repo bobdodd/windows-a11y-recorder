@@ -39,6 +39,7 @@
     </Grid.RowDefinitions>
     <StackPanel Margin="0,0,0,10">
       <local:SelectableText Text="Investigate this screen sends one full phone screenshot to the project's complex vision model, then checks the suggestions against the Android tree and tests how they can be reached. Use a test screen only: this sends phone input, may activate controls, and may temporarily change TalkBack. Leave the phone untouched during the investigation." />
+      <local:SelectableText Margin="0,6,0,0" Text="Explore app takes the screen the app is on now as home, investigates it the same way, then follows the controls that open other screens and investigates each one. It returns with Back only on app screens other than home, checks every return, and asks the tester for help when it cannot return safely. Use the test app only." />
       <local:SelectableText x:Name="PreviewStatus"
                             Margin="0,6,0,0" FontWeight="SemiBold"
                             AutomationProperties.LiveSetting="Polite" />
@@ -54,6 +55,9 @@
       <Button x:Name="InteractionsButton" MinHeight="44" Padding="12,0" Margin="0,0,8,0"
               Content="_Investigate this screen" Click="InteractionsButton_Click"
               AutomationProperties.HelpText="Reports model proposals, Android tree matches, TalkBack swipe and Explore by Touch, Tab, and direct-tap evidence. This sends input and can activate controls. Use only on a test screen." />
+      <Button x:Name="ExploreButton" MinHeight="44" Padding="12,0" Margin="0,0,8,0"
+              Content="_Explore app" Click="ExploreButton_Click"
+              AutomationProperties.HelpText="Investigates this screen as home, then each app screen its controls open, and reports the app navigation. This sends input, activates controls and sends Back on app screens other than home. Use only on the test app." />
       <Button x:Name="CloseButton" MinHeight="44" MinWidth="110"
               Content="_Close preview" Click="CloseButton_Click" />
     </WrapPanel>

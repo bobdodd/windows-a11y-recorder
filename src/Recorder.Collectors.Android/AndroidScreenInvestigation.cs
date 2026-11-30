@@ -120,9 +120,15 @@ public sealed partial class AndroidInteractionExploration
         AndroidInvestigationInventory inventory, Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation) =>
         InvestigateFromAsync(start, (_, _) => Task.FromResult(inventory), marker, progress, cancellation);
 
+    /// <summary>
+    /// Investigates one screen. App exploration passes a navigation host, which records each tap in the graph and
+    /// decides how a tap that left the screen returns; a later visit to finish pending taps is touch only, so the
+    /// Explore by Touch, swipe and Tab passes are not repeated.
+    /// </summary>
     private async Task<AndroidInvestigationReport> InvestigateFromAsync(AndroidInteractionSnapshot? start,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidInvestigationInventory>> inventory,
-        Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation)
+        Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation,
+        bool touchOnly = false, IAndroidNavigationHost? host = null)
     {
         if (Interlocked.Exchange(ref _investigating, 1) != 0)
         {
@@ -208,169 +214,178 @@ public sealed partial class AndroidInteractionExploration
                     (Box: group.First().Box, Rows: group.Select(entry => entry.Row).Distinct().ToArray())).ToArray();
             var clickCountLabel = modelProposalsOnly ? "clicks at sampled points" : "matched clicks";
 
-            progress?.Report($"Testing TalkBack Explore by Touch ({Math.Min(ExploreLimit, explorePoints.Length)} point limit). Leave the phone untouched.");
             token.ThrowIfCancellationRequested();
             viewport.EndActivityObservation(verifiedStart);
             modeTouched = true;
-            _lastAction = "the switch to TalkBack on";
-            var mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
-            await _modeSettle(token).ConfigureAwait(false);
-            var phase = await VerifyAsync(viewport, verifiedStart.Cursor, token, beforeMode: verifiedStart).ConfigureAwait(false);
-            if (mode is not null)
+            string? mode = null;
+            var phase = verifiedStart;
+            if (touchOnly)
             {
-                talkBack = "Unavailable. " + mode;
-                swipe = "Unavailable. " + mode;
+                talkBack = swipe = "Not run on this visit; see the first visit.";
             }
             else
             {
-                int sent = 0, observed = 0, reached = 0, skipped = 0, wholeWindow = 0;
-                var retriedMode = false;
-                talkBack = "Interrupted before a point was tested.";
-                // Recomputed after skips too, so trailing skipped points are not
-                // reported as still to be sampled.
-                string ExploreSummary() =>
-                    $"{sent} point samples completed; {observed} corroborated as touch exploration; {reached} mapped focus observations." +
-                    (wholeWindow > 0 ? $" At {wholeWindow} of them, Android reported the hover only on a view covering the whole app window, " +
-                        "not on an item at the point, and no TalkBack accessibility focus event followed." : "") +
-                    (skipped > 0 ? $" {skipped} points skipped; see the individual reasons below." : "") +
-                    (sent + skipped < explorePoints.Length ? $" {explorePoints.Length - sent - skipped} planned points not yet sampled." : "");
-                foreach (var (box, targets) in explorePoints)
+                progress?.Report($"Testing TalkBack Explore by Touch ({Math.Min(ExploreLimit, explorePoints.Length)} point limit). Leave the phone untouched.");
+                _lastAction = "the switch to TalkBack on";
+                mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
+                await _modeSettle(token).ConfigureAwait(false);
+                phase = await VerifyAsync(viewport, verifiedStart.Cursor, token, beforeMode: verifiedStart).ConfigureAwait(false);
+                if (mode is not null)
                 {
-                    if (sent >= ExploreLimit)
+                    talkBack = "Unavailable. " + mode;
+                    swipe = "Unavailable. " + mode;
+                }
+                else
+                {
+                    int sent = 0, observed = 0, reached = 0, skipped = 0, wholeWindow = 0;
+                    var retriedMode = false;
+                    talkBack = "Interrupted before a point was tested.";
+                    // Recomputed after skips too, so trailing skipped points are not
+                    // reported as still to be sampled.
+                    string ExploreSummary() =>
+                        $"{sent} point samples completed; {observed} corroborated as touch exploration; {reached} mapped focus observations." +
+                        (wholeWindow > 0 ? $" At {wholeWindow} of them, Android reported the hover only on a view covering the whole app window, " +
+                            "not on an item at the point, and no TalkBack accessibility focus event followed." : "") +
+                        (skipped > 0 ? $" {skipped} points skipped; see the individual reasons below." : "") +
+                        (sent + skipped < explorePoints.Length ? $" {explorePoints.Length - sent - skipped} planned points not yet sampled." : "");
+                    foreach (var (box, targets) in explorePoints)
                     {
-                        break;
-                    }
-                    if (CountDue())
-                    {
-                        progress?.Report($"TalkBack Explore by Touch: {sent} sampled, {skipped} skipped, {explorePoints.Length} planned.");
-                    }
-                    var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
-                    if (ExplorePointProblem(viewport, before, box, targets, out var point) is { } problem)
-                    {
-                        skipped++;
-                        NoteExplore(targets, $"Not sampled: {problem}.", AndroidReachOutcome.Skipped, problem);
-                        continue;
-                    }
-                    var reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
-                    // Starting a service is asynchronous. Retry only a positive refusal
-                    // that cannot have sent any input, and recheck the frozen scope.
-                    if (sent == 0 && !retriedMode && reply.Status == "talkback-unavailable")
-                    {
-                        retriedMode = true;
-                        await _modeSettle(token).ConfigureAwait(false);
-                        before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
-                        if (ExplorePointProblem(viewport, before, box, targets, out point) is { } retryProblem)
+                        if (sent >= ExploreLimit)
+                        {
+                            break;
+                        }
+                        if (CountDue())
+                        {
+                            progress?.Report($"TalkBack Explore by Touch: {sent} sampled, {skipped} skipped, {explorePoints.Length} planned.");
+                        }
+                        var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
+                        if (ExplorePointProblem(viewport, before, box, targets, out var point) is { } problem)
                         {
                             skipped++;
-                            NoteExplore(targets, $"Not sampled: {retryProblem}.", AndroidReachOutcome.Skipped, retryProblem);
+                            NoteExplore(targets, $"Not sampled: {problem}.", AndroidReachOutcome.Skipped, problem);
                             continue;
                         }
-                        reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
-                    }
-                    if (reply.Status != "dispatched" || reply.Started <= 0)
-                    {
-                        var unavailable = InputProblem(reply.Status);
-                        NoteExplore(targets, unavailable, AndroidReachOutcome.NotRun, unavailable.TrimEnd('.'));
-                        talkBack = $"{sent} completed point samples; {reached} mapped focus observations. {unavailable}";
-                        if (UnsafeReply(reply))
+                        var reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
+                        // Starting a service is asynchronous. Retry only a positive refusal
+                        // that cannot have sent any input, and recheck the frozen scope.
+                        if (sent == 0 && !retriedMode && reply.Status == "talkback-unavailable")
                         {
-                            throw new InvestigationStop(unavailable);
-                        }
-                        break;
-                    }
-                    sent++;
-                    var exploreFocusNote = viewport.FocusHighlightNote(before, box);
-                    var exploreCounts = targets.Select(target => target.Explore.Count).ToArray();
-                    _lastAction = $"Explore by Touch at ({point.X}, {point.Y})";
-                    talkBack = $"{sent} completed point samples; {reached} mapped focus observations. Pass interrupted.";
-                    await _settle(token).ConfigureAwait(false);
-                    phase = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
-                    var events = Events(before);
-                    var observedExplore = ExploreGesture(events, reply.Started, before.App.Window.Id);
-                    if (observedExplore)
-                    {
-                        observed++;
-                    }
-                    var focus = observedExplore ? VerifiedFocus(phase, before, events, reply.Started, explore: true,
-                        compareLayer: !modelProposalsOnly) : null;
-                    if (focus is { } hit && AndroidInteractionInventory.Contains(hit.Node.Bounds,
-                        new(point.X, point.Y, point.X + 1, point.Y + 1)))
-                    {
-                        var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly);
-                        if (modelProposalsOnly)
-                        {
-                            matched = matched.Intersect(targets).ToArray();
-                        }
-                        if (matched.Count > 0)
-                        {
-                            reached++;
-                            foreach (var target in matched)
+                            retriedMode = true;
+                            await _modeSettle(token).ConfigureAwait(false);
+                            before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+                            if (ExplorePointProblem(viewport, before, box, targets, out point) is { } retryProblem)
                             {
-                                target.Explored(AndroidReachOutcome.Reached);
-                                target.Explore.Add(modelProposalsOnly
-                                    ? $"Matched Android node reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}."
-                                    : $"Reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}.");
+                                skipped++;
+                                NoteExplore(targets, $"Not sampled: {retryProblem}.", AndroidReachOutcome.Skipped, retryProblem);
+                                continue;
+                            }
+                            reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
+                        }
+                        if (reply.Status != "dispatched" || reply.Started <= 0)
+                        {
+                            var unavailable = InputProblem(reply.Status);
+                            NoteExplore(targets, unavailable, AndroidReachOutcome.NotRun, unavailable.TrimEnd('.'));
+                            talkBack = $"{sent} completed point samples; {reached} mapped focus observations. {unavailable}";
+                            if (UnsafeReply(reply))
+                            {
+                                throw new InvestigationStop(unavailable);
+                            }
+                            break;
+                        }
+                        sent++;
+                        var exploreFocusNote = viewport.FocusHighlightNote(before, box);
+                        var exploreCounts = targets.Select(target => target.Explore.Count).ToArray();
+                        _lastAction = $"Explore by Touch at ({point.X}, {point.Y})";
+                        talkBack = $"{sent} completed point samples; {reached} mapped focus observations. Pass interrupted.";
+                        await _settle(token).ConfigureAwait(false);
+                        phase = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+                        var events = Events(before);
+                        var observedExplore = ExploreGesture(events, reply.Started, before.App.Window.Id);
+                        if (observedExplore)
+                        {
+                            observed++;
+                        }
+                        var focus = observedExplore ? VerifiedFocus(phase, before, events, reply.Started, explore: true,
+                            compareLayer: !modelProposalsOnly) : null;
+                        if (focus is { } hit && AndroidInteractionInventory.Contains(hit.Node.Bounds,
+                            new(point.X, point.Y, point.X + 1, point.Y + 1)))
+                        {
+                            var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly);
+                            if (modelProposalsOnly)
+                            {
+                                matched = matched.Intersect(targets).ToArray();
+                            }
+                            if (matched.Count > 0)
+                            {
+                                reached++;
+                                foreach (var target in matched)
+                                {
+                                    target.Explored(AndroidReachOutcome.Reached);
+                                    target.Explore.Add(modelProposalsOnly
+                                        ? $"Matched Android node reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}."
+                                        : $"Reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}.");
+                                }
+                            }
+                            var elsewhere = $"TalkBack focused {AndroidTalkBackExploration.ItemLabel(hit.Node)} at the point";
+                            var detail = $"At ({point.X}, {point.Y}), TalkBack reached {AndroidTalkBackExploration.ItemLabel(hit.Node)} " +
+                                $"(event {hit.Event}, tree {hit.Tree}); this proposal was not verified.";
+                            foreach (var target in targets.Except(matched))
+                            {
+                                // Without a unique matched node, the focused item might be this target.
+                                NoteExplore([target], detail, target.Candidate.Item.NodeIndex is null ?
+                                    AndroidReachOutcome.Unclear : AndroidReachOutcome.NotReached, elsewhere);
                             }
                         }
-                        var elsewhere = $"TalkBack focused {AndroidTalkBackExploration.ItemLabel(hit.Node)} at the point";
-                        var detail = $"At ({point.X}, {point.Y}), TalkBack reached {AndroidTalkBackExploration.ItemLabel(hit.Node)} " +
-                            $"(event {hit.Event}, tree {hit.Tree}); this proposal was not verified.";
-                        foreach (var target in targets.Except(matched))
+                        else
                         {
-                            // Without a unique matched node, the focused item might be this target.
-                            NoteExplore([target], detail, target.Candidate.Item.NodeIndex is null ?
-                                AndroidReachOutcome.Unclear : AndroidReachOutcome.NotReached, elsewhere);
+                            var hover = observedExplore ? ExploreHover(events, reply.Started, before) : ExploreHoverKind.Other;
+                            if (hover == ExploreHoverKind.WholeWindowOnly)
+                            {
+                                wholeWindow++;
+                            }
+                            NoteExplore(targets, !observedExplore ?
+                                $"At ({point.X}, {point.Y}), Android completed the gesture; touch-exploration events were not verified." :
+                                hover == ExploreHoverKind.WholeWindowOnly ?
+                                $"At ({point.X}, {point.Y}), touch exploration was observed, but Android reported the hover only on a view covering the whole app window, " +
+                                "not on an item at the point, and no TalkBack accessibility focus event followed." :
+                                hover == ExploreHoverKind.NoFocusEvent ?
+                                $"At ({point.X}, {point.Y}), touch exploration was observed, but no TalkBack accessibility focus event followed." :
+                                $"At ({point.X}, {point.Y}), exploration was observed but no app item focus was verified.",
+                                observedExplore ? AndroidReachOutcome.NotReached : AndroidReachOutcome.Unclear,
+                                !observedExplore ? "touch-exploration events were not verified" :
+                                hover == ExploreHoverKind.WholeWindowOnly ? "Android reported the hover only on a view covering the whole app window" :
+                                "no TalkBack focus on an item at the point was verified");
                         }
+                        foreach (var (target, count) in targets.Zip(exploreCounts))
+                        {
+                            if (exploreFocusNote.Length > 0 && target.Explore.Count > count)
+                            {
+                                target.Explore[^1] += exploreFocusNote;
+                            }
+                        }
+                        talkBack = ExploreSummary();
                     }
-                    else
+                    if (sent + skipped > 0)
                     {
-                        var hover = observedExplore ? ExploreHover(events, reply.Started, before) : ExploreHoverKind.Other;
-                        if (hover == ExploreHoverKind.WholeWindowOnly)
-                        {
-                            wholeWindow++;
-                        }
-                        NoteExplore(targets, !observedExplore ?
-                            $"At ({point.X}, {point.Y}), Android completed the gesture; touch-exploration events were not verified." :
-                            hover == ExploreHoverKind.WholeWindowOnly ?
-                            $"At ({point.X}, {point.Y}), touch exploration was observed, but Android reported the hover only on a view covering the whole app window, " +
-                            "not on an item at the point, and no TalkBack accessibility focus event followed." :
-                            hover == ExploreHoverKind.NoFocusEvent ?
-                            $"At ({point.X}, {point.Y}), touch exploration was observed, but no TalkBack accessibility focus event followed." :
-                            $"At ({point.X}, {point.Y}), exploration was observed but no app item focus was verified.",
-                            observedExplore ? AndroidReachOutcome.NotReached : AndroidReachOutcome.Unclear,
-                            !observedExplore ? "touch-exploration events were not verified" :
-                            hover == ExploreHoverKind.WholeWindowOnly ? "Android reported the hover only on a view covering the whole app window" :
-                            "no TalkBack focus on an item at the point was verified");
+                        talkBack = ExploreSummary();
                     }
-                    foreach (var (target, count) in targets.Zip(exploreCounts))
+                    if (sent == 0 && skipped == explorePoints.Length)
                     {
-                        if (exploreFocusNote.Length > 0 && target.Explore.Count > count)
-                        {
-                            target.Explore[^1] += exploreFocusNote;
-                        }
+                        talkBack = skipped == 0 ? "No exploration points were planned." :
+                            $"All {skipped} exploration points were skipped; see the individual reasons below.";
                     }
-                    talkBack = ExploreSummary();
-                }
-                if (sent + skipped > 0)
-                {
-                    talkBack = ExploreSummary();
-                }
-                if (sent == 0 && skipped == explorePoints.Length)
-                {
-                    talkBack = skipped == 0 ? "No exploration points were planned." :
-                        $"All {skipped} exploration points were skipped; see the individual reasons below.";
-                }
-                if (_investigationSwipe is not null)
-                {
-                    phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
-                        summary => swipe = summary, () => swipeCompleted = true, progress, token).ConfigureAwait(false);
+                    if (_investigationSwipe is not null)
+                    {
+                        phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
+                            summary => swipe = summary, () => swipeCompleted = true, progress, token).ConfigureAwait(false);
+                    }
                 }
             }
 
             phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
-            progress?.Report("Testing keyboard Tab without TalkBack intercepting it.");
+            progress?.Report(touchOnly ? "Turning TalkBack off for direct taps." : "Testing keyboard Tab without TalkBack intercepting it.");
             token.ThrowIfCancellationRequested();
-            _lastAction = "the switch to TalkBack off for keyboard testing";
+            _lastAction = touchOnly ? "the switch to TalkBack off for direct taps" : "the switch to TalkBack off for keyboard testing";
             mode = await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
             await _modeSettle(token).ConfigureAwait(false);
             phase = await VerifyAsync(viewport, phase.Cursor, token, beforeMode: phase).ConfigureAwait(false);
@@ -382,8 +397,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 var seen = new HashSet<NodeKey>();
                 int sent = 0, consecutiveUnverified = 0;
-                keyboard = "No Tab key sent.";
-                for (var step = 1; step <= TabLimit; step++)
+                keyboard = touchOnly ? "Not run on this visit; see the first visit." : "No Tab key sent.";
+                for (var step = 1; step <= (touchOnly ? 0 : TabLimit); step++)
                 {
                     if (CountDue())
                     {
@@ -456,17 +471,25 @@ public sealed partial class AndroidInteractionExploration
                 }
 
                 progress?.Report($"Testing apparent controls with direct taps ({Math.Min(TapLimit, tapPoints.Length)} tap limit). The app can react.");
-                int tapped = 0, clicks = 0, visual = 0, skipped = 0, returns = 0;
+                int tapped = 0, clicks = 0, visual = 0, skipped = 0, returns = 0, backReturns = 0;
+                var resumesLater = false;
                 string Returns(bool stopped)
                 {
                     var left = returns + (stopped ? 1 : 0);
                     var taps = left == 1 ? "1 tap left the screen" : $"{left} taps left the screen";
+                    var way = backReturns == 0 ? "the app was opened again from its launcher entry" :
+                        backReturns == returns ? "Back was sent on the screen the tap opened" :
+                        $"the recorder returned ({backReturns} by Back, {returns - backReturns} from the launcher entry)";
+                    var later = tapped + skipped < tapPoints.Length ? "so the remaining taps continue on a later visit." :
+                        "and no planned taps were left.";
                     return left == 0 ? "" :
-                        !stopped && left == 1 ? $" {taps}; the app was opened again from its launcher entry and the starting screen was confirmed." :
-                        !stopped ? $" {taps}; each time the app was opened again from its launcher entry and the starting screen was confirmed." :
-                        returns == 0 ? $" {taps}; the starting screen was not confirmed after it, so testing stopped." :
+                        !stopped && left == 1 ? $" {taps}; {way} and the starting screen was confirmed." :
+                        !stopped ? $" {taps}; each time {way} and the starting screen was confirmed." :
+                        returns == 0 ? $" {taps}; " + (resumesLater ? $"it went to a screen on the way here, {later}" :
+                            "the starting screen was not confirmed after it, so testing stopped.") :
                         $" {taps}; the starting screen was confirmed after the first {(returns == 1 ? "" : $"{returns} ")}" +
-                            "and not after the last, so testing stopped.";
+                            (resumesLater ? $"and the last went to a screen on the way here, {later}" :
+                                "and not after the last, so testing stopped.");
                 }
                 string Direct(bool stopped = false) =>
                     $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
@@ -584,30 +607,41 @@ public sealed partial class AndroidInteractionExploration
                         target.Touched(outcome, reason);
                     }
                     direct = Direct();
+                    var control = host is null ? null : ControlOf(targets[0], original, box);
                     if (left is not null)
                     {
+                        AndroidReopenResult way;
                         try
                         {
-                            phase = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token)
-                                .ConfigureAwait(false);
+                            (phase, way) = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token,
+                                host, control).ConfigureAwait(false);
                         }
                         catch (InvestigationStop)
                         {
                             // The run status gives the reason; the target and the direct-touch line must not read as a confirmed return.
+                            resumesLater = host?.ResumesLater == true;
                             foreach (var target in targets)
                             {
-                                target.Touch.Add("The starting screen was not confirmed after this tap, so testing stopped here; the run status says why.");
+                                target.Touch.Add(resumesLater ?
+                                    "This tap went to a screen on the way here, which Back cannot return from, so testing of this screen stopped here" +
+                                    (tapped + skipped < tapPoints.Length ? "; the remaining taps continue on a later visit." : "; no planned taps were left.") :
+                                    "The starting screen was not confirmed after this tap, so testing stopped here; the run status says why.");
                             }
                             direct = Direct(stopped: true);
                             throw;
                         }
                         foreach (var target in targets)
                         {
-                            target.Touch.Add("The app was then opened again from its launcher entry, and the starting screen was confirmed before testing continued.");
+                            target.Touch.Add($"{way.Then}, and the starting screen was confirmed before testing continued.");
                         }
                         returns++;
+                        backReturns += way.ByBack ? 1 : 0;
                         direct = Direct();
                         continue;
+                    }
+                    if (control is not null && result.Outcome is AndroidTouchOutcome.Click or AndroidTouchOutcome.PictureOnly)
+                    {
+                        host!.Stayed(control);
                     }
                     phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: result.ClickEvent,
                         pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
@@ -689,9 +723,10 @@ public sealed partial class AndroidInteractionExploration
     /// and continues only when the same window, structure and picture are confirmed. Back is never used, because
     /// Back can end an app, and the app is never force-stopped. Each step is written to the recording markers.
     /// </summary>
-    private async ValueTask<AndroidInteractionSnapshot> ReturnAsync(InvestigationViewport viewport, IAndroidInvestigationModes? modes,
-        AndroidInteractionSnapshot before, AndroidInteractionPoint point, AndroidNodeBounds box, long? click,
-        string tag, Func<string, bool> marker, IProgress<string>? progress, CancellationToken token)
+    private async ValueTask<(AndroidInteractionSnapshot Verified, AndroidReopenResult Way)> ReturnAsync(InvestigationViewport viewport,
+        IAndroidInvestigationModes? modes, AndroidInteractionSnapshot before, AndroidInteractionPoint point, AndroidNodeBounds box,
+        long? click, string tag, Func<string, bool> marker, IProgress<string>? progress, CancellationToken token,
+        IAndroidNavigationHost? host = null, AndroidNavigationControl? control = null)
     {
         // The stop reason is also written to the ending marker, so it never names the app that came to the front.
         var tap = $"The direct tap at ({point.X}, {point.Y}) left the screen under test; the target's touch result says what came to the front.";
@@ -699,20 +734,33 @@ public sealed partial class AndroidInteractionExploration
         {
             throw new InvestigationStop(tap + " Opening the app again was unavailable. Remaining input was not sent.");
         }
-        progress?.Report("A tap left the screen under test. Opening the app again from its launcher entry; Back is not used.");
-        marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; opening the app again from its launcher entry.");
-        _lastAction = $"opening the app again after the direct tap at ({point.X}, {point.Y})";
-        var reopened = await modes.ReopenAsync(viewport.Start.PackageName, token).ConfigureAwait(false);
+        AndroidReopenResult reopened;
+        if (host is not null && control is not null)
+        {
+            // App exploration: the host reads the new screen, records the edge, and sends Back or reopens the app.
+            progress?.Report("A tap left the screen under test. Reading the screen it opened and returning.");
+            marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; returning to it.");
+            _lastAction = $"returning after the direct tap at ({point.X}, {point.Y})";
+            reopened = await host.ReturnAsync(modes, before, control, token).ConfigureAwait(false);
+        }
+        else
+        {
+            progress?.Report("A tap left the screen under test. Opening the app again from its launcher entry; Back is not used.");
+            marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; opening the app again from its launcher entry.");
+            _lastAction = $"opening the app again after the direct tap at ({point.X}, {point.Y})";
+            reopened = await modes.ReopenAsync(viewport.Start.PackageName, token).ConfigureAwait(false);
+        }
         if (reopened.Problem is { } problem)
         {
-            marker($"Recorder screen investigation {tag}: the app could not be opened again. {problem}");
-            throw new InvestigationStop($"{tap} {problem} Remaining input was not sent.");
+            marker($"Recorder screen investigation {tag}: " + (host is null ? "the app could not be opened again. " : "the screen under test was not returned to. ") + problem);
+            throw new InvestigationStop($"{tap} {problem}" + (host?.ResumesLater == true ?
+                " Testing of this screen stopped here; any taps not yet sent continue on a later visit." : " Remaining input was not sent."));
         }
-        marker($"Recorder screen investigation {tag}: opened the app again from its launcher entry. {reopened.Detail}");
+        marker($"Recorder screen investigation {tag}: {reopened.Way}. {reopened.Detail}");
         // Let the return finish and its frames leave the short motion history before anything is compared.
         await _modeSettle(token).ConfigureAwait(false);
         await _motionSettle(token).ConfigureAwait(false);
-        var opened = $"{tap} The recorder opened the app again from its launcher entry. {reopened.Detail}";
+        var opened = $"{tap} The recorder {reopened.Way}. {reopened.Detail}";
         string? mismatch = null;
         AndroidInteractionSnapshot? current = null;
         for (var attempt = 0; attempt < 3; attempt++)
@@ -728,7 +776,7 @@ public sealed partial class AndroidInteractionExploration
         }
         if (mismatch is not null)
         {
-            marker($"Recorder screen investigation {tag}: the starting screen was not confirmed after opening the app again.");
+            marker($"Recorder screen investigation {tag}: the starting screen was not confirmed after the return.");
             throw new InvestigationStop($"{opened} The starting screen was not confirmed: {mismatch}. Remaining input was not sent.");
         }
         viewport.Returned(current!);
@@ -736,12 +784,13 @@ public sealed partial class AndroidInteractionExploration
         {
             var verified = await VerifyAsync(viewport, _signals.After(before.Cursor).Cursor, token, afterTap: true,
                 expectedClick: click, pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
-            marker($"Recorder screen investigation {tag}: the starting screen was confirmed after opening the app again; testing continues.");
-            return verified;
+            marker($"Recorder screen investigation {tag}: the starting screen was confirmed after the return; testing continues.");
+            host?.Confirmed();
+            return (verified, reopened);
         }
         catch (InvestigationStop stop)
         {
-            marker($"Recorder screen investigation {tag}: the starting screen was not confirmed after opening the app again.");
+            marker($"Recorder screen investigation {tag}: the starting screen was not confirmed after the return.");
             throw new InvestigationStop($"{opened} The starting screen was not confirmed: {stop.Message}");
         }
     }

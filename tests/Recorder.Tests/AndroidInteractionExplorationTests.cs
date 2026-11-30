@@ -1748,6 +1748,202 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Equal(separatelyDeclared, plan.Candidates[1].Tap);
     }
 
+    [Fact]
+    public async Task ExplorationInvestigatesEachScreenReturnsByBackAndNeverSendsBackOnHome()
+    {
+        var (rig, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("open", "Fixture open detail", "detail"), ("dialog", "Fixture show dialog", "dialog"));
+        app.Add("detail", 30, Viewport, null, "home", ("up", "Fixture return home", "home"));
+        app.Add("dialog", 31, new(30, 150, 270, 350), "home", "home", ("ok", "Fixture dialog OK", "home"));
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Equal("Exploration finished: every screen found in the app was investigated.", report.Status);
+        var graph = report.Graph!;
+        Assert.Equal(["Screen 1", "Screen 2", "Dialog 3"], graph.Screens.Select(screen => screen.Name));
+        Assert.All(graph.Screens, screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        Assert.Equal(["Screen 1", "Screen 2", "Dialog 3"], report.Screens.Select(visit => visit.Screen.Name));
+        // Back closed the new screen and the dialog during home's investigation; the up-taps were never followed by Back.
+        Assert.Equal(2, modes.Backs);
+        Assert.Equal(0, app.BackOnHome);
+        Assert.Contains(graph.Edges, edge => edge is { Method: AndroidNavigationMethod.Back, Unexpected: false } &&
+            edge.From.Name == "Screen 2" && edge.To.Name == "Screen 1");
+        Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Touch && edge.From.Name == "Dialog 3" &&
+            edge.To.Name == "Screen 1" && edge.Action == "Fixture dialog OK");
+        Assert.Equal(graph.Screens[0], graph.Screens[1].FoundBy!.From);
+        Assert.EndsWith("1 tap left the screen; it went to a screen on the way here, and no planned taps were left.", report.Screens[1].Input!.DirectTouch);
+        Assert.Contains("Back was sent on the screen the tap opened", report.Screens[0].Input!.DirectTouch);
+        Assert.Equal(["off", "restored"], modes.Changes.Where(change => change != "on").Distinct());
+        Assert.All(rig.Markers, marker => Assert.DoesNotContain("Fixture", marker));
+        Assert.Contains(rig.Markers, marker => marker.Contains("a tap on Screen 1 led to Screen 2, found now.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TapsLeftAfterGoingUpAreSentOnALaterTouchOnlyVisit()
+    {
+        var (_, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("open", "Fixture open detail", "detail"));
+        app.Add("detail", 30, Viewport, null, "home", ("up", "Fixture return home", "home"), ("stay", "Fixture stay", null));
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var detail = report.Graph!.Screens[1];
+        Assert.Equal(AndroidScreenProgress.Investigated, detail.Progress);
+        Assert.Equal(2, detail.Visits);
+        Assert.Empty(detail.Pending);
+        var input = report.Screens[1].Input!;
+        Assert.Equal([AndroidTouchOutcome.LeftScreen, AndroidTouchOutcome.NoResponse], input.Findings.Select(finding => finding.TouchOutcome));
+        Assert.Contains(input.Findings[1].DirectTouch, line => line.StartsWith("Later visit. ", StringComparison.Ordinal));
+        Assert.Contains("Later visit:", input.DirectTouch);
+        // Explore by Touch sampled both of detail's targets on the first visit, and nothing on the later visit.
+        Assert.Equal(2, app.Explored.Count(name => name == "detail"));
+    }
+
+    [Fact]
+    public async Task AnUnexpectedBackAsksTheTesterForHomeAndIsNeverRepeated()
+    {
+        var (_, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("caught", "Fixture open caught", "caught"), ("stay", "Fixture stay", null));
+        app.Add("caught", 32, Viewport, null, "leave", ("nothing", "Fixture nothing", null));
+        app.Add("leave", 33, new(30, 150, 270, 350), "caught", "caught", ("stay-here", "Fixture stay here", "caught"));
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, app.Asked);
+        var graph = report.Graph!;
+        var unexpected = Assert.Single(graph.Edges, edge => edge.Unexpected);
+        Assert.Equal(("Screen 2", "Dialog 3", "Screen 1"), (unexpected.From.Name, unexpected.To.Name, unexpected.Expected!.Name));
+        Assert.Null(graph.Screens[2].FoundBy);
+        Assert.Contains("Back on Screen 2 went to Dialog 3, not Screen 1 as expected.", graph.Describe());
+        Assert.Equal(AndroidScreenProgress.Investigated, graph.Home.Progress);
+        Assert.Equal(AndroidScreenProgress.Investigated, graph.Screens[1].Progress);
+        Assert.Equal(1, modes.Backs);
+        Assert.Equal(0, app.BackOnHome);
+        Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Tester && edge.To == graph.Home);
+    }
+
+    [Fact]
+    public void ARouteTapFindsTheOneMatchingNodeAndRefusesToGuess()
+    {
+        var rig = new Rig();
+        var one = Node(1, new(20, 100, 200, 150)) with { Text = "Fixture item", ViewId = "fixture:id/item", ClassName = "android.widget.Button" };
+        var two = Node(2, new(20, 200, 200, 250)) with { Text = "Fixture other", ViewId = "fixture:id/item", ClassName = "android.widget.Button" };
+        rig.Publish(2, nodes: [Node(0, Viewport), one, two]);
+        var snapshot = rig.Service(() => throw new InvalidOperationException()).Capture()!;
+        var control = new AndroidNavigationControl("Fixture item", new(0, 0, 10, 10))
+        {
+            ClassName = one.ClassName, ViewId = one.ViewId, Text = one.Text
+        };
+        Assert.Equal(one.Bounds, AndroidInteractionExploration.Locate(snapshot, control));
+        Assert.Null(AndroidInteractionExploration.Locate(snapshot, control with { Text = null }));
+        Assert.Equal(new AndroidNodeBounds(0, 0, 10, 10), AndroidInteractionExploration.Locate(snapshot,
+            new AndroidNavigationControl("Fixture picture", new(0, 0, 10, 10))));
+    }
+
+    private static (Rig Rig, FakeApp App, AndroidInteractionExploration Service, ModeRig Modes) ExplorationRig()
+    {
+        var rig = new Rig();
+        var app = new FakeApp(rig);
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = () => app.Show(app.Current) };
+        var service = rig.Service(() => throw new InvalidOperationException());
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                app.Tap(point);
+            }
+            else if (kind == AndroidInvestigationInput.Explore)
+            {
+                app.Explored.Add(app.Current);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)),
+            _ => Task.CompletedTask);
+        return (rig, app, service, modes);
+    }
+
+    /// <summary>A small app of screens and dialogs whose buttons and Back move between them.</summary>
+    private sealed class FakeApp(Rig rig)
+    {
+        private readonly Dictionary<string, (int Window, AndroidNodeBounds Bounds, string? Over, string? Back,
+            (AndroidTreeNode Node, string? Opens)[] Buttons)> _screens = [];
+        private long _index = 1;
+        public string Current { get; private set; } = "";
+        public List<string> Explored { get; } = [];
+        public int Asked { get; private set; }
+        public int BackOnHome { get; private set; }
+
+        public void Add(string name, int window, AndroidNodeBounds bounds, string? over, string? back,
+            params (string Id, string Label, string? Opens)[] buttons) =>
+            _screens[name] = (window, bounds, over, back, buttons.Select((button, at) => (Node(at + 1,
+                new(bounds.Left + 10, bounds.Top + 20 + at * 60, bounds.Right - 10, bounds.Top + 70 + at * 60)) with
+            {
+                WindowId = window, Text = button.Label, Clickable = true, ViewId = "fixture:id/" + button.Id,
+                ClassName = "android.widget.Button"
+            }, button.Opens)).ToArray());
+
+        public void Show(string name)
+        {
+            Current = name;
+            var screen = _screens[name];
+            var windows = new List<AndroidAccessibilityWindow>();
+            if (screen.Over is { } below)
+            {
+                windows.Add(Window(_screens[below], active: false, layer: 0));
+            }
+            windows.Add(Window(screen, active: true, layer: 1));
+            rig.PublishWindows(++_index, windows);
+        }
+
+        public void Tap(AndroidInteractionPoint point)
+        {
+            var hit = _screens[Current].Buttons.FirstOrDefault(button => point.X >= button.Node.Bounds.Left &&
+                point.X < button.Node.Bounds.Right && point.Y >= button.Node.Bounds.Top && point.Y < button.Node.Bounds.Bottom);
+            if (hit.Opens is { } to)
+            {
+                Show(to);
+            }
+        }
+
+        public void Back()
+        {
+            if (Current == "home")
+            {
+                BackOnHome++;
+                return;
+            }
+            Show(_screens[Current].Back!);
+        }
+
+        public Task<AndroidAppExplorationReport> ExploreAsync(AndroidInteractionExploration service, CancellationToken token) =>
+            service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(Discover(snapshot)),
+                (snapshot, _, _) => Task.FromResult<AndroidProposalTreeReport?>(Discover(snapshot).Tree),
+                (_, _) =>
+                {
+                    Asked++;
+                    Show("home");
+                    return Task.FromResult(true);
+                }, rig.Marker, null, token);
+
+        private static AndroidScreenDiscovery Discover(AndroidInteractionSnapshot snapshot)
+        {
+            var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable).ToArray();
+            return new(buttons.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+                new("Fixture tree", buttons.Select(Match).ToArray()), null);
+        }
+
+        private AndroidAccessibilityWindow Window((int Window, AndroidNodeBounds Bounds, string? Over, string? Back,
+            (AndroidTreeNode Node, string? Opens)[] Buttons) screen, bool active, int layer) =>
+            App with
+            {
+                Id = screen.Window, Bounds = screen.Bounds, Layer = layer, Active = active, Focused = active,
+                TransitionTimeMilliseconds = 1,
+                Items = [Node(0, screen.Bounds) with { WindowId = screen.Window }, .. screen.Buttons.Select(button => button.Node)]
+            };
+    }
+
     private static AndroidVisionProposal Proposal(string? label, AndroidNodeBounds box) =>
         new(label!, new(box.Left * 10 / 3, box.Top * 2, (box.Right * 10 + 2) / 3, box.Bottom * 2));
 
@@ -1838,6 +2034,14 @@ public sealed class AndroidInteractionExplorationTests
             });
         }
 
+        /// <summary>Publishes the given app windows; the last is the active one in front.</summary>
+        internal void PublishWindows(long index, IReadOnlyList<AndroidAccessibilityWindow> windows) =>
+            _tree.Publish(new AndroidAccessibilityTree
+            {
+                Index = index, EveryWindow = true, StartedPhoneNanoseconds = Started - 30_000_000,
+                FinishedPhoneNanoseconds = Started - 20_000_000, Windows = windows
+            });
+
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,
             int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0) => Signals.Observe(new()
         {
@@ -1885,6 +2089,16 @@ public sealed class AndroidInteractionExplorationTests
             Reopened.Add(package);
             OnReopen?.Invoke();
             return Task.FromResult(new AndroidReopenResult(null, "Android brought the app's existing task to the front."));
+        }
+
+        public Action? OnBack { get; set; }
+        public int Backs { get; private set; }
+
+        public Task<string?> BackAsync(CancellationToken cancellation)
+        {
+            Backs++;
+            OnBack?.Invoke();
+            return Task.FromResult<string?>(null);
         }
     }
 

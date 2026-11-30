@@ -1,0 +1,565 @@
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>
+/// During app exploration, records each direct tap in the navigation graph and decides how a tap that left the
+/// screen under test returns to it. The investigation still confirms the same window, structure and picture
+/// before it sends more input.
+/// </summary>
+internal interface IAndroidNavigationHost
+{
+    /// <summary>True after a tap went to a screen on the way here: the remaining taps wait for a later visit.</summary>
+    bool ResumesLater { get; }
+
+    /// <summary>A tap that drew a response and stayed on the screen under test.</summary>
+    void Stayed(AndroidNavigationControl control);
+
+    /// <summary>Reads the screen a tap opened, records it, and sends Back or reopens the app, or refuses with a problem.</summary>
+    Task<AndroidReopenResult> ReturnAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot before,
+        AndroidNavigationControl control, CancellationToken token);
+
+    /// <summary>The investigation confirmed the screen under test after the return.</summary>
+    void Confirmed();
+}
+
+/// <summary>
+/// What the model and the tree matching found on one screen, from the caller. Proposals and Tree are null when
+/// discovery could not run; Problem then says why. Detail is the caller's own record of the discovery, returned
+/// untouched with the visit so the caller can write its report section.
+/// </summary>
+public sealed record AndroidScreenDiscovery(IReadOnlyList<AndroidVisionProposal>? Proposals, AndroidProposalTreeReport? Tree,
+    string? Problem)
+{
+    public object? Detail { get; init; }
+}
+
+/// <summary>
+/// One screen's investigation. Input holds the first visit's results, with the taps sent on later visits merged
+/// in for the targets they tested.
+/// </summary>
+public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenDiscovery Discovery)
+{
+    public AndroidInvestigationReport? Input { get; init; }
+    public string? InputUnavailable { get; init; }
+}
+
+public sealed record AndroidAppExplorationReport(string Status, AndroidNavigationGraph? Graph,
+    IReadOnlyList<AndroidScreenVisit> Screens, string? Restoration);
+
+public sealed partial class AndroidInteractionExploration
+{
+    internal const int ExplorationScreenLimit = 12;
+    internal const int ResumeLimit = 6;
+    private const int RouteFailureLimit = 2;
+    private const int TesterAttempts = 3;
+    internal static readonly TimeSpan ExplorationLimit = TimeSpan.FromMinutes(60);
+    private int _exploring;
+
+    /// <summary>
+    /// Explores the app from the screen the tester left it on, taken as home. Each screen is investigated with the
+    /// model's proposals; a tap that opens another screen of the app adds it to the graph, and Back returns, checked
+    /// on arrival. A tap that goes to a screen on the way here leaves the remaining taps for a later visit. The next
+    /// screen is the nearest one not yet finished. Back is never sent on home. When the recorder cannot tell how to
+    /// return safely, it asks the tester to put the app back on home. Recording markers name screens by number only.
+    /// </summary>
+    public async Task<AndroidAppExplorationReport> ExploreAppAsync(AndroidInteractionSnapshot? home,
+        Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover,
+        Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidVisionProposal>, CancellationToken, Task<AndroidProposalTreeReport?>> rematch,
+        Func<string, CancellationToken, Task<bool>> askTester,
+        Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation)
+    {
+        if (home?.App.Items is null)
+        {
+            return new("No live app viewport was available. No input was sent.", null, [], null);
+        }
+        if (Interlocked.Exchange(ref _exploring, 1) != 0)
+        {
+            return new("An app exploration is already running.", null, [], null);
+        }
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        limit.CancelAfter(ExplorationLimit);
+        var token = limit.Token;
+        var package = home.PackageName;
+        var graph = new AndroidNavigationGraph(Sign(home, package), AndroidScreenSignature.LabelOf(home.App));
+        var visits = new Dictionary<AndroidScreenNode, AndroidScreenVisit>();
+        var order = new List<AndroidScreenNode>();
+        var stack = new List<AndroidScreenNode> { graph.Home };
+        var failures = new Dictionary<AndroidScreenNode, int>();
+        var modes = _investigationModes?.Invoke();
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var status = "Exploration finished: every screen found in the app was investigated.";
+        string? restoration = null;
+        var modesTouched = false;
+        var began = marker($"Recorder app exploration {tag}: started on {graph.Home.Name}; window {home.App.Window.Id}, " +
+            $"tree {home.App.Items.SnapshotIndex}.");
+        if (!began)
+        {
+            Volatile.Write(ref _exploring, 0);
+            return new("The recording no longer accepts markers. No input was sent.", graph, [], null);
+        }
+        try
+        {
+            if (modes is null || _investigationDispatch is null)
+            {
+                throw new InvestigationStop("Input controls were unavailable. No input was sent.");
+            }
+            var current = home;
+            var screen = graph.Home;
+            var investigated = 0;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (investigated >= ExplorationScreenLimit)
+                {
+                    status = $"Exploration stopped at its limit of {ExplorationScreenLimit} screen investigations; " +
+                        "the navigation section lists the screens not yet investigated.";
+                    break;
+                }
+                investigated++;
+                var navigator = new Navigator(this, graph, stack, screen, package, tag, marker);
+                var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token)
+                    .ConfigureAwait(false);
+                if (!visits.ContainsKey(screen))
+                {
+                    order.Add(screen);
+                }
+                visits[screen] = visit;
+
+                // Where the phone is now: the screen under test, a screen on the way here, or somewhere the recorder cannot route from.
+                var (here, at) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                if (navigator.Unconfirmed is { } unconfirmed && here is not null)
+                {
+                    // A return that went elsewhere is an edge of its own, even to a screen not seen before.
+                    at = graph.Arrive(Sign(here, package), Label(here, package)).Screen;
+                    graph.Record(unconfirmed.From, unconfirmed.Method == AndroidNavigationMethod.Back ? "Back" : "Launcher entry",
+                        unconfirmed.Method, at, expected: screen);
+                }
+                current = await PlaceAsync(graph, stack, here, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
+
+                // Follow the route to the next unfinished screen, checking each step. A route that goes astray is planned again.
+                AndroidNavigationRoute? route;
+                while (true)
+                {
+                    route = graph.NextRoute(stack);
+                    if (route is null)
+                    {
+                        break;
+                    }
+                    var arrived = await FollowAsync(graph, stack, route, modes, package, failures, askTester, marker, progress, tag,
+                        () => modesTouched = true, token).ConfigureAwait(false);
+                    current = arrived.Snapshot;
+                    if (arrived.Reached)
+                    {
+                        break;
+                    }
+                }
+                if (route is null)
+                {
+                    var unfinished = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp &&
+                        node.Progress != AndroidScreenProgress.Investigated);
+                    status = unfinished == 0 ? status : $"Exploration finished with no screen left to route to; {unfinished} of the app's " +
+                        "screens and dialogs were partly investigated or not explored. The navigation section says why.";
+                    break;
+                }
+                screen = route.Target;
+            }
+        }
+        catch (InvestigationStop exception)
+        {
+            status = exception.Message;
+        }
+        catch (OperationCanceledException)
+        {
+            status = cancellation.IsCancellationRequested ? "Exploration stopped." :
+                $"Exploration reached its {ExplorationLimit.TotalMinutes:0}-minute limit.";
+        }
+        catch (Exception ex) when (ex is IOException or CompanionUnavailableException or ObjectDisposedException)
+        {
+            status = "The phone evidence or command connection was interrupted. No further input was requested.";
+        }
+        finally
+        {
+            try
+            {
+                if (modes is not null && modesTouched)
+                {
+                    progress?.Report("Verifying restoration of the original TalkBack setting.");
+                    restoration = await modes.RestoreAsync().ConfigureAwait(false);
+                }
+                var counts = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp);
+                marker($"Recorder app exploration {tag}: ended. {counts} app screens and dialogs found, " +
+                    $"{order.Count} investigated." + (restoration is null ? "" : " " + restoration));
+            }
+            finally
+            {
+                Volatile.Write(ref _exploring, 0);
+            }
+        }
+        return new(status, graph, order.Select(node => visits[node]).ToArray(), restoration);
+    }
+
+    /// <summary>The first visit to a screen runs every pass; a later visit sends only the taps still pending.</summary>
+    private async Task<AndroidScreenVisit> VisitAsync(AndroidScreenNode screen, AndroidInteractionSnapshot current,
+        Dictionary<AndroidScreenNode, AndroidScreenVisit> visits, Navigator navigator,
+        Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover,
+        Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidVisionProposal>, CancellationToken, Task<AndroidProposalTreeReport?>> rematch,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
+    {
+        var graph = navigator.Graph;
+        var resume = visits.TryGetValue(screen, out var earlier);
+        progress?.Report(resume ? $"Returning to {screen.Name} to send its remaining taps." : $"Investigating {screen.Name}.");
+        marker($"Recorder app exploration {tag}: investigating {screen.Name}" + (resume ? ", remaining taps only." : "."));
+        AndroidScreenVisit visit;
+        AndroidInvestigationInventory plan;
+        if (!resume)
+        {
+            var found = await discover(current, token).ConfigureAwait(false);
+            visit = new(screen, found);
+            if (found.Proposals is not { Count: > 0 } proposals || found.Tree is null)
+            {
+                graph.Finish(screen, partly: found.Problem is not null, note: found.Problem is null ? null : "model discovery did not complete");
+                return visit with { InputUnavailable = (found.Problem ?? "No model proposals were available.") + " No phone input was sent." };
+            }
+            plan = AndroidProposalInputPlan.Build(current, proposals, found.Tree);
+        }
+        else
+        {
+            visit = earlier!;
+            var proposals = visit.Discovery.Proposals!;
+            var tree = await rematch(current, proposals, token).ConfigureAwait(false);
+            var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, proposals, tree);
+            plan = full with { Candidates = full.Candidates.Where(candidate => candidate.Tap &&
+                candidate.ProposalIndex is { } index && screen.Pending.Contains(index)).ToArray() };
+        }
+        if (plan.Candidates.Count == 0)
+        {
+            var reason = resume ? "the remaining taps could not be matched to the screen again" : "no input could be planned";
+            graph.Finish(screen, partly: true, note: reason);
+            return resume ? visit : visit with { InputUnavailable = plan.Coverage + " No phone input was sent." };
+        }
+        var report = await InvestigateFromAsync(current, (_, _) => Task.FromResult(plan), marker, progress, token,
+            touchOnly: resume, host: navigator).ConfigureAwait(false);
+        var planned = plan.Candidates.Where(candidate => candidate.Tap && candidate.Item.Enabled != false)
+            .Select(candidate => candidate.ProposalIndex).OfType<int>().ToHashSet();
+        var sent = report.Findings.Where(finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun)
+            .Select(finding => finding.ProposalIndex).OfType<int>();
+        var navigated = navigator.ResumesLater || navigator.Unconfirmed is not null;
+        var pending = navigated && screen.Visits + 1 < ResumeLimit ? planned.Except(sent).ToArray() : [];
+        var finished = report.Status == "Investigation finished on the selected viewport.";
+        graph.Finish(screen, partly: !finished && !navigated || navigated && planned.Except(sent).Any(), pending,
+            note: !finished && !navigated ? "testing stopped early; see its section" :
+                navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" : null);
+        return visit with { Input = resume && visit.Input is { } first ? Merge(first, report) : report };
+    }
+
+    /// <summary>
+    /// Adds a later visit's taps to the first visit's results. Only the targets tapped on the later visit change;
+    /// the pass summaries say which visit sent what.
+    /// </summary>
+    internal static AndroidInvestigationReport Merge(AndroidInvestigationReport first, AndroidInvestigationReport later)
+    {
+        var tapped = later.Findings.Where(finding => finding.ProposalIndex is not null && finding.TouchOutcome != AndroidTouchOutcome.NotRun)
+            .GroupBy(finding => finding.ProposalIndex!.Value).ToDictionary(group => group.Key, group => group.First());
+        var findings = first.Findings.Select(finding => finding.ProposalIndex is { } index && tapped.TryGetValue(index, out var again) ?
+            finding with
+            {
+                DirectTouch = [.. finding.DirectTouch, .. again.DirectTouch.Select(line => "Later visit. " + line)],
+                TouchOutcome = again.TouchOutcome,
+                TouchReason = again.TouchReason,
+                TouchDeclaredAtTap = again.TouchDeclaredAtTap,
+                TapPictures = [.. finding.TapPictures, .. again.TapPictures]
+            } : finding).ToArray();
+        return first with
+        {
+            Status = $"{first.Status} Later visit: {later.Status}",
+            DirectTouch = $"{first.DirectTouch} Later visit: {later.DirectTouch}",
+            Findings = findings,
+            Restoration = later.Restoration ?? first.Restoration
+        };
+    }
+
+    /// <summary>Reads where the phone settled: the snapshot and its known screen, if any. Nothing is added to the graph.</summary>
+    private async Task<(AndroidInteractionSnapshot? Snapshot, AndroidScreenNode? Screen)> LocateAsync(AndroidNavigationGraph graph,
+        string package, CancellationToken token)
+    {
+        var snapshot = await SettledAsync(token).ConfigureAwait(false);
+        return (snapshot, snapshot is null ? null : graph.Find(Sign(snapshot, package)));
+    }
+
+    /// <summary>
+    /// Makes the stack match where the phone is: a screen in the stack keeps the screens below it; anywhere else,
+    /// the tester is asked to put the app on home.
+    /// </summary>
+    private async Task<AndroidInteractionSnapshot> PlaceAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
+        AndroidInteractionSnapshot? here, AndroidScreenNode? at, string package, Func<string, CancellationToken, Task<bool>> askTester,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
+    {
+        if (here is not null && at is not null && stack.IndexOf(at) is var index and >= 0)
+        {
+            stack.RemoveRange(index + 1, stack.Count - index - 1);
+            return here;
+        }
+        return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
+    }
+
+    private async Task<AndroidInteractionSnapshot> AskForHomeAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
+        AndroidScreenNode? from, string package, Func<string, CancellationToken, Task<bool>> askTester,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
+    {
+        for (var attempt = 1; attempt <= TesterAttempts; attempt++)
+        {
+            marker($"Recorder app exploration {tag}: asked the tester to return the app to {graph.Home.Name}.");
+            progress?.Report($"Waiting for the tester to return the app to {graph.Home.Name}.");
+            var again = attempt == 1 ? "" : $" The phone was not on {graph.Home.Name} after the last request.";
+            var message = $"The recorder cannot tell how to return safely.{again} Please put the app back on its home screen, " +
+                $"{graph.Home.Name}: {graph.Home.Label}, without restarting it, then select Continue. Select Stop exploration to end it.";
+            if (!await askTester(message, token).ConfigureAwait(false))
+            {
+                throw new InvestigationStop("The tester stopped the exploration.");
+            }
+            var (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+            if (snapshot is not null && ReferenceEquals(screen, graph.Home))
+            {
+                if (from is not null && !ReferenceEquals(from, graph.Home))
+                {
+                    graph.Record(from, "Tester", AndroidNavigationMethod.Tester, graph.Home);
+                }
+                marker($"Recorder app exploration {tag}: {graph.Home.Name} was confirmed after the tester's return.");
+                stack.Clear();
+                stack.Add(graph.Home);
+                return snapshot;
+            }
+        }
+        throw new InvestigationStop($"{graph.Home.Name} was not confirmed after {TesterAttempts} requests to the tester.");
+    }
+
+    /// <summary>
+    /// Takes each step of a route with TalkBack off, checking the screen on arrival. Back is never sent on home, and
+    /// not on a screen whose Back already went somewhere unexpected; the tester is asked instead.
+    /// </summary>
+    private async Task<(bool Reached, AndroidInteractionSnapshot Snapshot)> FollowAsync(AndroidNavigationGraph graph,
+        List<AndroidScreenNode> stack, AndroidNavigationRoute route, IAndroidInvestigationModes modes, string package,
+        Dictionary<AndroidScreenNode, int> failures, Func<string, CancellationToken, Task<bool>> askTester,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
+    {
+        progress?.Report($"Going to {route.Target.Name}.");
+        marker($"Recorder app exploration {tag}: going to {route.Target.Name} in {route.Steps.Count} steps.");
+        touched();
+        if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+        {
+            throw new InvestigationStop(off + " The exploration needs TalkBack off to move between screens.");
+        }
+        await _modeSettle(token).ConfigureAwait(false);
+        var snapshot = await SettledAsync(token).ConfigureAwait(false);
+        foreach (var step in route.Steps)
+        {
+            var top = stack[^1];
+            if (snapshot is null || graph.Find(Sign(snapshot, package)) is not { } where || !ReferenceEquals(where, top))
+            {
+                return (false, await AskForHomeAsync(graph, stack, null, package, askTester, marker, progress, tag, token).ConfigureAwait(false));
+            }
+            if (step.Method == AndroidNavigationMethod.Back)
+            {
+                if (ReferenceEquals(top, graph.Home) || graph.Edges.Any(edge => ReferenceEquals(edge.From, top) &&
+                    edge.Method == AndroidNavigationMethod.Back && edge.Unexpected))
+                {
+                    return (false, await AskForHomeAsync(graph, stack, top, package, askTester, marker, progress, tag, token).ConfigureAwait(false));
+                }
+                _lastAction = $"Back on {top.Name}";
+                if (await modes.BackAsync(token).ConfigureAwait(false) is { } problem)
+                {
+                    throw new InvestigationStop(problem + " No further input was sent.");
+                }
+            }
+            else
+            {
+                if (step.Control is not { } control || Locate(snapshot, control) is not { } box || !TryPoint(snapshot, box, out var point))
+                {
+                    GiveUpAfterFailures(graph, failures, route.Target, "the control that reached it was not found again");
+                    return (false, snapshot);
+                }
+                _lastAction = $"the route tap on {top.Name}";
+                var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+                if (reply.Status != "dispatched" || reply.Started <= 0)
+                {
+                    throw new InvestigationStop(InputProblem(reply.Status) + " The exploration could not move to the next screen.");
+                }
+                await _settle(token).ConfigureAwait(false);
+            }
+            snapshot = await SettledAsync(token).ConfigureAwait(false);
+            var arrived = snapshot is null ? null : graph.Arrive(Sign(snapshot, package), Label(snapshot, package)).Screen;
+            if (arrived is not null)
+            {
+                graph.Record(top, step.Action, step.Method, arrived, expected: step.Expected, control: step.Control);
+            }
+            if (arrived is not null && ReferenceEquals(arrived, step.Expected))
+            {
+                if (step.Method == AndroidNavigationMethod.Back)
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                }
+                else
+                {
+                    stack.Add(arrived);
+                }
+                continue;
+            }
+            marker($"Recorder app exploration {tag}: {step.Method} on {top.Name} went to " +
+                $"{arrived?.Name ?? "a screen that could not be read"}, not {step.Expected.Name}.");
+            if (step.Method != AndroidNavigationMethod.Back)
+            {
+                GiveUpAfterFailures(graph, failures, route.Target, "the route to it went elsewhere");
+            }
+            if (arrived?.Kind == AndroidScreenKind.OutsideApp)
+            {
+                var reopened = await modes.ReopenAsync(package, token).ConfigureAwait(false);
+                if (reopened.Problem is null)
+                {
+                    var (back, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                    if (screen is not null)
+                    {
+                        graph.Record(arrived, "Launcher entry", AndroidNavigationMethod.Launcher, screen);
+                    }
+                    return (false, await PlaceAsync(graph, stack, back, screen, package, askTester, marker, progress, tag, token)
+                        .ConfigureAwait(false));
+                }
+            }
+            return (false, await PlaceAsync(graph, stack, snapshot, arrived, package, askTester, marker, progress, tag, token)
+                .ConfigureAwait(false));
+        }
+        return (true, snapshot!);
+    }
+
+    private static void GiveUpAfterFailures(AndroidNavigationGraph graph, Dictionary<AndroidScreenNode, int> failures,
+        AndroidScreenNode target, string reason)
+    {
+        failures[target] = failures.GetValueOrDefault(target) + 1;
+        if (failures[target] >= RouteFailureLimit)
+        {
+            graph.GiveUp(target, $"{reason} {RouteFailureLimit} times");
+        }
+    }
+
+    /// <summary>
+    /// Where to tap a control again: the one Android node on the screen with the same class, view id, text and
+    /// description, else the recorded box when the control had no node. Two matching nodes are not guessed between.
+    /// </summary>
+    internal static AndroidNodeBounds? Locate(AndroidInteractionSnapshot snapshot, AndroidNavigationControl control)
+    {
+        if (!control.HasNode)
+        {
+            return control.Box;
+        }
+        var matches = (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser && node.ClassName == control.ClassName &&
+            node.ViewId == control.ViewId && node.Text == control.Text && node.ContentDescription == control.Description)
+            .Take(2).ToArray();
+        return matches.Length == 1 ? AndroidInteractionInventory.Intersection(matches[0].Bounds, snapshot.App.Window.Bounds) : null;
+    }
+
+    internal static AndroidNavigationControl ControlOf(AndroidInvestigationCandidate candidate, AndroidLiveTreeItems items,
+        AndroidNodeBounds box)
+    {
+        var node = candidate.Item.NodeIndex is { } index ? items.Nodes.FirstOrDefault(entry => entry.Index == index) : null;
+        return new(candidate.VisionLabel ?? candidate.Item.Label, box)
+        {
+            ClassName = node?.ClassName,
+            ViewId = node?.ViewId,
+            Text = node?.Text,
+            Description = node?.ContentDescription
+        };
+    }
+
+    private static AndroidNavigationControl ControlOf(Finding target, AndroidLiveTreeItems items, AndroidNodeBounds box) =>
+        ControlOf(target.Candidate, items, box);
+
+    /// <summary>Waits for a screen to settle and reads it until two reads agree on the screen's signature.</summary>
+    private async Task<AndroidInteractionSnapshot?> SettledAsync(CancellationToken token)
+    {
+        await _modeSettle(token).ConfigureAwait(false);
+        AndroidInteractionSnapshot? last = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var first = Capture();
+            await _motionSettle(token).ConfigureAwait(false);
+            last = Capture();
+            if (first is not null && last is not null && first.App.Window.Id == last.App.Window.Id &&
+                first.PackageName == last.PackageName && Sign(first, first.PackageName).Key == Sign(last, last.PackageName).Key)
+            {
+                return last;
+            }
+        }
+        return last;
+    }
+
+    internal static AndroidScreenSignature Sign(AndroidInteractionSnapshot snapshot, string package) =>
+        snapshot.PackageName == package ? AndroidScreenSignature.Of(snapshot.App, package, snapshot.Tree.Windows) :
+            AndroidScreenSignature.Outside(snapshot.PackageName);
+
+    private static string Label(AndroidInteractionSnapshot snapshot, string package) =>
+        snapshot.PackageName == package ? AndroidScreenSignature.LabelOf(snapshot.App) : snapshot.PackageName;
+
+    /// <summary>The navigation host for one investigation of one screen.</summary>
+    private sealed class Navigator(AndroidInteractionExploration owner, AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
+        AndroidScreenNode screen, string package, string tag, Func<string, bool> marker) : IAndroidNavigationHost
+    {
+        public AndroidNavigationGraph Graph => graph;
+        public bool ResumesLater { get; private set; }
+
+        /// <summary>A return the investigation has not confirmed yet: the screen it was sent from and how.</summary>
+        public (AndroidScreenNode From, AndroidNavigationMethod Method)? Unconfirmed { get; private set; }
+
+        public void Stayed(AndroidNavigationControl control) =>
+            graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, screen, control: control);
+
+        public async Task<AndroidReopenResult> ReturnAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot before,
+            AndroidNavigationControl control, CancellationToken token)
+        {
+            var after = await owner.SettledAsync(token).ConfigureAwait(false);
+            if (after is null)
+            {
+                return new("The screen it opened could not be read, so the recorder did not return.", "");
+            }
+            var (to, found) = graph.Arrive(Sign(after, package), Label(after, package));
+            graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
+            marker($"Recorder app exploration {tag}: a tap on {screen.Name} led to {to.Name}" + (found ? ", found now." : "."));
+            if (to.Kind == AndroidScreenKind.OutsideApp)
+            {
+                var reopened = await modes.ReopenAsync(package, token).ConfigureAwait(false);
+                if (reopened.Problem is null)
+                {
+                    Unconfirmed = (to, AndroidNavigationMethod.Launcher);
+                }
+                return reopened;
+            }
+            var below = stack.IndexOf(to);
+            if (ReferenceEquals(to, graph.Home) || below >= 0 && below < stack.Count - 1)
+            {
+                // Back from a screen on the way here would go further back, or end the app on home.
+                ResumesLater = true;
+                return new($"It went to {to.Name}, a screen on the way to {screen.Name}, and Back cannot return from there.", "");
+            }
+            if (await modes.BackAsync(token).ConfigureAwait(false) is { } problem)
+            {
+                return new(problem, "");
+            }
+            Unconfirmed = (to, AndroidNavigationMethod.Back);
+            return new(null, "Android accepted the Back key.")
+            {
+                Way = "sent Back on the screen the tap opened",
+                Then = "Back was then sent on the screen the tap opened",
+                ByBack = true
+            };
+        }
+
+        public void Confirmed()
+        {
+            if (Unconfirmed is { } sent)
+            {
+                graph.Record(sent.From, sent.Method == AndroidNavigationMethod.Back ? "Back" : "Launcher entry", sent.Method, screen,
+                    expected: screen);
+                Unconfirmed = null;
+            }
+        }
+    }
+}
