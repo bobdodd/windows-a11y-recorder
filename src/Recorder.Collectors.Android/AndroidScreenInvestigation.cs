@@ -457,9 +457,22 @@ public sealed partial class AndroidInteractionExploration
 
                 progress?.Report($"Testing apparent controls with direct taps ({Math.Min(TapLimit, tapPoints.Length)} tap limit). The app can react.");
                 int tapped = 0, clicks = 0, visual = 0, skipped = 0, returns = 0;
-                string Returns() => returns == 0 ? "" : returns == 1 ?
-                    " 1 tap left the screen; the app was opened again from its launcher entry and the starting screen was confirmed." :
-                    $" {returns} taps left the screen; each time the app was opened again from its launcher entry and the starting screen was confirmed.";
+                string Returns(bool stopped)
+                {
+                    var left = returns + (stopped ? 1 : 0);
+                    var taps = left == 1 ? "1 tap left the screen" : $"{left} taps left the screen";
+                    return left == 0 ? "" :
+                        !stopped && left == 1 ? $" {taps}; the app was opened again from its launcher entry and the starting screen was confirmed." :
+                        !stopped ? $" {taps}; each time the app was opened again from its launcher entry and the starting screen was confirmed." :
+                        returns == 0 ? $" {taps}; the starting screen was not confirmed after it, so testing stopped." :
+                        $" {taps}; the starting screen was confirmed after the first {(returns == 1 ? "" : $"{returns} ")}" +
+                            "and not after the last, so testing stopped.";
+                }
+                string Direct(bool stopped = false) =>
+                    $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
+                    (skipped > 0 ? $" {skipped} points skipped." : "") +
+                    (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "") +
+                    Returns(stopped);
                 direct = "No direct-tap points were available.";
                 foreach (var (box, targets) in tapPoints)
                 {
@@ -570,23 +583,30 @@ public sealed partial class AndroidInteractionExploration
                         target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}{focusNote}");
                         target.Touched(outcome, reason);
                     }
-                    direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
-                        (skipped > 0 ? $" {skipped} points skipped." : "") +
-                        (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "") +
-                        Returns();
+                    direct = Direct();
                     if (left is not null)
                     {
-                        phase = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token)
-                            .ConfigureAwait(false);
+                        try
+                        {
+                            phase = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token)
+                                .ConfigureAwait(false);
+                        }
+                        catch (InvestigationStop)
+                        {
+                            // The run status gives the reason; the target and the direct-touch line must not read as a confirmed return.
+                            foreach (var target in targets)
+                            {
+                                target.Touch.Add("The starting screen was not confirmed after this tap, so testing stopped here; the run status says why.");
+                            }
+                            direct = Direct(stopped: true);
+                            throw;
+                        }
                         foreach (var target in targets)
                         {
                             target.Touch.Add("The app was then opened again from its launcher entry, and the starting screen was confirmed before testing continued.");
                         }
                         returns++;
-                        direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
-                            (skipped > 0 ? $" {skipped} points skipped." : "") +
-                            (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "") +
-                            Returns();
+                        direct = Direct();
                         continue;
                     }
                     phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: result.ClickEvent,

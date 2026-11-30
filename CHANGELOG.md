@@ -236,8 +236,14 @@ Changes on `main` since 1.1.0, not yet released.
   same window, structure and picture are confirmed; otherwise the run
   stops and says why. A tap that opens another screen inside the app
   leaves that screen in front, so the run stops there. Each step is a
-  recording marker and is noted in the report. Not yet validated on a
-  phone.
+  recording marker and is noted in the report. A phone run on the
+  navigation fixture returned twice and stopped after Open next screen,
+  as expected.
+- Fixed the report reading as if every return was confirmed when the last
+  one was not. The direct-touch line now counts the tap whose return
+  failed, says after how many taps the starting screen was confirmed, and
+  says testing stopped; that target's touch details say the starting
+  screen was not confirmed after the tap.
 - Added a separate navigation fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App navigation-fixture`. Its still
   screen has a button that opens Android Settings in its own task, a

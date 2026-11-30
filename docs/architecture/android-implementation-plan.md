@@ -715,7 +715,11 @@ slice's full test goes into a validation plan,
   the app's task, so the app comes back in a different window and the run
   stops there. Each step (tap left the screen, app opened again, what
   Android reported, screen confirmed or not) is a recording marker, and
-  the report notes it per target and in the direct-touch line.
+  the report notes it per target and in the direct-touch line. When a
+  return is not confirmed, the direct-touch line counts that tap as well,
+  says after how many taps the starting screen was confirmed and that
+  testing stopped, and the target's touch details say so; a failed return
+  is never reported as confirmed.
   The separate navigation fixture app
   (`android/navigation-fixture/README.md`) checks this on a known screen:
   a button that opens Android Settings in its own task, a raw-touch view

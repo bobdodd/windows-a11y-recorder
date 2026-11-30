@@ -1526,9 +1526,50 @@ public sealed class AndroidInteractionExplorationTests
         {
             Assert.Contains("The starting screen was not confirmed: the app came back in a different window", report.Status);
             Assert.Contains("The last action before this stop was opening the app again after the direct tap", report.Status);
+            Assert.Contains("not confirmed after this tap, so testing stopped here", left.DirectTouch[1]);
+            Assert.DoesNotContain(left.DirectTouch, line => line.Contains("starting screen was confirmed", StringComparison.Ordinal));
+            Assert.EndsWith("1 tap left the screen; the starting screen was not confirmed after it, so testing stopped.", report.DirectTouch);
             Assert.Equal(AndroidTouchOutcome.NotRun, report.Findings[1].TouchOutcome);
             Assert.Equal(1, taps);
         }
+    }
+
+    [Fact]
+    public async Task AFailedReturnAfterAConfirmedOneIsNotReportedAsConfirmed()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var opener = Node(1, new(20, 100, 200, 150)) with { Text = "Fixture opener", Clickable = true };
+        var next = Node(2, new(20, 200, 200, 250)) with { Text = "Fixture next", Clickable = true };
+        var button = Node(3, new(20, 300, 200, 350)) with { Text = "Fixture action", Clickable = true };
+        rig.Publish(2, nodes: [root, opener, next, button]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        AndroidVisionProposal[] proposals =
+            [Proposal(opener.Text, opener.Bounds), Proposal(next.Text, next.Bounds), Proposal(button.Text, button.Bounds)];
+        var plan = AndroidProposalInputPlan.Build(start, proposals, new("Fixture tree", [Match(opener), Match(next), Match(button)]));
+        var taps = 0;
+        // The first tap opens another app, which the reopen sends behind the app; the second opens another screen of the app.
+        var modes = new ModeRig { OnReopen = () => { if (taps == 1) rig.Publish(4, nodes: [root, opener, next, button], transition: 1); } };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap && ++taps <= 2)
+            {
+                rig.PublishInFront(taps == 1 ? 3 : 5, taps == 1 ? 30 : 31, taps == 1 ? "org.example.elsewhere" : PackageName);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Equal(2, taps);
+        Assert.Contains("The starting screen was not confirmed", report.Status);
+        Assert.Contains("starting screen was confirmed before testing continued", report.Findings[0].DirectTouch[1]);
+        Assert.Contains("not confirmed after this tap, so testing stopped here", report.Findings[1].DirectTouch[1]);
+        Assert.EndsWith("2 taps left the screen; the starting screen was confirmed after the first and not after the last, so testing stopped.",
+            report.DirectTouch);
+        Assert.Equal(AndroidTouchOutcome.NotRun, report.Findings[2].TouchOutcome);
     }
 
     [Fact]

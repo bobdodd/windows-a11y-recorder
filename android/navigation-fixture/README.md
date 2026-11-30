@@ -43,7 +43,7 @@ What happens on each tap:
 3. **Count taps.** Android reports a click on the button and the status text changes. This shows testing continued after both returns.
 4. **Open next screen.** Android reports a click, then the second screen of the fixture comes to the front. Opening the fixture again shows that second screen, because it is on top of the fixture's own task, so the app comes back in a different window. The run stops with a status that says the starting screen was not confirmed, the app came back in a different window, and the last action before the stop was opening the app again. The phone is left on **Next screen**; tap **Return to start** to close it.
 
-The direct-touch line should say that 2 taps left the screen and that each time the app was opened again and the starting screen was confirmed. The recording markers should show each step, and they should not name Android Settings.
+The direct-touch line should say that 3 taps left the screen, that the starting screen was confirmed after the first 2 and not after the last, and that testing stopped. The touch details for Open next screen should say the starting screen was not confirmed after that tap. The recording markers should show each step, and they should not name Android Settings.
 
 ## What it tests
 
