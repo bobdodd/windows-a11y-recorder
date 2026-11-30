@@ -1,6 +1,6 @@
 # Android navigation fixture
 
-A small installable **Navigation Fixture** app for testing what screen investigation does when a tap takes the phone away from the screen under test. Its one screen has controls that open Android Settings in its own task, with and without an Android click, a control that stays on the screen, and a control that opens a second screen of the app. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs are unchanged.
+A small installable **Navigation Fixture** app for testing what screen investigation does when a tap takes the phone away from the screen under test. Its first screen has controls that open Android Settings in its own task, with and without an Android click, a control that stays on the screen, and a control that opens a second screen of the app. The screens after the first give app exploration a small, known navigation graph: a list whose items open one screen, a dialog, a cycle, and a screen that catches Back. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs are unchanged.
 
 ## Build
 
@@ -13,7 +13,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 
 The output is `artifacts\navigation-fixture-app\output\a11yrecorder-navigation-fixture.apk`, signed with its own key in `%LOCALAPPDATA%\Windows A11y Recorder Build\navigation-fixture-signing`. The app requests no permissions and makes no network requests.
 
-## Screen
+## First screen
 
 One native Views screen, portrait only, with no scrolling and no motion. From top to bottom:
 
@@ -23,7 +23,7 @@ One native Views screen, portrait only, with no scrolling and no motion. From to
 | 1 | **Open Android settings**, a button | A `Button` whose click handler opens Android Settings with `Settings.ACTION_SETTINGS` in its own task. Android reports a click, then another app comes to the front. |
 | 2 | **Date and time**, a full-width blue bar | A custom view that opens Android's date and time settings with `Settings.ACTION_DATE_SETTINGS` in their own task, through `onTouchEvent` only. It is not clickable or focusable, has no label and never calls `performClick`, so Android reports no click. |
 | 3 | **Count taps**, a button | A `Button` that stays on this screen and writes the number of taps to the status text. |
-| 4 | **Open next screen**, a button | A `Button` that opens a second screen of this app, **Next screen**, in the app's own task. That screen has a **Return to start** button that closes it, so Back is never needed. |
+| 4 | **Open next screen**, a button | A `Button` that opens a second screen of this app, **Next screen**, in the app's own task. That screen has a **Return to start** button that closes it, so Back is never needed. Its other controls are described under [Screens after the first](#screens-after-the-first). |
 
 ## Expected results
 
@@ -52,3 +52,30 @@ The direct-touch line should say that 3 taps left the screen, that the starting 
 - **The app is opened again without Back.** Back can end an app, so the recorder opens the fixture from its launcher entry, the way the apps display does, and never force-stops it.
 - **Testing continues only on the same screen.** Count taps is tapped after both returns, so its click shows the run went on.
 - **A second screen inside the app stops the run.** Open next screen leaves a second screen on top of the fixture's task, so opening the app again cannot show the starting screen, and the run stops and says why.
+
+## Screens after the first
+
+Every screen after the first is a native Views screen in the app's own task, portrait only, with a heading, a short note and full-width buttons. None needs Back to leave it.
+
+| Screen | Controls, top to bottom | What each does |
+| --- | --- | --- |
+| **Next screen** | Return to start; Open list; Show dialog; Open caught Back screen | Return to start closes the screen. Open list opens **List**. Show dialog shows **Fixture dialog**. Open caught Back screen opens **Caught Back**. |
+| **List** | A `ListView` of Item 1, Item 2 and Item 3 | Each item opens the item screen with its own number. |
+| **Item 1**, **Item 2** or **Item 3** | Return to list; Open next screen again | Return to list closes the screen. Open next screen again goes back to the existing **Next screen** and closes the screens above it, a cycle. |
+| **Fixture dialog** | OK; Cancel | A dialog of this app over **Next screen**. Back, OK or Cancel closes it. |
+| **Caught Back** | Return to next screen | Return to next screen closes the screen. Back does not: it shows a **Leave this screen?** dialog with Stay, which closes the dialog, and Leave, which closes the screen. |
+
+## Expected navigation graph
+
+App exploration is not built yet. When it is, these are the nodes and edges it should find from the first screen as home, read from the recorder's screen-matching rule (window kind, type and title plus the shape of the Android tree). Node numbers follow the order found, so they can differ.
+
+- **Home**: Open Android settings and Date and time each lead to one other-app node for Android Settings, which is never explored. Count taps stays on home. Open next screen leads to **Next screen**.
+- **Next screen**: Return to start leads to home. Open list, Show dialog and Open caught Back screen lead to **List**, **Fixture dialog** and **Caught Back**. Back leads to home, as expected.
+- **List**: all three items lead to one **Item** node, because the item screens differ only in their words. Back leads to **Next screen**.
+- **Item**: Return to list and Back lead to **List**. Open next screen again leads to **Next screen**, a cycle.
+- **Fixture dialog**: a dialog node, because it is over **Next screen** and narrower than the display. OK, Cancel and Back lead to **Next screen**.
+- **Caught Back**: Return to next screen leads to **Next screen**. Back leads to a **Leave this screen?** dialog node, not to **Next screen** as expected, so the report lists it as a Back that arrived elsewhere, and exploration asks the tester to put the app back on home.
+- **Leave this screen?**: Stay leads to **Caught Back** and Leave to **Next screen**.
+
+That is 5 screens and 2 dialogs inside the app, plus the other-app node. Every node but **Leave this screen?** is first reached by a direct tap; that dialog is reached only by Back.
+

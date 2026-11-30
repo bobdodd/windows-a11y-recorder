@@ -1,0 +1,305 @@
+namespace Recorder.Collectors.Android;
+
+/// <summary>How an action in the navigation graph was taken.</summary>
+public enum AndroidNavigationMethod
+{
+    /// <summary>A direct tap on the control.</summary>
+    Touch,
+
+    /// <summary>TalkBack activation (double tap) with the control focused.</summary>
+    TalkBack,
+
+    /// <summary>A keyboard activation (Enter) with the control focused.</summary>
+    Keyboard,
+
+    /// <summary>Android Back, sent only on a screen other than home.</summary>
+    Back,
+
+    /// <summary>Opening the app again from its launcher entry, after another app came to the front.</summary>
+    Launcher,
+
+    /// <summary>The tester put the app back on a screen, after the recorder asked for help.</summary>
+    Tester
+}
+
+/// <summary>How much of a screen the exploration has investigated.</summary>
+public enum AndroidScreenProgress { NotInvestigated, Investigated, PartlyInvestigated, NotExplored }
+
+/// <summary>A screen, dialog or other app found while exploring, numbered in the order it was found.</summary>
+public sealed class AndroidScreenNode
+{
+    internal AndroidScreenNode(int number, AndroidScreenSignature signature, string label)
+    {
+        Number = number;
+        Signature = signature;
+        Label = label;
+        Progress = signature.Kind == AndroidScreenKind.OutsideApp ? AndroidScreenProgress.NotExplored : AndroidScreenProgress.NotInvestigated;
+    }
+
+    /// <summary>1 for home, then in the order found. Markers name screens by this number only.</summary>
+    public int Number { get; }
+    public AndroidScreenSignature Signature { get; }
+    public string Label { get; }
+    public AndroidScreenKind Kind => Signature.Kind;
+    public AndroidScreenProgress Progress { get; internal set; }
+
+    /// <summary>The action that first reached this screen; null for home.</summary>
+    public AndroidNavigationEdge? FoundBy { get; internal set; }
+
+    public string Name => Kind switch
+    {
+        AndroidScreenKind.Dialog => $"Dialog {Number}",
+        AndroidScreenKind.OutsideApp => $"Other app {Number}",
+        _ => $"Screen {Number}"
+    };
+}
+
+/// <summary>
+/// An action that was taken on one screen, and the screen it left the phone on. An action that stayed on the
+/// same screen is an edge from and to the same node. Each method that took the action is a separate edge, so
+/// the graph shows which input methods reach which screens.
+/// </summary>
+public sealed record AndroidNavigationEdge(AndroidScreenNode From, string Action, AndroidNavigationMethod Method,
+    AndroidScreenNode To)
+{
+    /// <summary>For Back, the screen it was expected to return to; null for other methods.</summary>
+    public AndroidScreenNode? Expected { get; init; }
+
+    public bool Unexpected => Expected is not null && !ReferenceEquals(Expected, To);
+    public bool StaysOnScreen => ReferenceEquals(From, To);
+    public int Times { get; internal set; } = 1;
+}
+
+/// <summary>One step of a route: Back to the screen below, or an action that first reached the next screen.</summary>
+public sealed record AndroidNavigationStep(AndroidNavigationMethod Method, string Action, AndroidScreenNode Expected);
+
+/// <summary>The steps from where the phone is to the next screen to investigate, each checked on arrival.</summary>
+public sealed record AndroidNavigationRoute(AndroidScreenNode Target, IReadOnlyList<AndroidNavigationStep> Steps);
+
+/// <summary>Whether a screen was reached from home with one input method.</summary>
+public enum AndroidMethodReach { Reached, NotReached, NotTested }
+
+/// <summary>
+/// The app's screens and the actions between them, as an investigation found them. The starting screen is home.
+/// Exploration is breadth first: a screen is finished before any screen it leads to is investigated, and the next
+/// screen is the unfinished one with the shortest route, found first on a tie. Routes go back down the screens
+/// that led to the current one with Back, never from home, then forward along the actions that first reached the
+/// target. Every step is checked on arrival by the caller, and an arrival that differs is recorded as its own edge.
+/// </summary>
+public sealed class AndroidNavigationGraph
+{
+    private static readonly AndroidNavigationMethod[] Activations =
+        [AndroidNavigationMethod.Touch, AndroidNavigationMethod.TalkBack, AndroidNavigationMethod.Keyboard];
+
+    private readonly List<AndroidScreenNode> _screens = [];
+    private readonly Dictionary<string, AndroidScreenNode> _byKey = [];
+    private readonly List<AndroidNavigationEdge> _edges = [];
+    private readonly HashSet<(AndroidScreenNode, string, AndroidNavigationMethod)> _attempts = [];
+
+    public AndroidNavigationGraph(AndroidScreenSignature home, string label)
+    {
+        Home = Add(home, label);
+    }
+
+    public AndroidScreenNode Home { get; }
+    public IReadOnlyList<AndroidScreenNode> Screens => _screens;
+    public IReadOnlyList<AndroidNavigationEdge> Edges => _edges;
+
+    /// <summary>The node for a screen the phone is on, added when no screen with the same signature is known.</summary>
+    public (AndroidScreenNode Screen, bool Found) Arrive(AndroidScreenSignature signature, string label) =>
+        _byKey.TryGetValue(signature.Key, out var known) ? (known, false) : (Add(signature, label), true);
+
+    /// <summary>
+    /// Records that an action taken with one method left the phone on a screen. The first edge that reaches a
+    /// screen other than by Back, the launcher or the tester is how the screen was found, and routes use it.
+    /// </summary>
+    public AndroidNavigationEdge Record(AndroidScreenNode from, string action, AndroidNavigationMethod method,
+        AndroidScreenNode to, AndroidScreenNode? expected = null)
+    {
+        _attempts.Add((from, action, method));
+        if (_edges.FirstOrDefault(edge => ReferenceEquals(edge.From, from) && edge.Action == action && edge.Method == method &&
+            ReferenceEquals(edge.To, to) && ReferenceEquals(edge.Expected, expected)) is { } same)
+        {
+            same.Times++;
+            return same;
+        }
+        var edge = new AndroidNavigationEdge(from, action, method, to) { Expected = method == AndroidNavigationMethod.Back ? expected : null };
+        _edges.Add(edge);
+        if (to.FoundBy is null && !ReferenceEquals(to, Home) && !ReferenceEquals(from, to) && Activations.Contains(method))
+        {
+            to.FoundBy = edge;
+        }
+        return edge;
+    }
+
+    public void Finish(AndroidScreenNode screen, bool partly = false) =>
+        screen.Progress = partly ? AndroidScreenProgress.PartlyInvestigated : AndroidScreenProgress.Investigated;
+
+    /// <summary>The screens from home to this one along the actions that first reached each, home first.</summary>
+    public IReadOnlyList<AndroidScreenNode> PathTo(AndroidScreenNode screen)
+    {
+        var path = new List<AndroidScreenNode> { screen };
+        for (var at = screen; at.FoundBy is { } edge && path.Count <= _screens.Count; at = edge.From)
+        {
+            path.Insert(0, edge.From);
+        }
+        return path;
+    }
+
+    /// <summary>
+    /// The route from the screens that led to where the phone is (home first) to the nearest screen not yet
+    /// investigated, or null when none is left. The stack must start at home; after an unexpected arrival the
+    /// caller asks the tester to return to home and passes home alone.
+    /// </summary>
+    public AndroidNavigationRoute? NextRoute(IReadOnlyList<AndroidScreenNode> stack)
+    {
+        if (stack.Count == 0 || !ReferenceEquals(stack[0], Home))
+        {
+            throw new ArgumentException("The route must start from home.", nameof(stack));
+        }
+        AndroidNavigationRoute? best = null;
+        foreach (var target in _screens.Where(screen => screen.Progress == AndroidScreenProgress.NotInvestigated))
+        {
+            var path = PathTo(target);
+            if (!ReferenceEquals(path[0], Home))
+            {
+                continue;
+            }
+            var shared = 0;
+            while (shared < stack.Count && shared < path.Count && ReferenceEquals(stack[shared], path[shared]))
+            {
+                shared++;
+            }
+            var steps = new List<AndroidNavigationStep>();
+            for (var at = stack.Count - 1; at >= shared; at--)
+            {
+                steps.Add(new(AndroidNavigationMethod.Back, "Back", stack[at - 1]));
+            }
+            for (var at = shared; at < path.Count; at++)
+            {
+                var edge = path[at].FoundBy!;
+                steps.Add(new(edge.Method, edge.Action, path[at]));
+            }
+            if (best is null || steps.Count < best.Steps.Count)
+            {
+                best = new(target, steps);
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Whether one activation method reached a screen from home. Back is open to every method. A screen not
+    /// reached is NotReached only when every action that reached it by another method was also tried with this
+    /// one, from a screen this method reached; otherwise it is NotTested.
+    /// </summary>
+    public AndroidMethodReach Reach(AndroidScreenNode screen, AndroidNavigationMethod method)
+    {
+        if (!Activations.Contains(method))
+        {
+            throw new ArgumentException("Only touch, TalkBack and keyboard activation are input methods.", nameof(method));
+        }
+        var reached = Reachable(method);
+        if (reached.Contains(screen))
+        {
+            return AndroidMethodReach.Reached;
+        }
+        var into = _edges.Where(edge => ReferenceEquals(edge.To, screen) && !edge.StaysOnScreen && Activations.Contains(edge.Method));
+        return into.All(edge => reached.Contains(edge.From) && _attempts.Contains((edge.From, edge.Action, method))) && into.Any() ?
+            AndroidMethodReach.NotReached : AndroidMethodReach.NotTested;
+    }
+
+    /// <summary>Plain sentences on what the graph shows, for the report. Other apps are named here only.</summary>
+    public IReadOnlyList<string> Describe()
+    {
+        var lines = new List<string>();
+        var inApp = _screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp).ToArray();
+        var dialogs = inApp.Count(screen => screen.Kind == AndroidScreenKind.Dialog);
+        var outside = _screens.Count - inApp.Length;
+        lines.Add($"Found {Count(inApp.Length - dialogs, "screen")} and {Count(dialogs, "dialog")} in the app, starting from " +
+            $"{Home.Name}, {Home.Label}, taken as home" + (outside > 0 ? $", and {Count(outside, "other app")} opened from it." : "."));
+        lines.Add($"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.Investigated)} investigated, " +
+            $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.PartlyInvestigated)} partly investigated, " +
+            $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotInvestigated)} not yet investigated.");
+        foreach (var screen in _screens)
+        {
+            var found = screen.FoundBy is { } by ? $"first reached from {by.From.Name} by {by.Action} ({Word(by.Method)})" :
+                ReferenceEquals(screen, Home) ? "home" : "reached only by Back, the launcher or the tester";
+            var line = screen.Kind == AndroidScreenKind.OutsideApp ?
+                $"{screen.Name}: {screen.Signature.PackageName}, {found}; not explored." :
+                $"{screen.Name}, {screen.Label}: {found}; {Word(screen.Progress)}.";
+            var stays = _edges.Where(edge => ReferenceEquals(edge.From, screen) && edge.StaysOnScreen).Select(edge => edge.Action).Distinct().Count();
+            // Returns by the launcher entry or the tester are the recorder's, not the app's, so they lead nowhere.
+            var leads = _edges.Where(edge => ReferenceEquals(edge.From, screen) && !edge.StaysOnScreen &&
+                edge.Method is not (AndroidNavigationMethod.Launcher or AndroidNavigationMethod.Tester)).Select(edge => edge.To).Distinct().ToArray();
+            if (stays > 0)
+            {
+                line += $" {Count(stays, "action")} stayed on it.";
+            }
+            if (leads.Length > 0)
+            {
+                line += $" Leads to {string.Join(", ", leads.Select(to => to.Name))}.";
+            }
+            if (screen.Kind != AndroidScreenKind.OutsideApp && !ReferenceEquals(screen, Home))
+            {
+                line += " " + string.Join("; ", Activations.Select(method => $"{Word(method)}: {Word(Reach(screen, method))}")) + ".";
+            }
+            lines.Add(line);
+        }
+        foreach (var edge in _edges.Where(edge => edge.Unexpected))
+        {
+            lines.Add($"Back on {edge.From.Name} went to {edge.To.Name}, not {edge.Expected!.Name} as expected.");
+        }
+        return lines;
+    }
+
+    private AndroidScreenNode Add(AndroidScreenSignature signature, string label)
+    {
+        var screen = new AndroidScreenNode(_screens.Count + 1, signature, label);
+        _screens.Add(screen);
+        _byKey[signature.Key] = screen;
+        return screen;
+    }
+
+    private HashSet<AndroidScreenNode> Reachable(AndroidNavigationMethod method)
+    {
+        var reached = new HashSet<AndroidScreenNode> { Home };
+        var queue = new Queue<AndroidScreenNode>([Home]);
+        while (queue.TryDequeue(out var at))
+        {
+            foreach (var edge in _edges.Where(edge => ReferenceEquals(edge.From, at) &&
+                (edge.Method == method || edge.Method == AndroidNavigationMethod.Back) && reached.Add(edge.To)))
+            {
+                queue.Enqueue(edge.To);
+            }
+        }
+        return reached;
+    }
+
+    private static string Count(int count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
+
+    private static string Word(AndroidNavigationMethod method) => method switch
+    {
+        AndroidNavigationMethod.Touch => "direct touch",
+        AndroidNavigationMethod.TalkBack => "TalkBack",
+        AndroidNavigationMethod.Keyboard => "keyboard",
+        AndroidNavigationMethod.Back => "Back",
+        AndroidNavigationMethod.Launcher => "the launcher entry",
+        _ => "the tester"
+    };
+
+    private static string Word(AndroidScreenProgress progress) => progress switch
+    {
+        AndroidScreenProgress.Investigated => "investigated",
+        AndroidScreenProgress.PartlyInvestigated => "partly investigated",
+        AndroidScreenProgress.NotInvestigated => "not yet investigated",
+        _ => "not explored"
+    };
+
+    private static string Word(AndroidMethodReach reach) => reach switch
+    {
+        AndroidMethodReach.Reached => "reached",
+        AndroidMethodReach.NotReached => "not reached",
+        _ => "not tested"
+    };
+}

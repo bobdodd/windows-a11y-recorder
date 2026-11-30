@@ -239,6 +239,26 @@ Changes on `main` since 1.1.0, not yet released.
   recording marker and is noted in the report. A phone run on the
   navigation fixture returned twice and stopped after Open next screen,
   as expected.
+- Added the model for exploring an app as a directed graph of screens
+  and the actions between them, the first stage of app exploration. The
+  starting screen is home. A screen is matched across visits by its
+  window's kind, type and title and the shape of its Android tree, not by
+  its words or Android's window number, so the item screens of a list
+  are one node. Dialogs, menus and bottom sheets are nodes of their own,
+  and another app is one node that is never explored. Routes to the next
+  screen go back with Back, never from home, then forward along the
+  actions that first reached it. A Back that arrives elsewhere is
+  recorded as its own edge, and the plan is to ask the tester to return
+  to home rather than restart the app, which might log them out. The
+  graph records each input method separately and says per screen whether
+  touch, TalkBack and keyboard reached it from home or were not tested.
+  The exploration loop that uses it is not built yet.
+- The navigation fixture's Next screen now leads on: Open list opens a
+  list whose three items open one item screen, Show dialog shows a
+  dialog, Open caught Back screen opens a screen whose Back asks Leave
+  this screen?, and each item screen has Open next screen again, a cycle.
+  Its first screen is unchanged. The README gives the graph exploration
+  should find.
 - Fixed the report reading as if every return was confirmed when the last
   one was not. The direct-touch line now counts the tap whose return
   failed, says after how many taps the starting screen was confirmed, and

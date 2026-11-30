@@ -1,0 +1,201 @@
+using Recorder.Collectors.Android;
+using Recorder.Contracts;
+
+namespace Recorder.Tests;
+
+public sealed class AndroidNavigationGraphTests
+{
+    private const string PackageName = "org.example.synthetic";
+    private static readonly AndroidNodeBounds Display = new(0, 0, 1080, 2400);
+
+    [Fact]
+    public void TheSameShapeWithOtherWordsAndAnotherWindowNumberIsTheSameScreen()
+    {
+        var first = Window(1, "Fixture app", Display, Root(), Heading(1, "Item 1"), Button(2, "Open"));
+        var second = Window(7, "Fixture app", Display, Root(), Heading(1, "Item 2"), Button(2, "Open") with { Enabled = false, Checked = "checked" });
+        Assert.Equal(Signature(first).Key, Signature(second).Key);
+        Assert.Equal("Item 1", AndroidScreenSignature.LabelOf(first));
+        Assert.False(Signature(first).Partial);
+    }
+
+    [Fact]
+    public void AnotherStructureOrTitleIsAnotherScreen()
+    {
+        var home = Signature(Window(1, "Fixture app", Display, Root(), Heading(1, "Start"), Button(2, "Open")));
+        Assert.NotEqual(home.Key, Signature(Window(1, "Fixture app", Display, Root(), Heading(1, "Start"),
+            Button(2, "Open"), Button(3, "More"))).Key);
+        Assert.NotEqual(home.Key, Signature(Window(1, "Fixture app", Display, Root(), Heading(1, "Start"),
+            Button(2, "Open") with { ViewId = PackageName + ":id/next" })).Key);
+        Assert.NotEqual(home.Key, Signature(Window(1, "Fixture other", Display, Root(), Heading(1, "Start"), Button(2, "Open"))).Key);
+    }
+
+    [Fact]
+    public void AListWithMoreItemsOfTheSameShapeIsTheSameScreen()
+    {
+        AndroidTreeNode[] Rows(int count) => [Root(), List(1), .. Enumerable.Range(0, count).Select(at => Button(2 + at, $"Row {at}", parent: 1))];
+        Assert.Equal(Signature(Window(1, "Fixture app", Display, Rows(3))).Key, Signature(Window(1, "Fixture app", Display, Rows(8))).Key);
+        // Outside a list, another item is another screen.
+        Assert.NotEqual(Signature(Window(1, "Fixture app", Display, Root(), Button(1, "A"))).Key,
+            Signature(Window(1, "Fixture app", Display, Root(), Button(1, "A"), Button(2, "B"))).Key);
+    }
+
+    [Fact]
+    public void AWindowOverTheAppOrNarrowerThanTheDisplayIsADialog()
+    {
+        var app = Window(1, "Fixture app", Display, Root(), Button(1, "Open"));
+        var dialog = Window(2, "Fixture dialog", new(0, 1600, 1080, 2400), Root(2), Button(1, "OK", window: 2)) with
+        {
+            Window = Window(2, "Fixture dialog", new(0, 1600, 1080, 2400)).Window with { Layer = 5 }
+        };
+        Assert.Equal(AndroidScreenKind.Dialog, AndroidScreenSignature.Of(dialog, PackageName, [app, dialog]).Kind);
+        var inset = Window(3, "Fixture dialog", new(60, 900, 1020, 1500), Root(3));
+        Assert.Equal(AndroidScreenKind.Dialog, AndroidScreenSignature.Of(inset, PackageName, [inset, Window(9, null, Display)]).Kind);
+        Assert.Equal(AndroidScreenKind.Screen, AndroidScreenSignature.Of(app, PackageName, [app]).Kind);
+    }
+
+    [Fact]
+    public void AnIncompleteTreeIsMarkedPartial()
+    {
+        var window = Window(1, "Fixture app", Display, Root());
+        Assert.True(Signature(window with { Items = window.Items! with { Truncated = true } }).Partial);
+        Assert.True(Signature(window with { Items = null }).Partial);
+    }
+
+    [Fact]
+    public void ArrivingAtAKnownScreenFindsItsNodeAndActionsThatStayAreLoops()
+    {
+        var (graph, home, next, _) = Explored();
+        var (again, found) = graph.Arrive(Sig("next"), "Next screen again");
+        Assert.False(found);
+        Assert.Same(next, again);
+        var loop = graph.Record(home, "Count taps", AndroidNavigationMethod.Touch, home);
+        Assert.True(loop.StaysOnScreen);
+        Assert.Same(loop, graph.Record(home, "Count taps", AndroidNavigationMethod.Touch, home));
+        Assert.Equal(2, loop.Times);
+        Assert.Null(home.FoundBy);
+    }
+
+    [Fact]
+    public void ExplorationIsBreadthFirstAndRoutesBackDownBeforeGoingForward()
+    {
+        var (graph, home, next, dialog) = Explored();
+        graph.Finish(home);
+        // On home, the nearest unfinished screen is the first found.
+        var route = graph.NextRoute([home])!;
+        Assert.Same(next, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Touch, "Open next screen")], route.Steps.Select(step => (step.Method, step.Action)));
+
+        graph.Finish(next);
+        var (deeper, _) = graph.Arrive(Sig("deeper"), "Third screen");
+        graph.Record(next, "Open third screen", AndroidNavigationMethod.Touch, deeper);
+        // From the next screen, Back to home is one step, then the dialog's action; the third screen is one step ahead.
+        route = graph.NextRoute([home, next])!;
+        Assert.Same(deeper, route.Target);
+        graph.Finish(deeper);
+        route = graph.NextRoute([home, next, deeper])!;
+        Assert.Same(dialog, route.Target);
+        Assert.Equal([AndroidNavigationMethod.Back, AndroidNavigationMethod.Back, AndroidNavigationMethod.Touch],
+            route.Steps.Select(step => step.Method));
+        Assert.Equal([next, home, dialog], route.Steps.Select(step => step.Expected));
+
+        graph.Finish(dialog);
+        Assert.Null(graph.NextRoute([home, dialog]));
+    }
+
+    [Fact]
+    public void RoutesNeverSendBackFromHomeAndMustStartThere()
+    {
+        var (graph, home, next, _) = Explored();
+        graph.Finish(home);
+        Assert.DoesNotContain(graph.NextRoute([home])!.Steps, step => step.Method == AndroidNavigationMethod.Back);
+        Assert.Throws<ArgumentException>(() => graph.NextRoute([next]));
+    }
+
+    [Fact]
+    public void ABackThatArrivesElsewhereIsItsOwnEdgeAndIsDescribed()
+    {
+        var (graph, home, next, dialog) = Explored();
+        var edge = graph.Record(next, "Back", AndroidNavigationMethod.Back, dialog, expected: home);
+        Assert.True(edge.Unexpected);
+        Assert.Null(dialog.FoundBy!.Expected);
+        Assert.Contains("Back on Screen 2 went to Dialog 3, not Screen 1 as expected.", graph.Describe());
+        Assert.False(graph.Record(next, "Back", AndroidNavigationMethod.Back, home, expected: home).Unexpected);
+    }
+
+    [Fact]
+    public void ReachIsPerInputMethodAndUntriedIsNotTested()
+    {
+        var (graph, home, next, dialog) = Explored();
+        graph.Record(home, "Open next screen", AndroidNavigationMethod.Keyboard, next);
+        graph.Record(home, "Show dialog", AndroidNavigationMethod.TalkBack, home);
+        Assert.Equal(AndroidMethodReach.Reached, graph.Reach(next, AndroidNavigationMethod.Keyboard));
+        Assert.Equal(AndroidMethodReach.NotTested, graph.Reach(next, AndroidNavigationMethod.TalkBack));
+        Assert.Equal(AndroidMethodReach.NotReached, graph.Reach(dialog, AndroidNavigationMethod.TalkBack));
+        Assert.Equal(AndroidMethodReach.NotTested, graph.Reach(dialog, AndroidNavigationMethod.Keyboard));
+        Assert.Throws<ArgumentException>(() => graph.Reach(dialog, AndroidNavigationMethod.Back));
+        Assert.Contains("Dialog 3, Leave?: first reached from Screen 1 by Show dialog (direct touch); not yet investigated. " +
+            "direct touch: reached; TalkBack: not reached; keyboard: not tested.", graph.Describe());
+    }
+
+    [Fact]
+    public void AnotherAppIsANodeThatIsNeverExploredAndIsNamedOnlyInTheDescription()
+    {
+        var (graph, home, _, _) = Explored();
+        var (outside, _) = graph.Arrive(AndroidScreenSignature.Outside("org.example.elsewhere"), "Other app");
+        graph.Record(home, "Open settings", AndroidNavigationMethod.Touch, outside);
+        graph.Record(outside, "Launcher entry", AndroidNavigationMethod.Launcher, home);
+        Assert.Equal(AndroidScreenProgress.NotExplored, outside.Progress);
+        graph.Finish(home);
+        Assert.NotSame(outside, graph.NextRoute([home])!.Target);
+        var lines = graph.Describe();
+        Assert.StartsWith("Found 2 screens and 1 dialog in the app, starting from Screen 1, Start, taken as home, and 1 other app", lines[0]);
+        Assert.Contains("Other app 4: org.example.elsewhere, first reached from Screen 1 by Open settings (direct touch); not explored.", lines);
+        Assert.Equal("Screen 1, Start: home; investigated. Leads to Screen 2, Dialog 3, Other app 4.", lines[2]);
+    }
+
+    private static (AndroidNavigationGraph, AndroidScreenNode, AndroidScreenNode, AndroidScreenNode) Explored()
+    {
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var (next, foundNext) = graph.Arrive(Sig("next"), "Next screen");
+        Assert.True(foundNext);
+        graph.Record(home, "Open next screen", AndroidNavigationMethod.Touch, next);
+        var (dialog, _) = graph.Arrive(Sig("dialog", AndroidScreenKind.Dialog), "Leave?");
+        graph.Record(home, "Show dialog", AndroidNavigationMethod.Touch, dialog);
+        return (graph, home, next, dialog);
+    }
+
+    private static AndroidScreenSignature Sig(string shape, AndroidScreenKind kind = AndroidScreenKind.Screen) =>
+        new(PackageName, kind, "TYPE_APPLICATION", "Fixture app", shape, Partial: false);
+
+    private static AndroidScreenSignature Signature(AndroidLiveWindowSnapshot window) =>
+        AndroidScreenSignature.Of(window, PackageName, [window]);
+
+    private static AndroidLiveWindowSnapshot Window(int id, string? title, AndroidNodeBounds bounds, params AndroidTreeNode[] nodes) =>
+        new(new AndroidAccessibilityWindow { Id = id, TypeName = "TYPE_APPLICATION", Title = title, Bounds = bounds },
+            new AndroidLiveTreeItems(1, 0, nodes, Truncated: false, MissingChildren: 0));
+
+    private static AndroidTreeNode Root(int window = 1) => Node(0, null, "android.widget.FrameLayout", window);
+
+    private static AndroidTreeNode Heading(int index, string text) =>
+        Node(index, 0, "android.widget.TextView") with { Text = text, Heading = true };
+
+    private static AndroidTreeNode Button(int index, string text, int parent = 0, int window = 1) =>
+        Node(index, parent, "android.widget.Button", window) with { Text = text, Clickable = true, Enabled = true };
+
+    private static AndroidTreeNode List(int index) =>
+        Node(index, 0, "android.widget.ListView") with { Scrollable = true };
+
+    private static AndroidTreeNode Node(int index, int? parent, string className, int window = 1) => new()
+    {
+        Index = index,
+        Parent = parent,
+        Depth = parent is null ? 0 : 1,
+        WindowId = window,
+        PackageName = PackageName,
+        ClassName = className,
+        Bounds = new(0, index * 100, 1080, index * 100 + 90),
+        Checked = "unchecked",
+        VisibleToUser = true
+    };
+}

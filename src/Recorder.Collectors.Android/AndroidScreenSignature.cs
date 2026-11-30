@@ -1,0 +1,116 @@
+using System.Security.Cryptography;
+using System.Text;
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>What a node of the app's navigation graph stands for.</summary>
+public enum AndroidScreenKind
+{
+    /// <summary>An app window that is not over another window of the same app.</summary>
+    Screen,
+
+    /// <summary>
+    /// An app window over another window of the same app, or narrower than the display: a dialog, menu or
+    /// bottom sheet. It is its own node, because it holds focus and Back usually closes only it.
+    /// </summary>
+    Dialog,
+
+    /// <summary>Another app came to the front. It is never investigated.</summary>
+    OutsideApp
+}
+
+/// <summary>
+/// Identifies a screen of the app across visits, so that arriving at it again finds the same node. It is
+/// the window's kind, type and title plus the shape of its Android tree: each item's role (its class), its
+/// resource name and whether it is a heading, an editable field or a scrolling container, and how the items
+/// nest. Text, descriptions, states and bounds are left out, so a counter or a list item's words do not make
+/// a new screen, and runs of items with the same shape inside a list count once, so a longer list is the same
+/// screen. Android's window number is left out too, because Android gives a new number each time a screen
+/// opens. Two screens with the same window and the same shape are taken to be one screen; the rule is
+/// inference, stated in the report.
+/// </summary>
+public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKind Kind, string WindowType,
+    string? WindowTitle, string Shape, bool Partial)
+{
+    /// <summary>A short, stable identity for the match. Equal keys mean the same screen.</summary>
+    public string Key { get; } = Hash($"{PackageName}\n{Kind}\n{WindowType}\n{WindowTitle}\n{Shape}");
+
+    /// <summary>
+    /// The signature of the app window under test, read from the same tree snapshot. Other windows on the main
+    /// display decide whether it is a dialog: a window of the same app below it, or a width short of the widest
+    /// app window, makes it one.
+    /// </summary>
+    public static AndroidScreenSignature Of(AndroidLiveWindowSnapshot app, string packageName,
+        IReadOnlyList<AndroidLiveWindowSnapshot> windows)
+    {
+        var window = app.Window;
+        var nodes = app.Items?.Nodes ?? [];
+        var below = windows.Any(other => other.Window.Id != window.Id && other.Window.DisplayId == window.DisplayId &&
+            other.Window.Layer < window.Layer && other.Window.TypeName == window.TypeName &&
+            other.Items?.Nodes.FirstOrDefault()?.PackageName == packageName);
+        var widest = windows.Where(other => other.Window.DisplayId == window.DisplayId)
+            .Select(other => other.Window.Bounds.Right - other.Window.Bounds.Left).DefaultIfEmpty(0).Max();
+        var narrower = window.Bounds.Right - window.Bounds.Left < widest;
+        var kind = below || narrower ? AndroidScreenKind.Dialog : AndroidScreenKind.Screen;
+        return new(packageName, kind, window.TypeName, Clean(window.Title), ShapeOf(nodes),
+            app.Items is null || app.Items.Truncated || app.Items.MissingChildren > 0);
+    }
+
+    /// <summary>The node for another app in front. One per app; its name is for the report only.</summary>
+    public static AndroidScreenSignature Outside(string packageName) =>
+        new(packageName, AndroidScreenKind.OutsideApp, "", null, "", Partial: false);
+
+    /// <summary>
+    /// A name for the screen in the report: its first heading's words, then the window title, then the first
+    /// pane title. Report only; recording markers use the node's number.
+    /// </summary>
+    public static string LabelOf(AndroidLiveWindowSnapshot app)
+    {
+        var nodes = app.Items?.Nodes ?? [];
+        return new[]
+        {
+            nodes.Where(node => node.Heading && !node.Password).Select(node => Clean(node.Text) ?? Clean(node.ContentDescription))
+                .FirstOrDefault(text => text is not null),
+            Clean(app.Window.Title),
+            nodes.Select(node => Clean(node.PaneTitle)).FirstOrDefault(text => text is not null)
+        }.FirstOrDefault(text => text is not null) ?? "Untitled screen";
+    }
+
+    internal static string ShapeOf(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var children = nodes.Where(node => node.Parent is not null).GroupBy(node => node.Parent!.Value)
+            .ToDictionary(group => group.Key, group => group.OrderBy(node => node.Index).ToArray());
+        var shapes = new Dictionary<int, string>();
+        string Of(AndroidTreeNode node)
+        {
+            if (shapes.TryGetValue(node.Index, out var known))
+            {
+                return known;
+            }
+            var inner = children.TryGetValue(node.Index, out var below) ? below.Select(Of).ToList() : [];
+            if (IsList(node))
+            {
+                // Runs of items with the same shape count once, so the number of items shown does not matter.
+                inner = inner.Where((shape, at) => at == 0 || inner[at - 1] != shape).ToList();
+            }
+            var role = node.ClassName?.Split('.').LastOrDefault() is { Length: > 0 } name ? name : "item";
+            var id = node.ViewId?.Split(":id/").LastOrDefault() is { Length: > 0 } resource ? "#" + resource : "";
+            var marks = (node.Heading ? "h" : "") + (node.Editable ? "e" : "") + (IsList(node) ? "l" : "");
+            var shape = role + id + (marks.Length > 0 ? "!" + marks : "") + (inner.Count > 0 ? "(" + string.Join(",", inner) + ")" : "");
+            shapes[node.Index] = shape;
+            return shape;
+        }
+        var indices = nodes.Select(node => node.Index).ToHashSet();
+        return string.Join(";", nodes.Where(node => node.Parent is null || !indices.Contains(node.Parent.Value))
+            .OrderBy(node => node.Index).Select(Of));
+    }
+
+    private static bool IsList(AndroidTreeNode node) => node.Scrollable || node.CollectionInfo is not null;
+
+    private static string? Clean(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null : string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static string Hash(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+}

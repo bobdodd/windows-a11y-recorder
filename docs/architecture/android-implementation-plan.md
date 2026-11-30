@@ -727,6 +727,39 @@ slice's full test goes into a validation plan,
   screen and counts taps, and, last, a button that opens a second screen
   in the app's own task, where the run is expected to stop. Its README
   gives the expected row for each control and what each tap should do.
+  App exploration builds on this. The app's navigation is a directed
+  graph: each node is a screen, dialog or other app, and each edge is an
+  action that left the phone on a node, so an action that stays on its
+  screen is an edge from and to the same node. The screen the
+  investigation starts on is taken as home; getting there, including any
+  login, is the tester's task. Exploration is breadth first. Each tap
+  that reaches a new screen adds a node, the recorder goes back to the
+  screen it came from and finishes it, and then it moves to the nearest
+  screen not yet investigated, the first found on a tie, and investigates
+  that. A screen is matched across visits by its window's kind, type and
+  title and the shape of its Android tree (each item's class, resource
+  name and heading, editable and list marks, and how the items nest),
+  with runs of same-shaped items in a list counted once. Text, states,
+  bounds and Android's window number are left out, because Android gives a
+  screen a new window number each time it opens; the match is inference
+  and the report says so. A window over another window of the same app,
+  or narrower than the display, is a dialog node: dialogs, menus and
+  bottom sheets hold focus, and Back usually closes only them. Another app
+  is one node that is never explored; the recorder returns from it by the
+  launcher entry, as now. On screens other than home the recorder goes
+  back with Android Back, never on home, and checks every Back as it
+  checks a reopen. A Back that arrives elsewhere is recorded as its own
+  edge, with the screen expected, and the recorder then asks the tester
+  to put the app back on home. It never restarts the app's task, because
+  that may log the tester out. Each input method that takes an action is
+  a separate edge (direct touch, TalkBack activation and keyboard
+  activation), so the report can say, per screen and method, whether the
+  screen was reached from home, not reached although every action on the
+  way was tried, or not tested. Stage 1 is the graph model, the
+  screen-matching rule and a larger navigation fixture, whose README
+  gives the expected graph. Then come the exploration loop with Back and
+  the tester prompt, activation by TalkBack and keyboard, and the report
+  section.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

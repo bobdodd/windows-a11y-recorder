@@ -15,5 +15,11 @@
         </activity>
         <activity android:name=".NavigationDetailActivity" android:exported="false"
             android:screenOrientation="portrait" />
+        <activity android:name=".NavigationListActivity" android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity android:name=".NavigationItemActivity" android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity android:name=".NavigationCaughtBackActivity" android:exported="false"
+            android:screenOrientation="portrait" />
     </application>
 </manifest>
