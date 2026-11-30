@@ -1741,6 +1741,8 @@ public sealed class AndroidInteractionExplorationTests
     [InlineData("unique")]
     [InlineData("ambiguous")]
     [InlineData("elsewhere")]
+    [InlineData("moved")]
+    [InlineData("moved-mismatch")]
     public async Task AClickWhoseWindowClosedFirstIsMatchedByItsWindowClassAndText(string kind)
     {
         var rig = new Rig();
@@ -1758,8 +1760,11 @@ public sealed class AndroidInteractionExplorationTests
         {
             if (input == AndroidInvestigationInput.Tap)
             {
-                // The dialog closes before Android can read the clicked node, so the event has no source.
-                rig.Event("TYPE_VIEW_CLICKED", null, Started + 200_000_000, className: "android.widget.Button",
+                // The dialog closes before Android can read the clicked node, so the event has no source; or the
+                // window is sliding away, so the source's bounds have moved off the point.
+                var source = kind.StartsWith("moved", StringComparison.Ordinal) ? ok with
+                    { Bounds = new(20, 2800, 200, 2850), Text = kind == "moved" ? ok.Text : "Fixture other" } : null;
+                rig.Event("TYPE_VIEW_CLICKED", source, Started + 200_000_000, className: "android.widget.Button",
                     text: [kind == "elsewhere" ? "Fixture other" : "Fixture ok"]);
                 rig.PublishInFront(3, 30, PackageName);
             }
@@ -1770,10 +1775,12 @@ public sealed class AndroidInteractionExplorationTests
 
         var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
         var finding = Assert.Single(report.Findings);
-        if (kind == "unique")
+        if (kind is "unique" or "moved")
         {
             Assert.Equal(AndroidTouchOutcome.Click, finding.TouchOutcome);
             Assert.Contains("Android reported a click on the matched node (event ", finding.DirectTouch[0]);
+            Assert.Contains(kind == "moved" ? "The event source's bounds had moved off the point, so this is matched"
+                : "The event had no source node, so this is matched", finding.DirectTouch[0]);
             Assert.Contains("matched by the event's window, class and text, not by the node itself", finding.DirectTouch[0]);
         }
         else

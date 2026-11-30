@@ -307,7 +307,11 @@ Changes on `main` since 1.1.0, not yet released.
   match exactly one visible node of the starting screen and that node
   covers the tapped point. The report says the match is by those fields,
   not by the node itself. A click seen but not tied to the target keeps
-  its evidence when the tap then leaves the screen.
+  its evidence when the tap then leaves the screen. The same match now
+  also covers a click whose source Android read while its screen was
+  sliding away, so the source's bounds no longer covered the point. The
+  source must then have the node's window, class, text, description and
+  view ID, and the report says its bounds had moved.
 - The Tab pass now counts a list item that a Tab key selects. Android's
   lists keep input focus themselves and move their selection with Tab,
   so the items never get input focus, and the pass stopped after two

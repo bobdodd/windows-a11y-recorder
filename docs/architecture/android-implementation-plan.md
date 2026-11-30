@@ -803,8 +803,11 @@ slice's full test goes into a validation plan,
   before its selection event already shows it selected. The run after
   that showed the swipe pass could not reach the control it started on
   when that was the last stop, so the pass swipes right again after the
-  left swipes until it returns to the starting focus. Stage 3 is
-  activation by TalkBack and keyboard as edges of their own.
+  left swipes until it returns to the starting focus. The next run
+  showed a click whose source Android read while the screen slid away,
+  with bounds below the display; it is matched the same way, by window,
+  class and text, when the source's other fields agree with the node.
+  Stage 3 is activation by TalkBack and keyboard as edges of their own.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

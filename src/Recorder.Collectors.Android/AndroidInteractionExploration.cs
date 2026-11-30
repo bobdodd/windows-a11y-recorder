@@ -42,10 +42,14 @@ public sealed class AndroidInteractionSnapshot
 public sealed record AndroidInteractionTapResult(string Evidence, long? ClickEvent = null, ulong? AfterFrame = null)
 {
     /// <summary>
-    /// The starting node a click event without a source node was matched to by its window, package, class and text,
-    /// as when the window closed before Android could give the source. Null when the event had its source.
+    /// The starting node a click event was matched to by its window, package, class and text rather than by its source:
+    /// the event had no source, as when the window closed before Android could give it, or its source's reported bounds
+    /// had moved off the point, as when the window is sliding away. Null when the source itself covered the point.
     /// </summary>
-    public int? SourcelessNode { get; init; }
+    public int? LabelledNode { get; init; }
+
+    /// <summary>True when the event had a source whose reported bounds no longer covered the point.</summary>
+    public bool MovedSource { get; init; }
 
     public AndroidTouchOutcome Outcome { get; init; } = ClickEvent.HasValue ? AndroidTouchOutcome.Click :
         AfterFrame.HasValue ? AndroidTouchOutcome.PictureOnly : AndroidTouchOutcome.NoResponse;
@@ -274,14 +278,18 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionInventory.Contains(source.Bounds, new(x, y, x + 1, y + 1));
 
     /// <summary>
-    /// A click event Android sent without its source node, as when the click closed its window first, matched to the one
-    /// visible starting node in the same window with the event's class and text (or description) that covers the point.
-    /// Null when the event has a source, lacks a label, or the fields match no node or several.
+    /// A click event whose source cannot place it at the point, matched to the one visible starting node in the same
+    /// window with the event's class and text (or description) that covers the point. The event either has no source, as
+    /// when the click closed its window first, or a source with the same window, class, text, description and view ID as
+    /// that node whose reported bounds no longer cover the point, as when the window is sliding away. Null when the source
+    /// covers the point, the event lacks a label, or the fields match no node or several.
     /// </summary>
-    internal static AndroidTreeNode? SourcelessClickNode(AndroidAccessibilityEvent change, AndroidInteractionSnapshot before,
+    internal static AndroidTreeNode? LabelledClickNode(AndroidAccessibilityEvent change, AndroidInteractionSnapshot before,
         long started, int x, int y)
     {
-        if (change.EventTypeName != "TYPE_VIEW_CLICKED" || change.Source is not null || change.WindowId != before.Scope.Window.Id ||
+        var point = new AndroidNodeBounds(x, y, x + 1, y + 1);
+        if (change.EventTypeName != "TYPE_VIEW_CLICKED" || change.WindowId != before.Scope.Window.Id ||
+            change.Source is { } covering && AndroidInteractionInventory.Contains(covering.Bounds, point) ||
             change.DisplayId is not (null or 0) || !string.Equals(change.PackageName, before.PackageName, StringComparison.Ordinal) ||
             change.ReceivedPhoneNanoseconds < started || change.ReceivedPhoneNanoseconds - started > 1_700_000_000 ||
             change.EventTimeMilliseconds < (started - 500_000) / 1_000_000 || string.IsNullOrEmpty(change.ClassName) ||
@@ -300,8 +308,16 @@ public sealed partial class AndroidInteractionExploration
             (string.IsNullOrWhiteSpace(text) || string.Equals(node.Text, text, StringComparison.Ordinal)) &&
             (string.IsNullOrWhiteSpace(description) || string.Equals(node.ContentDescription, description, StringComparison.Ordinal)))
             .Take(2).ToArray();
-        return labelled.Length == 1 && AndroidInteractionInventory.Contains(labelled[0].Bounds, new(x, y, x + 1, y + 1)) ?
-            labelled[0] : null;
+        if (labelled.Length != 1 || !AndroidInteractionInventory.Contains(labelled[0].Bounds, point))
+        {
+            return null;
+        }
+        var node = labelled[0];
+        return change.Source is not { } source || source.WindowId == node.WindowId && !source.Password &&
+            string.Equals(source.ClassName, node.ClassName, StringComparison.Ordinal) &&
+            string.Equals(source.Text, node.Text, StringComparison.Ordinal) &&
+            string.Equals(source.ContentDescription, node.ContentDescription, StringComparison.Ordinal) &&
+            string.Equals(source.ViewId, node.ViewId, StringComparison.Ordinal) ? node : null;
     }
 
     private static AndroidNodeBounds PointPictureRegion(AndroidNodeBounds box)

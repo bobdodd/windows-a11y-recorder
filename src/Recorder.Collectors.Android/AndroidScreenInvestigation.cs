@@ -1233,12 +1233,16 @@ public sealed partial class AndroidInteractionExploration
         {
             return new("More than one matching click followed the tap; attribution is uncertain.") { Outcome = AndroidTouchOutcome.Unclear };
         }
-        var sourceless = events.Where(entry => entry.EventTypeName == "TYPE_VIEW_CLICKED" && Timed(entry, started)).ToArray();
-        if (sourceless.Length == 1 && SourcelessClickNode(sourceless[0], before, started, point.X, point.Y) is { } labelled)
+        var unplaced = events.Where(entry => entry.EventTypeName == "TYPE_VIEW_CLICKED" && Timed(entry, started)).ToArray();
+        if (unplaced.Length == 1 && LabelledClickNode(unplaced[0], before, started, point.X, point.Y) is { } labelled)
         {
-            return new($"Android reported a click (event {sourceless[0].Index}) without its source node, as when the click closes " +
-                $"its window first; its window, class and text match only node {labelled.Index}, which covers the point.",
-                sourceless[0].Index) { SourcelessNode = labelled.Index };
+            var how = unplaced[0].Source is { Bounds: var moved }
+                ? $"whose source's reported bounds [{moved.Left}, {moved.Top}, {moved.Right}, {moved.Bottom}] no longer covered " +
+                    "the point, as when its window is sliding away"
+                : "without its source node, as when the click closes its window first";
+            return new($"Android reported a click (event {unplaced[0].Index}) {how}; its window, class and text match only " +
+                $"node {labelled.Index}, which covers the point.", unplaced[0].Index)
+                { LabelledNode = labelled.Index, MovedSource = unplaced[0].Source is not null };
         }
         if (explicitProposal && events.Any(entry => entry.EventTypeName == "TYPE_VIEW_CLICKED" && Timed(entry, started)))
         {
@@ -1328,17 +1332,18 @@ public sealed partial class AndroidInteractionExploration
     private static (string Evidence, AndroidTouchOutcome Outcome) AttributeClick(AndroidInteractionTapResult result,
         AndroidAccessibilityEvent[] events, AndroidLiveTreeItems original, AndroidInvestigationCandidate candidate)
     {
-        if (result is { ClickEvent: { } clicked, SourcelessNode: { } labelled })
+        if (result is { ClickEvent: { } clicked, LabelledNode: { } labelled })
         {
             if (candidate.Item.NodeIndex is not { } wanted || candidate.Item.Role == "Inline link")
             {
                 return ($"{result.Evidence} This establishes a click at the sampled point, not the identity of a separate control.",
                     AndroidTouchOutcome.Unclear);
             }
-            const string ByFields = " The event had no source node, so this is matched by the event's window, class and text, not by the node itself.";
+            var byFields = $" The event {(result.MovedSource ? "source's bounds had moved off the point" : "had no source node")}, so this is " +
+                "matched by the event's window, class and text, not by the node itself.";
             return labelled == wanted ?
-                ($"Android reported a click on the matched node (event {clicked}).{ByFields}", AndroidTouchOutcome.Click) :
-                ($"Android reported a click on another starting node ({labelled}, event {clicked}), not on the matched node.{ByFields}",
+                ($"Android reported a click on the matched node (event {clicked}).{byFields}", AndroidTouchOutcome.Click) :
+                ($"Android reported a click on another starting node ({labelled}, event {clicked}), not on the matched node.{byFields}",
                     AndroidTouchOutcome.ClickElsewhere);
         }
         if (result.ClickEvent is not { } index || events.FirstOrDefault(item => item.Index == index)?.Source is not { } source)
