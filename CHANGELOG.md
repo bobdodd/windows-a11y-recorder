@@ -226,6 +226,18 @@ Changes on `main` since 1.1.0, not yet released.
   point. These targets stay in the method groups as well. A note says
   each may be a control that does not work or something that should not
   look like a control.
+- A direct tap that takes the phone away from the screen under test no
+  longer reads as no response. Its touch outcome is **Opened another
+  screen or app**, with what came to the front, and it is never in the
+  look-alike group. The recorder then opens the app again from its
+  launcher entry, as the apps display does, so Android brings the app's
+  existing task to the front. Back is never used, because Back can end an
+  app, and the app is never force-stopped. Testing continues only when the
+  same window, structure and picture are confirmed; otherwise the run
+  stops and says why. A tap that opens another screen inside the app
+  leaves that screen in front, so the run stops there. Each step is a
+  recording marker and is noted in the report. Not yet validated on a
+  phone.
 - Fixed screen investigation stopping when keyboard Tab reached a
   transparent clickable layer. Android shades such a view grey across its
   whole area, which the screen-change check counted as an app change. A

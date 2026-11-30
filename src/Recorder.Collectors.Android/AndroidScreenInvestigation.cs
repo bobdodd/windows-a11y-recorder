@@ -61,6 +61,8 @@ public enum AndroidTouchOutcome
     NoResponse,
     Unclear,
     PictureOnly,
+    /// <summary>No Android click was matched, and the tap took the phone away from the screen under test.</summary>
+    LeftScreen,
     ClickElsewhere,
     Click
 }
@@ -454,7 +456,10 @@ public sealed partial class AndroidInteractionExploration
                 }
 
                 progress?.Report($"Testing apparent controls with direct taps ({Math.Min(TapLimit, tapPoints.Length)} tap limit). The app can react.");
-                int tapped = 0, clicks = 0, visual = 0, skipped = 0;
+                int tapped = 0, clicks = 0, visual = 0, skipped = 0, returns = 0;
+                string Returns() => returns == 0 ? "" : returns == 1 ?
+                    " 1 tap left the screen; the app was opened again from its launcher entry and the starting screen was confirmed." :
+                    $" {returns} taps left the screen; each time the app was opened again from its launcher entry and the starting screen was confirmed.";
                 direct = "No direct-tap points were available.";
                 foreach (var (box, targets) in tapPoints)
                 {
@@ -532,6 +537,15 @@ public sealed partial class AndroidInteractionExploration
                     await _settle(token).ConfigureAwait(false);
                     var events = Events(before);
                     var after = Capture();
+                    var left = LeftScreen(before, after);
+                    if (left is null && events.Any(entry => entry.EventTypeName == AndroidAccessibilityRecords.WindowStateChangedName &&
+                        entry.PackageName != AndroidDeviceChecks.TalkBackPackage &&
+                        (entry.PackageName != before.PackageName || entry.WindowId != before.App.Window.Id)))
+                    {
+                        // Another window began to open; a slow launch may not be in front yet.
+                        await _motionSettle(token).ConfigureAwait(false);
+                        left = LeftScreen(before, Capture());
+                    }
                     var afterMotion = modelProposalsOnly && after is not null ? viewport.MotionAt(_preview, after) : null;
                     var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly,
                         beforeMotion, afterMotion);
@@ -544,12 +558,37 @@ public sealed partial class AndroidInteractionExploration
                         target.TapDeclared(declared);
                         var (evidence, outcome) = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) :
                             (result.Evidence, result.Outcome);
+                        string? reason = null;
+                        if (left is not null && outcome is not (AndroidTouchOutcome.Click or AndroidTouchOutcome.ClickElsewhere))
+                        {
+                            (evidence, outcome, reason) = ($"No Android click was matched; after the tap {left}.", AndroidTouchOutcome.LeftScreen, left);
+                        }
+                        else if (left is not null)
+                        {
+                            evidence += $" After the tap {left}.";
+                        }
                         target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}{focusNote}");
-                        target.Touched(outcome);
+                        target.Touched(outcome, reason);
                     }
                     direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
                         (skipped > 0 ? $" {skipped} points skipped." : "") +
-                        (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "");
+                        (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "") +
+                        Returns();
+                    if (left is not null)
+                    {
+                        phase = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token)
+                            .ConfigureAwait(false);
+                        foreach (var target in targets)
+                        {
+                            target.Touch.Add("The app was then opened again from its launcher entry, and the starting screen was confirmed before testing continued.");
+                        }
+                        returns++;
+                        direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
+                            (skipped > 0 ? $" {skipped} points skipped." : "") +
+                            (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "") +
+                            Returns();
+                        continue;
+                    }
                     phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: result.ClickEvent,
                         pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
                     if (after is not null && result.AfterFrame.HasValue &&
@@ -613,6 +652,103 @@ public sealed partial class AndroidInteractionExploration
                 "and excluded from the screen-change check. It does not establish a response to input." : null,
             StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null
         };
+    }
+
+    /// <summary>
+    /// States how a tap took the phone away from the screen under test, or null when the same app window is still active.
+    /// The other app's package is named in the report only, never in recording markers.
+    /// </summary>
+    internal static string? LeftScreen(AndroidInteractionSnapshot before, AndroidInteractionSnapshot? after) =>
+        after is null ? "no app window with a live Android tree was active" :
+        after.PackageName != before.PackageName ? $"another app, {after.PackageName}, came to the front" :
+        after.App.Window.Id != before.App.Window.Id || after.App.Window.DisplayId != before.App.Window.DisplayId ?
+            "another window of this app came to the front" : null;
+
+    /// <summary>
+    /// After a tap left the screen under test, opens the app again from its launcher entry, as the apps display does,
+    /// and continues only when the same window, structure and picture are confirmed. Back is never used, because
+    /// Back can end an app, and the app is never force-stopped. Each step is written to the recording markers.
+    /// </summary>
+    private async ValueTask<AndroidInteractionSnapshot> ReturnAsync(InvestigationViewport viewport, IAndroidInvestigationModes? modes,
+        AndroidInteractionSnapshot before, AndroidInteractionPoint point, AndroidNodeBounds box, long? click,
+        string tag, Func<string, bool> marker, IProgress<string>? progress, CancellationToken token)
+    {
+        // The stop reason is also written to the ending marker, so it never names the app that came to the front.
+        var tap = $"The direct tap at ({point.X}, {point.Y}) left the screen under test; the target's touch result says what came to the front.";
+        if (modes is null)
+        {
+            throw new InvestigationStop(tap + " Opening the app again was unavailable. Remaining input was not sent.");
+        }
+        progress?.Report("A tap left the screen under test. Opening the app again from its launcher entry; Back is not used.");
+        marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; opening the app again from its launcher entry.");
+        _lastAction = $"opening the app again after the direct tap at ({point.X}, {point.Y})";
+        var reopened = await modes.ReopenAsync(viewport.Start.PackageName, token).ConfigureAwait(false);
+        if (reopened.Problem is { } problem)
+        {
+            marker($"Recorder screen investigation {tag}: the app could not be opened again. {problem}");
+            throw new InvestigationStop($"{tap} {problem} Remaining input was not sent.");
+        }
+        marker($"Recorder screen investigation {tag}: opened the app again from its launcher entry. {reopened.Detail}");
+        // Let the return finish and its frames leave the short motion history before anything is compared.
+        await _modeSettle(token).ConfigureAwait(false);
+        await _motionSettle(token).ConfigureAwait(false);
+        var opened = $"{tap} The recorder opened the app again from its launcher entry. {reopened.Detail}";
+        string? mismatch = null;
+        AndroidInteractionSnapshot? current = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            current = Capture();
+            mismatch = ReturnMismatch(viewport, current) ??
+                (current!.HasScreenCoordinates ? null : "the phone picture was not aligned with the reopened app window");
+            if (mismatch is null)
+            {
+                break;
+            }
+            await _motionSettle(token).ConfigureAwait(false);
+        }
+        if (mismatch is not null)
+        {
+            marker($"Recorder screen investigation {tag}: the starting screen was not confirmed after opening the app again.");
+            throw new InvestigationStop($"{opened} The starting screen was not confirmed: {mismatch}. Remaining input was not sent.");
+        }
+        viewport.Returned(current!);
+        try
+        {
+            var verified = await VerifyAsync(viewport, _signals.After(before.Cursor).Cursor, token, afterTap: true,
+                expectedClick: click, pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
+            marker($"Recorder screen investigation {tag}: the starting screen was confirmed after opening the app again; testing continues.");
+            return verified;
+        }
+        catch (InvestigationStop stop)
+        {
+            marker($"Recorder screen investigation {tag}: the starting screen was not confirmed after opening the app again.");
+            throw new InvestigationStop($"{opened} The starting screen was not confirmed: {stop.Message}");
+        }
+    }
+
+    private static string? ReturnMismatch(InvestigationViewport viewport, AndroidInteractionSnapshot? current)
+    {
+        var start = viewport.Start;
+        if (current is null)
+        {
+            return "no app window with a live Android tree was active";
+        }
+        if (current.PackageName != start.PackageName)
+        {
+            return "another app was still in front";
+        }
+        var window = current.App.Window;
+        if (window.Id != start.App.Window.Id || window.DisplayId != start.App.Window.DisplayId)
+        {
+            return "the app came back in a different window, so it was not shown to be the same screen. " +
+                "A tap that opens another screen inside the app leaves that screen on top of the app";
+        }
+        if (window.Bounds != start.App.Window.Bounds)
+        {
+            return "the app window had moved or resized";
+        }
+        return viewport.ProposalsOnly && (window.ParentId != start.App.Window.ParentId || window.Title != start.App.Window.Title) ?
+            "the app window's title or parent had changed" : null;
     }
 
     private async ValueTask<AndroidInteractionSnapshot> VerifyAsync(InvestigationViewport viewport, long since, CancellationToken token,
@@ -713,7 +849,7 @@ public sealed partial class AndroidInteractionExploration
         {
             throw Stop("The active app window moved or resized.");
         }
-        if (activeWindow.TransitionTimeMilliseconds != startingWindow.TransitionTimeMilliseconds)
+        if (activeWindow.TransitionTimeMilliseconds != viewport.Transition)
         {
             throw Stop("Android reported a new transition for the active app window.");
         }
@@ -1274,6 +1410,7 @@ public sealed partial class AndroidInteractionExploration
         public InvestigationViewport(AndroidInteractionSnapshot start, AndroidLiveTreeItems original, List<Finding>? proposals)
         {
             Start = start;
+            Transition = start.App.Window.TransitionTimeMilliseconds;
             ProposalsOnly = proposals is not null;
             Picture = ProposalsOnly && start.Frame is { } frame ? new(frame) : null;
             _original = _live = new(original);
@@ -1293,6 +1430,23 @@ public sealed partial class AndroidInteractionExploration
 
         public AndroidInteractionSnapshot Start { get; }
         public bool ProposalsOnly { get; }
+
+        /// <summary>
+        /// The window transition time Android reports for the screen under test. It starts as the starting
+        /// window's and changes only when the app was opened again on the same window after a tap left it.
+        /// </summary>
+        public long? Transition { get; private set; }
+
+        /// <summary>
+        /// Accepts the transition of the same window coming back to the front. From now on no new motion is
+        /// learned anywhere, because the frames of leaving and returning must not be taken for video or animation.
+        /// </summary>
+        public void Returned(AndroidInteractionSnapshot current)
+        {
+            Transition = current.App.Window.TransitionTimeMilliseconds;
+            Array.Fill(_inputTiles, true);
+            Motion = null;
+        }
         public AndroidInvestigationPicture? Picture { get; }
         public AndroidPreviewMotion? Motion { get; private set; }
 

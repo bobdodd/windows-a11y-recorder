@@ -695,7 +695,28 @@ slice's full test goes into a validation plan,
   identified. The direct-touch summary counts "picture-only responses (no
   Android click)", so a click that also changed the picture is not counted
   there. Bounded before/after crops may illustrate a local change.
-  The run stops on navigation, scrolling, lost evidence or physical input
+  When a direct tap takes the phone away from the screen under test,
+  because another app or another window comes to the front, the tap's
+  touch outcome is "opened another screen or app", with what came to the
+  front (the other app's package is named in the report, never in a
+  recording marker). It is never "no response" and never in the look-alike
+  group. A matched click stays a click, with the same note. The recorder
+  then opens the app again from its launcher entry, as the apps display
+  does: it resolves the app's launcher activity with `cmd package
+  resolve-activity` and sends `am start` with the main action, the
+  launcher category and the flags a launcher uses, so Android brings the
+  app's existing task to the front in the state it was last in. Back is
+  never used, because Back can end an app, and the app is never
+  force-stopped. Testing continues only when the same window id, bounds,
+  title, tree structure and picture are confirmed; the window's new
+  transition time is accepted, and no new motion is learned from then on,
+  so the frames of leaving and returning are not taken for video. A tap
+  that opens another screen inside the app leaves that screen on top of
+  the app's task, so the app comes back in a different window and the run
+  stops there. Each step (tap left the screen, app opened again, what
+  Android reported, screen confirmed or not) is a recording marker, and
+  the report notes it per target and in the direct-touch line.
+  Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
   overwrite separate settings changes or restore app state. Paired markers
@@ -716,8 +737,8 @@ slice's full test goes into a validation plan,
   recorded per target as each observation is made, not the report text.
   Reach outcomes are reached, unclear, not reached, no tree match, skipped
   and not tested; touch outcomes are click on the matched control, click
-  on another control, picture change only, unclear, no response, skipped
-  and not tested. A target sampled more than once keeps its strongest
+  on another control, opened another screen or app, picture change only,
+  unclear, no response, skipped and not tested. A target sampled more than once keeps its strongest
   outcome. Swipe and Tab stops are credited only to a unique matched node,
   so an unmatched target reads "no tree match", and a target is "not
   reached" only when that pass ran to its own end; otherwise it is "not

@@ -1447,6 +1447,91 @@ public sealed class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ReopeningUsesTheLauncherEntryOfTheSameAppAndNeverBack()
+    {
+        var adb = new SettingsAdb();
+        var modes = new AndroidInvestigationModes(adb, "fixture");
+        var token = TestContext.Current.CancellationToken;
+        Assert.Contains("was not verified", (await modes.ReopenAsync(PackageName, token)).Problem);
+        Assert.Empty(adb.Commands);
+        Assert.Null(await modes.SetTalkBackAsync(false, token));
+        var reopened = await modes.ReopenAsync(PackageName, token);
+        Assert.Null(reopened.Problem);
+        Assert.Equal("Android brought the app's existing task to the front.", reopened.Detail);
+        Assert.Contains(adb.Commands, command => command.EndsWith(
+            "am start --user 10 -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 " +
+            $"-n '{PackageName}/.FixtureActivity'", StringComparison.Ordinal));
+        Assert.DoesNotContain(adb.Commands, command => command.Contains("KEYCODE_BACK", StringComparison.Ordinal) ||
+            command.Contains("force-stop", StringComparison.Ordinal));
+
+        adb.Launcher = "org.example.elsewhere/.FixtureActivity";
+        var count = adb.Commands.Count;
+        Assert.Contains("no launcher entry", (await modes.ReopenAsync(PackageName, token)).Problem);
+        Assert.Equal(count + 1, adb.Commands.Count);
+        Assert.NotNull((await modes.ReopenAsync("org.example.synthetic' ; reboot ; '", token)).Problem);
+        Assert.Equal(count + 1, adb.Commands.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ATapThatLeavesTheScreenIsReportedAndTheAppIsOpenedAgainFromItsLauncherEntry(bool anotherApp)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var opener = Node(1, new(20, 100, 200, 150)) with { Text = "Fixture opener", Clickable = true };
+        var button = Node(2, new(20, 200, 200, 250)) with { Text = "Fixture action", Clickable = true };
+        rig.Publish(2, nodes: [root, opener, button]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        AndroidVisionProposal[] proposals = [Proposal(opener.Text, opener.Bounds), Proposal(button.Text, button.Bounds)];
+        var plan = AndroidProposalInputPlan.Build(start, proposals, new("Fixture tree", [Match(opener), Match(button)]));
+        var taps = 0;
+        // Another app comes back in the same app window; another screen of the app stays in front.
+        var modes = new ModeRig { OnReopen = () => { if (anotherApp) rig.Publish(4, nodes: [root, opener, button], transition: 1); } };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap && ++taps == 1)
+            {
+                rig.PublishInFront(3, 30, anotherApp ? "org.example.elsewhere" : PackageName);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Equal([PackageName], modes.Reopened);
+        var left = report.Findings[0];
+        Assert.Equal(AndroidTouchOutcome.LeftScreen, left.TouchOutcome);
+        var where = anotherApp ? "another app, org.example.elsewhere, came to the front" : "another window of this app came to the front";
+        Assert.Equal(where, left.TouchReason);
+        Assert.Contains($"No Android click was matched; after the tap {where}.", left.DirectTouch[0]);
+        Assert.All(rig.Markers, marker => Assert.DoesNotContain("org.example", marker));
+        Assert.DoesNotContain("org.example", report.Status);
+        Assert.Contains(rig.Markers, marker => marker.Contains("opened the app again from its launcher entry. Android brought", StringComparison.Ordinal));
+        var summary = AndroidInvestigationSummary.Build(proposals, null, report, null);
+        Assert.DoesNotContain(summary.NeedsReview, entry => entry.Method == AndroidInvestigationSummary.LookAlikeGroup);
+        Assert.Equal("Opened another screen or app", summary.Rows[0].Touch);
+        if (anotherApp)
+        {
+            Assert.Contains("Investigation finished", report.Status);
+            Assert.Contains("starting screen was confirmed", left.DirectTouch[1]);
+            Assert.Contains("1 tap left the screen; the app was opened again from its launcher entry and the starting screen was confirmed.",
+                report.DirectTouch);
+            Assert.Equal(AndroidTouchOutcome.NoResponse, report.Findings[1].TouchOutcome);
+            Assert.Equal(2, taps);
+        }
+        else
+        {
+            Assert.Contains("The starting screen was not confirmed: the app came back in a different window", report.Status);
+            Assert.Contains("The last action before this stop was opening the app again after the direct tap", report.Status);
+            Assert.Equal(AndroidTouchOutcome.NotRun, report.Findings[1].TouchOutcome);
+            Assert.Equal(1, taps);
+        }
+    }
+
+    [Fact]
     public async Task MotionAwayFromAStaticTapDoesNotHideItsLocalPictureEvidence()
     {
         var rig = new Rig();
@@ -1700,6 +1785,18 @@ public sealed class AndroidInteractionExplorationTests
             });
         }
 
+        /// <summary>Publishes another window in front of the app under test, as after a tap that opens another screen or app.</summary>
+        internal void PublishInFront(long index, int windowId, string package, long at = Started + 100_000_000)
+        {
+            var front = App with { Id = windowId, Layer = 1, Focused = true,
+                Items = [Node(0, Viewport) with { WindowId = windowId, PackageName = package }] };
+            _tree.Publish(new AndroidAccessibilityTree
+            {
+                Index = index, EveryWindow = true, StartedPhoneNanoseconds = at, FinishedPhoneNanoseconds = at + 10_000_000,
+                Windows = [front, App with { Active = false, Items = [Node(0, Viewport)] }]
+            });
+        }
+
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,
             int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0) => Signals.Observe(new()
         {
@@ -1738,6 +1835,16 @@ public sealed class AndroidInteractionExplorationTests
             Changes.Add("restored");
             return Task.FromResult<string?>(null);
         }
+
+        public Action? OnReopen { get; init; }
+        public List<string> Reopened { get; } = [];
+
+        public Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation)
+        {
+            Reopened.Add(package);
+            OnReopen?.Invoke();
+            return Task.FromResult(new AndroidReopenResult(null, "Android brought the app's existing task to the front."));
+        }
     }
 
     private sealed class SettingsAdb : IAdb
@@ -1746,6 +1853,7 @@ public sealed class AndroidInteractionExplorationTests
         private const string SuiteSibling = AndroidDeviceChecks.TalkBackPackage + "/.AnotherService";
         public string Services { get; set; } = CompanionProtocol.ServiceComponent + ":" + SuiteSibling;
         public List<string> Commands { get; } = [];
+        public string Launcher { get; set; } = PackageName + "/.FixtureActivity";
         public string Path => "fixture-adb";
 
         public Task<AdbResult> RunAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellation)
@@ -1760,6 +1868,12 @@ public sealed class AndroidInteractionExplorationTests
                     new(0, SuiteSibling + "\n" + TalkBack + "\n", ""),
                 _ when command.Contains("settings --user 10 put secure", StringComparison.Ordinal) => Write(command),
                 _ when command == """[ "$(am get-current-user)" = '10' ] && input -d 0 keyevent KEYCODE_TAB""" => new(0, "", ""),
+                _ when command.StartsWith("""[ "$(am get-current-user)" = '10' ] && cmd package resolve-activity --brief --user 10 """ +
+                    "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER ", StringComparison.Ordinal) =>
+                    new(0, "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n" + Launcher + "\n", ""),
+                _ when command.StartsWith("""[ "$(am get-current-user)" = '10' ] && am start --user 10 -W """, StringComparison.Ordinal) =>
+                    new(0, "Starting: Intent { act=android.intent.action.MAIN }\nStatus: ok\n",
+                        "Warning: Activity not started, its current task has been brought to the front\n"),
                 _ => throw new InvalidOperationException()
             };
             return Task.FromResult(result);

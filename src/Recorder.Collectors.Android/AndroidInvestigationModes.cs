@@ -9,14 +9,22 @@ internal interface IAndroidInvestigationModes
 {
     Task<string?> SetTalkBackAsync(bool on, CancellationToken cancellation);
     Task<string?> TabAsync(CancellationToken cancellation);
+    Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation);
     Task<string?> RestoreAsync();
 }
+
+/// <summary>
+/// The result of opening the app again from its launcher entry. Problem is null when Android accepted the request;
+/// Detail states what Android reported, such as bringing the app's existing task to the front.
+/// </summary>
+internal sealed record AndroidReopenResult(string? Problem, string Detail);
 
 /// <summary>Temporarily changes one known service without changing the other services or the global switch.</summary>
 internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial) : IAndroidInvestigationModes
 {
     private const string Setting = "enabled_accessibility_services";
     private static readonly TimeSpan CommandLimit = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan LaunchLimit = TimeSpan.FromSeconds(10);
     private string? _original;
     private string? _expected;
     private string? _pending;
@@ -90,6 +98,42 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
         return result.ExitCode == 0 && string.IsNullOrWhiteSpace(result.Text) ? null : "Android did not confirm the Tab key command.";
     }
 
+    /// <summary>
+    /// Opens the app again with the same intent a launcher icon sends: the main action, the launcher category,
+    /// and a new task that is reset only when the app asks for it. Android brings an existing task to the front
+    /// in the state it was last in. Back is never used, because Back can end an app. The app is never force-stopped.
+    /// </summary>
+    public async Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation)
+    {
+        if (_user is null || !Package().IsMatch(package))
+        {
+            return new("The active Android user or the app's package was not verified, so the app was not reopened.", "");
+        }
+        var check = $"[ \"$(am get-current-user)\" = '{_user}' ] && ";
+        var resolved = await ShellAsync(check + $"cmd package resolve-activity --brief --user {_user} " +
+            $"-a android.intent.action.MAIN -c android.intent.category.LAUNCHER {package}", cancellation).ConfigureAwait(false);
+        var component = resolved.Output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .LastOrDefault();
+        if (resolved.ExitCode != 0 || component is null || !Component().IsMatch(component) ||
+            !component.StartsWith(package + "/", StringComparison.Ordinal))
+        {
+            return new("Android reported no launcher entry for the app, so it could not be opened again the way the apps display opens it.", "");
+        }
+        var started = await adb.RunAsync(["-s", serial, "shell", check + $"am start --user {_user} -W " +
+            $"-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n '{component}'"],
+            LaunchLimit, cancellation).ConfigureAwait(false);
+        if (started.ExitCode != 0 || started.Text.Contains("Error", StringComparison.Ordinal))
+        {
+            return new("Android did not confirm opening the app from its launcher entry.", "");
+        }
+        var detail = started.Text.Contains("its current task has been brought to the front", StringComparison.Ordinal) ?
+            "Android brought the app's existing task to the front." :
+            started.Text.Contains("delivered to currently running top-most instance", StringComparison.Ordinal) ?
+            "Android delivered the request to the app's existing top activity." :
+            "Android started the app's launcher activity; it did not report an existing task.";
+        return new(null, detail);
+    }
+
     public async Task<string?> RestoreAsync()
     {
         if (_original is null)
@@ -140,4 +184,7 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
 
     [GeneratedRegex(@"\A[A-Za-z0-9._]+/[A-Za-z0-9._$]+\z")]
     private static partial Regex Component();
+
+    [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\z")]
+    private static partial Regex Package();
 }

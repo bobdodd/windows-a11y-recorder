@@ -143,6 +143,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         AndroidTouchOutcome.Click => "Click",
         AndroidTouchOutcome.ClickElsewhere => "Click on another control",
         AndroidTouchOutcome.PictureOnly => "Picture change only",
+        AndroidTouchOutcome.LeftScreen => "Opened another screen or app",
         AndroidTouchOutcome.Unclear => "Unclear",
         AndroidTouchOutcome.NoResponse => "No response",
         AndroidTouchOutcome.Skipped => "Skipped",
