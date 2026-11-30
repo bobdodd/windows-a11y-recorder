@@ -695,8 +695,15 @@ slice's full test goes into a validation plan,
   summary for quick review: per-method counts of reached targets and of
   taps that produced an Android click on the matched control, a **Needs
   manual review** list grouped by TalkBack (swipe or Explore by Touch),
-  keyboard Tab and direct touch, and a results table with one row per
-  vision target and one column per method. The summary reads outcomes
+  keyboard Tab and direct touch, then a **Looks like a control, but
+  isn't** group, and a results table with one row per vision target and
+  one column per method. A target is in the look-alike group when its tap
+  outcome is no response and the tree read just before each tap shows no
+  visible node with a touch action (click, long press, context click,
+  checkable or editable) at the tapped point. It stays in the method
+  groups too, and a short note says it may be a control that does not work
+  or something that should not look like a control. A count line gives how
+  many targets are in the group. The summary reads outcomes
   recorded per target as each observation is made, not the report text.
   Reach outcomes are reached, unclear, not reached, no tree match, skipped
   and not tested; touch outcomes are click on the matched control, click

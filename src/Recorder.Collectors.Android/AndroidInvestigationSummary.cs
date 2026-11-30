@@ -14,10 +14,15 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     public const string ExploreMethod = "TalkBack Explore by Touch";
     public const string TabMethod = "Keyboard Tab";
     public const string TouchMethod = "Direct touch";
+    public const string LookAlikeGroup = "Looks like a control, but isn't";
+    public const string LookAlikeNote = "Android declares no touch action where these were tapped, and nothing " +
+        "responded to the tap. Each may be a control that does not work, or something that should not look like a control.";
 
     /// <summary>
     /// Reads only the structured outcomes the run recorded. A target is listed for review when
     /// a method did not verify it, whether it was not reached, unclear, skipped or not tested.
+    /// A target that looks like a control to the model, with no Android touch action at any
+    /// tapped point and no response to the tap, is also listed in its own group.
     /// </summary>
     public static AndroidInvestigationSummary Build(IReadOnlyList<AndroidVisionProposal> proposals,
         AndroidProposalTreeReport? tree, AndroidInvestigationReport? input, string? inputUnavailable)
@@ -34,6 +39,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         var talkBack = new List<string>();
         var tab = new List<string>();
         var touch = new List<string>();
+        var lookAlikes = new List<string>();
         int swipeReached = 0, exploreReached = 0, tabReached = 0, clicked = 0, review = 0;
         for (var index = 0; index < proposals.Count; index++)
         {
@@ -66,6 +72,10 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             {
                 touch.Add($"{target}: {Phrase(tap, finding?.TouchReason)}.");
             }
+            if (tap == AndroidTouchOutcome.NoResponse && finding?.TouchDeclaredAtTap == false)
+            {
+                lookAlikes.Add($"{target}: no Android touch action at the tapped point; no response to the tap.");
+            }
         }
 
         var groups = new List<AndroidInvestigationReviewGroup>();
@@ -80,6 +90,10 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         if (touch.Count > 0)
         {
             groups.Add(new(TouchMethod, touch));
+        }
+        if (lookAlikes.Count > 0)
+        {
+            groups.Add(new(LookAlikeGroup, lookAlikes));
         }
 
         var total = proposals.Count;
@@ -106,7 +120,8 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             $"{SwipeMethod}: {swipeReached} of {total} reached.",
             $"{ExploreMethod}: {exploreReached} of {total} reached.",
             $"{TabMethod}: {tabReached} of {total} reached.",
-            $"{TouchMethod}: {clicked} of {total} produced an Android click on the matched control."
+            $"{TouchMethod}: {clicked} of {total} produced an Android click on the matched control.",
+            $"{LookAlikeGroup}: {lookAlikes.Count} of {total} had no Android touch action and no response to a tap."
         };
         return new(headline.TrimEnd(), counts, groups, rows);
 

@@ -218,6 +218,13 @@ Changes on `main` since 1.1.0, not yet released.
   first phone run confirmed most rows; the README corrects Add item and
   Explore by Touch for Zoom in and Zoom out. The look-alikes are not yet
   confirmed on a phone. See `android/failure-fixture/README.md`.
+- The screen investigation summary has a new **Looks like a control,
+  but isn't** group under Needs manual review, with a count line. It
+  lists each vision target whose tap produced no response where the
+  Android tree just before the tap showed no touch action at the tapped
+  point. These targets stay in the method groups as well. A note says
+  each may be a control that does not work or something that should not
+  look like a control. Not yet validated on a phone.
 - Fixed screen investigation stopping when keyboard Tab reached a
   transparent clickable layer. Android shades such a view grey across its
   whole area, which the screen-change check counted as an app change. A

@@ -34,6 +34,12 @@ public sealed record AndroidInvestigationFinding(AndroidInteractionCandidate Ite
     public string? ExploreReason { get; init; }
     public string? TabReason { get; init; }
     public string? TouchReason { get; init; }
+    /// <summary>
+    /// Whether Android declared a touch action (click, long press, context click, checkable or editable)
+    /// on any node at a point that was tapped for this target, read from the tree just before the tap.
+    /// Null when no tap was sent.
+    /// </summary>
+    public bool? TouchDeclaredAtTap { get; init; }
 }
 
 /// <summary>What one focus method established for one target. Later values outrank earlier ones.</summary>
@@ -532,8 +538,10 @@ public sealed partial class AndroidInteractionExploration
                     clicks += result.ClickEvent.HasValue ? 1 : 0;
                     visual += result.AfterFrame.HasValue ? 1 : 0;
                     var focusNote = viewport.FocusHighlightNote(before, box);
+                    var declared = TouchDeclaredAt(before, at);
                     foreach (var target in targets)
                     {
+                        target.TapDeclared(declared);
                         var (evidence, outcome) = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) :
                             (result.Evidence, result.Outcome);
                         target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}{focusNote}");
@@ -1066,6 +1074,13 @@ public sealed partial class AndroidInteractionExploration
             string.Join(", ", new[] { node.Text, node.ContentDescription }.Where(part => !string.IsNullOrWhiteSpace(part)));
     }
 
+    private static bool TouchDeclaredAt(AndroidInteractionSnapshot current, (int X, int Y) point)
+    {
+        var at = new AndroidNodeBounds(point.X, point.Y, point.X + 1, point.Y + 1);
+        return current.App.Items?.Nodes.Any(node => node.VisibleToUser &&
+            AndroidProposalInputPlan.AcceptsTouch(node) && AndroidInteractionInventory.Contains(node.Bounds, at)) == true;
+    }
+
     private static string? TreeTapRestriction(AndroidInteractionSnapshot start, (int X, int Y) point)
     {
         var at = new AndroidNodeBounds(point.X, point.Y, point.X + 1, point.Y + 1);
@@ -1165,6 +1180,9 @@ public sealed partial class AndroidInteractionExploration
         public List<AndroidInvestigationTapPictures> Pictures { get; } = [];
         private (AndroidReachOutcome Outcome, string? Reason) _explore, _swipe, _tab;
         private (AndroidTouchOutcome Outcome, string? Reason) _touch;
+        private bool? _touchDeclared;
+
+        public void TapDeclared(bool declared) => _touchDeclared = _touchDeclared == true || declared;
 
         // A target sampled at more than one point keeps its strongest result.
         public void Explored(AndroidReachOutcome outcome, string? reason = null) => Raise(ref _explore, outcome, reason);
@@ -1236,7 +1254,8 @@ public sealed partial class AndroidInteractionExploration
                 TabOutcome = tab.Item1,
                 TabReason = tab.Item2,
                 TouchOutcome = touch.Item1,
-                TouchReason = touch.Item2
+                TouchReason = touch.Item2,
+                TouchDeclaredAtTap = _touchDeclared
             };
         }
     }

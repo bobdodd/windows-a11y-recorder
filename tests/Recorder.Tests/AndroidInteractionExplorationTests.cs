@@ -754,7 +754,8 @@ public sealed class AndroidInteractionExplorationTests
             "TalkBack swipe: 1 of 3 reached.",
             "TalkBack Explore by Touch: 2 of 3 reached.",
             "Keyboard Tab: 1 of 3 reached.",
-            "Direct touch: 1 of 3 produced an Android click on the matched control."], summary.Counts);
+            "Direct touch: 1 of 3 produced an Android click on the matched control.",
+            "Looks like a control, but isn't: 0 of 3 had no Android touch action and no response to a tap."], summary.Counts);
         Assert.Equal(["TalkBack: swipe or Explore by Touch", "Keyboard Tab", "Direct touch"],
             summary.NeedsReview.Select(group => group.Method));
         Assert.Equal([
@@ -866,6 +867,19 @@ public sealed class AndroidInteractionExplorationTests
             Run(Finding(0, AndroidTouchOutcome.Click), Finding(1, AndroidTouchOutcome.PictureOnly) with { TouchReason = null }), null);
         Assert.StartsWith("1 of 2 vision targets needs manual review.", pictureOnly.Headline);
         Assert.Equal("2. Fixture stop: picture change only.", Assert.Single(Assert.Single(pictureOnly.NeedsReview).Targets));
+
+        // Only a tap with no Android touch action at the point and no response is a look-alike.
+        var silent = AndroidInvestigationSummary.Build(proposals, null,
+            Run(Finding(0, AndroidTouchOutcome.NoResponse) with { TouchDeclaredAtTap = true },
+                Finding(1, AndroidTouchOutcome.NoResponse) with { TouchDeclaredAtTap = false }), null);
+        Assert.Equal([AndroidInvestigationSummary.TouchMethod, AndroidInvestigationSummary.LookAlikeGroup],
+            silent.NeedsReview.Select(group => group.Method));
+        Assert.Equal("2. Fixture stop: no Android touch action at the tapped point; no response to the tap.",
+            Assert.Single(silent.NeedsReview[1].Targets));
+        Assert.EndsWith("1 of 2 had no Android touch action and no response to a tap.", silent.Counts[^1]);
+        var untapped = AndroidInvestigationSummary.Build(proposals, null,
+            Run(Finding(0, AndroidTouchOutcome.Click), Finding(1, AndroidTouchOutcome.NoResponse)), null);
+        Assert.DoesNotContain(AndroidInvestigationSummary.LookAlikeGroup, untapped.NeedsReview.Select(group => group.Method));
 
         // A proposal with no input finding at all is listed, never assumed reached.
         var missing = AndroidInvestigationSummary.Build(proposals, null, Run(Finding(0, AndroidTouchOutcome.Click)), null);
@@ -1403,6 +1417,33 @@ public sealed class AndroidInteractionExplorationTests
             Assert.Contains("Investigation finished", report.Status);
             Assert.Equal(AndroidTouchOutcome.Click, Assert.Single(report.Findings).TouchOutcome);
         }
+    }
+
+    [Fact]
+    public async Task ATapOnTextWithNoTouchActionIsReportedAsALookAlike()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var styled = Node(1, new(20, 100, 200, 150)) with { Text = "Fixture start" };
+        var button = Node(2, new(20, 200, 200, 250)) with { Text = "Fixture action", Clickable = true };
+        rig.Publish(2, nodes: [root, styled, button]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        AndroidVisionProposal[] proposals = [Proposal(styled.Text, styled.Bounds), Proposal(button.Text, button.Bounds)];
+        var plan = AndroidProposalInputPlan.Build(start, proposals, new("Fixture tree", [Match(styled), Match(button)]));
+        // Neither tap gets a response: one has no Android touch action, the other does.
+        service.ConfigureInvestigation((_, _, kind, _) =>
+            Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000)), () => new ModeRig(), _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.Equal([(AndroidTouchOutcome.NoResponse, (bool?)false), (AndroidTouchOutcome.NoResponse, true)],
+            report.Findings.Select(finding => (finding.TouchOutcome, finding.TouchDeclaredAtTap)));
+        var summary = AndroidInvestigationSummary.Build(proposals, null, report, null);
+        var group = Assert.Single(summary.NeedsReview, entry => entry.Method == AndroidInvestigationSummary.LookAlikeGroup);
+        Assert.Equal("1. Fixture start: no Android touch action at the tapped point; no response to the tap.", Assert.Single(group.Targets));
     }
 
     [Fact]

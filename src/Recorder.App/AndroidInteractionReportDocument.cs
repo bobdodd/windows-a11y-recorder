@@ -96,6 +96,10 @@ internal static class AndroidInteractionReportDocument
             foreach (var group in summary.NeedsReview)
             {
                 blocks.Heading(4, group.Method);
+                if (group.Method == AndroidInvestigationSummary.LookAlikeGroup)
+                {
+                    blocks.Paragraph(AndroidInvestigationSummary.LookAlikeNote);
+                }
                 blocks.List(group.Targets);
             }
         }
