@@ -618,7 +618,11 @@ slice's full test goes into a validation plan,
   window list, such as the status and navigation bars. The second is the
   focus band, about 2.5% of the shorter picture side (at least 16 pixels) on
   either side of the bounds of each node focused now or at the previous check.
-  The inside of the band stays checked. TalkBack's optional on-screen speech
+  The inside of the band stays checked, except for a node with input focus
+  that covers at most half the app window, which is left out whole. Android
+  shades a focused view with no focus drawable of its own, such as a
+  transparent clickable layer, grey across its whole area. A larger focused
+  node keeps the band only, so a whole-screen change still stops input. TalkBack's optional on-screen speech
   caption is not in the window list. Over the navigation bar it is left out
   with that window. Any part over app content still counts, but it is small
   next to the 6% threshold. A one-time replacement or short fade does not qualify. The stop
@@ -643,7 +647,17 @@ slice's full test goes into a validation plan,
   outcome word (not reached, no tree match, picture change only, click on
   another control, no response, skipped) has a known cause. Its README
   gives the expected row for each control, read from the matching and
-  outcome rules, not yet observed on a phone.
+  outcome rules. Four look-alikes below the controls (text with a button
+  background, underlined text with no link, an unlabelled icon in a round
+  outline and a text row with a chevron) have no handler, so the report
+  shows what the model proposed that Android declares no click for and
+  that does nothing when touched. The first phone run (recording
+  20261130-012736-78fc5787ffd144d082a1a3b32236cb7a, before the look-alikes)
+  matched the expected rows except Add item, which matched its 48 dp
+  container, and Zoom in and Zoom out, which Explore by Touch reported as
+  not reached. Input stopped at Tab 3, when Android shaded the focused
+  transparent card layer grey across about 9% of the app, which led to the
+  whole-area exclusion for small input-focused nodes above.
   A stop reason ends with the last action sent: a Tab key, an Explore by
   Touch point, a TalkBack swipe, a direct tap or a TalkBack mode switch. A
   scroll stop reports the event number and whether the scrolled view covers

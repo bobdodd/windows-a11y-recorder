@@ -7,6 +7,9 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.UnderlineSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -14,6 +17,7 @@ import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -33,6 +37,10 @@ import android.widget.TextView;
  * 5. Add item: a 48 dp icon whose only touch target is 16 dp in its corner.
  * 6. Continue looks disabled but is enabled; Next step looks enabled but is
  *    disabled.
+ * 7. Look-alikes: Get started looks like a button, View terms looks like a
+ *    link, a question mark icon looks like an icon button and Notification
+ *    settings looks like a list row that opens something. None of them is a
+ *    control. They have no click handler and do nothing when touched.
  *
  * Nothing moves except in response to input. Each response writes to the
  * status text near the top, away from the controls.
@@ -128,6 +136,46 @@ public final class FailureFixtureActivity extends Activity {
         next.setEnabled(false);
         states.addView(next, new LinearLayout.LayoutParams(0, dp(48), 1));
         screen.addView(states, spaced(-1, -2));
+
+        // 7. Things that look like controls but are not. None has a click
+        // handler, so Android declares no action for any of them.
+        LinearLayout lookAlikes = new LinearLayout(this);
+        lookAlikes.setOrientation(LinearLayout.HORIZONTAL);
+        lookAlikes.setGravity(Gravity.CENTER_VERTICAL);
+        TextView started = new TextView(this);
+        started.setText("Get started");
+        started.setTextSize(16);
+        started.setTextColor(WHITE);
+        started.setGravity(Gravity.CENTER);
+        GradientDrawable startedFill = new GradientDrawable();
+        startedFill.setCornerRadius(dp(6));
+        startedFill.setColor(BLUE);
+        started.setBackground(startedFill);
+        LinearLayout.LayoutParams startedPlace = new LinearLayout.LayoutParams(0, dp(48), 1);
+        startedPlace.setMarginEnd(dp(12));
+        lookAlikes.addView(started, startedPlace);
+        // An unlabelled icon in a round outline, the usual look of an icon button.
+        ImageView help = new ImageView(this);
+        help.setImageResource(android.R.drawable.ic_menu_help);
+        help.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        help.setPadding(dp(6), dp(6), dp(6), dp(6));
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setStroke(dp(2), BLUE);
+        help.setBackground(ring);
+        lookAlikes.addView(help, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        screen.addView(lookAlikes, spaced(-1, -2));
+
+        // Blue underlined text with no link span, so Android sees plain text.
+        TextView terms = new TextView(this);
+        SpannableString termsText = new SpannableString("View terms");
+        termsText.setSpan(new UnderlineSpan(), 0, termsText.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        terms.setText(termsText);
+        terms.setTextSize(16);
+        terms.setTextColor(BLUE);
+        screen.addView(terms, spaced(-2, -2));
+
+        screen.addView(new ChevronRow("Notification settings"), spaced(-1, dp(48)));
 
         setContentView(screen);
     }
@@ -245,6 +293,38 @@ public final class FailureFixtureActivity extends Activity {
             fill.setColor(outOn ? PURPLE : GREEN);
             canvas.drawRoundRect(zoomOut, dp(6), dp(6), fill);
             drawLabel(canvas, text, "Zoom out", zoomOut);
+        }
+    }
+
+    /**
+     * Plain text drawn as a list row: a chevron at the end and a divider
+     * below, as rows that open another screen look. It has no handler.
+     */
+    private final class ChevronRow extends TextView {
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ChevronRow(String label) {
+            super(FailureFixtureActivity.this);
+            setText(label);
+            setTextSize(16);
+            setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            setPadding(0, 0, dp(32), 0);
+            line.setColor(0xff757575);
+            line.setStrokeWidth(dp(2));
+            line.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float x = getWidth() - dp(12);
+            float y = getHeight() / 2f;
+            float arm = dp(6);
+            canvas.drawLine(x - arm, y - arm, x, y, line);
+            canvas.drawLine(x - arm, y + arm, x, y, line);
+            line.setStrokeWidth(dp(1));
+            canvas.drawLine(0, getHeight() - dp(1), getWidth(), getHeight() - dp(1), line);
+            line.setStrokeWidth(dp(2));
         }
     }
 

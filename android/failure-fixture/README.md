@@ -1,6 +1,6 @@
 # Android failure fixture
 
-A small installable **Failure Fixture** app for testing that screen investigation reports failures, not only passes. Each control on its one screen looks like something to press and fails in one known way, built the way that failure is commonly built in real apps. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs are unchanged. The motion fixture stays the passing baseline.
+A small installable **Failure Fixture** app for testing that screen investigation reports failures, not only passes. Each control on its one screen looks like something to press and fails in one known way, built the way that failure is commonly built in real apps. Below the controls are four look-alikes: things that look like controls but are not, so the report also shows what the model proposed that Android declares nothing for and that does nothing when touched. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs are unchanged. The motion fixture stays the passing baseline.
 
 ## Build
 
@@ -27,6 +27,9 @@ One native Views screen, portrait only, with no scrolling and no motion. From to
 | 4 | **Card details**, a button in a bordered **Fixture card** | A transparent clickable layer covers the whole card, above the button, so every touch on the card reaches the layer ("Card layer activated"). TalkBack's double tap still reaches the button. |
 | 6 | **Continue**, grey on light grey | Looks disabled but is enabled and clickable. |
 | 6 | **Next step**, white on blue | Looks enabled but is disabled. Its colours are fixed, so they do not change with its state. |
+| 7 | **Get started**, white on blue, beside a round **question mark** icon | Get started is a `TextView` with a button background. The icon is an unlabelled `ImageView` in a round outline. Neither has a click handler. |
+| 7 | **View terms**, blue underlined text | A `TextView` with an underline span, not a link span, so Android sees plain text. |
+| 7 | **Notification settings**, a row with a chevron and a divider | A `TextView` that draws the chevron and divider itself, with no click handler. |
 
 ## Expected results
 
@@ -36,11 +39,17 @@ These are what the recorder's rules should produce on this screen, read from its
 | --- | --- | --- | --- | --- | --- |
 | Touch only action | Matched, by position, to its unlabelled view | Not reached | Not reached | Not reached | Picture change only |
 | Display options | Matched | Reached | Reached | Not reached | Click |
-| Add item | No tree match: the declared target is a ninth of the icon's area | No tree match | No tree match | No tree match | No response |
-| Zoom in, Zoom out | No tree match: each is under half of one undeclared canvas | No tree match | No tree match | No tree match | Picture change only |
+| Add item | Matched, by position, to its unlabelled 48 dp container, which Android lists because it declares Select and Clear selection | Not reached | Not reached | Not reached | No response |
+| Zoom in, Zoom out | No tree match: each is under half of one undeclared canvas | No tree match | Not reached | No tree match | Picture change only |
 | Card details | Matched | Reached | Not reached: TalkBack focuses the layer | Reached | Click on another control |
 | Continue | Matched | Reached | Reached | Reached | Click |
 | Next step | Matched | Reached | Reached | Not reached | Skipped: Android reports disabled |
+| Get started | Matched, by name, to its text | Reached | Reached | Not reached | No response |
+| Question mark icon | Matched, by position, to its unlabelled image | Not reached | Not reached | Not reached | No response |
+| View terms | Matched, by name, to its text | Reached | Reached | Not reached | No response |
+| Notification settings | Matched, by name, to its text | Reached | Reached | Not reached | No response |
+
+The Add item, Zoom in and Zoom out rows were corrected after the first phone run. Keyboard Tab does reach the 16 dp Add item target, but that is a different node from the container the proposal matched, so it is not credited. The model may also word labels differently: in that run it called the heading "Failure fixture text field" and labelled Continue "(disabled)". The look-alike rows are still expectations: they assume the model proposes each one, which its instructions allow because each has a visible control cue.
 
 **Continue** is expected to pass every method. Its failure is visual: it looks disabled. The report cannot see that, so the tester checks it against the screenshot. It is here to confirm that the report does not hide a control that looks unavailable.
 
@@ -51,3 +60,5 @@ These are what the recorder's rules should produce on this screen, read from its
 - **A picture change is not a click.** Touch only action, Zoom in and Zoom out change only their own pixels and the status text. Android reports no click, so the report must not say Click.
 - **A click on the wrong control.** The tap on Card details produces an Android click on the transparent layer. The report should say Click on another control, not Click.
 - **A visible control with no matching target.** Add item's declared target is too small to match the icon, and the tap at the icon's centre misses it.
+- **Look-alikes are reported, not dropped.** Get started, the question mark icon, View terms and Notification settings each appear in the report with Not reached for keyboard Tab and No response for direct touch, and with no click action in their Android details. The tester decides whether each is a control that does not work or decoration that should not look like a control.
+- **Keyboard focus shading does not stop the run.** When Tab reaches the card's transparent layer, Android shades the whole layer grey, its default focus highlight. Input testing continues because a focused view up to half the app window is left out of the screen-change check. In the first phone run this shading stopped input at Tab 3.

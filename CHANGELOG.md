@@ -210,9 +210,20 @@ Changes on `main` since 1.1.0, not yet released.
   keyboard cannot focus, two buttons drawn on a canvas hidden from
   accessibility, a button under a transparent clickable layer, an icon
   whose only touch target is a 16 dp corner, and a pair whose look
-  contradicts their enabled state. The README lists the result each should
-  produce in the report. These are expected results, not yet confirmed on a
-  phone. See `android/failure-fixture/README.md`.
+  contradicts their enabled state. Below them are four look-alikes with no
+  handler: text with a button background, blue underlined text with no
+  link, an unlabelled icon in a round outline and a text row with a
+  chevron, so the report shows proposals that look like controls but are
+  not. The README lists the result each should produce in the report. The
+  first phone run confirmed most rows; the README corrects Add item and
+  Explore by Touch for Zoom in and Zoom out. The look-alikes are not yet
+  confirmed on a phone. See `android/failure-fixture/README.md`.
+- Fixed screen investigation stopping when keyboard Tab reached a
+  transparent clickable layer. Android shades such a view grey across its
+  whole area, which the screen-change check counted as an app change. A
+  node with input focus that covers at most half the app window is now
+  left out of that check whole; larger focused nodes keep only the focus
+  band. Not yet validated on a phone.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

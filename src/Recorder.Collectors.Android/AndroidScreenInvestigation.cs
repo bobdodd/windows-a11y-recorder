@@ -1284,12 +1284,15 @@ public sealed partial class AndroidInteractionExploration
         // keyboard focus indicators and tap responses must not be learned as motion.
         private long? _activityUntil;
         private readonly bool[] _inputTiles = new bool[AndroidPreviewSample.Columns * AndroidPreviewSample.Rows];
-        private AndroidNodeBounds[] _focusBands = [];
+        private (AndroidNodeBounds Bounds, bool Whole)[] _focusAreas = [];
 
         /// <summary>
         /// Areas left out of the screen-change check: system windows above the app, such as the status
         /// and navigation bars, and the focus band around each node focused now or at the previous check.
-        /// The previous focus stays excluded because the picture can lag behind the tree.
+        /// A node with input focus is left out whole, as in the point check, because Android and apps
+        /// commonly shade a keyboard-focused view's whole area, unless it covers more than half of the
+        /// app window, where a real change inside it must still be seen. The previous focus stays
+        /// excluded because the picture can lag behind the tree.
         /// </summary>
         public IReadOnlyList<AndroidPictureExclusion> PictureExclusions(AndroidInteractionSnapshot current, AndroidNodeBounds? tapped)
         {
@@ -1297,13 +1300,17 @@ public sealed partial class AndroidInteractionExploration
             {
                 return [];
             }
+            var window = current.App.Window.Bounds;
             var focused = (current.App.Items?.Nodes ?? [])
                 .Where(node => node.VisibleToUser && (node.AccessibilityFocused || node.Focused))
-                .Select(node => AndroidInteractionInventory.Intersection(node.Bounds, current.App.Window.Bounds))
-                .OfType<AndroidNodeBounds>().ToArray();
-            var bands = focused.Concat(_focusBands).Distinct()
-                .Select(box => AndroidPictureExclusion.Band(box, frame.Width, frame.Height)).ToArray();
-            _focusBands = focused;
+                .Select(node => AndroidInteractionInventory.Intersection(node.Bounds, window) is { } box ?
+                    (Bounds: box, Whole: node.Focused && 2 * AreaOf(box) <= AreaOf(window)) : ((AndroidNodeBounds Bounds, bool Whole)?)null)
+                .OfType<(AndroidNodeBounds Bounds, bool Whole)>().ToArray();
+            var bands = focused.Concat(_focusAreas).Distinct()
+                .Select(area => AndroidPictureExclusion.Band(area.Bounds, frame.Width, frame.Height) is var ring && area.Whole ?
+                    ring with { Inner = null } : ring)
+                .Distinct().ToArray();
+            _focusAreas = focused;
             foreach (var band in bands)
             {
                 band.Mark(_inputTiles, frame.Width, frame.Height);
@@ -1315,6 +1322,8 @@ public sealed partial class AndroidInteractionExploration
             }
             return current.Occluders.Select(area => new AndroidPictureExclusion(area)).Concat(bands).ToArray();
         }
+
+        private static long AreaOf(AndroidNodeBounds box) => (long)(box.Right - box.Left) * (box.Bottom - box.Top);
 
         public void ObserveMotion(AndroidLivePreview preview, AndroidInteractionSnapshot current)
         {

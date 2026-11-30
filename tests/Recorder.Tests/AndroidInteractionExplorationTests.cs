@@ -1351,6 +1351,60 @@ public sealed class AndroidInteractionExplorationTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KeyboardFocusShadingAcrossAFocusedViewDoesNotStopInputUnlessItCoversMostOfTheApp(bool large)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var button = Node(1, new(100, 20, 200, 50)) with { Text = "Fixture action", Clickable = true };
+        // A transparent clickable layer, which Android shades whole when it has keyboard focus.
+        var layer = Node(2, large ? new(0, 60, 300, 460) : new(20, 200, 280, 330)) with { Clickable = true };
+        rig.Publish(2, nodes: [root, button, layer]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(button.Text, button.Bounds)], new("Fixture tree", [Match(button)]));
+        var shaded = false;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (shaded)
+                {
+                    return;
+                }
+                shaded = true;
+                var picture = Paint();
+                Colour(picture, layer.Bounds, 190, 190, 190);
+                rig.Preview.Publish(1, 2, 300, 500, picture, Started + 100_000_000);
+                rig.Publish(3, nodes: [root, button, layer with { Focused = true }], at: Started + 100_000_000);
+            },
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event("TYPE_VIEW_CLICKED", button, Started + 200_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        if (large)
+        {
+            Assert.Contains("The app picture changed substantially during input testing.", report.Status);
+            Assert.Contains("The last action before this stop was Tab", report.Status);
+        }
+        else
+        {
+            Assert.Contains("Investigation finished", report.Status);
+            Assert.Equal(AndroidTouchOutcome.Click, Assert.Single(report.Findings).TouchOutcome);
+        }
+    }
+
     [Fact]
     public async Task MotionAwayFromAStaticTapDoesNotHideItsLocalPictureEvidence()
     {
