@@ -44,6 +44,11 @@
     controls that each fail screen investigation in one known way, from
     android\failure-fixture, with the same pinned tools and its own key.
 
+    -App navigation-fixture builds the navigation fixture app, a still
+    screen of controls that open Android Settings or a second screen of the
+    app, from android\navigation-fixture, with the same pinned tools and
+    its own key.
+
     Runs on Windows PowerShell 5.1 and on PowerShell 7 on Windows or Linux.
 
     See docs\architecture\android-implementation-plan.md, part 0.
@@ -51,7 +56,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture")] [string] $App = "companion",
+    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture", "navigation-fixture")] [string] $App = "companion",
     [string] $WorkFolder = "",
     [string] $DownloadFolder = "",
     [string] $SigningFolder = "",
@@ -119,6 +124,17 @@ $apps = @{
         Key         = "failure-fixture"
         Title       = "failure fixture app"
         DisplayName = "Windows A11y Recorder failure fixture"
+        MakeR       = $false
+    }
+    "navigation-fixture" = @{
+        Source      = "navigation-fixture"
+        WorkFolder  = "navigation-fixture-app"
+        Package     = "io.github.bobdodd.a11yrecorder.navigationfixture"
+        Apk         = "a11yrecorder-navigation-fixture.apk"
+        Info        = "navigation-fixture-app.txt"
+        Key         = "navigation-fixture"
+        Title       = "navigation fixture app"
+        DisplayName = "Windows A11y Recorder navigation fixture"
         MakeR       = $false
     }
 }

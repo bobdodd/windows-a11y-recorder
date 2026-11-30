@@ -716,6 +716,13 @@ slice's full test goes into a validation plan,
   stops there. Each step (tap left the screen, app opened again, what
   Android reported, screen confirmed or not) is a recording marker, and
   the report notes it per target and in the direct-touch line.
+  The separate navigation fixture app
+  (`android/navigation-fixture/README.md`) checks this on a known screen:
+  a button that opens Android Settings in its own task, a raw-touch view
+  that does the same with no Android click, a button that stays on the
+  screen and counts taps, and, last, a button that opens a second screen
+  in the app's own task, where the run is expected to stop. Its README
+  gives the expected row for each control and what each tap should do.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

@@ -238,6 +238,16 @@ Changes on `main` since 1.1.0, not yet released.
   leaves that screen in front, so the run stops there. Each step is a
   recording marker and is noted in the report. Not yet validated on a
   phone.
+- Added a separate navigation fixture app, built with
+  `scripts/Build-CompanionApp.ps1 -App navigation-fixture`. Its still
+  screen has a button that opens Android Settings in its own task, a
+  raw-touch view that opens Android's date and time settings with no
+  Android click, a Count taps button that stays on the screen, and an
+  Open next screen button that opens a second screen of the app in its own
+  task. The README gives the expected row for each control: the run should
+  return to the fixture twice and continue, report Opened another screen
+  or app for the raw-touch view, and stop after Open next screen. See
+  `android/navigation-fixture/README.md`.
 - Fixed screen investigation stopping when keyboard Tab reached a
   transparent clickable layer. Android shades such a view grey across its
   whole area, which the screen-change check counted as an app change. A
