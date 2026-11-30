@@ -224,13 +224,18 @@ Changes on `main` since 1.1.0, not yet released.
   Android tree just before the tap showed no touch action at the tapped
   point. These targets stay in the method groups as well. A note says
   each may be a control that does not work or something that should not
-  look like a control. Not yet validated on a phone.
+  look like a control.
 - Fixed screen investigation stopping when keyboard Tab reached a
   transparent clickable layer. Android shades such a view grey across its
   whole area, which the screen-change check counted as an app change. A
   node with input focus that covers at most half the app window is now
   left out of that check whole; larger focused nodes keep only the focus
-  band. Not yet validated on a phone.
+  band.
+  This fix and the look-alike group above were confirmed on a phone with
+  the 260aeef build and the earlier fixture without look-alikes: the run
+  finished, Tab reached CARD DETAILS and Continue past the card layer, and
+  the group listed only the plus icon (Add item), whose centre tap found
+  no Android touch action.
 - Added a separate motion fixture app, built with
   `scripts/Build-CompanionApp.ps1 -App motion-fixture`. Its fixed native
   screen keeps labelled controls still while a decorative arc spins and

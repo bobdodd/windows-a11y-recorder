@@ -657,7 +657,12 @@ slice's full test goes into a validation plan,
   container, and Zoom in and Zoom out, which Explore by Touch reported as
   not reached. Input stopped at Tab 3, when Android shaded the focused
   transparent card layer grey across about 9% of the app, which led to the
-  whole-area exclusion for small input-focused nodes above.
+  whole-area exclusion for small input-focused nodes above. A second run
+  with the 260aeef build, on the same fixture build, finished: 5 Tab keys
+  reached CARD DETAILS and Continue past the card layer, and the
+  look-alike group listed only the plus icon, as expected. The model also
+  proposed the card itself, which matched the card container; its tap was
+  skipped because it overlaps CARD DETAILS.
   A stop reason ends with the last action sent: a Tab key, an Explore by
   Touch point, a TalkBack swipe, a direct tap or a TalkBack mode switch. A
   scroll stop reports the event number and whether the scrolled view covers
