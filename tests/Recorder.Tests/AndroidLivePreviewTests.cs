@@ -25,6 +25,24 @@ public sealed class AndroidLivePreviewTests
     }
 
     [Fact]
+    public void Preview_ARepeatThatArrivesBeforeItsFrameIsKeptForIt()
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        preview.Publish(1, 1, 1, 1, [1, 2, 3], 1_000);
+        preview.Repeated(1, 2, 3_000);
+        preview.Repeated(1, 2, 2_000);
+        Assert.Null(preview.Current.Frame!.RepeatedPhoneNanoseconds);
+
+        preview.Publish(1, 2, 1, 1, [4, 5, 6], 1_500);
+        var frame = preview.Current.Frame!;
+        Assert.Equal((1_500L, 3_000L), (frame.PhoneNanoseconds!.Value, frame.ShownPhoneNanoseconds!.Value));
+
+        preview.Publish(1, 3, 1, 1, [7, 8, 9], 4_000);
+        Assert.Equal(4_000, preview.Current.Frame!.ShownPhoneNanoseconds);
+    }
+
+    [Fact]
     public void Preview_NewSessionClearsTheImage_AndRejectsOldWorkers()
     {
         var preview = new AndroidLivePreview();

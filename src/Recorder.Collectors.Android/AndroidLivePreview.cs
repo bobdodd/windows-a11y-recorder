@@ -13,6 +13,16 @@ public enum AndroidLivePreviewState
 public sealed record AndroidLivePreviewFrame(ulong Sequence, int Width, int Height, ReadOnlyMemory<byte> Rgb)
 {
     public long? PhoneNanoseconds { get; init; }
+
+    /// <summary>
+    /// The latest phone time at which the phone sent this same picture again, as it does for a still screen. Identical
+    /// repeats are not written as frames, but they show the screen still looked like this at that later time.
+    /// </summary>
+    public long? RepeatedPhoneNanoseconds { get; init; }
+
+    /// <summary>The latest phone time this picture is known to have been shown: its own time or its latest repeat.</summary>
+    public long? ShownPhoneNanoseconds => RepeatedPhoneNanoseconds is { } repeated && repeated > (PhoneNanoseconds ?? 0) ?
+        repeated : PhoneNanoseconds;
 }
 
 public sealed record AndroidLivePreviewSnapshot(AndroidLivePreviewState State, int StreamSession, AndroidLivePreviewFrame? Frame);
@@ -50,7 +60,13 @@ public sealed class AndroidLivePreview
             if (Accepting && session == _current.StreamSession &&
                 (_current.Frame is null || sequence > _current.Frame.Sequence))
             {
-                var frame = new AndroidLivePreviewFrame(sequence, width, height, rgb) { PhoneNanoseconds = phoneNanoseconds };
+                var frame = new AndroidLivePreviewFrame(sequence, width, height, rgb)
+                {
+                    PhoneNanoseconds = phoneNanoseconds,
+                    RepeatedPhoneNanoseconds = _pendingRepeat is { } pending && pending.Session == session && pending.Sequence == sequence &&
+                        phoneNanoseconds is > 0 ? pending.Time : null
+                };
+                _pendingRepeat = null;
                 if (_samples.TryPeek(out var first) && (first.Width != width || first.Height != height) ||
                     phoneNanoseconds is null or <= 0)
                 {
@@ -85,6 +101,40 @@ public sealed class AndroidLivePreview
             }
         }
     }
+
+    /// <summary>
+    /// The phone sent the picture of frame <paramref name="sequence"/> again at <paramref name="phoneNanoseconds"/>.
+    /// Frames are converted on worker threads, so a repeat can arrive before its frame is published; it is then kept
+    /// until that frame arrives. Motion samples are not changed: a repeat is not a new picture.
+    /// </summary>
+    internal void Repeated(int session, ulong sequence, long? phoneNanoseconds)
+    {
+        if (phoneNanoseconds is not { } time || time <= 0)
+        {
+            return;
+        }
+        lock (_gate)
+        {
+            if (!Accepting || session != _current.StreamSession)
+            {
+                return;
+            }
+            if (_current.Frame is { } frame && frame.Sequence == sequence)
+            {
+                if (frame.PhoneNanoseconds is > 0 && time > (frame.ShownPhoneNanoseconds ?? 0))
+                {
+                    Volatile.Write(ref _current, _current with { Frame = frame with { RepeatedPhoneNanoseconds = time } });
+                }
+            }
+            else if (_current.Frame is null || sequence > _current.Frame.Sequence)
+            {
+                _pendingRepeat = _pendingRepeat is { } pending && pending.Session == session && pending.Sequence == sequence ?
+                    pending with { Time = Math.Max(pending.Time, time) } : (session, sequence, time);
+            }
+        }
+    }
+
+    private (int Session, ulong Sequence, long Time)? _pendingRepeat;
 
     /// <summary>
     /// Short-term recurrent motion, plus ongoing change since <paramref name="activitySince"/>

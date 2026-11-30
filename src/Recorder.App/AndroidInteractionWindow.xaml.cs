@@ -32,7 +32,8 @@ public partial class AndroidInteractionWindow : Window
         if (exploreApp)
         {
             Title = "App exploration";
-            RunStatus.Text = "Preparing to explore the app. The screen it is on now is taken as home.";
+            RunStatus.Text = "Preparing to explore the app. The screen it is on now" +
+                (start?.App is { } app ? $", \"{AndroidScreenSignature.LabelOf(app)}\"," : "") + " is taken as home.";
             Report.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, AndroidInteractionReportDocument.ExplorationTitle);
             Report.SetValue(System.Windows.Automation.AutomationProperties.HelpTextProperty,
                 "Select text and use Ctrl+C to copy. The summary lists each screen found, the app navigation, then one section per screen with its vision targets and separate swipe, Explore by Touch, Tab, and direct-touch findings.");

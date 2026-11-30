@@ -45,13 +45,15 @@ public static class AndroidProposalTreeMatching
             (treeDisplay.Rotation, treeDisplay.ShownWidth, treeDisplay.ShownHeight) !=
                 (shown.Rotation, shown.ShownWidth, shown.ShownHeight) ||
             (app.Window.TransitionTimeMilliseconds is > 0 and var transition &&
-                transition > Math.Min(frame.PhoneNanoseconds.Value, items.StartedPhoneNanoseconds) / 1_000_000) ||
+                transition > Math.Min(frame.ShownPhoneNanoseconds!.Value, items.StartedPhoneNanoseconds) / 1_000_000) ||
             AndroidInteractionInventory.Intersection(viewport, app.Window.Bounds) is null)
         {
             return Unavailable("The starting Android tree could not be aligned to the screenshot's display coordinates.");
         }
         var offset = items.StartedPhoneNanoseconds - frame.PhoneNanoseconds.Value;
-        if (offset > MaximumTreeLead)
+        // A repeat of the same picture shows the screen unchanged until then, so the tree's lead is counted from it.
+        if (items.StartedPhoneNanoseconds - Math.Clamp(items.StartedPhoneNanoseconds, frame.PhoneNanoseconds.Value,
+                frame.ShownPhoneNanoseconds!.Value) > MaximumTreeLead)
         {
             return Unavailable("The starting Android tree was taken too far after the selected screenshot.");
         }

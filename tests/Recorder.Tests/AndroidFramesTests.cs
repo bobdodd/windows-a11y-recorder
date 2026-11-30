@@ -242,6 +242,34 @@ public sealed class AndroidFramesTests : IDisposable
     }
 
     [Fact]
+    public async Task Frames_ARepeatedPictureTellsThePreviewItWasStillShown()
+    {
+        var stream = new StreamFile(_folder);
+        var config = stream.Add([9, 9, 9], config: true);
+        var first = stream.Add([1]) with { NativeNanoseconds = 5_000_000 };
+        var repeat = stream.Add([1]) with { NativeNanoseconds = 5_100_000 };
+        var made = new List<FakeDecoder>();
+        var written = new List<WrittenFrame>();
+        var failures = new List<string>();
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        using (var frames = new PhoneFrames(_folder, stream.Path, (width, height) => Add(made, new FakeDecoder(width, height)),
+            new ArtifactHashRegistry(), () => 42, written.Add, failures.Add, workers: 2, preview))
+        {
+            frames.Session(6, 4);
+            frames.Packet(config);
+            frames.Packet(first);
+            frames.Packet(repeat);
+            await frames.CompleteAsync();
+        }
+
+        Assert.Empty(failures);
+        Assert.Single(written);
+        var latest = Assert.IsType<AndroidLivePreviewFrame>(preview.Current.Frame);
+        Assert.Equal((1UL, 5_000_000L, 5_100_000L), (latest.Sequence, latest.PhoneNanoseconds!.Value, latest.ShownPhoneNanoseconds!.Value));
+    }
+
+    [Fact]
     public async Task Frames_NewSession_NewDecoderAndAFrameEvenIfTheSame()
     {
         var stream = new StreamFile(_folder);

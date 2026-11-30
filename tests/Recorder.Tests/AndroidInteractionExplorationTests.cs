@@ -307,6 +307,31 @@ public sealed class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public void ARepeatOfTheSamePictureAfterTheWindowSettlesAlignsTheStillScreen()
+    {
+        // Back slid the window into place 27 ms after the last new picture; the screen then stayed still, so the phone
+        // only repeated that picture. The repeat is the evidence that the settled window looked like it.
+        var rig = new Rig();
+        var service = rig.Service(() => throw new InvalidOperationException());
+        rig.Preview.Publish(1, 2, 300, 500, Paint(Viewport), Started);
+        rig.Publish(2, at: Started + 40_000_000, transition: (Started + 27_000_000) / 1_000_000);
+        Assert.False(service.Capture()!.HasScreenCoordinates);
+
+        rig.Preview.Repeated(1, 1, Started + 100_000_000);
+        rig.Preview.Repeated(2, 2, Started + 100_000_000);
+        Assert.False(service.Capture()!.HasScreenCoordinates);
+
+        rig.Preview.Repeated(1, 2, Started + 100_000_000);
+        var still = service.Capture()!;
+        Assert.True(still.HasScreenCoordinates);
+        Assert.Equal((Started, Started + 100_000_000), (still.Frame!.PhoneNanoseconds, still.Frame.ShownPhoneNanoseconds));
+
+        // A repeat never moves the picture's time back.
+        rig.Preview.Repeated(1, 2, Started + 50_000_000);
+        Assert.Equal(Started + 100_000_000, service.Capture()!.Frame!.ShownPhoneNanoseconds);
+    }
+
+    [Fact]
     public void TapPicturePairBoundsPixelCostAndRequiresMatchingFrameGeometry()
     {
         var rig = new Rig();
@@ -1939,6 +1964,72 @@ public sealed class AndroidInteractionExplorationTests
             line.EndsWith(", and the tester did so; the recorder confirmed it.", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Exploration started on a screen above the app's first screen; a tap went down to the first screen, where Back closes
+    /// the app. The app is opened again once from its launcher entry, as from its icon, and never force-stopped.
+    /// </summary>
+    private static (FakeApp App, AndroidInteractionExploration Service, ModeRig Modes) BackLeavesTheAppRig()
+    {
+        var (_, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, "first", ("start", "Fixture return to start", "first"));
+        app.Add("first", 12, Viewport, null, "launcher", ("nothing", "Fixture first nothing", null));
+        app.AddOutside("launcher", 40);
+        app.Show("home");
+        return (app, service, modes);
+    }
+
+    [Fact]
+    public async Task BackThatLeavesTheAppReopensItOnceAndNamesWhereThePhoneIsForTheTester()
+    {
+        var (app, service, modes) = BackLeavesTheAppRig();
+        app.ReopensOn = "first";
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Single(modes.Reopened);
+        Assert.Equal(1, app.Asked);
+        var message = Assert.Single(app.Messages);
+        Assert.StartsWith("Exploration started on \"Untitled screen\" (Screen 1), so that screen is home", message, StringComparison.Ordinal);
+        Assert.Contains("The app is on Screen 2, \"Untitled screen\".", message, StringComparison.Ordinal);
+        Assert.Contains("open it from its icon, but do not force-stop it or clear its data", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("home screen", message, StringComparison.Ordinal);
+        var graph = report.Graph!;
+        Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Launcher &&
+            edge.From.Kind == AndroidScreenKind.OutsideApp && edge.To.Name == "Screen 2");
+        Assert.Contains("Back on Screen 2 left the app, which Back does on the first screen of an app's task; the recorder " +
+            "opened the app again from its launcher entry, and it opened on Screen 2, not Screen 1.", graph.Describe());
+        Assert.Equal(0, app.BackOnHome);
+        Assert.DoesNotContain(app.Messages, text => text.Contains("org.example.launcher", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task BackThatLeavesTheAppNeedsNoTesterWhenTheLauncherEntryOpensHome()
+    {
+        var (app, service, modes) = BackLeavesTheAppRig();
+        app.ReopensOn = "home";
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Single(modes.Reopened);
+        Assert.Equal(0, app.Asked);
+        Assert.Contains("Back on Screen 2 left the app, which Back does on the first screen of an app's task; the recorder " +
+            "opened the app again from its launcher entry, and it opened on Screen 1, home.", report.Graph!.Describe());
+        Assert.Equal(AndroidScreenProgress.Investigated, report.Graph!.Home.Progress);
+    }
+
+    [Fact]
+    public async Task EachRequestToTheTesterSaysWhereThePhoneWasAndTheStopNamesIt()
+    {
+        var (app, service, _) = BackLeavesTheAppRig();
+        app.ReopensOn = "first";
+        app.TesterLeaves = "first";
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, app.Asked);
+        Assert.StartsWith("The app was still not on \"Untitled screen\" (Screen 1) when Continue was selected. " +
+            "The app is on Screen 2, \"Untitled screen\".", app.Messages[1], StringComparison.Ordinal);
+        Assert.Contains("Screen 1 was not confirmed after 3 requests to the tester. Each time Continue was selected: " +
+            "The app is on Screen 2.", report.Status, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ARouteTapFindsTheOneMatchingNodeAndRefusesToGuess()
     {
@@ -1961,7 +2052,7 @@ public sealed class AndroidInteractionExplorationTests
     {
         var rig = new Rig();
         var app = new FakeApp(rig);
-        var modes = new ModeRig { OnBack = app.Back, OnReopen = () => app.Show(app.Current) };
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = () => app.Show(app.ReopensOn ?? app.Current) };
         var service = rig.Service(() => throw new InvalidOperationException());
         service.ConfigureInvestigation((_, point, kind, _) =>
         {
@@ -1991,6 +2082,19 @@ public sealed class AndroidInteractionExplorationTests
         public List<string> Explored { get; } = [];
         public int Asked { get; private set; }
         public int BackOnHome { get; private set; }
+        public List<string> Messages { get; } = [];
+        /// <summary>Where the launcher entry opens the app; the screen in front when unset.</summary>
+        public string? ReopensOn { get; set; }
+        /// <summary>Where the tester leaves the phone on Continue; home when unset.</summary>
+        public string? TesterLeaves { get; set; }
+        private readonly HashSet<string> _outside = [];
+
+        /// <summary>Adds another app's window, such as the launcher that Back on an app's first screen reveals.</summary>
+        public void AddOutside(string name, int window)
+        {
+            Add(name, window, Viewport, null, null);
+            _outside.Add(name);
+        }
 
         public void Add(string name, int window, AndroidNodeBounds bounds, string? over, string? back,
             params (string Id, string Label, string? Opens)[] buttons) =>
@@ -2008,9 +2112,9 @@ public sealed class AndroidInteractionExplorationTests
             var windows = new List<AndroidAccessibilityWindow>();
             if (screen.Over is { } below)
             {
-                windows.Add(Window(_screens[below], active: false, layer: 0));
+                windows.Add(Window(_screens[below], active: false, layer: 0, outside: _outside.Contains(below)));
             }
-            windows.Add(Window(screen, active: true, layer: 1));
+            windows.Add(Window(screen, active: true, layer: 1, outside: _outside.Contains(name)));
             rig.PublishWindows(++_index, windows);
         }
 
@@ -2037,10 +2141,11 @@ public sealed class AndroidInteractionExplorationTests
         public Task<AndroidAppExplorationReport> ExploreAsync(AndroidInteractionExploration service, CancellationToken token) =>
             service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(Discover(snapshot)),
                 (snapshot, _, _) => Task.FromResult<AndroidProposalTreeReport?>(Discover(snapshot).Tree),
-                (_, _) =>
+                (message, _) =>
                 {
                     Asked++;
-                    Show("home");
+                    Messages.Add(message);
+                    Show(TesterLeaves ?? "home");
                     return Task.FromResult(true);
                 }, rig.Marker, null, token);
 
@@ -2052,13 +2157,16 @@ public sealed class AndroidInteractionExplorationTests
         }
 
         private AndroidAccessibilityWindow Window((int Window, AndroidNodeBounds Bounds, string? Over, string? Back,
-            (AndroidTreeNode Node, string? Opens)[] Buttons) screen, bool active, int layer) =>
+            (AndroidTreeNode Node, string? Opens)[] Buttons) screen, bool active, int layer, bool outside) =>
             App with
             {
                 Id = screen.Window, Bounds = screen.Bounds, Layer = layer, Active = active, Focused = active,
                 TransitionTimeMilliseconds = 1,
-                Items = [Node(0, screen.Bounds) with { WindowId = screen.Window }, .. screen.Buttons.Select(button => button.Node)]
+                Items = [Node(0, screen.Bounds) with { WindowId = screen.Window, PackageName = outside ? Launcher : PackageName },
+                    .. screen.Buttons.Select(button => button.Node)]
             };
+
+        private const string Launcher = "org.example.launcher";
     }
 
     private static AndroidVisionProposal Proposal(string? label, AndroidNodeBounds box) =>

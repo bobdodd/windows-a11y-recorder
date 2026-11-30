@@ -318,6 +318,12 @@ public sealed class AndroidNavigationGraph
         {
             lines.Add($"Back on {edge.From.Name} went to {edge.To.Name}, not {edge.Expected!.Name} as expected.");
         }
+        foreach (var (from, arrived) in _reopenedAfterBack)
+        {
+            lines.Add($"Back on {from.Name} left the app, which Back does on the first screen of an app's task; the recorder opened the app " +
+                $"again from its launcher entry, and it opened on {arrived.Name}" +
+                (ReferenceEquals(arrived, Home) ? ", home." : $", not {Home.Name}."));
+        }
         foreach (var from in _testerReturns)
         {
             lines.Add($"The recorder asked the tester to return the app to {Home.Name}" +
@@ -328,6 +334,10 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>Notes that the tester put the app back on home when asked, from a screen when one is known.</summary>
     public void TesterReturned(AndroidScreenNode? from) => _testerReturns.Add(from);
+
+    /// <summary>Notes that Back on a screen left the app and the launcher entry then opened the app on a screen.</summary>
+    public void ReopenedAfterBack(AndroidScreenNode from, AndroidScreenNode arrived) => _reopenedAfterBack.Add((from, arrived));
+    private readonly List<(AndroidScreenNode From, AndroidScreenNode Arrived)> _reopenedAfterBack = [];
     private readonly List<AndroidScreenNode?> _testerReturns = [];
 
     private AndroidScreenNode Add(AndroidScreenSignature signature, string label)

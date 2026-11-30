@@ -256,6 +256,8 @@ public sealed class PhoneFrames : IDisposable
             if (picture.SameAs(_previous))
             {
                 _repeats++;
+                // The screen still showed the previous picture at this later time, as on a still screen.
+                _preview?.Repeated(packet.Session, _sequence, packet.NativeNanoseconds);
                 continue;
             }
 

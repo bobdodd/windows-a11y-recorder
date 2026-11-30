@@ -39,7 +39,7 @@
     </Grid.RowDefinitions>
     <StackPanel Margin="0,0,0,10">
       <local:SelectableText Text="Investigate this screen sends one full phone screenshot to the project's complex vision model, then checks the suggestions against the Android tree and tests how they can be reached. Use a test screen only: this sends phone input, may activate controls, and may temporarily change TalkBack. Leave the phone untouched during the investigation." />
-      <local:SelectableText Margin="0,6,0,0" Text="Explore app takes the screen the app is on now as home, investigates it the same way, then follows the controls that open other screens and investigates each one. It returns with Back only on app screens other than home, checks every return, and asks the tester for help when it cannot return safely. Use the test app only." />
+      <local:SelectableText Margin="0,6,0,0" Text="Explore app takes the screen the app is on now as home, so start on the app's first screen to explore all of it. It investigates that screen the same way, then follows the controls that open other screens and investigates each one. It returns with Back only on app screens other than home, checks every return, and asks the tester for help when it cannot return safely. Use the test app only." />
       <local:SelectableText x:Name="PreviewStatus"
                             Margin="0,6,0,0" FontWeight="SemiBold"
                             AutomationProperties.LiveSetting="Polite" />

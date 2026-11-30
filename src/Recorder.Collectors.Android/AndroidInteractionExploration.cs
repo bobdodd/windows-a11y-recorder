@@ -26,7 +26,7 @@ public sealed class AndroidInteractionSnapshot
     public bool HasScreenCoordinates => Frame is { PhoneNanoseconds: > 0 } frame &&
         Display is { Rotation: 0 or 90 or 180 or 270, ShownWidth: > 0, ShownHeight: > 0 } display &&
         (frame.Width, frame.Height) == (display.ShownWidth, display.ShownHeight) &&
-        !(App.Window.TransitionTimeMilliseconds is > 0 and var changed && frame.PhoneNanoseconds / 1_000_000 < changed) &&
+        !(App.Window.TransitionTimeMilliseconds is > 0 and var changed && frame.ShownPhoneNanoseconds / 1_000_000 < changed) &&
         !(Tree.Index != App.Items?.SnapshotIndex && Tree.EarlierUpdateMissing);
     public IReadOnlyList<AndroidNodeBounds> Occluders => Tree.Windows
         .Where(entry => entry.Window.DisplayId == 0 && entry.Window.Layer > App.Window.Layer)

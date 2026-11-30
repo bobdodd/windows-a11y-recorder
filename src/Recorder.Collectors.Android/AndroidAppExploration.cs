@@ -134,6 +134,11 @@ public sealed partial class AndroidInteractionExploration
                     at = graph.Arrive(Sign(here, package), Label(here, package)).Screen;
                     graph.Record(unconfirmed.From, unconfirmed.Method == AndroidNavigationMethod.Back ? "Back" : "Launcher entry",
                         unconfirmed.Method, at, expected: screen);
+                    if (at.Kind == AndroidScreenKind.OutsideApp && unconfirmed.Method == AndroidNavigationMethod.Back)
+                    {
+                        (here, at) = await ReopenAfterBackAsync(graph, unconfirmed.From, at, here!, modes, package, marker, progress, tag, token)
+                            .ConfigureAwait(false);
+                    }
                 }
                 current = await PlaceAsync(graph, stack, here, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
 
@@ -303,22 +308,75 @@ public sealed partial class AndroidInteractionExploration
         return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Back on a screen left the app, as Back does on the first screen of an app's task. The app is opened again once
+    /// from its launcher entry, as a person would from its icon; it is never force-stopped and its task is not cleared.
+    /// Where it opens is an edge of its own, from the other app in front.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot? Snapshot, AndroidScreenNode? Screen)> ReopenAfterBackAsync(
+        AndroidNavigationGraph graph, AndroidScreenNode from, AndroidScreenNode outside, AndroidInteractionSnapshot here,
+        IAndroidInvestigationModes modes, string package, Func<string, bool> marker, IProgress<string>? progress, string tag,
+        CancellationToken token)
+    {
+        marker($"Recorder app exploration {tag}: Back on {from.Name} left the app; opening the app again from its launcher entry.");
+        progress?.Report("Back left the app. Opening the app again from its launcher entry.");
+        var reopened = await modes.ReopenAsync(package, token).ConfigureAwait(false);
+        if (reopened.Problem is { } problem)
+        {
+            marker($"Recorder app exploration {tag}: the app could not be opened again. {problem}");
+            return (here, outside);
+        }
+        var (snapshot, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+        if (snapshot is null)
+        {
+            return (null, null);
+        }
+        var arrived = graph.Arrive(Sign(snapshot, package), Label(snapshot, package)).Screen;
+        graph.Record(outside, "Launcher entry", AndroidNavigationMethod.Launcher, arrived);
+        graph.ReopenedAfterBack(from, arrived);
+        marker($"Recorder app exploration {tag}: the launcher entry opened {arrived.Name}.");
+        return (snapshot, arrived);
+    }
+
+    /// <summary>Where the phone is, for the tester and the report. Markers use <paramref name="labels"/> false: numbers only.</summary>
+    private static string Where(AndroidInteractionSnapshot? snapshot, AndroidScreenNode? screen, string package, bool labels) =>
+        snapshot is null ? "The phone's screen could not be read." :
+        snapshot.PackageName != package ? "The app is not in front; it may have closed." :
+        screen is not null ? $"The app is on {screen.Name}" + (labels ? $", \"{screen.Label}\"." : ".") :
+        labels ? $"The app is on \"{Label(snapshot, package)}\", a screen not found before." : "The app is on a screen not found before.";
+
     private async Task<AndroidInteractionSnapshot> AskForHomeAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
         AndroidScreenNode? from, string package, Func<string, CancellationToken, Task<bool>> askTester,
         Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
     {
+        var home = $"\"{graph.Home.Label}\" ({graph.Home.Name})";
+        var (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+        var seen = new List<string>();
         for (var attempt = 1; attempt <= TesterAttempts; attempt++)
         {
             marker($"Recorder app exploration {tag}: asked the tester to return the app to {graph.Home.Name}.");
             progress?.Report($"Waiting for the tester to return the app to {graph.Home.Name}.");
-            var again = attempt == 1 ? "" : $" The phone was not on {graph.Home.Name} after the last request.";
-            var message = $"The recorder cannot tell how to return safely.{again} Please put the app back on its home screen, " +
-                $"{graph.Home.Name}: {graph.Home.Label}, without restarting it, then select Continue. Select Stop exploration to end it.";
+            var message = (attempt == 1 ?
+                    $"Exploration started on {home}, so that screen is home, and the recorder cannot return there safely. " :
+                    $"The app was still not on {home} when Continue was selected. ") +
+                Where(snapshot, screen, package, labels: true) +
+                $" Please go to {home} in the app. If the app has closed, open it from its icon, but do not force-stop it " +
+                "or clear its data. Then select Continue. Select Stop exploration to end it.";
             if (!await askTester(message, token).ConfigureAwait(false))
             {
                 throw new InvestigationStop("The tester stopped the exploration.");
             }
-            var (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+            (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+            if (snapshot is not null && !ReferenceEquals(screen, graph.Home))
+            {
+                var where = Where(snapshot, screen, package, labels: false);
+                seen.Add(where);
+                marker($"Recorder app exploration {tag}: after the tester's Continue, {graph.Home.Name} was not confirmed. {where}");
+            }
+            else if (snapshot is null)
+            {
+                seen.Add(Where(null, null, package, labels: false));
+            }
             if (snapshot is not null && ReferenceEquals(screen, graph.Home))
             {
                 if (from is not null && !ReferenceEquals(from, graph.Home))
@@ -332,7 +390,9 @@ public sealed partial class AndroidInteractionExploration
                 return snapshot;
             }
         }
-        throw new InvestigationStop($"{graph.Home.Name} was not confirmed after {TesterAttempts} requests to the tester.");
+        throw new InvestigationStop($"{graph.Home.Name} was not confirmed after {TesterAttempts} requests to the tester. " +
+            (seen.Count == 0 ? "" : seen.Distinct().Count() == 1 ? $"Each time Continue was selected: {seen[0]}" :
+                $"When Continue was last selected: {seen[^1]}"));
     }
 
     /// <summary>

@@ -781,8 +781,18 @@ slice's full test goes into a validation plan,
   from a list showing every item, whose items the tree shows unmoved, is
   let through and noted as inference. The areas focused in the starting
   tree stay out of the picture check for the whole investigation, because
-  the starting picture holds their focus shading. Stage 3 is activation by
-  TalkBack and keyboard as edges of their own.
+  the starting picture holds their focus shading. Two later runs showed
+  that a still screen could never be confirmed after a window slid into
+  place: the phone sends a picture only on change and then repeats it,
+  the recorder drops identical repeats, and the window's last move was
+  reported just after the last new picture. The live preview now keeps
+  the latest repeat time of its current picture, and the screen checks
+  and tree alignment use it. A run started on a screen above the app's
+  first screen showed that Back can close the app; exploration then opens
+  the app once from its launcher entry, records where it opened, and asks
+  the tester only if that is not home. The tester's request names home by
+  title and number and says where the phone is now. Stage 3 is activation
+  by TalkBack and keyboard as edges of their own.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

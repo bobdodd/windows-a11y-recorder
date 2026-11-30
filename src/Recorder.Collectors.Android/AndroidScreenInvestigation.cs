@@ -771,7 +771,7 @@ public sealed partial class AndroidInteractionExploration
         {
             current = Capture();
             mismatch = ReturnMismatch(viewport, current, reopened.ByBack) ??
-                (current!.HasScreenCoordinates ? null : "the phone picture was not aligned with the reopened app window");
+                (current!.HasScreenCoordinates ? null : "no phone picture from after the app window's last change was received");
             if (mismatch is null)
             {
                 break;

@@ -290,6 +290,29 @@ Changes on `main` since 1.1.0, not yet released.
   so the shading going looked like a change of screen. The areas focused
   in the starting tree now stay out of the picture check, under the same
   half-window limit as other focus shading.
+- Fixed the screen check failing on a still screen after a window
+  moved into place. The phone sends a picture only when the screen
+  changes, then repeats the last one; identical repeats are not written
+  as frames. A window that slid in, as after Back, could report its last
+  move just after the last new picture, so no picture was newer than the
+  window and the starting screen was never confirmed. A later visit's
+  taps also could not be planned. The live preview now keeps the latest
+  time the phone repeated its current picture, observed evidence that
+  the screen still looked like it then, and the screen checks use that
+  time.
+- When Back on a screen closes the app, as Back does on the first
+  screen of an app's task, exploration opens the app again once from its
+  launcher entry, as from its icon, and records where it opened. It
+  continues if that is home and otherwise asks the tester. The app is
+  never force-stopped and its task is never cleared.
+- The request to return to home now names home by its title and number
+  as the screen exploration started on, says where the phone is now,
+  and says that the app may be opened from its icon if it has closed,
+  without force-stopping it or clearing its data. A repeated request
+  says where the phone was when **Continue** was selected, and the stop
+  after 3 requests says the same. Explore app's description says to
+  start on the app's first screen to explore all of it, and the window
+  names the screen taken as home.
 - The exploration report's summary now says how many vision targets on
   each screen need manual review without repeating the per-screen
   pointer, the App navigation section says when the tester was asked for
