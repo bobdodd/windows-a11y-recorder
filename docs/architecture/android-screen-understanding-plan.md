@@ -360,19 +360,26 @@ matches or is listed.
    app. Targets it covers are planned again after it closes. The owner
    left the method to the recorder (2026-11-30: "What every you feel
    works"):
-   - The field is first focused with the keyboard allowed, so that the
-     keyboard window appearing is seen as evidence.
-   - The phone app then hides the keyboard through Android's soft
-     keyboard controller for accessibility services, and the recorder
+   - The field is focused with the keyboard allowed, so that the
+     keyboard window appearing is seen as evidence. Typing happens with
+     the keyboard showing.
+   - **On app screens other than home**, Back closes the keyboard, as a
+     user would. **Checked** on the owner's phone (owner, 2026-11-30:
+     "the back key definitely closes the keyboard for me"). Back is
+     sent only while the keyboard window is in the tree, and is checked
+     like every other Back: the keyboard window must have gone and the
+     screen must be the one under test. A Back that arrives anywhere
+     else is reported as a caught Back.
+   - **On home**, Back is never sent, because the keyboard could close
+     by itself just before it and Back would then reach the app. The
+     phone app hides the keyboard through Android's soft keyboard
+     controller for accessibility services instead, and the recorder
      checks that the keyboard window has gone. The keyboard's normal
      behaviour is restored when the investigation ends or stops, and a
      failed restore is reported, as for TalkBack.
-   - Hiding does not send a key, so it cannot end the app. Back, which
-     can, is used only as a fallback, only on app screens other than
-     home, and is checked like every other Back.
-   - **Not checked**: that hiding works with the owner's phone and
-     keyboard, and that typing reaches a field while the keyboard is
-     hidden. A phone test chosen by the owner settles both.
+   - **Not checked**: that the soft keyboard controller hides the
+     keyboard on the owner's phone. A phone test chosen by the owner
+     settles it.
 3. **Labels, as separate items:**
    - the name comes only from a hint, which goes when text is typed;
    - a visible label is not linked to its field;
@@ -475,8 +482,10 @@ a return to the screen under test.
    doing that"), and handle sign-in ("We should probably extend this in
    the plan to specifically handle login when necessary"). See stage 5.
 3. **Closing the keyboard:** left to the recorder ("What every you feel
-   works"). The phone app hides it, with a checked Back off home as the
-   fallback (stage 5).
+   works"). The owner then confirmed that Back closes the keyboard on
+   their phone ("the back key definitely closes the keyboard for me"),
+   so a checked Back closes it on app screens other than home, and the
+   phone app hides it on home (stage 5).
 4. **Risky controls:** "definitely ask unless explicit instructions in
    the project description" (stages 4 and 5).
 5. **Quiet watch:** "let's try 5 seconds" (stage 1).
