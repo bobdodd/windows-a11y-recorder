@@ -521,20 +521,20 @@ public sealed partial class AndroidInteractionExploration
                     var events = Events(before);
                     // A list keeps input focus and moves its selection with Tab, so an item selected in the focused
                     // list is a stop of its own, reported as selection rather than input focus.
-                    var stops = new List<(AndroidTreeNode Node, long Event, long Tree, bool Selection)>();
+                    var stops = new List<(AndroidTreeNode Node, long Event, long Tree, bool Selection, bool Moved)>();
                     if (VerifiedFocus(phase, before, events, reply.Started, explore: false, compareLayer: !modelProposalsOnly) is { } hit)
                     {
-                        stops.Add((hit.Node, hit.Event, hit.Tree, false));
+                        stops.Add((hit.Node, hit.Event, hit.Tree, false, hit.Moved));
                     }
                     if (VerifiedSelection(phase, before, events, reply.Started, compareLayer: !modelProposalsOnly) is { } chosen)
                     {
-                        stops.Add((chosen.Node, chosen.Event, chosen.Tree, true));
+                        stops.Add((chosen.Node, chosen.Event, chosen.Tree, true, false));
                     }
                     if (stops.Count == 0 && HiddenFocus(phase, before, events, reply.Started, explore: false,
                         compareLayer: !modelProposalsOnly) is { } offScreen)
                     {
                         // Focus moved to content not shown on screen: a stop all the same, so the pass goes on past it.
-                        if (seen.Add(viewport.Key(offScreen.Node)))
+                        if (seen.Add(viewport.StopKey(offScreen.Node, phase.App.Items!.Nodes)))
                         {
                             hiddenTabs++;
                             hidden.Add(HiddenStop($"Tab {step}", offScreen.Node, offScreen.Event, offScreen.Tree));
@@ -562,10 +562,10 @@ public sealed partial class AndroidInteractionExploration
                                 matched.Tabbed();
                                 matched.Tab.Add($"{(modelProposalsOnly ? "Matched Android node reached" : "Reached")} on Tab {step}; " +
                                     (stop.Selection ? $"selected in the list that had input focus (event {stop.Event}, tree {stop.Tree})."
-                                        : $"input focus (event {stop.Event}, tree {stop.Tree})."));
+                                        : $"input focus (event {stop.Event}, tree {stop.Tree}).{MovedNote(stop.Moved)}"));
                             }
                         }
-                        if (!stops.Select(stop => seen.Add(viewport.Key(stop.Node))).ToArray().Any(added => added))
+                        if (!stops.Select(stop => seen.Add(viewport.StopKey(stop.Node, phase.App.Items!.Nodes))).ToArray().Any(added => added))
                         {
                             keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} A previous stop was revisited.";
                             tabCompleted = true;
@@ -1337,7 +1337,7 @@ public sealed partial class AndroidInteractionExploration
     /// screen: verified as <see cref="VerifiedFocus"/> verifies a visible stop, by one focused node in a later tree of the
     /// same window and one matching focus event, with the node's key once in the tree.
     /// </summary>
-    internal static (AndroidTreeNode Node, long Event, long Tree)? HiddenFocus(AndroidInteractionSnapshot after,
+    internal static (AndroidTreeNode Node, long Event, long Tree, bool Moved)? HiddenFocus(AndroidInteractionSnapshot after,
         AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool explore,
         bool compareLayer = true) =>
         VerifiedFocus(after, before, events, started, explore, allowHover: false, compareLayer, hidden: true);
@@ -1353,7 +1353,14 @@ public sealed partial class AndroidInteractionExploration
             "see it, as on a page of a pager that is off the screen.";
     }
 
-    internal static (AndroidTreeNode Node, long Event, long Tree)? VerifiedFocus(AndroidInteractionSnapshot after,
+    /// <summary>
+    /// A focus stop: one focused node in a later tree of the same window and one matching focus event, with the node's
+    /// key once in the tree. Content that moves while focus is on it, as a pager, a carousel or a list still scrolling
+    /// does, can move the node between Android's focus event and the tree read; the stop is then the same node when it
+    /// is the only node of the tree with the event's window, package, class, resource name and text, and
+    /// <c>Moved</c> says it was matched that way, not by its position.
+    /// </summary>
+    internal static (AndroidTreeNode Node, long Event, long Tree, bool Moved)? VerifiedFocus(AndroidInteractionSnapshot after,
         AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool explore,
         bool allowHover = true, bool compareLayer = true, bool hidden = false)
     {
@@ -1368,6 +1375,7 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var key = NodeKey.Of(focused[0]);
+        var unplaced = Unplaced(focused[0]);
         var matches = events.Where(entry => Timed(entry, started) && entry.WindowId == before.App.Window.Id &&
             entry.PackageName == before.PackageName && entry.Source is not null &&
             entry.ReceivedPhoneNanoseconds <= items.StartedPhoneNanoseconds &&
@@ -1375,11 +1383,30 @@ public sealed partial class AndroidInteractionExploration
                 : entry.EventTypeName == InputFocus))
             .ToArray();
         var preferred = matches.Where(entry => entry.EventTypeName == (explore ? AndroidTalkBackSignals.Focus : InputFocus)).ToArray();
-        var candidates = preferred.Length > 0 ? preferred : matches.Where(entry => NodeKey.Of(entry.Source!) == key).ToArray();
-        return candidates.Length == 1 && NodeKey.Of(candidates[0].Source!) == key &&
-            items.Nodes.Count(node => (hidden || node.VisibleToUser) && NodeKey.Of(node) == key) == 1 ?
-            (focused[0], candidates[0].Index, items.SnapshotIndex) : null;
+        var candidates = preferred.Length > 0 ? preferred : matches.Where(entry => Unplaced(entry.Source!) == unplaced).ToArray();
+        if (candidates.Length != 1)
+        {
+            return null;
+        }
+        var source = candidates[0].Source!;
+        var shown = items.Nodes.Where(node => hidden || node.VisibleToUser).ToArray();
+        if (NodeKey.Of(source) == key && shown.Count(node => NodeKey.Of(node) == key) == 1)
+        {
+            return (focused[0], candidates[0].Index, items.SnapshotIndex, false);
+        }
+        return Unplaced(source) == unplaced && shown.Count(node => Unplaced(node) == unplaced) == 1 ?
+            (focused[0], candidates[0].Index, items.SnapshotIndex, true) : null;
     }
+
+    private static readonly AndroidNodeBounds Nowhere = new(0, 0, 0, 0);
+
+    /// <summary>A node's key without its bounds: its window, package, class, ids and text, wherever it is.</summary>
+    internal static NodeKey Unplaced(AndroidAccessibilityNode node) => NodeKey.Of(node) with { Bounds = Nowhere };
+
+    /// <summary>The words added to a stop's evidence when its node moved between the focus event and the tree read.</summary>
+    internal static string MovedNote(bool moved) => moved ? " The item moved between the focus event and the tree read, as " +
+        "moving content does, so it was matched by its window, class, resource name and text, the only node with them " +
+        "(inference from the event and the tree)." : "";
 
     /// <summary>
     /// An item a Tab key selected inside the node with input focus, as Android's lists do: the list keeps input focus and
@@ -1532,6 +1559,12 @@ public sealed partial class AndroidInteractionExploration
         Func<AndroidAccessibilityNode, NodeKey> keyOf = viewport is null ? NodeKey.Of : viewport.Key;
         var key = keyOf(focused);
         var nodes = original.Nodes.Where(node => node.VisibleToUser && keyOf(node) == key).Take(2).ToArray();
+        if (nodes.Length == 0)
+        {
+            // Moving content moves its nodes after the starting tree: one node with the same identity apart from position.
+            var unplaced = Unplaced(focused);
+            nodes = original.Nodes.Where(node => node.VisibleToUser && Unplaced(node) == unplaced).Take(2).ToArray();
+        }
         return nodes.Length != 1 ? [] : findings.Where(finding => finding.Candidate.Item.NodeIndex == nodes[0].Index &&
             finding.Candidate.Item.Role != "Inline link").ToArray();
     }
@@ -1623,6 +1656,11 @@ public sealed partial class AndroidInteractionExploration
     {
         var key = NodeKey.Of(node);
         var matching = original.Nodes.Where(item => NodeKey.Of(item) == key).Take(2).ToArray();
+        if (matching.Length == 0)
+        {
+            var unplaced = Unplaced(node);
+            matching = original.Nodes.Where(item => Unplaced(item) == unplaced).Take(2).ToArray();
+        }
         var index = matching.Length == 1 ? matching[0].Index : (int?)null;
         var label = AndroidTalkBackExploration.ItemLabel(node);
         var existing = rows.Find(row => (index.HasValue && row.Candidate.Item.NodeIndex == index &&
@@ -1857,6 +1895,22 @@ public sealed partial class AndroidInteractionExploration
             }
             var place = key with { Text = null, Description = null };
             return watch.Places.Contains(place) ? place : key;
+        }
+
+        /// <summary>
+        /// A focus stop's key for telling stops apart: its identity apart from position when no other node of its
+        /// tree has that identity, so a stop on moving content is the same stop wherever the content has moved it;
+        /// otherwise <see cref="Key"/>, with its bounds.
+        /// </summary>
+        public NodeKey StopKey(AndroidAccessibilityNode node, IEnumerable<AndroidAccessibilityNode> tree)
+        {
+            var key = Key(node);
+            if (key != NodeKey.Of(node))
+            {
+                return key;
+            }
+            var unplaced = Unplaced(node);
+            return tree.Count(other => Unplaced(other) == unplaced) == 1 ? unplaced : key;
         }
 
         public bool Watched(AndroidAccessibilityNode? node) =>

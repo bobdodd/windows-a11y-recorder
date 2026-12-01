@@ -54,6 +54,12 @@ public sealed record AndroidQuietWatchReport(double Seconds, IReadOnlyList<Andro
     public IReadOnlyList<string> Toasts { get; init; } = [];
     /// <summary>Announcement events from the app during the watch, by their text.</summary>
     public IReadOnlyList<string> Announcements { get; init; } = [];
+    /// <summary>
+    /// One area for each moving thing on the screen: items whose changed picture tiles touch and that changed at the
+    /// same moments are one moving content, as a pager's page text and the picture round it are, so the area joins
+    /// them. The screen is matched again with what changes inside these areas left out.
+    /// </summary>
+    public IReadOnlyList<AndroidNodeBounds> MovingAreas { get; init; } = [];
 }
 
 /// <summary>A window that came to the front while no activating input was in flight.</summary>
@@ -119,6 +125,7 @@ internal sealed class AndroidQuietWatch
     private long _eventSeen;
     private long _pictureSeen;
     private long _treeSeen = -1;
+    private (int Width, int Height)? _picture;
     private readonly List<(long From, long? Until)> _away = [];
 
     /// <summary>The fewest picture tiles inside an item's bounds, with points to compare, for its slides to be followed.</summary>
@@ -128,8 +135,9 @@ internal sealed class AndroidQuietWatch
     public Dictionary<int, string> Unfollowed { get; } = [];
 
     /// <summary>
-    /// Picture tiles that changed during the watch inside a window behind this one and outside every node of this
-    /// window, as a dialog's transparent edge shows the screen below: left out, as that screen's content.
+    /// Picture tiles that changed during the watch outside every node of this window, where a window behind this one
+    /// is listed or this window with the windows above it does not cover the display, as a dialog's transparent edge
+    /// shows the screen below: left out, as that screen's content.
     /// </summary>
     public int BehindTiles { get; private set; }
 
@@ -331,6 +339,16 @@ internal sealed class AndroidQuietWatch
 
         if (tiles is { } picture && picture.Width > 0 && picture.Height > 0)
         {
+            watch._picture = (picture.Width, picture.Height);
+            // Android lists only the windows above a modal window, not the screen beneath it, yet a window that with the
+            // windows above it does not cover the display leaves that screen showing round it and through its
+            // transparent parts: the screen beneath is there whether or not a window for it is listed.
+            var above = start.Tree.Windows.Concat(end.Tree.Windows).Where(entry => entry.Window.DisplayId == window.DisplayId &&
+                entry.Window.Id != window.Id && entry.Window.Layer > window.Layer).Select(entry => entry.Window.Bounds).ToArray();
+            var uncovered = Enumerable.Range(0, Tiles).Select(tile => TileBounds(tile, picture.Width, picture.Height))
+                .Select(box => ((box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2))
+                .Any(point => !Within(window.Bounds, point.Item1, point.Item2) &&
+                    !above.Any(area => Within(area, point.Item1, point.Item2)));
             foreach (var item in watch.Items)
             {
                 new AndroidPictureExclusion(item.Bounds).Mark(item.Area, picture.Width, picture.Height);
@@ -359,7 +377,7 @@ internal sealed class AndroidQuietWatch
                 {
                     owner.TileTimes[tile] = seen;
                 }
-                else if (behind.Any(area => Within(area, x, y)) && !drawn.Any(node => Within(node, x, y)))
+                else if ((uncovered || behind.Any(area => Within(area, x, y))) && !drawn.Any(node => Within(node, x, y)))
                 {
                     // Not drawn by this window: the screen below, seen through its transparent edge.
                     watch.BehindTiles++;
@@ -569,6 +587,52 @@ internal sealed class AndroidQuietWatch
         return gaps.Length % 2 == 1 ? gaps[gaps.Length / 2] : (gaps[gaps.Length / 2 - 1] + gaps[gaps.Length / 2]) / 2;
     }
 
+    /// <summary>
+    /// One area for each moving thing: moving items, joined with the items whose changed tiles touch theirs (next to
+    /// each other, corners included) and that changed at the same moments, at least half the moments of the one that
+    /// changed less often. Android reports a pager's page text as a node of its own while the picture round it changes
+    /// with no node, so the two are one moving content and the area is both, with their changed tiles.
+    /// </summary>
+    internal IReadOnlyList<AndroidNodeBounds> MovingAreas()
+    {
+        var count = Items.Count;
+        var parent = Enumerable.Range(0, count).ToArray();
+        int Root(int item) => parent[item] == item ? item : parent[item] = Root(parent[item]);
+        var times = Items.Select(item => item.PictureTimes.ToArray()).ToArray();
+        for (var a = 0; a < count; a++)
+        {
+            for (var b = a + 1; b < count; b++)
+            {
+                if (Touch(Items[a], Items[b]) && Together(times[a], times[b]))
+                {
+                    parent[Root(a)] = Root(b);
+                }
+            }
+        }
+        return Enumerable.Range(0, count).GroupBy(Root).Where(group => group.Any(item => Items[item].Moving))
+            .Select(group => group.Count() == 1 || _picture is not { } picture ? Join(group.Select(item => Items[item].Bounds)) :
+                Join(group.SelectMany(item => Items[item].TileTimes.Keys.Select(tile => TileBounds(tile, picture.Width, picture.Height))
+                    .Append(Items[item].Bounds))))
+            .ToArray();
+    }
+
+    private static AndroidNodeBounds Join(IEnumerable<AndroidNodeBounds> areas) => areas.Aggregate((a, b) =>
+        new(Math.Min(a.Left, b.Left), Math.Min(a.Top, b.Top), Math.Max(a.Right, b.Right), Math.Max(a.Bottom, b.Bottom)));
+
+    private static bool Touch(Item a, Item b)
+    {
+        const int columns = AndroidPreviewSample.Columns;
+        return a.TileTimes.Keys.Any(one => b.TileTimes.Keys.Any(other =>
+            Math.Abs(one / columns - other / columns) <= 1 && Math.Abs(one % columns - other % columns) <= 1));
+    }
+
+    private static bool Together(long[] a, long[] b)
+    {
+        var (fewer, more) = a.Length <= b.Length ? (a, b) : (b, a);
+        var shared = fewer.Count(time => more.Any(other => Math.Abs(other - time) <= Cluster));
+        return shared > 0 && shared * 2 >= fewer.Length;
+    }
+
     internal static AndroidNodeBounds TileBounds(int tile, int width, int height)
     {
         const int columns = AndroidPreviewSample.Columns, rows = AndroidPreviewSample.Rows;
@@ -711,14 +775,16 @@ internal sealed class AndroidQuietWatch
             (count == 0 ? "Nothing on it changed by itself." :
                 $"{(count == 1 ? "1 item" : $"{count} items")} changed by {(count == 1 ? "itself" : "themselves")}, so " +
                 "their changes are not credited to any input and their areas were left out of the picture check while they went on changing.") +
-            (BehindTiles > 0 ? " Content also changed in the picture around this window, where a window behind it is and this window " +
-                "has no node, so it is taken to be the screen below showing through, and is left out here and reported with that " +
-                "screen (observation from the picture; inference from the windows and the tree)." : "") +
+            (BehindTiles > 0 ? " Content also changed in the picture around this window, where this window has no node and either a " +
+                "window behind it is listed or this window does not cover the screen, so it is taken to be the screen below " +
+                "showing through, and is left out here and reported with that screen (observation from the picture; inference " +
+                "from the windows and the tree)." : "") +
             (EventsComplete ? "" : " Some of Android's change events were missed, so the list may be incomplete.");
         return new(seconds, items, summary)
         {
             Toasts = Toasts.Where(toast => toast.Time <= EndPhone).Select(toast => toast.Text).ToArray(),
-            Announcements = Announcements.Where(entry => entry.Time <= EndPhone).Select(entry => entry.Text).ToArray()
+            Announcements = Announcements.Where(entry => entry.Time <= EndPhone).Select(entry => entry.Text).ToArray(),
+            MovingAreas = MovingAreas()
         };
     }
 

@@ -21,7 +21,7 @@ public sealed partial class AndroidInteractionExploration
         progress?.Report("Testing TalkBack reachability with right and left swipes. Leave the phone untouched.");
         var right = true;
         var starting = before.App.Items.Nodes.Single(node => node.VisibleToUser && node.AccessibilityFocused);
-        var startKey = viewport.Key(starting);
+        var startKey = viewport.StopKey(starting, before.App.Items.Nodes);
         var seen = new HashSet<NodeKey> { startKey };
         // The starting focus is reached by a swipe only when another swipe returns to it, so if the right sweep could
         // not move off it (it was the last stop), a final right sweep after the left one returns to it.
@@ -60,7 +60,7 @@ public sealed partial class AndroidInteractionExploration
             var hit = VerifiedFocus(after, before, events, reply.Started, explore: true, allowHover: false,
                 compareLayer: !proposalsOnly);
             var previous = before.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray();
-            if (hit is { } same && previous.Length == 1 && viewport.Key(same.Node) == viewport.Key(previous[0]))
+            if (hit is { } same && previous.Length == 1 && viewport.StopKey(same.Node, after.App.Items!.Nodes) == viewport.StopKey(previous[0], before.App.Items!.Nodes))
             {
                 hit = null;
             }
@@ -77,21 +77,22 @@ public sealed partial class AndroidInteractionExploration
                         target.Swiped();
                         target.Swipe.Add($"{(proposalsOnly ? "Matched Android node reached" : "Reached")} " +
                             $"on swipe {step} ({(useRight ? "right" : "left")}); " +
-                            $"accessibility focus (event {focus.Event}, tree {focus.Tree}).");
+                            $"accessibility focus (event {focus.Event}, tree {focus.Tree}).{MovedNote(focus.Moved)}");
                     }
                 }
-                moved = seen.Add(viewport.Key(focus.Node));
-                startReached |= viewport.Key(focus.Node) == startKey;
+                var stop = viewport.StopKey(focus.Node, after.App.Items!.Nodes);
+                moved = seen.Add(stop);
+                startReached |= stop == startKey;
                 hiddenRun = 0;
             }
             else if (HiddenFocus(after, before, events, reply.Started, explore: true, compareLayer: !proposalsOnly) is { } offScreen &&
                 !(before.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray() is [var was] &&
-                    viewport.Key(was) == viewport.Key(offScreen.Node)))
+                    viewport.StopKey(was, before.App.Items!.Nodes) == viewport.StopKey(offScreen.Node, after.App.Items!.Nodes)))
             {
                 // TalkBack's focus went to content not shown on screen, such as an off-screen page of a pager: a stop all
                 // the same, so the swipes go on past it rather than ending as if the traversal had.
                 observed++;
-                moved = seen.Add(viewport.Key(offScreen.Node));
+                moved = seen.Add(viewport.StopKey(offScreen.Node, after.App.Items!.Nodes));
                 if (moved)
                 {
                     hiddenStops++;
@@ -124,7 +125,7 @@ public sealed partial class AndroidInteractionExploration
                 if (after.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray()
                     is [var last])
                 {
-                    seen.Add(viewport.Key(last));
+                    seen.Add(viewport.StopKey(last, after.App.Items!.Nodes));
                 }
             }
             else if (!moved)
@@ -141,7 +142,7 @@ public sealed partial class AndroidInteractionExploration
                 var focused = after.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray();
                 if (focused.Length == 1)
                 {
-                    seen.Add(viewport.Key(focused[0]));
+                    seen.Add(viewport.StopKey(focused[0], after.App.Items!.Nodes));
                 }
                 else
                 {

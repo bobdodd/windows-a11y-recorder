@@ -486,6 +486,38 @@ Changes on `main` since 1.1.0, not yet released.
   before, it was only in the recording markers. Both faults were
   reproduced in the unit tests, and each reproduction failed before
   the fix and passes after it.
+- Fixed a modal window's transparent edge being reported as its own
+  moving content when Android lists no window behind it. Under a modal
+  window Android lists only the windows above it, so the rule that
+  takes such an edge as the screen below showing through never
+  applied. In the 3a8445f run's recording, Session ending's window was
+  39 px larger than its content all round, with the carousel changing
+  in that edge. Now a window that, with the windows above it, does not
+  cover the display is taken to show what is beneath it wherever it
+  has no node, whether or not a window for that is listed.
+- Fixed a screen with a pager not being found again on another page.
+  The quiet watch can report a pager's visible page text as one item
+  and the picture round it as another. Each area was used on its own
+  for matching, and neither held the pager, so its pages off the
+  screen, which differ from page to page, still made the screen look
+  different. Now items whose changed picture tiles touch and that
+  changed at the same moments are one moving thing, and the screen is
+  matched again with one area holding all of it. The report still
+  lists each item. In the 3a8445f run this left the fixture's screen
+  unmatched after Session ending closed, so it became Screen 3.
+- Fixed swipes and Tab ending on a control that moves while focus is
+  on it. Android's focus event names the control where it was, and the
+  next tree has it a little further on, so the stop was not verified
+  and the swipe pass ended at 2 of 8 in the 3a8445f run, on a pager
+  button. Now the stop is the same control when it is the only node
+  with the event's window, package, class, resource name and text, and
+  the evidence says it was matched that way, not by position. Stops are
+  told apart by the same identity, so a control on moving content is
+  not counted again as a new stop.
+  Each of these three was reproduced as a general case in the unit
+  tests. The modal window and moving focus reproductions fail before
+  the fix and pass after it; the pager's matching is checked against
+  the navigation graph with the separate and the joined areas.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

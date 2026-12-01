@@ -86,6 +86,41 @@ public sealed class AndroidNavigationGraphTests
         Assert.Null(graph.Find(dialog));
     }
 
+    /// <summary>
+    /// A pager keeps its visible page's text node in one place while the picture round it moves, and keeps its other
+    /// pages next to it in the tree off the screen, each with what it holds. The text node's area and the picture region beside it
+    /// do not hold the pager, so a button on a hidden page is still in the shape on one page and not on another; the
+    /// area of the one moving thing holds the whole pager.
+    /// </summary>
+    [Fact]
+    public void AScreenOnAnotherPagerPageIsTheSameScreenOnlyWithThePagersWholeMovingArea()
+    {
+        var pager = new AndroidNodeBounds(39, 1219, 1041, 1487);
+        var text = new AndroidNodeBounds(39, 1248, 1041, 1307);
+        AndroidNodeBounds Shift(AndroidNodeBounds box, int by) => new(box.Left + by * 1002, box.Top, box.Right + by * 1002, box.Bottom);
+        AndroidLiveWindowSnapshot Page(int shown) => Window(1, "Fixture app", Display,
+            [Root(), Heading(1, "Dynamic fixture"),
+             Node(2, 0, "android.widget.FrameLayout") with { Bounds = pager },
+             .. Enumerable.Range(1, 3).Where(page => Math.Abs(page - shown) <= 1).SelectMany(page => new[]
+             {
+                 Node(10 + page, 2, "android.widget.LinearLayout") with { Bounds = Shift(pager, page - shown), VisibleToUser = page == shown },
+                 Node(20 + page, 10 + page, "android.widget.TextView") with
+                 {
+                     Bounds = Shift(text, page - shown), Text = $"Offer {page} of 3", VisibleToUser = page == shown
+                 }
+             }),
+             Button(30, "See events", parent: 12) with { Bounds = Shift(new(401, 1370, 678, 1487), 2 - shown), VisibleToUser = shown == 2 }]);
+
+        var parts = new AndroidNavigationGraph(Signature(Page(1)), "Dynamic fixture");
+        parts.Moving(parts.Home, [text, new(0, 1352, 1080, 1502)]);
+        Assert.Null(parts.Find(Signature(Page(2))));
+
+        var whole = new AndroidNavigationGraph(Signature(Page(1)), "Dynamic fixture");
+        whole.Moving(whole.Home, [new(0, 1202, 1080, 1502)]);
+        Assert.Same(whole.Home, whole.Find(Signature(Page(2))));
+        Assert.Same(whole.Home, whole.Find(Signature(Page(3))));
+    }
+
     [Fact]
     public void AnIncompleteTreeIsMarkedPartial()
     {

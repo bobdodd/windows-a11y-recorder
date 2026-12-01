@@ -37,6 +37,11 @@ public sealed partial class AndroidInteractionExplorationTests
         };
         /// <summary>When set, the button opens another screen in front instead of pausing the slides.</summary>
         public bool LeavesOnTap { get; init; }
+        /// <summary>
+        /// When set, the pager's pages share one resource name, as pages a pager recycles do, so the visible page's text
+        /// node keeps its place while its text changes with the pages.
+        /// </summary>
+        public bool PagesShareId { get; }
         public long Phone = Started - 50_000_000;
         public int Slide, Page, Taps, AwayFrames;
         public bool Paused, Away;
@@ -44,8 +49,9 @@ public sealed partial class AndroidInteractionExplorationTests
         private ulong _frame = 1;
         private long _tree = 2;
 
-        public FixtureRunScreen()
+        public FixtureRunScreen(bool pagesShareId = false)
         {
+            PagesShareId = pagesShareId;
             Rig.Publish(_tree, nodes: Nodes());
             Show();
         }
@@ -57,7 +63,7 @@ public sealed partial class AndroidInteractionExplorationTests
             Pause with { Text = LeavesOnTap ? "See offer" : Paused ? "Play slides" : "Pause slides" },
             .. Enumerable.Range(0, 3).Select(page => Node(3 + page, PageText) with
             {
-                Text = $"Offer {page + 1} of 3", ClassName = "android.widget.TextView", ViewId = $"fixture:id/offer_{page + 1}",
+                Text = $"Offer {page + 1} of 3", ClassName = "android.widget.TextView", ViewId = PagesShareId ? "fixture:id/offer" : $"fixture:id/offer_{page + 1}",
                 VisibleToUser = page == Page
             }),
             Node(6, Edge) with

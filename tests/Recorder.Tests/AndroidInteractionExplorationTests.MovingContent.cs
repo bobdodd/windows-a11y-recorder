@@ -1,0 +1,212 @@
+using Recorder.Collectors.Android;
+using Recorder.Contracts;
+
+namespace Recorder.Tests;
+
+/// <summary>
+/// Content that moves by itself, as general cases: a pager whose visible page text keeps its place while the picture
+/// round it moves, a modal window with a transparent inset over a screen Android does not list, and a focused node
+/// that moves between Android's focus event and the next tree read.
+/// </summary>
+public sealed partial class AndroidInteractionExplorationTests
+{
+    /// <summary>
+    /// A pager's visible page text keeps its place and changes with the pages, while the picture round it, wider and
+    /// taller than the text, changes at the same moments. The watch still reports the text and the picture as
+    /// separate items, but they are one moving thing, so the screen is matched again with one area holding both; a
+    /// carousel elsewhere, which changes at other moments and does not touch the pager, keeps its own area.
+    /// </summary>
+    [Fact]
+    public async Task APagersTextAndThePictureRoundItAreOneMovingArea()
+    {
+        var screen = new FixtureRunScreen(pagesShareId: true);
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Pause.Text, screen.Pause.Bounds)],
+            new("Fixture tree", [Match(screen.Pause)]));
+        var modes = new ModeRig();
+        var testing = false;
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            testing = true;
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", screen.Phone + 5_000_000)));
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            screen.Advance(testing ? 250_000_000 : ++waits <= 7 ? 500_000_000 : 0);
+            await Task.Delay(15, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, null, TestContext.Current.CancellationToken);
+        var watch = report.QuietWatch!;
+        Assert.Contains(watch.Items, item => item.Bounds == FixtureRunScreen.PageText && item.Kind == AndroidSelfChangeKind.Text);
+        Assert.Contains(watch.Items, item => item.Kind == AndroidSelfChangeKind.Picture);
+        var pager = Assert.Single(watch.MovingAreas, area => AndroidInteractionInventory.Contains(area, FixtureRunScreen.PageText));
+        Assert.True(AndroidInteractionInventory.Contains(pager, FixtureRunScreen.PagerBox));
+        Assert.True(AndroidInteractionInventory.Contains(pager, FixtureRunScreen.Edge));
+        Assert.Contains(FixtureRunScreen.CardBox, watch.MovingAreas);
+        Assert.False(AndroidInteractionInventory.Contains(pager, FixtureRunScreen.CardBox));
+    }
+
+    /// <summary>
+    /// A modal window that does not cover the display, with a transparent inset round its content, while Android lists
+    /// no window behind it: the picture changing in the inset is the screen beneath showing through, not a moving item
+    /// of the modal window.
+    /// </summary>
+    [Fact]
+    public async Task AModalWindowsTransparentInsetShowsTheScreenBeneathWhenNoWindowBehindIsListed()
+    {
+        var rig = new Rig();
+        var dialogBox = new AndroidNodeBounds(8, 205, 292, 400);
+        var content = new AndroidNodeBounds(12, 213, 288, 400);
+        var title = Node(1, new(20, 230, 280, 260)) with { Text = "Session ending" };
+        var ok = Node(2, new(100, 350, 200, 380)) with
+        {
+            Text = "Continue", Clickable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/continue"
+        };
+        var dialog = App with
+        {
+            Bounds = dialogBox, Layer = 1, Focused = true, TransitionTimeMilliseconds = 1,
+            Items = [Node(0, dialogBox), Node(3, content), title, ok]
+        };
+        rig.PublishWindows(2, [dialog]);
+        var beneath = new AndroidNodeBounds(11, 156, 289, 234);
+        long phone = Started - 50_000_000;
+        ulong frame = 1;
+        byte[][] shades = [[30, 90, 170], [40, 125, 50], [105, 30, 155], [160, 60, 30]];
+        void Show()
+        {
+            var shade = shades[(int)(phone / 2_000_000_000 % 4)];
+            var picture = Paint();
+            Colour(picture, beneath, shade[0], shade[1], shade[2]);
+            Colour(picture, content, 230, 230, 230);
+            Colour(picture, ok.Bounds, 0, 90, 160);
+            rig.Preview.Publish(1, ++frame, 300, 500, picture, phone);
+        }
+        Show();
+        phone += 500_000_000;
+        Show();
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        Assert.Equal(App.Id, start.App.Window.Id);
+        Assert.Single(start.Tree.Windows);
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(ok.Text, ok.Bounds)], new("Fixture tree", [Match(ok)]));
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+                kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", phone + 10_000_000)),
+            () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", phone + 5_000_000)));
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            phone += 500_000_000;
+            Show();
+            await Task.Delay(15, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        var watch = report.QuietWatch!;
+        Assert.DoesNotContain(watch.Items, item => item.Kind == AndroidSelfChangeKind.Picture);
+        Assert.Empty(watch.MovingAreas);
+        Assert.Contains("this window does not cover the screen", watch.Summary);
+        Assert.DoesNotContain(report.Findings[0].DirectTouch, line => line.Contains("picture changed", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// A button on content that keeps moving while TalkBack or input focus is on it: each focus event names the button
+    /// where it was, and the next tree read has it a little further on. It is the same stop, the only node with its
+    /// window, class, resource name and text, so swipes, Explore by Touch and Tab reach it and the passes go on past it;
+    /// the evidence says it was matched that way.
+    /// </summary>
+    [Fact]
+    public async Task AFocusedNodeThatMovesBeforeTheTreeIsReadIsStillTheStop()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var title = Node(1, new(20, 100, 280, 140)) with { Text = "Offers" };
+        AndroidTreeNode Button(int index, string label, AndroidNodeBounds box) => Node(index, box) with
+        {
+            Text = label, Clickable = true, Focusable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/button_" + index
+        };
+        var see = Button(2, "See delivery", new(60, 260, 200, 300));
+        var previous = Button(3, "Previous offer", new(20, 330, 140, 370));
+        var next = Button(4, "Next offer", new(160, 330, 280, 370));
+        AndroidTreeNode[] nodes = [root, title, see, previous, next];
+        AndroidTreeNode[] order = [title, see, previous, next];
+        AndroidTreeNode[] targets = [see, previous, next];
+        int tree = 2, explored = 0, at = -1, tabbed = 0, shift = 0;
+        long started = Started;
+        rig.Publish(tree, nodes: nodes);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var proposals = targets.Select(target => Proposal(target.Text, target.Bounds)).ToArray();
+        var matching = new AndroidProposalTreeReport("Fixture tree", targets.Select(Match).ToArray());
+        var plan = AndroidProposalInputPlan.Build(start, proposals, matching);
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabbed < order.Length)
+                {
+                    Focus(order[tabbed], AndroidInteractionExploration.InputFocus, false);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                var target = targets[explored++ % targets.Length];
+                at = Array.IndexOf(order, target);
+                Focus(target, AndroidTalkBackSignals.Focus, true);
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ =>
+        {
+            rig.Publish(++tree, nodes: Moved(), layer: modes.Changes[^1] == "on" ? 2 : 0);
+            rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, started, windowChanges: 0x90);
+            return Task.CompletedTask;
+        }, (right, _, _) =>
+        {
+            started += 2_000_000_000;
+            var to = at + (right ? 1 : -1);
+            if (to >= 0 && to < order.Length)
+            {
+                Focus(order[at = to], AndroidTalkBackSignals.Focus, true);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.All(report.Findings, finding => Assert.Equal(AndroidReachOutcome.Reached, finding.SwipeOutcome));
+        Assert.All(report.Findings, finding => Assert.Equal(AndroidReachOutcome.Reached, finding.TabOutcome));
+        Assert.All(report.Findings, finding => Assert.Equal(AndroidReachOutcome.Reached, finding.ExploreOutcome));
+        var moving = report.Findings.Single(finding => finding.Item.Label.Contains("See delivery", StringComparison.Ordinal));
+        Assert.Contains(moving.Swipe, line => line.Contains("moved between the focus event and the tree read", StringComparison.Ordinal));
+        Assert.Contains(moving.Tab, line => line.Contains("moved between the focus event and the tree read", StringComparison.Ordinal));
+        Assert.Empty(report.HiddenStops);
+
+        AndroidTreeNode Shifted(AndroidTreeNode node, int by) => node.Index != see.Index ? node :
+            node with { Bounds = new(see.Bounds.Left + by, see.Bounds.Top, see.Bounds.Right + by, see.Bounds.Bottom) };
+        AndroidTreeNode[] Moved(int? focusedIndex = null, bool accessibility = false) => nodes.Select(node => Shifted(node, shift) with
+        {
+            AccessibilityFocused = accessibility && node.Index == focusedIndex,
+            Focused = !accessibility && node.Index == focusedIndex
+        }).ToArray();
+        void Focus(AndroidTreeNode target, string eventName, bool accessibility)
+        {
+            // The content moves on 3 px for every read: the event has the button where it was, the tree where it is now.
+            shift += 3;
+            rig.Event(eventName, Shifted(target, shift), started);
+            shift += 3;
+            rig.Publish(++tree, nodes: Moved(target.Index, accessibility), at: started + 70_000_000,
+                accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
+        }
+    }
+}

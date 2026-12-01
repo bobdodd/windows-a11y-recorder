@@ -807,7 +807,15 @@ slice's full test goes into a validation plan,
   says how the closed-onto screen's tree differed from the screen
   below. Back, Tab and the launcher reopen verify the active Android
   user themselves, because the exploration's phone controls are
-  separate from each investigation's. The tester's request names home by
+  separate from each investigation's. That run's recording showed three
+  more general faults, since fixed: a modal window that does not cover
+  the display shows the screen beneath wherever it has no node, even
+  with no window listed behind it; moving items whose changed tiles
+  touch and that change together are one area for matching a screen
+  again (`AndroidQuietWatchReport.MovingAreas`); and a focused node that
+  moved between the focus event and the tree read is the same stop when
+  its identity apart from position is unique (`VerifiedFocus`,
+  `StopKey`). The tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog
   arrives with no source node, so such a click is tied to a node only by

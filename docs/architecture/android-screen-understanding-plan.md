@@ -466,6 +466,34 @@ run on a phone.
   swipe pass reached only 2 of 8, ending with no new verified stop on a
   left swipe. Tab reached 7 of 8, with 2 stops on hidden pager pages
   listed.
+- **Causes, from the 3a8445f run's recording.** Each is fixed as a
+  general rule, with the fixture as one test case:
+  - Dialog edge. While Session ending showed, Android listed only the
+    system bars and the dialog, not the fixture's window (**observed**).
+    The dialog's window was 39 px larger than its content all round,
+    and the carousel changed in that edge. The rule for a window's
+    transparent edge needed a listed window behind it. Now a window
+    that, with the windows above it, does not cover the display shows
+    what is beneath it wherever it has no node.
+  - Screen 3. Its trees differed from Screen 1's only inside the
+    carousel and pager (**observed**). The first watch reported the
+    pager's visible page text, which kept its place, and the picture
+    rows below it as separate items (**inference** from the code), and
+    neither area held the pager, so its pages off the screen, which
+    differ from page to page, stayed in the shape. Now moving items
+    whose changed tiles touch and that change at the same moments are
+    one moving thing with one area for matching.
+  - Swipe 2 of 8. The swipe pass reached See delivery on a left swipe,
+    but the pager had moved it between the focus event and the tree
+    read (**observed**: 401 then 334 px from the left), so the stop
+    was not verified and the left swipes ended. Now a focused node
+    that is the only node with the event's window, package, class,
+    resource name and text is the stop wherever it has moved, and the
+    evidence says so.
+  The modal window and moving-focus cases fail before the fix and pass
+  after it in the unit tests (**Checked**); the pager's matching is
+  checked against the navigation graph. That the phone shows the same
+  is **inference** until the next phone run.
 
 ### Fixture
 
