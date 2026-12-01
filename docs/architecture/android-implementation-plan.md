@@ -799,7 +799,15 @@ slice's full test goes into a validation plan,
   stays the first node, its
   untested taps are not sent, and screens reached only through it are
   marked not explored. While home is still the dialog, the tester is
-  asked for any screen of the app, which then becomes home. The tester's request names home by
+  asked for any screen of the app, which then becomes home. A run at
+  3a8445f showed a dialog that appeared by itself closing onto a screen
+  that was not matched to the one below it, and Back there ended the
+  app. Once the window of a dialog that appeared without input is gone,
+  Back is never sent (`AndroidNavigationGraph.Closed`), and the report
+  says how the closed-onto screen's tree differed from the screen
+  below. Back, Tab and the launcher reopen verify the active Android
+  user themselves, because the exploration's phone controls are
+  separate from each investigation's. The tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog
   arrives with no source node, so such a click is tied to a node only by

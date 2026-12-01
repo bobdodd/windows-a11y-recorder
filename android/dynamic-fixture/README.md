@@ -91,6 +91,14 @@ Each fault is fixed and reproduced in the unit tests with this run's layout scal
 
 The recorder asked the tester to return the app to "Session ending" (Dialog 1) while the app was on the fixture's screen, Screen 2 (**observed** in a screenshot of the request). Node 1 is always the window the exploration started on, so Explore app started with the dialog in front and took it as home (**Checked** against the exploration code). Continue closed the dialog, which appears once per opening, so it could not be brought back. Since fixed: when exploration starts on a dialog, the screen it closes onto is taken as home, and the tester is only ever asked for a screen of the app (**Checked** by unit tests that fail without the fix). To test the fixture's screen as home, start Explore app before the dialog appears, which is after the fixture's screen has been in front for 25 seconds, or after closing the dialog. To test the starting-dialog case, start Explore app while the dialog is shown.
 
+### Phone run at 3a8445f
+
+The run started on the fixture's screen, Screen 1 (**observed** in its report). Each carousel slide now had its own words, matching its picture, and no strip at the pager's edge was reported, so fixes 1 and 2 of the aca4aa9 run held on the phone (**observed**). Session ending appeared 7.4 s after the recorder arrived, during the switch to TalkBack on, and became Dialog 2.
+
+- **Back closed the app.** Continue closed the dialog onto the fixture's screen, which was not matched to Screen 1 and became Screen 3. Back was sent there, as on a screen a tap had opened, and the launcher came to the front (**observed**). Since fixed: once the window of a dialog that appeared without input is gone, Back is not sent, and the report says how the screen it closed onto differed from the screen below (**Checked** by a unit test that fails without the fix).
+- **The launcher reopen did not happen**, and the tester was asked to bring the app back. The exploration's own phone controls had not verified the active Android user (**inference** from the code). Since fixed, and the report now gives the reason when a reopen fails (**Checked** by unit tests).
+- **Still open, needing this run's trees:** why Screen 3 did not match Screen 1 with the carousel and pager left out; why the dialog's top edge was still reported as a slide show of 4 slides (region 27,985 to 1026,1051, its crops showing the carousel); and why the swipe pass reached only 2 of 8. Tab reached 7 of 8, and its 2 stops on hidden pager pages were listed under "Reached but not shown on screen" (**observed**).
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

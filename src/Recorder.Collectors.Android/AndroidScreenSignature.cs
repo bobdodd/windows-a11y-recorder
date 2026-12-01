@@ -40,6 +40,9 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
     /// <summary>The tree the shape was read from, for matching with areas left out. Not part of the identity.</summary>
     internal IReadOnlyList<AndroidTreeNode> Nodes { get; init; } = [];
 
+    /// <summary>Android's number for the window the shape was read from, for the report only. Not part of the identity.</summary>
+    internal int? WindowId { get; init; }
+
     /// <summary>Whether the window parts of the identity, all but the shape, are the same.</summary>
     internal bool SameWindow(AndroidScreenSignature other) => PackageName == other.PackageName && Kind == other.Kind &&
         WindowType == other.WindowType && WindowTitle == other.WindowTitle;
@@ -49,7 +52,10 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
     /// is inside when its centre is in the area and it is no bigger than the area, with a margin of a tenth of the
     /// area's size or 16 pixels, whichever is more, for a picture region's edges.
     /// </summary>
-    internal string ShapeWithout(IReadOnlyList<AndroidNodeBounds> areas)
+    internal string ShapeWithout(IReadOnlyList<AndroidNodeBounds> areas) => ShapeOf(Kept(areas));
+
+    /// <summary>The nodes <see cref="ShapeWithout"/> keeps: those not inside one of the areas, nor below one that is.</summary>
+    internal IReadOnlyList<AndroidTreeNode> Kept(IReadOnlyList<AndroidNodeBounds> areas)
     {
         static bool Inside(AndroidNodeBounds node, AndroidNodeBounds area)
         {
@@ -73,7 +79,7 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
             }
             return false;
         }
-        return ShapeOf(Nodes.Where(node => !Out(node.Index)).ToArray());
+        return Nodes.Where(node => !Out(node.Index)).ToArray();
     }
 
     public bool Equals(AndroidScreenSignature? other) => other is not null && Key == other.Key && Partial == other.Partial;
@@ -98,7 +104,7 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
         var narrower = window.Bounds.Right - window.Bounds.Left < widest;
         var kind = below || narrower ? AndroidScreenKind.Dialog : AndroidScreenKind.Screen;
         return new(packageName, kind, window.TypeName, Clean(window.Title), ShapeOf(nodes),
-            app.Items is null || app.Items.Truncated || app.Items.MissingChildren > 0) { Nodes = nodes };
+            app.Items is null || app.Items.Truncated || app.Items.MissingChildren > 0) { Nodes = nodes, WindowId = window.Id };
     }
 
     /// <summary>The node for another app in front. One per app; its name is for the report only.</summary>
@@ -138,16 +144,22 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
                 // Runs of items with the same shape count once, so the number of items shown does not matter.
                 inner = inner.Where((shape, at) => at == 0 || inner[at - 1] != shape).ToList();
             }
-            var role = node.ClassName?.Split('.').LastOrDefault() is { Length: > 0 } name ? name : "item";
-            var id = node.ViewId?.Split(":id/").LastOrDefault() is { Length: > 0 } resource ? "#" + resource : "";
-            var marks = (node.Heading ? "h" : "") + (node.Editable ? "e" : "") + (IsList(node) ? "l" : "");
-            var shape = role + id + (marks.Length > 0 ? "!" + marks : "") + (inner.Count > 0 ? "(" + string.Join(",", inner) + ")" : "");
+            var shape = Part(node) + (inner.Count > 0 ? "(" + string.Join(",", inner) + ")" : "");
             shapes[node.Index] = shape;
             return shape;
         }
         var indices = nodes.Select(node => node.Index).ToHashSet();
         return string.Join(";", nodes.Where(node => node.Parent is null || !indices.Contains(node.Parent.Value))
             .OrderBy(node => node.Index).Select(Of));
+    }
+
+    /// <summary>One node's part of the shape, without the nodes below it: its role, resource name and marks.</summary>
+    internal static string Part(AndroidTreeNode node)
+    {
+        var role = node.ClassName?.Split('.').LastOrDefault() is { Length: > 0 } name ? name : "item";
+        var id = node.ViewId?.Split(":id/").LastOrDefault() is { Length: > 0 } resource ? "#" + resource : "";
+        var marks = (node.Heading ? "h" : "") + (node.Editable ? "e" : "") + (IsList(node) ? "l" : "");
+        return role + id + (marks.Length > 0 ? "!" + marks : "");
     }
 
     private static bool IsList(AndroidTreeNode node) => node.Scrollable || node.CollectionInfo is not null;

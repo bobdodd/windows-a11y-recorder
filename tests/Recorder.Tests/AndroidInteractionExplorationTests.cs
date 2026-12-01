@@ -1655,10 +1655,13 @@ public sealed partial class AndroidInteractionExplorationTests
         var adb = new SettingsAdb();
         var modes = new AndroidInvestigationModes(adb, "fixture");
         var token = TestContext.Current.CancellationToken;
-        Assert.Contains("was not verified", (await modes.ReopenAsync(PackageName, token)).Problem);
+        // A package name that could not be one sends nothing to the phone, not even the user check.
+        Assert.Contains("was not verified", (await modes.ReopenAsync("org.example.synthetic' ; reboot ; '", token)).Problem);
         Assert.Empty(adb.Commands);
-        Assert.Null(await modes.SetTalkBackAsync(false, token));
+        // As in the phone run at 3a8445f: app exploration's own controls reopen the app before they have ever switched
+        // TalkBack, so they verify the active user themselves.
         var reopened = await modes.ReopenAsync(PackageName, token);
+        Assert.Equal("am get-current-user", adb.Commands[0]);
         Assert.Null(reopened.Problem);
         Assert.Equal("Android brought the app's existing task to the front.", reopened.Detail);
         Assert.Contains(adb.Commands, command => command.EndsWith(
@@ -1666,6 +1669,7 @@ public sealed partial class AndroidInteractionExplorationTests
             $"-n '{PackageName}/.FixtureActivity'", StringComparison.Ordinal));
         Assert.DoesNotContain(adb.Commands, command => command.Contains("KEYCODE_BACK", StringComparison.Ordinal) ||
             command.Contains("force-stop", StringComparison.Ordinal));
+        Assert.Single(adb.Commands, command => command == "am get-current-user");
 
         adb.Launcher = "org.example.elsewhere/.FixtureActivity";
         var count = adb.Commands.Count;
@@ -2726,6 +2730,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(lines, line => line.StartsWith("Screen 1, ", StringComparison.Ordinal) &&
             line.Contains(" Dialog 2 appeared over it without input.", StringComparison.Ordinal) &&
             line.Contains("investigated again from the start", StringComparison.Ordinal) && !line.Contains("Leads to", StringComparison.Ordinal));
+        Assert.Contains("Dialog 2 closed onto Screen 1, the screen it appeared over. Back was not sent there, because a dialog " +
+            "cannot be brought back on request.", lines);
         Assert.Equal(0, app.BackOnHome);
         Assert.Equal(0, modes.Backs);
         Assert.Equal(0, app.Asked);
@@ -2781,6 +2787,67 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.False(AndroidInteractionExploration.ToastWindow(Change(Started + 7_000_000_000), start, toasts));
         Assert.False(AndroidInteractionExploration.ToastWindow(Change(Started, PackageName, 31), start, toasts));
         Assert.False(AndroidInteractionExploration.ToastWindow(Change(Started), start, []));
+    }
+
+    /// <summary>
+    /// As in the phone run at 3a8445f: the Session ending dialog appeared by itself over the fixture's only screen, its
+    /// Continue closed it, and the screen it closed onto, in the same Android window, was not matched to the screen below.
+    /// Back was sent there and ended the app. A dialog that appeared without input cannot be brought back, so once its
+    /// window is gone Back is never sent; the report says how the screen differed from the one the dialog appeared over.
+    /// </summary>
+    [Fact]
+    public async Task ADialogThatAppearedWithoutInputAndClosedIsNeverFollowedByBack()
+    {
+        var (_, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("stay", "Fixture stay", null));
+        app.Add("ending", 31, new(30, 150, 270, 350), "home", "home", ("continue", "Fixture continue", "lookalike"));
+        app.Add("lookalike", 11, Viewport, null, "launcher", ("stay", "Fixture stay", null), ("extra", "Fixture extra", null));
+        app.AddOutside("launcher", 40);
+        app.Show("home");
+        var watches = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(150), async token =>
+        {
+            if (++watches == 1)
+            {
+                app.Show("ending");
+            }
+            await Task.Delay(20, token);
+        });
+
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+        Assert.Equal(0, modes.Backs);
+        Assert.Equal(0, app.BackOnHome);
+        Assert.Empty(modes.Reopened);
+        var graph = report.Graph!;
+        Assert.Equal(["Screen 1", "Dialog 2", "Screen 3"], graph.Screens.Select(screen => screen.Name));
+        var dialog = Assert.Single(report.Screens, visit => visit.Screen == graph.Screens[1]);
+        Assert.Contains("This tap closed the dialog that appeared without input and was the last planned tap, so testing of the " +
+            "dialog ended there with nothing left to send.", dialog.Input!.Findings[0].DirectTouch);
+        Assert.Equal(AndroidScreenProgress.Investigated, graph.Screens[1].Progress);
+        Assert.Equal(AndroidScreenProgress.NotExplored, graph.Screens[2].Progress);
+        Assert.Equal("it was reached only from Dialog 2, which closed and cannot be brought back on request", graph.Screens[2].Note);
+        Assert.Contains("Dialog 2 closed onto Screen 3, not Screen 1, the screen it appeared over. Back was not sent there, because " +
+            "a dialog cannot be brought back on request. Screen 3 was not matched to Screen 1: it was read from Android window 11, " +
+            "the same window as Screen 1; nodes only in Screen 3: 1 Button#extra.", graph.Describe());
+        Assert.DoesNotContain(graph.Describe(), line => line.Contains("as expected", StringComparison.Ordinal));
+        // The tester put the app back on home, which was then investigated again from the start.
+        Assert.Equal(1, app.Asked);
+        Assert.Equal(AndroidScreenProgress.Investigated, graph.Home.Progress);
+    }
+
+    /// <summary>Back that left the app, and a launcher entry that could not open it again: Android's reason is in the report.</summary>
+    [Fact]
+    public async Task BackThatLeavesTheAppSaysWhyTheLauncherEntryCouldNotOpenIt()
+    {
+        var (app, service, modes) = BackLeavesTheAppRig();
+        modes.ReopenProblem = "Android did not confirm opening the app from its launcher entry.";
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Single(modes.Reopened);
+        Assert.Equal(1, app.Asked);
+        Assert.Contains("Back on Screen 2 left the app, which Back does on the first screen of an app's task; the recorder could not " +
+            "open the app again from its launcher entry: Android did not confirm opening the app from its launcher entry.",
+            report.Graph!.Describe());
     }
 
     /// <summary>
@@ -3130,9 +3197,16 @@ public sealed partial class AndroidInteractionExplorationTests
         public Action? OnReopen { get; init; }
         public List<string> Reopened { get; } = [];
 
+        /// <summary>When set, reopening fails with this problem and nothing is opened.</summary>
+        public string? ReopenProblem { get; set; }
+
         public Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation)
         {
             Reopened.Add(package);
+            if (ReopenProblem is { } problem)
+            {
+                return Task.FromResult(new AndroidReopenResult(problem, ""));
+            }
             OnReopen?.Invoke();
             return Task.FromResult(new AndroidReopenResult(null, "Android brought the app's existing task to the front."));
         }

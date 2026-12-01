@@ -462,6 +462,30 @@ Changes on `main` since 1.1.0, not yet released.
   as home. The report says the exploration started on a dialog and
   which screen became home. Each case was reproduced in the unit tests,
   and each reproduction failed before the fix and passes after it.
+- Fixed exploration sending Back after a dialog that appeared by
+  itself had closed. In a Dynamic Fixture phone run at 3a8445f,
+  Session ending appeared over the fixture's screen. Its Continue tap
+  closed it onto the fixture's screen, which was not matched to
+  Screen 1 and became a new node, Screen 3. Back was sent there and
+  closed the app. Now, once Android no longer lists the window of a
+  dialog that appeared without input, Back is not sent: nothing can
+  bring the dialog back, so Back has nothing to return to. Screens
+  reached only through that dialog are marked not explored. The report
+  says what the dialog closed onto. When that is not the screen it
+  appeared over, the report says how the two trees differed: the
+  Android window each was read from, the window's kind, type and
+  title, an incomplete tree, and the kinds of node only one of them
+  has outside the moving areas.
+- Fixed the launcher reopen after Back left the app. App exploration
+  holds its own phone controls, separate from each screen
+  investigation's. In that run they had not yet verified the active
+  Android user when Back left the app, so the reopen was refused, and
+  the tester was asked instead (inference from the code). Back, Tab and
+  reopening now verify the active user themselves. When the launcher
+  entry cannot open the app, the report now gives Android's reason;
+  before, it was only in the recording markers. Both faults were
+  reproduced in the unit tests, and each reproduction failed before
+  the fix and passes after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

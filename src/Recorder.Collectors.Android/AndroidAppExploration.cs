@@ -13,10 +13,11 @@ internal interface IAndroidNavigationHost
     bool ResumesLater { get; }
 
     /// <summary>
-    /// True after a tap closed the dialog the exploration started on; ResumesLater is then true as well, but no later
-    /// visit can come, since a dialog cannot be brought back on request.
+    /// After a tap closed a dialog that cannot be brought back on request, the dialog it was: "the dialog that was open
+    /// when exploration started" or "the dialog that appeared without input". ResumesLater is then true as well, but no
+    /// later visit can come. Null otherwise.
     /// </summary>
-    bool ClosedStart { get; }
+    string? Closed { get; }
 
     /// <summary>A tap that drew a response and stayed on the screen under test.</summary>
     void Stayed(AndroidNavigationControl control);
@@ -336,6 +337,8 @@ public sealed partial class AndroidInteractionExploration
             note: !finished && !navigated ? "testing stopped early; see its section" :
                 closed && planned.Except(sent).Any() ? "it was open when exploration started and has closed; a dialog cannot be " +
                     "brought back on request, so its remaining taps were not sent" :
+                navigator.Closed is not null && planned.Except(sent).Any() ? "it appeared without input and has closed; a dialog " +
+                    "cannot be brought back on request, so its remaining taps were not sent" :
                 unroutable && planned.Except(sent).Any() ? "it appeared without input, so no route leads back to it for the remaining taps" :
                 navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" : null);
         return visit with { Input = resume && visit.Input is { } first ? Merge(first, report) : report };
@@ -411,6 +414,7 @@ public sealed partial class AndroidInteractionExploration
         if (reopened.Problem is { } problem)
         {
             marker($"Recorder app exploration {tag}: the app could not be opened again. {problem}");
+            graph.ReopenFailed(from, problem);
             return (here, outside);
         }
         var (snapshot, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
@@ -702,7 +706,10 @@ public sealed partial class AndroidInteractionExploration
     {
         public AndroidNavigationGraph Graph => graph;
         public bool ResumesLater { get; private set; }
-        public bool ClosedStart { get; private set; }
+        public string? Closed { get; private set; }
+
+        /// <summary>The screen a closed dialog left the phone on, for the exploration to place itself from.</summary>
+        public AndroidScreenNode? ClosedOnto { get; private set; }
 
         /// <summary>A return the investigation has not confirmed yet: the screen it was sent from and how.</summary>
         public (AndroidScreenNode From, AndroidNavigationMethod Method)? Unconfirmed { get; private set; }
@@ -737,11 +744,27 @@ public sealed partial class AndroidInteractionExploration
                 stack.Clear();
                 stack.Add(to);
                 ResumesLater = true;
-                ClosedStart = true;
+                Closed = "the dialog that was open when exploration started";
+                ClosedOnto = to;
                 marker($"Recorder app exploration {tag}: {screen.Name}, open when exploration started, closed onto {to.Name}, " +
                     "which is home now.");
                 return new($"It closed {screen.Name}, the dialog open when exploration started, onto {to.Name}. A dialog cannot " +
                     $"be brought back on request, so {to.Name} was taken as home and Back was not sent there.", "");
+            }
+            if (screen.Kind == AndroidScreenKind.Dialog && screen.Appeared is not null && screen.FoundBy is null &&
+                !after.Tree.Windows.Any(entry => entry.Window.Id == before.App.Window.Id))
+            {
+                // A dialog that appeared by itself has closed: Android no longer lists its window. Nothing brings it back,
+                // so Back has nothing to return to, and on the screen below it, Back can end the app.
+                stack.Remove(screen);
+                ResumesLater = true;
+                Closed = "the dialog that appeared without input";
+                ClosedOnto = to;
+                graph.Closed(screen, to, Sign(after, package));
+                marker($"Recorder app exploration {tag}: {screen.Name}, which appeared without input, closed onto {to.Name}; " +
+                    "Back was not sent.");
+                return new($"It closed {screen.Name}, which appeared without input, onto {to.Name}. A dialog cannot be brought " +
+                    "back on request, so Back was not sent there.", "");
             }
             var below = stack.IndexOf(to);
             if (ReferenceEquals(to, graph.Home) || below >= 0 && below < stack.Count - 1)

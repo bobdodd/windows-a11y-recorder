@@ -314,6 +314,89 @@ public sealed class AndroidNavigationGraph
         }
     }
 
+    /// <summary>
+    /// Records that a dialog that appeared without input closed onto a screen, and Back was not sent, because a dialog
+    /// cannot be brought back on request. Screens reached only through the dialog have no route now. When the screen
+    /// is not the one the dialog appeared over, the report says how its tree differed from that screen's.
+    /// </summary>
+    public void Closed(AndroidScreenNode dialog, AndroidScreenNode onto, AndroidScreenSignature arrived)
+    {
+        var over = dialog.AppearedOver;
+        var difference = over is not null && !ReferenceEquals(onto, over) && onto.Kind != AndroidScreenKind.OutsideApp ?
+            Difference(over, arrived, onto) : null;
+        _closed.Add((dialog, onto, difference));
+        foreach (var other in _screens.Where(other => !ReferenceEquals(other, dialog) && other.Kind != AndroidScreenKind.OutsideApp &&
+            other.Progress == AndroidScreenProgress.NotInvestigated && PathTo(other).Contains(dialog)).ToArray())
+        {
+            GiveUp(other, $"it was reached only from {dialog.Name}, which closed and cannot be brought back on request");
+        }
+    }
+
+    /// <summary>
+    /// How an arrival's signature differs from a known screen's, for the report: the window parts, an incomplete tree,
+    /// and the kinds of node outside the known screen's moving areas that only one of them has. Observation from the trees.
+    /// </summary>
+    internal static string Difference(AndroidScreenNode known, AndroidScreenSignature arrived, AndroidScreenNode named)
+    {
+        var was = known.Signature;
+        var parts = new List<string>
+        {
+            was.WindowId is { } id && id == arrived.WindowId ?
+                $"it was read from Android window {id}, the same window as {known.Name}" :
+                $"it was read from Android window {arrived.WindowId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}, " +
+                $"not {known.Name}'s window {was.WindowId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}"
+        };
+        if (was.Kind != arrived.Kind)
+        {
+            parts.Add($"Android's other windows made it a {arrived.Kind.ToString().ToLowerInvariant()}, where {known.Name} is a " +
+                $"{was.Kind.ToString().ToLowerInvariant()}");
+        }
+        if (was.WindowType != arrived.WindowType)
+        {
+            parts.Add($"its window type is {arrived.WindowType}, not {was.WindowType}");
+        }
+        if (was.WindowTitle != arrived.WindowTitle)
+        {
+            parts.Add($"its window title is {Quoted(arrived.WindowTitle)}, not {Quoted(was.WindowTitle)}");
+        }
+        if (arrived.Partial != was.Partial)
+        {
+            parts.Add(arrived.Partial ? "Android reported its tree as incomplete when it was read" :
+                $"Android had reported {known.Name}'s tree as incomplete when it was first read");
+        }
+        static Dictionary<string, int> Census(IEnumerable<AndroidTreeNode> nodes) => nodes.GroupBy(AndroidScreenSignature.Part)
+            .ToDictionary(group => group.Key, group => group.Count());
+        var before = Census(was.Kept(known.MovingAreas));
+        var now = Census(arrived.Kept(known.MovingAreas));
+        static string List(Dictionary<string, int> from, Dictionary<string, int> to)
+        {
+            var more = from.Where(entry => entry.Value > to.GetValueOrDefault(entry.Key)).OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                .Select(entry => $"{entry.Value - to.GetValueOrDefault(entry.Key)} {entry.Key}").ToArray();
+            return more.Length <= 8 ? string.Join(", ", more) : string.Join(", ", more.Take(8)) + $" and {more.Length - 8} more kinds";
+        }
+        var added = List(now, before);
+        var gone = List(before, now);
+        var outside = known.MovingAreas.Count > 0 ? $" outside {known.Name}'s moving areas" : "";
+        if (added.Length > 0)
+        {
+            parts.Add($"nodes{outside} only in {named.Name}: {added}");
+        }
+        if (gone.Length > 0)
+        {
+            parts.Add($"nodes{outside} only in {known.Name}: {gone}");
+        }
+        if (added.Length == 0 && gone.Length == 0 && was.SameWindow(arrived) && !arrived.Partial)
+        {
+            parts.Add($"the same kinds of node{outside}, nested or ordered differently");
+        }
+        return string.Join("; ", parts);
+    }
+
+    private static string Quoted(string? text) => text is null ? "none" : $"\"{text}\"";
+
+    /// <summary>Notes that Back on a screen left the app and the launcher entry could not open it again, with Android's reason.</summary>
+    public void ReopenFailed(AndroidScreenNode from, string problem) => _reopenFailures.Add((from, problem));
+
     /// <summary>Marks a screen the exploration will not route to again, with the reason for the report.</summary>
     public void GiveUp(AndroidScreenNode screen, string note)
     {
@@ -482,6 +565,19 @@ public sealed class AndroidNavigationGraph
                 $"again from its launcher entry, and it opened on {arrived.Name}" +
                 (ReferenceEquals(arrived, Home) ? ", home." : $", not {Home.Name}."));
         }
+        foreach (var (from, problem) in _reopenFailures)
+        {
+            lines.Add($"Back on {from.Name} left the app, which Back does on the first screen of an app's task; the recorder could not " +
+                $"open the app again from its launcher entry: {problem}");
+        }
+        foreach (var (dialog, onto, difference) in _closed)
+        {
+            var over = dialog.AppearedOver;
+            lines.Add($"{dialog.Name} closed onto {onto.Name}" + (over is null ? "" : ReferenceEquals(onto, over) ?
+                    ", the screen it appeared over" : $", not {over.Name}, the screen it appeared over") +
+                ". Back was not sent there, because a dialog cannot be brought back on request." +
+                (difference is null ? "" : $" {onto.Name} was not matched to {over!.Name}: {difference}."));
+        }
         foreach (var from in _testerReturns)
         {
             lines.Add($"The recorder asked the tester to return the app to {Home.Name}" +
@@ -497,6 +593,8 @@ public sealed class AndroidNavigationGraph
     public void ReopenedAfterBack(AndroidScreenNode from, AndroidScreenNode arrived) => _reopenedAfterBack.Add((from, arrived));
     private readonly List<(AndroidScreenNode From, AndroidScreenNode Arrived)> _reopenedAfterBack = [];
     private readonly List<AndroidScreenNode?> _testerReturns = [];
+    private readonly List<(AndroidScreenNode From, string Problem)> _reopenFailures = [];
+    private readonly List<(AndroidScreenNode Dialog, AndroidScreenNode Onto, string? Difference)> _closed = [];
 
     private AndroidScreenNode Add(AndroidScreenSignature signature, string label)
     {

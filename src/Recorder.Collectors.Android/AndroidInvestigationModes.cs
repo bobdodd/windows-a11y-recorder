@@ -41,16 +41,31 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
     private string? _talkBack;
     private string? _user;
 
+    /// <summary>
+    /// Reads the active Android user once. Each command checks it again on the phone before it runs, so input
+    /// never goes to another user. Back, Tab and reopening read it themselves: app exploration holds its own
+    /// controls, separate from each screen investigation's, and may reopen the app before it has switched TalkBack.
+    /// </summary>
+    private async Task<bool> UserAsync(CancellationToken cancellation)
+    {
+        if (_user is not null)
+        {
+            return true;
+        }
+        var activeUser = await ShellAsync("am get-current-user", cancellation).ConfigureAwait(false);
+        if (activeUser.ExitCode != 0 || !int.TryParse(activeUser.Output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        {
+            return false;
+        }
+        _user = id.ToString(CultureInfo.InvariantCulture);
+        return true;
+    }
+
     public async Task<string?> SetTalkBackAsync(bool on, CancellationToken cancellation)
     {
-        if (_user is null)
+        if (!await UserAsync(cancellation).ConfigureAwait(false))
         {
-            var activeUser = await ShellAsync("am get-current-user", cancellation).ConfigureAwait(false);
-            if (activeUser.ExitCode != 0 || !int.TryParse(activeUser.Output.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
-            {
-                return "The active Android user could not be verified. No accessibility settings were changed.";
-            }
-            _user = id.ToString(CultureInfo.InvariantCulture);
+            return "The active Android user could not be verified. No accessibility settings were changed.";
         }
         var current = await ReadAsync(cancellation).ConfigureAwait(false);
         if (current is null || !CompanionApp.IsOn(current))
@@ -99,7 +114,7 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
 
     public async Task<string?> TabAsync(CancellationToken cancellation)
     {
-        if (_user is null)
+        if (!await UserAsync(cancellation).ConfigureAwait(false))
         {
             return "The active Android user was not verified for Tab.";
         }
@@ -114,7 +129,7 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
     /// </summary>
     public async Task<string?> BackAsync(CancellationToken cancellation)
     {
-        if (_user is null)
+        if (!await UserAsync(cancellation).ConfigureAwait(false))
         {
             return "The active Android user was not verified for Back.";
         }
@@ -130,7 +145,7 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
     /// </summary>
     public async Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation)
     {
-        if (_user is null || !Package().IsMatch(package))
+        if (!Package().IsMatch(package) || !await UserAsync(cancellation).ConfigureAwait(false))
         {
             return new("The active Android user or the app's package was not verified, so the app was not reopened.", "");
         }

@@ -445,6 +445,27 @@ run on a phone.
   sent there, and while home is still the dialog the tester is asked
   for any screen of the app, never for the dialog (**Checked** by unit
   tests that fail without the fix).
+- **Phone run at 3a8445f.** The run started on the fixture's screen
+  (**observed** in its report). Fixes 1 and 2 of the aca4aa9 run held:
+  each carousel slide had its own words, matching its picture, and no
+  pager-edge strip was reported. Session ending appeared 7.4 s after
+  arrival and became Dialog 2. Its Continue tap closed it onto the
+  fixture's screen, which was not matched to Screen 1 and became
+  Screen 3. Back was sent there and closed the app. The launcher reopen
+  was refused, because the exploration's own phone controls had not
+  verified the active Android user (**inference** from the code), so
+  the tester was asked. Now Back is never sent once the window of a
+  dialog that appeared without input is gone, the controls verify the
+  user themselves, and the report gives the reopen's reason and how the
+  closed-onto screen's tree differed from the screen below
+  (`AndroidNavigationGraph.Closed`; **Checked** by unit tests that fail
+  without the fix). Still open, each needing this run's trees, which
+  the report does not hold: why Screen 3 did not match Screen 1 outside
+  its moving areas; why the dialog's top edge was still taken as a
+  slide show of the dialog (region 27,985 to 1026,1051); and why the
+  swipe pass reached only 2 of 8, ending with no new verified stop on a
+  left swipe. Tab reached 7 of 8, with 2 stops on hidden pager pages
+  listed.
 
 ### Fixture
 
