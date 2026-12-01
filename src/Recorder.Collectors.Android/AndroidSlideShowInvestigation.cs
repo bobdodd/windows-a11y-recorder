@@ -73,12 +73,19 @@ public sealed partial class AndroidInteractionExploration
         var wait = Math.Min(2 * period + 1, 12);
         progress?.Report($"Checking whether {name} stopped the moving content ({wait:0.#} seconds). Leave the phone untouched.");
         var changedAt = new Dictionary<int, long>();
+        // Only a slide change that starts after the tap counts: a transition already under way when the tap came, such as
+        // a fade, may finish after it, and a change that leaves the same slide, such as a focus outline, is not one.
+        var after = tapped + 300_000_000;
         bool Note()
         {
-            foreach (var state in _preview.Slides().Where(state => moving.Any(entry => entry.Item == state.Item) &&
-                state.LastChange > tapped + 300_000_000))
+            foreach (var state in _preview.Slides().Where(state => moving.Any(entry => entry.Item == state.Item)))
             {
-                changedAt.TryAdd(state.Item, state.LastChange);
+                var started = state.Changes.Where(change => change.TransitionStart > after).Select(change => (long?)change.TransitionStart)
+                    .FirstOrDefault() ?? (state.PendingChange is { } pending && pending > after ? pending : null);
+                if (started is { } at)
+                {
+                    changedAt.TryAdd(state.Item, at);
+                }
             }
             return changedAt.Count == moving.Length;
         }

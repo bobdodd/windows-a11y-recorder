@@ -844,6 +844,14 @@ slice's full test goes into a validation plan,
   its signature matches no screen exactly, it is matched in the same
   window with the nodes inside the areas its quiet watch found moving
   left out (`AndroidNavigationGraph.cs`, `AndroidScreenSignature.cs`).
+  A slide show's comparison leaves out picture points on or near nodes
+  beside it, takes a change in at most a tenth of the area while a
+  slide is settled as an outline or ripple, takes pictures differing in
+  at most half the area as one slide, counts a slide first seen after
+  the cycle closed, and counts for the pause check only a transition
+  that started more than 0.3 seconds after the tap
+  (`AndroidQuietWatch.SlideItems`, `AndroidSlideTracker.cs`,
+  `AndroidSlideShow.cs`, `AndroidSlideShowInvestigation.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

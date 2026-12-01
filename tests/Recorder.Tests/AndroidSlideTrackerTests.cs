@@ -32,7 +32,7 @@ public sealed class AndroidSlideTrackerTests
     }
 
     private static AndroidSlideTracker Tracker(long time, byte[] shade) =>
-        new(300, 500, Frame(time, shade), [(0, CardTiles(), time - 3 * Second)]);
+        new(300, 500, Frame(time, shade), [(0, CardTiles(), time - 3 * Second, null)]);
 
     /// <summary>Shows <paramref name="shade"/> from <paramref name="from"/> for <paramref name="seconds"/>, a picture every 250 ms.</summary>
     private static long Hold(AndroidSlideTracker tracker, long from, double seconds, byte[] shade)
@@ -179,6 +179,131 @@ public sealed class AndroidSlideTrackerTests
         Assert.True(state.Lost);
         Assert.Contains("Following its slides stopped when the phone video stream or picture size changed.",
             AndroidSlideShow.Describe(Item(0, ("Slide 1", 0)), state, 0, Second, [], [], []).Lines);
+    }
+
+    // The Dynamic Fixture's layout on 2026-12-01: the slide card ends just above a row of buttons, inside the same
+    // tile row, so the area the quiet watch found takes in the top of Pause slides.
+    private static readonly AndroidNodeBounds Slide = new(15, 260, 285, 378);
+    private static readonly AndroidNodeBounds Button = new(100, 380, 200, 420);
+
+    private static int[] SlideAreaTiles() => Enumerable.Range(0, AndroidPreviewSample.Columns * AndroidPreviewSample.Rows)
+        .Where(tile => AndroidInteractionInventory.Intersection(AndroidQuietWatch.TileBounds(tile, 300, 500), Slide) is not null)
+        .ToArray();
+
+    /// <summary>The slide in <paramref name="shade"/>, the button beside it pressed or not, and an optional focus outline across the slide.</summary>
+    private static AndroidLivePreviewFrame Beside(long time, byte[] shade, bool pressed, int? outline = null)
+    {
+        var rgb = new byte[300 * 500 * 3];
+        Array.Fill(rgb, (byte)250);
+        void Fill(AndroidNodeBounds box, byte r, byte g, byte b)
+        {
+            for (var row = box.Top; row < box.Bottom; row++)
+            {
+                for (var col = box.Left; col < box.Right; col++)
+                {
+                    var at = (row * 300 + col) * 3;
+                    (rgb[at], rgb[at + 1], rgb[at + 2]) = (r, g, b);
+                }
+            }
+        }
+        Fill(Slide, shade[0], shade[1], shade[2]);
+        Fill(Button, pressed ? (byte)150 : (byte)214, pressed ? (byte)150 : (byte)214, pressed ? (byte)150 : (byte)214);
+        if (outline is { } y)
+        {
+            Fill(new(Slide.Left, y, Slide.Right, y + 6), 90, 200, 60);
+        }
+        return new(++_sequence, 300, 500, rgb) { PhoneNanoseconds = time };
+    }
+
+    private static AndroidSlideTracker BesideTracker(bool leaveOut)
+    {
+        var tiles = SlideAreaTiles();
+        var ignored = leaveOut ? AndroidSlideTracker.Ignored(tiles, 300, 500,
+            [new(Button.Left - 4, Button.Top - 4, Button.Right + 4, Button.Bottom + 4)]) : null;
+        return new(300, 500, Beside(0, Shades[0], false), [(0, tiles, -3 * Second, ignored)]);
+    }
+
+    /// <summary>Each slide for 4 s, a picture every 250 ms, with the button beside it pressed and released every half second.</summary>
+    private static long Flicker(AndroidSlideTracker tracker, long from, IEnumerable<int> slides)
+    {
+        var time = from;
+        foreach (var slide in slides)
+        {
+            for (var step = 0; step < 16; step++, time += Second / 4)
+            {
+                tracker.Frame(Beside(time, Shades[slide], step / 2 % 2 == 1), time);
+            }
+        }
+        return time;
+    }
+
+    [Fact]
+    public void AButtonBesideTheSlidesThatIsPressedOrFocusedDoesNotStopSlidesBeingTakenSoAllAreCounted()
+    {
+        var tracker = BesideTracker(leaveOut: true);
+        var time = Flicker(tracker, 4 * Second, [1, 2, 3, 0]);
+        var state = Assert.Single(tracker.States());
+        Assert.Equal([0, 1, 2, 3, 0], state.Captures.Select(capture => capture.Slide));
+        Assert.Equal(4, state.Kept);
+        Assert.Equal(4, AndroidSlideShow.Describe(new(AndroidSelfChangeKind.Picture, Slide), state, 0, time, [], [], []).Count);
+
+        // Without leaving the button out, its changes in the shared tile row keep the area from staying still.
+        var unmasked = BesideTracker(leaveOut: false);
+        Flicker(unmasked, 4 * Second, [1, 2, 3, 0]);
+        Assert.True(Assert.Single(unmasked.States()).Captures.Count < 5);
+    }
+
+    [Fact]
+    public void AFocusOutlineInsideASlideIsNotASlideChangeOrANewSlide()
+    {
+        var tracker = BesideTracker(leaveOut: true);
+        long Show(long from, int slide, int? outline)
+        {
+            var frame = Beside(from, Shades[slide], false, outline);
+            tracker.Frame(frame, from);
+            for (var at = from + Second / 4; at < from + 4 * Second; at += Second / 4)
+            {
+                tracker.Repeat(frame, at);
+            }
+            return from + 4 * Second;
+        }
+        var time = Show(4 * Second, 1, null);
+        // A focus outline across part of the area still looks like the same slide: no slide change is pending, and
+        // once the area is still again no slide is taken.
+        tracker.Frame(Beside(time, Shades[1], false, outline: 300), time);
+        var state = Assert.Single(tracker.States());
+        Assert.Null(state.PendingChange);
+        time = Show(time, 1, 300);
+        state = Assert.Single(tracker.States());
+        Assert.False(state.InTransition);
+        Assert.Equal(2, state.Captures.Count);
+        // A slide shown again with the outline on it is the same slide, so the cycle closes on it.
+        time = Show(time, 0, null);
+        Show(time, 1, 300);
+        state = Assert.Single(tracker.States());
+        Assert.Equal(2, state.Kept);
+        Assert.Equal([0, 1, 0, 1], state.Captures.Select(capture => capture.Slide));
+        Assert.Equal(2, state.ClosedAt);
+    }
+
+    [Fact]
+    public void ASlideFirstSeenAfterTheCycleClosedIsCountedToo()
+    {
+        var tracker = Tracker(0, Shades[0]);
+        var time = 4 * Second;
+        // Slide 4 is missed the first time round, as a step by a tap or an area that did not stay still can miss it.
+        foreach (var slide in new[] { 1, 2, 0, 1, 3, 2 })
+        {
+            time = Hold(tracker, time, 4, Shades[slide]);
+        }
+        var state = Assert.Single(tracker.States());
+        Assert.Equal(3, state.ClosedAt);
+        var show = AndroidSlideShow.Describe(new(AndroidSelfChangeKind.Picture, Card), state, 0, time, [], [], []);
+        Assert.Equal(4, show.Count);
+        Assert.Equal("Recognised as a slide show of 4 slides: slide 1 was shown again after 3 slide changes, so the cycle closed " +
+            "(observation from the picture). 1 more slide was first seen after that and is counted too: the first cycle missed it, " +
+            "as it can when a tap steps the slides or the area does not stay still while a slide is shown.", show.Lines[0]);
+        Assert.Equal(4, show.Slides.Count);
     }
 
     private static AndroidQuietWatch.Item Item(long at, params (string Value, double Seconds)[] values)

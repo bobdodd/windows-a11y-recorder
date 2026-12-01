@@ -196,7 +196,7 @@ public sealed class AndroidLivePreview
     /// Starts following the quiet watch's moving items, each by the motion tiles of its area, for slide shows; replaces
     /// any items followed before. Nothing is followed when there is no picture or no item.
     /// </summary>
-    internal void TrackSlides(IReadOnlyList<(int Item, int[] Tiles, long LastChange)> items)
+    internal void TrackSlides(IReadOnlyList<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> items)
     {
         lock (_gate)
         {

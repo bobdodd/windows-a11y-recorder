@@ -403,6 +403,25 @@ Changes on `main` since 1.1.0, not yet released.
   section says when a screen was found this way, as inference. A screen
   reached on different slides before its own quiet watch can still be
   taken for two screens.
+- Fixed three slide show faults seen in the Dynamic Fixture's phone run
+  at 4e1a4eb. The carousel showed 4 slides but was reported as 3, and
+  the pager was reported as 5 when it has 3 pages. After the tap on
+  Pause slides, the carousel was reported as not stopped, although its
+  label changed to Play slides. So WCAG 2.2.2 was wrongly listed, and
+  no restarting tap was sent. The inference is that the area's edge
+  tiles took in the buttons beside it, and TalkBack's outline and the
+  press ripple on them were taken as slide changes. Picture points on
+  or near a visible node beside an item are now left out when its
+  slides are compared. While a slide is settled, a change in at most a
+  tenth of the area is taken as an outline or ripple, not a new slide.
+  Two pictures are now the same slide when at most half the area
+  differs, not a tenth. A slide first seen after the cycle closed is
+  counted and the report says so. The pause check counts only a
+  transition that started more than 0.3 seconds after the tap. A
+  reproduction of the run's layout in the unit tests gave "Only one
+  slide was taken" and "the tap did not stop it" before the fix, and
+  "a slide show of 3 slides", stopped by the control and moving again
+  after the second tap, after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

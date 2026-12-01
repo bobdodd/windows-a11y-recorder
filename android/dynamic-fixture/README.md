@@ -63,6 +63,17 @@ With the Previous slide, Next slide and pager added for stage 2, the recorder as
 - **Slide controls are tested only as the first picture shows them.** See events, Join now and the pager buttons are tested only if the model proposes them from the screen's first picture, and a tap on one lands on whatever is shown at the time.
 - **The pager's hidden pages** are in the tree. Whether the swipe and Tab passes reach their buttons is not known until a phone run.
 
+### Phone run at 4e1a4eb
+
+The run of the fixture with the recorder at 4e1a4eb showed (**observed**):
+
+- **Screen identity worked.** One screen, found again showing other content in its slide shows. There were no dialogs, because Session ending appears once per opening and the app was not reopened, so the return by Continue was not tested.
+- **The carousel was counted as 3 slides**, although its pictures showed 4: Weekend events was missed in the first round. **The pager was counted as 5**: one was a page with TalkBack's green outline, one a page with a darker See delivery.
+- **The pause check said the tap did not stop it**, with a change 0.8 seconds later, although the label became Play slides. WCAG 2.2.2 was wrongly listed and no restarting tap was sent.
+- **Not reached:** the swipe pass ended at swipe 10 with no new verified stop, before Show notice; Tab ended after Next slide, before See discount and the offer buttons (**inference**: the pager's hidden pages took the stops). The slide card's Explore by Touch and direct tap were skipped because its starting match could not be uniquely found again.
+
+The slide comparison now leaves out points on or near the buttons beside a slide show, takes a small change in a settled slide as an outline or ripple, counts a slide first seen after the cycle closed, and checks the pause only against a transition started after the tap. With these changes the carousel is expected to be counted as 4 slides, the pager as 3, and Pause slides reported as stopping the carousel and its second tap as starting it again. This is **inference** from a unit test reproduction of the run's layout until a phone run shows it. To see the Session ending dialog again, close the fixture from Recents and open it again before the run. The items not reached above are not yet changed.
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

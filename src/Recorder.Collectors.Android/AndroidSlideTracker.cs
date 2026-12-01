@@ -27,6 +27,11 @@ internal sealed record AndroidSlideTrackState(int Item, AndroidNodeBounds Region
     public double LongestSettle { get; init; }
     /// <summary>The capture at which a slide seen before was shown again, closing the cycle, or null.</summary>
     public int? ClosedAt { get; init; }
+    /// <summary>
+    /// When the transition under way started, if the area already looks like a different slide from the last one
+    /// taken; null when it is still or still looks like the same slide.
+    /// </summary>
+    public long? PendingChange { get; init; }
 
     public int Kept => Pictures.Count;
 
@@ -40,6 +45,10 @@ internal sealed record AndroidSlideTrackState(int Item, AndroidNodeBounds Region
 /// taken once the area has stayed still for its settle time: at least 1 second, or twice the longest gap between
 /// changes during the transition, up to 3 seconds. Each slide is compared, by a small picture signature, with the
 /// slides seen before it; a slide that looks like an earlier one, other than the one just before it, closes the cycle.
+/// Picture points on or near a control beside the item are left out of every comparison, so its press, focus tint or
+/// TalkBack focus outline is not taken for a change. While the area is still, a change to at most a tenth of its tiles,
+/// such as a focus outline inside it, does not start a transition. Two slides are the same unless most of the area's
+/// tiles differ, as most of the area changed when the quiet watch found it moving.
 /// Not thread-safe: <see cref="AndroidLivePreview"/> calls it under its lock.
 /// </summary>
 internal sealed class AndroidSlideTracker
@@ -52,10 +61,15 @@ internal sealed class AndroidSlideTracker
     private const int Tiles = AndroidPreviewSample.Columns * AndroidPreviewSample.Rows;
     private const int Side = AndroidPreviewSample.Side;
 
-    private sealed class Track(int item, int[] tiles, AndroidNodeBounds region, long registered, long lastChange)
+    private sealed class Track(int item, int[] tiles, AndroidNodeBounds region, long registered, long lastChange, bool[]? ignored)
     {
         public int Item { get; } = item;
         public int[] Tiles { get; } = tiles;
+        /// <summary>The picture points left out, 16 for each tile in tile order, or null when none is.</summary>
+        public bool[]? Ignored { get; } = ignored;
+        /// <summary>The tiles with at least 2 points not left out: the ones that can count as changed.</summary>
+        public int Comparable { get; } = Math.Max(1, Enumerable.Range(0, tiles.Length)
+            .Count(tile => ignored is null || Enumerable.Range(0, Side * Side).Count(point => !ignored[tile * Side * Side + point]) >= 2));
         public AndroidNodeBounds Region { get; } = region;
         public long Registered { get; } = registered;
         public byte[]? Baseline { get; set; }
@@ -81,22 +95,23 @@ internal sealed class AndroidSlideTracker
     /// <paramref name="width"/> by <paramref name="height"/>, from <paramref name="frame"/> on.
     /// </summary>
     public AndroidSlideTracker(int width, int height, AndroidLivePreviewFrame frame,
-        IEnumerable<(int Item, int[] Tiles, long LastChange)> items)
+        IEnumerable<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> items)
     {
         Width = width;
         Height = height;
         var now = frame.ShownPhoneNanoseconds ?? 0;
-        foreach (var (item, tiles, lastChange) in items.Where(entry => entry.Tiles.Length > 0))
+        foreach (var (item, tiles, lastChange, ignored) in items.Where(entry => entry.Tiles.Length > 0))
         {
             var region = tiles.Select(tile => AndroidQuietWatch.TileBounds(tile, width, height))
                 .Aggregate((a, b) => new(Math.Min(a.Left, b.Left), Math.Min(a.Top, b.Top), Math.Max(a.Right, b.Right), Math.Max(a.Bottom, b.Bottom)));
-            _tracks.Add(new(item, tiles, region, now, Math.Min(lastChange, now)));
+            _tracks.Add(new(item, tiles, region, now, Math.Min(lastChange, now),
+                ignored?.Length == tiles.Length * Side * Side ? ignored : null));
         }
         if (AndroidPreviewSample.Read(frame) is { } sample)
         {
             foreach (var track in _tracks)
             {
-                track.Baseline = Signature(sample, track.Tiles);
+                track.Baseline = Signature(sample, track);
             }
             Settle(frame, sample, now);
         }
@@ -120,14 +135,22 @@ internal sealed class AndroidSlideTracker
         foreach (var track in _tracks)
         {
             track.LastSeen = Math.Max(track.LastSeen, time);
-            var signature = Signature(sample, track.Tiles);
+            var signature = Signature(sample, track);
             if (track.Baseline is null)
             {
                 track.Baseline = signature;
                 continue;
             }
-            if (Differing(track.Baseline, signature) == 0)
+            var differing = Differing(track.Baseline, signature);
+            if (differing == 0)
             {
+                continue;
+            }
+            if (track.Settled && differing * 10 <= track.Comparable)
+            {
+                // A small change while the area is still, such as a focus outline: not a transition. Only the tiles that
+                // changed are taken in, so a slow fade elsewhere still adds up.
+                Absorb(track.Baseline, signature);
                 continue;
             }
             // Compare with the last accepted state, so a slow fade adds up to a change.
@@ -178,7 +201,9 @@ internal sealed class AndroidSlideTracker
         Lost = _lost,
         Unkept = track.Unkept,
         LongestSettle = track.LongestSettle / 1e9,
-        ClosedAt = track.ClosedAt
+        ClosedAt = track.ClosedAt,
+        PendingChange = !track.Settled && track.Baseline is { } baseline && track.Captures.Count > 0 &&
+            !Same(track.Signatures[track.Captures[^1].Slide], baseline, track.Comparable) ? track.TransitionStart : null
     }).ToArray();
 
     /// <summary>The time an area must stay still before its slide is taken, for a transition with this longest gap.</summary>
@@ -188,15 +213,22 @@ internal sealed class AndroidSlideTracker
     {
         foreach (var track in _tracks.Where(track => !track.Settled))
         {
-            var settle = SettleTime(track.LongestGap);
+            // A change that still leaves the slide taken last, such as a focus outline or a press inside the area, ends
+            // after the shortest settle time, so it does not lengthen the wait for the next slide.
+            var same = track.Baseline is { } now && track.Captures.Count > 0 &&
+                Same(track.Signatures[track.Captures[^1].Slide], now, track.Comparable);
+            var settle = same ? MinimumSettle : SettleTime(track.LongestGap);
             if (time - track.LastChange < settle || track.Baseline is not { } baseline ||
-                Differing(baseline, Signature(sample, track.Tiles)) > 0)
+                Differing(baseline, Signature(sample, track)) > 0)
             {
                 continue;
             }
             track.Settled = true;
-            track.LongestSettle = Math.Max(track.LongestSettle, settle);
-            var slide = track.Signatures.FindIndex(earlier => Same(earlier, baseline, track.Tiles.Length));
+            if (!same)
+            {
+                track.LongestSettle = Math.Max(track.LongestSettle, settle);
+            }
+            var slide = track.Signatures.FindIndex(earlier => Same(earlier, baseline, track.Comparable));
             if (slide < 0)
             {
                 if (track.Signatures.Count >= SlideLimit)
@@ -226,7 +258,75 @@ internal sealed class AndroidSlideTracker
         }
     }
 
-    /// <summary>The item's pixels in the motion sample: 16 for each tile, in tile order.</summary>
+    /// <summary>The item's pixels in the motion sample: 16 for each tile, in tile order, with the points left out as black.</summary>
+    private static byte[] Signature(AndroidPreviewSample sample, Track track)
+    {
+        var signature = Signature(sample, track.Tiles);
+        if (track.Ignored is { } ignored)
+        {
+            for (var point = 0; point < ignored.Length; point++)
+            {
+                if (ignored[point])
+                {
+                    signature.AsSpan(point * 3, 3).Clear();
+                }
+            }
+        }
+        return signature;
+    }
+
+    /// <summary>
+    /// The picture points of <paramref name="tiles"/>, 16 for each in tile order, in pictures of <paramref name="width"/>
+    /// by <paramref name="height"/>, that lie inside any of <paramref name="boxes"/>.
+    /// </summary>
+    internal static bool[] Ignored(int[] tiles, int width, int height, IReadOnlyList<AndroidNodeBounds> boxes)
+    {
+        const int columns = AndroidPreviewSample.Columns, across = AndroidPreviewSample.Across, down = AndroidPreviewSample.Down;
+        var ignored = new bool[tiles.Length * Side * Side];
+        var at = 0;
+        foreach (var tile in tiles)
+        {
+            int row = tile / columns, col = tile % columns;
+            for (var y = 0; y < Side; y++)
+            {
+                var py = (2 * (row * Side + y) + 1) * height / (2 * down);
+                for (var x = 0; x < Side; x++)
+                {
+                    var px = (2 * (col * Side + x) + 1) * width / (2 * across);
+                    ignored[at++] = boxes.Any(box => px >= box.Left && px < box.Right && py >= box.Top && py < box.Bottom);
+                }
+            }
+        }
+        return ignored;
+    }
+
+    /// <summary>Takes into <paramref name="baseline"/> the tiles of <paramref name="signature"/> that differ clearly.</summary>
+    private static void Absorb(byte[] baseline, byte[] signature)
+    {
+        const int size = Side * Side * 3;
+        for (var tile = 0; tile < baseline.Length / size; tile++)
+        {
+            if (TileDiffers(baseline, signature, tile))
+            {
+                signature.AsSpan(tile * size, size).CopyTo(baseline.AsSpan(tile * size));
+            }
+        }
+    }
+
+    private static bool TileDiffers(byte[] a, byte[] b, int tile)
+    {
+        var changed = 0;
+        for (var pixel = 0; pixel < Side * Side; pixel++)
+        {
+            var i = (tile * Side * Side + pixel) * 3;
+            if (Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]) >= 60)
+            {
+                changed++;
+            }
+        }
+        return changed >= 2;
+    }
+
     private static byte[] Signature(AndroidPreviewSample sample, int[] tiles)
     {
         const int columns = AndroidPreviewSample.Columns, across = AndroidPreviewSample.Across;
@@ -251,20 +351,14 @@ internal sealed class AndroidSlideTracker
         var differing = 0;
         for (var tile = 0; tile < a.Length / (Side * Side * 3); tile++)
         {
-            var changed = 0;
-            for (var pixel = 0; pixel < Side * Side; pixel++)
-            {
-                var i = (tile * Side * Side + pixel) * 3;
-                if (Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]) >= 60)
-                {
-                    changed++;
-                }
-            }
-            differing += changed >= 2 ? 1 : 0;
+            differing += TileDiffers(a, b, tile) ? 1 : 0;
         }
         return differing;
     }
 
-    /// <summary>Two slides look the same when at most a tenth of the area's tiles differ.</summary>
-    internal static bool Same(byte[] a, byte[] b, int tiles) => Differing(a, b) * 10 <= tiles;
+    /// <summary>
+    /// Two slides look the same unless most of the area's <paramref name="tiles"/> that can change differ: a slide change
+    /// changes most of the area, while a focus outline, a pressed button or a focus tint changes only part of it.
+    /// </summary>
+    internal static bool Same(byte[] a, byte[] b, int tiles) => Differing(a, b) * 2 <= tiles;
 }

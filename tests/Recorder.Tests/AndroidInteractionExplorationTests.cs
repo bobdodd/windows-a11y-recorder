@@ -2319,9 +2319,16 @@ public sealed class AndroidInteractionExplorationTests
     private sealed class SlideShowScreen
     {
         public readonly Rig Rig = new();
-        public static readonly AndroidNodeBounds CardBox = new(15, 260, 285, 390);
-        public readonly AndroidTreeNode Card = Node(1, CardBox) with { Text = "Slide 1 of 3: Morning offers", ClassName = "android.widget.TextView" };
-        public readonly AndroidTreeNode Pause = Node(2, new(100, 400, 200, 440)) with { Text = "Pause slides", Clickable = true };
+        public readonly AndroidNodeBounds CardBox;
+        public readonly AndroidTreeNode Card;
+        public readonly AndroidTreeNode Pause;
+        /// <summary>
+        /// The Dynamic Fixture's layout of 2026-12-01: the card's words are only drawn, and it ends just above Pause slides,
+        /// inside the same tile row, so the picture area found moving takes in the button's top. The button is drawn, and
+        /// shows pressed for 0.8 s after a tap.
+        /// </summary>
+        private readonly bool _beside;
+        private long _pressedUntil = long.MinValue;
         private static readonly string[] Names = ["Morning offers", "Weekend events", "New arrivals"];
         private static readonly byte[][] Shades = [[30, 90, 170], [40, 125, 50], [105, 30, 155]];
         public long Phone = Started - 50_000_000;
@@ -2331,14 +2338,19 @@ public sealed class AndroidInteractionExplorationTests
         private ulong _frame = 1;
         private long _tree = 2;
 
-        public SlideShowScreen()
+        public SlideShowScreen(bool beside = false)
         {
+            _beside = beside;
+            CardBox = beside ? new(15, 260, 285, 378) : new(15, 260, 285, 390);
+            Card = Node(1, CardBox) with { Text = "Slide 1 of 3: Morning offers", ClassName = "android.widget.TextView" };
+            Pause = Node(2, beside ? new(100, 380, 200, 420) : new(100, 400, 200, 440)) with { Text = "Pause slides", Clickable = true };
             Rig.Publish(_tree, nodes: Nodes());
             Show();
         }
 
         public AndroidTreeNode[] Nodes() => [Node(0, Viewport),
-            Card with { Text = $"Slide {Slide + 1} of 3: {Names[Slide]}" }, Pause with { Text = Paused ? "Play slides" : "Pause slides" }];
+            Card with { Text = _beside ? "Slide card" : $"Slide {Slide + 1} of 3: {Names[Slide]}" },
+            Pause with { Text = Paused ? "Play slides" : "Pause slides" }];
 
         public void Advance(long nanoseconds)
         {
@@ -2347,8 +2359,11 @@ public sealed class AndroidInteractionExplorationTests
             {
                 _lastSlide = Phone;
                 Slide = (Slide + 1) % 3;
-                Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
-                Rig.Event(AndroidTalkBackSignals.ContentChanged, Nodes()[1], Phone, contentChanges: 2);
+                if (!_beside)
+                {
+                    Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
+                    Rig.Event(AndroidTalkBackSignals.ContentChanged, Nodes()[1], Phone, contentChanges: 2);
+                }
             }
             Show();
         }
@@ -2358,6 +2373,7 @@ public sealed class AndroidInteractionExplorationTests
             Taps++;
             Paused = !Paused;
             _lastSlide = Phone;
+            _pressedUntil = Phone + 800_000_000;
             Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
             Rig.Event("TYPE_VIEW_CLICKED", Nodes()[2], Phone + 20_000_000);
         }
@@ -2366,6 +2382,14 @@ public sealed class AndroidInteractionExplorationTests
         {
             var picture = Paint();
             Colour(picture, CardBox, Shades[Slide][0], Shades[Slide][1], Shades[Slide][2]);
+            if (_beside)
+            {
+                // Drawn like the background until pressed, so the button's first picture does not join it to the slides.
+                if (Phone < _pressedUntil)
+                {
+                    Colour(picture, Pause.Bounds, 150, 150, 150);
+                }
+            }
             Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Phone);
         }
     }
@@ -2422,6 +2446,54 @@ public sealed class AndroidInteractionExplorationTests
         var summary = AndroidInvestigationSummary.Build([Proposal(screen.Pause.Text, screen.Pause.Bounds)],
             new("Fixture tree", [Match(screen.Pause)]), report, null);
         Assert.Contains(summary.Counts, line => line.EndsWith($"{card.Name} was recognised as a slide show of 3 slides.", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The carousel count and pause check of the Dynamic Fixture run of 2026-12-01, again: the slide area's bottom tile row
+    /// takes in the top of Pause slides, whose press shows for 0.8 s after the tap. The press is not a slide change, so
+    /// the control is found to stop the slides and is tapped again, and every slide is counted.
+    /// </summary>
+    [Fact]
+    public async Task APauseControlBesideTheSlidesIsFoundToStopThemThoughItsPressShowsInTheSlideArea()
+    {
+        var screen = new SlideShowScreen(beside: true);
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Pause.Text, screen.Pause.Bounds)],
+            new("Fixture tree", [Match(screen.Pause)]));
+        var modes = new ModeRig();
+        var testing = false;
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            testing = true;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                screen.Tap();
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", screen.Phone + 5_000_000)));
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            screen.Advance(testing ? 250_000_000 : 500_000_000);
+            await Task.Delay(15, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        var card = Assert.Single(report.QuietWatch!.Items, item => item.Moving);
+        Assert.Equal(AndroidSelfChangeKind.Picture, card.Kind);
+        var show = card.SlideShow!;
+        Assert.Equal(3, show.Count);
+        Assert.Contains(show.Lines, line => line.StartsWith("Recognised as a slide show of 3 slides: slide ", StringComparison.Ordinal));
+        Assert.Contains(show.Lines, line => line == "After the direct tap on \"Pause slides\", it did not change for 5.0 s, " +
+            "twice its period plus 1 s (observation): the control stopped it.");
+        Assert.Contains(show.Lines, line => line.StartsWith("The recorder tapped \"Pause slides\" again to start it moving again; " +
+            "Android reported a click (event ", StringComparison.Ordinal) && line.Contains(", and it moved again ", StringComparison.Ordinal));
+        Assert.DoesNotContain(show.Reviews, review => review.Contains("2.2.2", StringComparison.Ordinal));
+        Assert.Equal(2, screen.Taps);
+        Assert.False(screen.Paused);
     }
 
     [Fact]

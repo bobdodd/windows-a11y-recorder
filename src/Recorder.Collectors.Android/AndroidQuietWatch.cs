@@ -137,11 +137,16 @@ internal sealed class AndroidQuietWatch
     /// <summary>
     /// The moving items to follow for slide shows in pictures of <paramref name="width"/> by <paramref name="height"/>:
     /// each by the tiles of its area whose centre is inside its bounds, so a neighbouring control's label is left out,
-    /// or by all its area's tiles when none is.
+    /// or by all its area's tiles when none is. Each item also gets the picture points to leave out: those on or near a
+    /// node of <paramref name="nodes"/> beside it, one whose centre is outside the item and that does not hold the item's
+    /// centre, so a neighbouring control's press, focus tint or TalkBack focus outline is not taken for a slide change.
     /// </summary>
-    internal IReadOnlyList<(int Item, int[] Tiles, long LastChange)> SlideItems(int width, int height)
+    internal IReadOnlyList<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> SlideItems(int width, int height,
+        IEnumerable<AndroidNodeBounds>? nodes = null)
     {
-        var items = new List<(int, int[], long)>();
+        var items = new List<(int, int[], long, bool[]?)>();
+        var others = nodes?.ToArray() ?? [];
+        var margin = Math.Max(4, Math.Min(width, height) / 100);
         for (var index = 0; index < Items.Count; index++)
         {
             var item = Items[index];
@@ -154,7 +159,12 @@ internal sealed class AndroidQuietWatch
                 Within(item.Bounds, (box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2)).ToArray();
             if ((core.Length > 0 ? core : area) is { Length: > 0 } tiles)
             {
-                items.Add((index, tiles, item.LastChange));
+                var (cx, cy) = ((item.Bounds.Left + item.Bounds.Right) / 2, (item.Bounds.Top + item.Bounds.Bottom) / 2);
+                var beside = others.Where(node => node.Right > node.Left && node.Bottom > node.Top &&
+                    !Within(item.Bounds, (node.Left + node.Right) / 2, (node.Top + node.Bottom) / 2) && !Within(node, cx, cy))
+                    .Select(node => new AndroidNodeBounds(node.Left - margin, node.Top - margin, node.Right + margin, node.Bottom + margin))
+                    .ToArray();
+                items.Add((index, tiles, item.LastChange, beside.Length == 0 ? null : AndroidSlideTracker.Ignored(tiles, width, height, beside)));
             }
         }
         return items;
@@ -768,7 +778,8 @@ public sealed partial class AndroidInteractionExploration
         viewport.SetWatch(watch);
         if (current.Frame is { } frame)
         {
-            _preview.TrackSlides(watch.SlideItems(frame.Width, frame.Height));
+            _preview.TrackSlides(watch.SlideItems(frame.Width, frame.Height,
+                current.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)));
         }
     }
 

@@ -363,6 +363,41 @@ run on a phone.
   on any slide (**Checked** by unit tests). A screen reached on
   different slides before its own quiet watch has run has no areas yet
   and can still be taken for two screens.
+- **Slide count and pause check.** The phone run of the fixture at
+  4e1a4eb (**observed**) showed the carousel's 4 slides in its pictures
+  but reported 3 slides, and reported the pager as 5 slides: one of
+  them was a page with TalkBack's green outline, and one was a page
+  with a darker See delivery button. After the tap on Pause slides,
+  whose label became Play slides, the carousel was reported as changing
+  0.8 seconds later, so as not stopped, and WCAG 2.2.2 was listed. The
+  **inference** is that the carousel's bottom row of tiles took in the
+  top of the Previous slide, Pause slides and Next slide row, and that
+  TalkBack's outlines and the press ripple there were taken as changes.
+  Changes as built (**Checked** by unit tests):
+  - picture points on or near a visible node beside an item are left
+    out of its comparison. A node is beside the item when its centre is
+    outside the item's bounds and it does not hold the item's centre;
+  - while a slide is settled, a change in at most a tenth of the tiles
+    that are compared is absorbed into the slide, as an outline or
+    ripple would be, and does not start a transition;
+  - two pictures are the same slide when at most half the tiles differ;
+  - the settle time is the shortest one when the area still looks like
+    the last slide taken;
+  - a slide first seen after the cycle closed is counted, and the
+    report says the first cycle missed it;
+  - the pause check counts only a transition that started more than 0.3
+    seconds after the tap, not a change that was settling at the tap.
+  A reproduction of the run's layout in the unit tests reported one
+  slide and a pause that did not stop before the change, and 3 slides,
+  stopped by the control and moving again 2.0 seconds after the second
+  tap, after it. Limits: slides that differ in less than half their
+  area are taken as one slide; a transition under way at the tap that
+  runs into the next one can be missed; and changes inside the area
+  during a transition still delay settling. Not yet changed: the swipe
+  and Tab stops on the pager's hidden pages, the swipe pass ending at
+  swipe 10 with no new verified stop, and the slide card's Explore by
+  Touch and direct tap skipped because its starting match could not be
+  uniquely found again.
 
 ### Fixture
 

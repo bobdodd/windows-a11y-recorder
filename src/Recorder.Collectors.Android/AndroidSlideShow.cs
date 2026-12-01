@@ -73,9 +73,17 @@ internal static class AndroidSlideShow
         if (state.ClosedAt is { } closed)
         {
             var again = state.Captures[closed].Slide;
-            count = state.Captures.Take(closed).Select(capture => capture.Slide).Distinct().Count() - again;
+            var cycle = state.Captures.Take(closed).Select(capture => capture.Slide).Distinct().Count() - again;
+            // A slide first seen after the cycle closed was missed in the first cycle: stepped past by a tap, or shown
+            // while its area did not stay still for its settle time. It still counts.
+            var later = state.Captures.Skip(closed).Select(capture => capture.Slide)
+                .Where(slide => state.Captures.Take(closed).All(capture => capture.Slide != slide)).Distinct().Count();
+            count = cycle + later;
             lines.Add($"Recognised as a slide show of {count} slides: slide {again + 1} was shown again after " +
-                $"{Plural(closed - again, "slide change")}, so the cycle closed (observation from the picture).");
+                $"{Plural(closed - again, "slide change")}, so the cycle closed (observation from the picture)." +
+                (later > 0 ? $" {Plural(later, "more slide")} {(later == 1 ? "was" : "were")} first seen after that and " +
+                    $"{(later == 1 ? "is" : "are")} counted too: the first cycle missed {(later == 1 ? "it" : "them")}, as it can " +
+                    "when a tap steps the slides or the area does not stay still while a slide is shown." : ""));
         }
         else if (state.Continuous)
         {
@@ -179,7 +187,7 @@ internal static class AndroidSlideShow
             }
             else if (check.Again is { } again)
             {
-                var moving = slideChanges.Concat(state.LastChange > again ? [state.LastChange] : []).Where(time => time > again).ToArray();
+                var moving = slideChanges.Concat(state.PendingChange is { } pending ? [pending] : []).Where(time => time > again).ToArray();
                 lines.Add($"The recorder tapped {check.Target} again to start it moving again" +
                     (check.AgainClick is { } click ? $"; Android reported a click (event {click})" : "; no Android click was matched") +
                     (moving.Length > 0 ? $", and it moved again {AndroidWindowAppearance.Seconds((moving.Min() - again) / 1e9)} later (observation)." :
