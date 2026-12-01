@@ -48,6 +48,12 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
     /// investigated again from the start; Input holds the second.
     /// </summary>
     public AndroidInvestigationReport? Interrupted { get; init; }
+
+    /// <summary>
+    /// After an interruption, the model's first proposals matched to the screen again, which the second investigation's
+    /// input was planned from; null when the screen was not investigated again.
+    /// </summary>
+    public AndroidProposalTreeReport? Rematch { get; init; }
 }
 
 public sealed record AndroidAppExplorationReport(string Status, AndroidNavigationGraph? Graph,
@@ -255,6 +261,11 @@ public sealed partial class AndroidInteractionExploration
             visit = earlier! with { Interrupted = earlier!.Interrupted ?? earlier.Input, Input = null };
             var proposals = visit.Discovery.Proposals!;
             var tree = await rematch(current, proposals, token).ConfigureAwait(false);
+            if (tree is not null)
+            {
+                tree = AndroidProposalTreeMatching.KeepPlaces(visit.Discovery.Tree, tree, current);
+                visit = visit with { Rematch = tree };
+            }
             plan = tree is null ? new([], "The model's proposals could not be matched to the screen again.") :
                 AndroidProposalInputPlan.Build(current, proposals, tree);
         }
@@ -274,6 +285,7 @@ public sealed partial class AndroidInteractionExploration
             visit = earlier!;
             var proposals = visit.Discovery.Proposals!;
             var tree = await rematch(current, proposals, token).ConfigureAwait(false);
+            tree = tree is null ? null : AndroidProposalTreeMatching.KeepPlaces(visit.Discovery.Tree, tree, current);
             var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, proposals, tree);
             plan = full with { Candidates = full.Candidates.Where(candidate => candidate.Tap &&
                 candidate.ProposalIndex is { } index && screen.Pending.Contains(index)).ToArray() };
@@ -287,6 +299,10 @@ public sealed partial class AndroidInteractionExploration
         }
         var report = await InvestigateFromAsync(current, (_, _) => Task.FromResult(plan), marker, progress, token,
             touchOnly: resume, host: navigator).ConfigureAwait(false);
+        if (restart)
+        {
+            report = report with { Interruption = visit.Interrupted?.Appeared };
+        }
         if (report.Appeared is not null && !resume)
         {
             if (graph.Restart(screen))
@@ -308,8 +324,7 @@ public sealed partial class AndroidInteractionExploration
         graph.Finish(screen, partly: !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
             note: !finished && !navigated ? "testing stopped early; see its section" :
                 unroutable && planned.Except(sent).Any() ? "it appeared without input, so no route leads back to it for the remaining taps" :
-                navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" :
-                restart ? "investigated again from the start after a window that appeared without input interrupted it" : null);
+                navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" : null);
         return visit with { Input = resume && visit.Input is { } first ? Merge(first, report) : report };
     }
 

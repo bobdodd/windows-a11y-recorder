@@ -2109,6 +2109,11 @@ public sealed class AndroidInteractionExplorationTests
             edge.To.Name == "Screen 1" && edge.Action == "Fixture dialog OK");
         Assert.Equal(graph.Screens[0], graph.Screens[1].FoundBy!.From);
         Assert.EndsWith("1 tap left the screen; it went to a screen on the way here, and no planned taps were left.", report.Screens[1].Input!.DirectTouch);
+        // The tap that went up was the last planned one, so the screen and the dialog finished rather than stopped.
+        Assert.Equal("Investigation finished on the selected viewport.", report.Screens[1].Input!.Status);
+        Assert.Equal("Investigation finished on the selected viewport.", report.Screens[2].Input!.Status);
+        Assert.EndsWith("was the last planned tap, so testing of this screen ended there with nothing left to send.",
+            Assert.Single(report.Screens[2].Input!.Findings).DirectTouch[^1], StringComparison.Ordinal);
         Assert.Contains("Back was sent on the screen the tap opened", report.Screens[0].Input!.DirectTouch);
         Assert.Equal(["off", "restored"], modes.Changes.Where(change => change != "on").Distinct());
         Assert.All(rig.Markers, marker => Assert.DoesNotContain("Fixture", marker));
@@ -2213,6 +2218,12 @@ public sealed class AndroidInteractionExplorationTests
             {
                 Rig.Event(AndroidTalkBackSignals.ContentChanged, nodes[2], Phone, contentChanges: 2);
             }
+            if (Steps == 3)
+            {
+                // TalkBack reads the unannounced line when its focus reaches it, which is not speech of the change.
+                Speech.Add(new("fixture", nodes[2].Text!, "event", "TYPE_VIEW_ACCESSIBILITY_FOCUSED", Phone / 1_000_000 + 300, "",
+                    (Phone + 300_000_000) / 1000, 0, 1));
+            }
             Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Phone + 100_000_000);
         }
     }
@@ -2279,7 +2290,9 @@ public sealed class AndroidInteractionExplorationTests
         var messages = Assert.Single(watch.Items, item => item.Label?.StartsWith("New messages", StringComparison.Ordinal) == true);
         Assert.Equal("Declared no live region (declaration).", messages.Declaration);
         Assert.Equal("TalkBack did not speak the new text after any of the 2 changes it was known to be on for " +
-            "(observation from TalkBack's log).", messages.Speech);
+            "(observation from TalkBack's log). TalkBack read its text after 1 change only because its focus or a touch reached it, " +
+            "which is not speech of the change (observation from TalkBack's log).", messages.Speech);
+        Assert.Equal($"Text last read as \"{messages.Label}\"", messages.Name);
         Assert.Equal("it changed without input and was not announced: no live region, no TalkBack speech of it and no announcement event",
             messages.Review);
         var card = Assert.Single(watch.Items, item => item.Kind == AndroidSelfChangeKind.Picture);
@@ -2292,8 +2305,9 @@ public sealed class AndroidInteractionExplorationTests
         var summary = AndroidInvestigationSummary.Build([Proposal(screen.Button.Text, screen.Button.Bounds)],
             new("Fixture tree", [Match(screen.Button)]), report, null);
         var group = Assert.Single(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.ChangesGroup);
-        Assert.StartsWith($"\"{messages.Label}\": it changed without input", Assert.Single(group.Targets), StringComparison.Ordinal);
-        Assert.Contains(summary.Counts, line => line.StartsWith("Changes without input: the quiet watch found 3 changes in 0.4 s; 1 listed for review",
+        Assert.StartsWith($"Text last read as \"{messages.Label}\": it changed without input", Assert.Single(group.Targets), StringComparison.Ordinal);
+        Assert.Contains(summary.Counts, line => line.StartsWith(
+            "Changes without input: the quiet watch found 3 items that changed by themselves in 0.4 s; 1 listed for review",
             StringComparison.Ordinal));
         Assert.Contains("and so does 1 change without input", summary.Headline, StringComparison.Ordinal);
     }
@@ -2424,6 +2438,13 @@ public sealed class AndroidInteractionExplorationTests
         Assert.NotNull(home.Interrupted?.Appeared);
         Assert.Contains("Investigation finished", home.Input!.Status);
         Assert.Null(home.Input.Appeared);
+        // The dialog that interrupted the first investigation is still a change without input to review.
+        Assert.Same(home.Interrupted!.Appeared, home.Input.Interruption);
+        Assert.NotNull(home.Rematch);
+        var summary = AndroidInvestigationSummary.Build(home.Discovery.Proposals!, home.Rematch, home.Input, null);
+        Assert.Contains(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.ChangesGroup &&
+            group.Targets.Any(line => line.EndsWith("It interrupted the first investigation, so the screen was investigated again from the start.",
+                StringComparison.Ordinal)));
         var lines = graph.Describe();
         Assert.Contains(lines, line => line.StartsWith("Dialog 2, ", StringComparison.Ordinal) &&
             line.Contains(": appeared without input over Screen 1, about ", StringComparison.Ordinal) &&
@@ -2435,6 +2456,39 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Equal(0, app.BackOnHome);
         Assert.Equal(0, modes.Backs);
         Assert.Equal(0, app.Asked);
+    }
+
+    [Fact]
+    public void AProposalWhoseTextChangedKeepsTheNodeAtItsPlaceWhenMatchedAgain()
+    {
+        var rig = new Rig();
+        var slide = Node(1, new(15, 260, 285, 390)) with { Text = "Slide 3 of 3", ClassName = "android.widget.TextView" };
+        var button = Node(2, new(100, 400, 200, 440)) with { Text = "Fixture pause", Clickable = true };
+        rig.Publish(2, nodes: [Node(0, Viewport), slide, button]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var before = service.Capture()!;
+        var described = AndroidInteractionInventory.Describe(before.App, includeWithoutActions: true, redactPasswords: false);
+        AndroidProposalTreeMatch Earlier(AndroidTreeNode node) => new(AndroidProposalTreeMatchKind.Matched,
+            [new(described.Single(item => item.NodeIndex == node.Index), node.Bounds)]);
+        var earlier = new AndroidProposalTreeReport("Earlier", [Earlier(slide), Earlier(button)]);
+
+        // Later the slide's words are different, so matching by name alone finds it ambiguous.
+        rig.Publish(3, nodes: [Node(0, Viewport), slide with { Text = "Slide 1 of 3" }, button]);
+        var current = service.Capture()!;
+        var now = new AndroidProposalTreeReport("Now", [new(AndroidProposalTreeMatchKind.Ambiguous, []), Earlier(button)]);
+        var kept = AndroidProposalTreeMatching.KeepPlaces(earlier, now, current);
+
+        Assert.Equal(AndroidProposalTreeMatchKind.Matched, kept.Matches[0].Kind);
+        Assert.Equal(slide.Index, kept.Matches[0].Candidates[0].Item.NodeIndex);
+        Assert.Equal("Slide 1 of 3", kept.Matches[0].Candidates[0].Item.Label);
+        Assert.Same(now.Matches[1], kept.Matches[1]);
+        Assert.EndsWith("1 of them was matched by place alone, to the node of the same kind at the place matched earlier, " +
+            "because its words had changed (inference).", kept.Summary, StringComparison.Ordinal);
+
+        // A node of another kind at that place is not taken for it.
+        rig.Publish(4, nodes: [Node(0, Viewport), slide with { Text = "Slide 2 of 3", ClassName = "android.widget.Button" }, button]);
+        var other = AndroidProposalTreeMatching.KeepPlaces(earlier, now, service.Capture()!);
+        Assert.Equal(AndroidProposalTreeMatchKind.Ambiguous, other.Matches[0].Kind);
     }
 
     [Fact]

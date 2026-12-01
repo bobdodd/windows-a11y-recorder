@@ -41,8 +41,8 @@ public sealed record AndroidSelfChange(AndroidSelfChangeKind Kind, AndroidNodeBo
     /// <summary>A sentence naming a proposed control that may pause the item, as inference.</summary>
     public string? PauseControl { get; init; }
 
-    /// <summary>The item's name for the report: its latest text, or where a picture region is.</summary>
-    public string Name => Label is { Length: > 0 } label ? $"\"{label}\"" :
+    /// <summary>The item's name for the report: the text it was last read as, or where a picture region is.</summary>
+    public string Name => Label is { Length: > 0 } label ? $"Text last read as \"{label}\"" :
         $"Picture region at {Bounds.Left},{Bounds.Top} to {Bounds.Right},{Bounds.Bottom}";
 }
 
@@ -517,10 +517,15 @@ internal sealed class AndroidQuietWatch
                 };
                 var unannounced = spoken == 0 && announced == 0;
                 var heard = speech is { Count: > 0 } && item.Changes.Count > 0 && knownOn > 0;
+                // With no live region and no announcement event, nothing tells a TalkBack user elsewhere on the screen;
+                // TalkBack speaking it now and then, as when its focus is on it, does not change that.
                 change = change with
                 {
                     Review = item.Moving ? null :
-                        unannounced && item.LiveRegion is null or 0 ? (heard ?
+                        announced == 0 && item.LiveRegion is null or 0 ? (spoken > 0 ?
+                            "it changed without input with no live region and no announcement event; TalkBack spoke some of its " +
+                            "changes, but nothing declared them for a TalkBack user whose focus is elsewhere" :
+                            heard ?
                             "it changed without input and was not announced: no live region, no TalkBack speech of it and no announcement event" :
                             "it changed without input with no live region and no announcement event; whether TalkBack spoke it is unavailable") :
                         unannounced && knownOn > 0 ?
@@ -570,21 +575,27 @@ internal sealed class AndroidQuietWatch
         {
             return "Whether TalkBack spoke it is unavailable: Android sent no change event for it, so there is no time to compare speech with.";
         }
+        var read = 0;
         foreach (var (time, _, milliseconds, value) in item.Changes)
         {
             var on = talkBackOn.Any(period => time >= period.From && time <= (period.Until ?? endPhone)) ||
                 speech.Any(line => Math.Abs(line.PhoneMicroseconds * 1000 - time) <= 3_000_000_000);
-            var said = speech.Any(line => line.CausePhoneMilliseconds == milliseconds && Same(line.Text, value) ||
+            var lines = speech.Where(line => line.CausePhoneMilliseconds == milliseconds && Same(line.Text, value) ||
                 line.PhoneMicroseconds * 1000 >= time - 500_000_000 && line.PhoneMicroseconds * 1000 <= time + 8_000_000_000 &&
-                Same(line.Text, value));
+                Same(line.Text, value)).ToArray();
+            // TalkBack reading the text because its focus or a touch reached it is not speech of the change.
+            var said = lines.Any(line => !Reading(line));
             spoken += said ? 1 : 0;
-            knownOn += on || said ? 1 : 0;
+            read += !said && lines.Length > 0 ? 1 : 0;
+            knownOn += on || lines.Length > 0 ? 1 : 0;
         }
         var changes = item.Changes.Count;
-        return spoken > 0 ? $"TalkBack spoke the new text after {spoken} of its {Times(changes)} (observation from TalkBack's log)." :
+        var reading = read == 0 ? "" : $" TalkBack read its text after {Times(read)} only because its focus or a touch reached it, " +
+            "which is not speech of the change (observation from TalkBack's log).";
+        return (spoken > 0 ? $"TalkBack spoke the new text after {spoken} of its {Times(changes)} (observation from TalkBack's log)." :
             knownOn > 0 ? $"TalkBack did not speak the new text after any of the {Times(knownOn)} it was known to be on for " +
                 "(observation from TalkBack's log)." :
-            "Not observed: TalkBack was not known to be on during any of its changes.";
+            "Not observed: TalkBack was not known to be on during any of its changes.") + reading;
 
         static string Times(int count) => count == 1 ? "1 change" : $"{count} changes";
     }
@@ -616,12 +627,35 @@ internal sealed class AndroidQuietWatch
             null;
     }
 
+    /// <summary>Speech caused by focus, a touch, a click or a selection: TalkBack reading the item, not telling of a change.</summary>
+    private static bool Reading(AndroidTalkBackFragment line) => line.CauseSubtype is "TYPE_VIEW_ACCESSIBILITY_FOCUSED" or
+        "TYPE_VIEW_FOCUSED" or "TYPE_VIEW_HOVER_ENTER" or "TYPE_VIEW_HOVER_EXIT" or "TYPE_VIEW_CLICKED" or "TYPE_VIEW_LONG_CLICKED" or
+        "TYPE_VIEW_SELECTED" or "TYPE_TOUCH_INTERACTION_START" or "TYPE_TOUCH_INTERACTION_END" or "TYPE_WINDOW_STATE_CHANGED";
+
+    /// <summary>
+    /// The same words, or one inside the other as whole words, so "Download progress: 10%" is not found in
+    /// "Download progress: 100%".
+    /// </summary>
     private static bool Same(string? spoken, string? value)
     {
         static string Plain(string? text) => string.Join(' ', (text ?? "").ToLowerInvariant()
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var (a, b) = (Plain(spoken), Plain(value));
-        return a.Length >= 3 && b.Length >= 3 && (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal));
+        return a.Length >= 3 && b.Length >= 3 && (Inside(a, b) || Inside(b, a));
+
+        static bool Inside(string text, string part)
+        {
+            for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + 1, StringComparison.Ordinal))
+            {
+                var end = at + part.Length;
+                if ((at == 0 || !char.IsLetterOrDigit(text[at - 1]) || !char.IsLetterOrDigit(part[0])) &&
+                    (end == text.Length || !char.IsLetterOrDigit(text[end]) || !char.IsLetterOrDigit(part[^1])))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 }
 

@@ -78,6 +78,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     public AndroidQuietWatchReport? QuietWatch { get; init; }
     /// <summary>A window that came to the front with no activating input in flight, which ended testing of this screen.</summary>
     public AndroidWindowAppearance? Appeared { get; init; }
+    /// <summary>
+    /// On a screen investigated again from the start, the window that appeared without input and interrupted the first
+    /// investigation; it is a change without input to review, but it did not end this investigation.
+    /// </summary>
+    public AndroidWindowAppearance? Interruption { get; init; }
 }
 
 public sealed partial class AndroidInteractionExploration
@@ -691,14 +696,22 @@ public sealed partial class AndroidInteractionExploration
                         {
                             // The run status gives the reason; the target and the direct-touch line must not read as a confirmed return.
                             resumesLater = host?.ResumesLater == true;
+                            var last = tapped + skipped >= tapPoints.Length;
                             foreach (var target in targets)
                             {
-                                target.Touch.Add(resumesLater ?
-                                    "This tap went to a screen on the way here, which Back cannot return from, so testing of this screen stopped here" +
-                                    (tapped + skipped < tapPoints.Length ? "; the remaining taps continue on a later visit." : "; no planned taps were left.") :
+                                target.Touch.Add(resumesLater ? last ?
+                                    "This tap went to a screen on the way here and was the last planned tap, so testing of this screen ended " +
+                                    "there with nothing left to send." :
+                                    "This tap went to a screen on the way here, which Back cannot return from, so testing of this screen " +
+                                    "stopped here; the remaining taps continue on a later visit." :
                                     "The starting screen was not confirmed after this tap, so testing stopped here; the run status says why.");
                             }
                             direct = Direct(stopped: true);
+                            if (resumesLater && last)
+                            {
+                                // Every planned input was sent: the screen's testing is finished, though the recorder is elsewhere.
+                                break;
+                            }
                             throw;
                         }
                         foreach (var target in targets)

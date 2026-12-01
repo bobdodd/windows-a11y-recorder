@@ -103,7 +103,7 @@ internal static class AndroidInteractionReportDocument
                 lines.Add($"{name}: input not tested. {visit.InputUnavailable ?? visit.Discovery.Problem ?? ""}".TrimEnd());
                 continue;
             }
-            var summary = AndroidInvestigationSummary.Build(detail.Proposals ?? [], detail.Tree, visit.Input, null);
+            var summary = AndroidInvestigationSummary.Build(detail.Proposals ?? [], visit.Rematch ?? detail.Tree, visit.Input, null);
             var headline = summary.Headline.EndsWith(AndroidInvestigationSummary.ListedBelow, StringComparison.Ordinal) ?
                 summary.Headline[..^AndroidInvestigationSummary.ListedBelow.Length] + "See its section for which methods did not verify them." :
                 summary.Headline;
@@ -132,13 +132,15 @@ internal static class AndroidInteractionReportDocument
                 blocks.Paragraph("The first investigation of this screen was interrupted. " +
                     (first.Appeared?.Sentence ?? "A window appeared without input.") + " The screen was then investigated again from " +
                     "the start, with the model's first proposals matched to the screen again; the model was not asked again. " +
-                    "The results below are from the second investigation. The first investigation's status: " + first.Status);
+                    "The results below are from the second investigation, and their Android tree matches are from matching the " +
+                    "proposals again. The first investigation's status: " + first.Status);
             }
             if (visit.Discovery.Detail is AndroidModelDiscoveryReport detail)
             {
                 ComposeScreen(blocks, detail with
                 {
-                    Status = visit.Input?.Status ?? detail.Status, Input = visit.Input, InputUnavailable = visit.InputUnavailable
+                    Status = visit.Input?.Status ?? detail.Status, Input = visit.Input, InputUnavailable = visit.InputUnavailable,
+                    Tree = visit.Rematch ?? detail.Tree
                 }, 3);
             }
             else
@@ -316,7 +318,7 @@ internal static class AndroidInteractionReportDocument
     private static void ComposeChanges(InvestigationReport blocks, AndroidModelDiscoveryReport report, int level,
         BitmapSource? bitmap, AndroidNodeBounds full)
     {
-        if (report.Input is not { } run || run.QuietWatch is null && run.Appeared is null)
+        if (report.Input is not { } run || run.QuietWatch is null && run.Appeared is null && run.Interruption is null)
         {
             return;
         }
@@ -366,12 +368,17 @@ internal static class AndroidInteractionReportDocument
                         Math.Min(full.Right, outline.Right + pad), Math.Min(full.Bottom, outline.Bottom + pad));
                     if (crop.Right > crop.Left && crop.Bottom > crop.Top)
                     {
-                        blocks.Add(Picture($"{item.Name}, as it was in the model input screenshot.",
+                        blocks.Add(Picture($"{item.Name}: its place in the model input screenshot, which shows it as it was when the screenshot was taken.",
                             $"Screenshot crop around {item.Name}, which changed without input, outlined in solid lines.",
                             bitmap, crop, outline, null, maxHeight: 320));
                     }
                 }
             }
+        }
+        if (run.Interruption is { } interruption)
+        {
+            blocks.Paragraph(interruption.Sentence + $" It came during {interruption.Pass} of the first investigation, " +
+                "which stopped there; this investigation started again from the start.");
         }
         if (run.Appeared is { } appeared)
         {

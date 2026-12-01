@@ -333,6 +333,26 @@ Changes on `main` since 1.1.0, not yet released.
   section with a crop for each item. The Dynamic Fixture's first run
   stopped in discovery because each item changed only once in the
   4 seconds before testing, so neither motion rule fired.
+- Fixed four faults the Dynamic Fixture's first stage 1 phone run
+  showed. After the Session ending dialog interrupted the screen, the
+  model's proposals were matched again by name, and the carousel's
+  slide had changed its words, so it was ambiguous and swipe, Tab and
+  touch could not be tied to it. A proposal with no clear match on a
+  later visit now keeps the node it matched before when exactly one
+  node of the same class is at that place, and the report says so as
+  inference; the second investigation's table uses that matching.
+  TalkBack reading a changing line because its focus or a touch reached
+  it was counted as speaking the change, so the unannounced New
+  messages line was not listed for review. Such reading is now reported
+  separately, and text with no live region and no announcement event
+  is listed for review whatever TalkBack said. Text matching is by
+  whole words, so 10% is not found in 100%. The dialog that interrupted
+  the screen is now listed under **Changes without input** on the
+  screen's second investigation. A tap that went to a screen on the way
+  and was the last planned tap now ends the screen's testing as
+  finished, not stopped. Each changing text is named by the text it was
+  last read as, and its crop caption no longer says the screenshot
+  showed that text. The count line counts items, not changes.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

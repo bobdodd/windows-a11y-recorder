@@ -819,7 +819,12 @@ slice's full test goes into a validation plan,
   reports their live region, TalkBack speech and announcement events,
   and makes a window that appears without input its own exploration
   node, with the interrupted screen investigated again once
-  (`AndroidQuietWatch.cs`). Its phone run is still to come.
+  (`AndroidQuietWatch.cs`). Its first phone run, on 2026-12-01, found
+  four faults, since fixed: a proposal whose words changed is matched
+  again by its place, TalkBack reading text on focus is not speech of a
+  change, the interrupting window is listed for review on the second
+  investigation, and a last tap that goes back up finishes the screen.
+  A second phone run is still to come.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

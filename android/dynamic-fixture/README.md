@@ -44,6 +44,10 @@ These are what stage 1 of the plan should produce. They are read from the plan, 
 
 The run is expected to finish on the screen with every control tested. The only items for review are the unannounced New messages line, any proposed look-alike card, and the Session ending dialog as a change without input.
 
+One exception is **Checked** in `AndroidScreenInvestigation.cs`: "message" is one of the words that mark a consequential action, so Show message is not tapped and its toast is not seen. The row above holds only if that word list or the button's label changes.
+
+First phone run with the stage 1 build, Explore app at 0c11c54 on 2026-12-01 (**observed** in its report): the quiet watch found both status lines and the slide, and testing went on past them. The dialog appeared about 16 seconds after the recorder arrived, during the swipe pass, became its own node and was investigated, and the screen was investigated again from the start. Show message was not tapped, as above. Four faults showed, each since fixed and checked by unit tests: the slide lost its tree match on the second investigation because its words had changed; TalkBack reading New messages when its focus reached it was counted as speech of the change, so the line was not listed for review; the dialog was not listed as a change without input on the second investigation; and the dialog's run status read as a stop after its Continue tap, its last planned tap.
+
 ### With the recorder as built today
 
 At 329cfd4 the recorder has no quiet watch. This is **inference** from the screen investigation code, for comparison only:

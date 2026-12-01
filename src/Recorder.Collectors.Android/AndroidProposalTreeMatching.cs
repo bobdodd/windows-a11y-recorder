@@ -125,6 +125,53 @@ public static class AndroidProposalTreeMatching
         return new(summary, matches);
     }
 
+    /// <summary>
+    /// For the model's proposals from an earlier visit, matched again on a later one. A proposal that matched one node before,
+    /// and has no clear match now, keeps that node when exactly one node with the same role is at the same place: its words
+    /// changed, as text that changes by itself does, but its place did not. The summary says how many were kept this way.
+    /// </summary>
+    public static AndroidProposalTreeReport KeepPlaces(AndroidProposalTreeReport? earlier, AndroidProposalTreeReport now,
+        AndroidInteractionSnapshot current)
+    {
+        if (earlier is null || earlier.Matches.Count != now.Matches.Count || current.Frame is not { } frame ||
+            current.App is not { Items: not null } app)
+        {
+            return now;
+        }
+        var viewport = new AndroidNodeBounds(0, 0, frame.Width, frame.Height);
+        var items = AndroidInteractionInventory.Describe(app, includeWithoutActions: true, redactPasswords: false)
+            .Select(item => (Item: item, Boxes: item.Boxes.Select(box => AndroidInteractionInventory.Intersection(viewport, box))
+                .OfType<AndroidNodeBounds>().ToArray()))
+            .ToArray();
+        var kept = 0;
+        var matches = now.Matches.Select((match, index) =>
+        {
+            if (match.Kind == AndroidProposalTreeMatchKind.Matched ||
+                earlier.Matches[index] is not { Kind: AndroidProposalTreeMatchKind.Matched, Candidates: [var before, ..] })
+            {
+                return match;
+            }
+            var same = items.Where(entry => entry.Item.Role == before.Item.Role && entry.Boxes.Contains(before.Bounds)).ToArray();
+            if (same.Length != 1)
+            {
+                return match;
+            }
+            kept++;
+            return new AndroidProposalTreeMatch(AndroidProposalTreeMatchKind.Matched,
+                [new AndroidProposalTreeCandidate(same[0].Item, before.Bounds)], 1);
+        }).ToArray();
+        if (kept == 0)
+        {
+            return now;
+        }
+        var matched = matches.Count(match => match.Kind == AndroidProposalTreeMatchKind.Matched);
+        var ambiguous = matches.Count(match => match.Kind == AndroidProposalTreeMatchKind.Ambiguous);
+        return new($"{now.Summary} With the earlier matches: {matched} matched; {ambiguous} ambiguous; " +
+            $"{matches.Length - matched - ambiguous} without a clear match. {kept} of them " +
+            $"{(kept == 1 ? "was" : "were")} matched by place alone, to the node of the same kind at the place matched earlier, " +
+            "because its words had changed (inference).", matches);
+    }
+
     private static AndroidProposalTreeReport Unavailable(string reason) => new($"Android tree matching unavailable. {reason}", []);
 
     private static double Score(AndroidNodeBounds model, AndroidNodeBounds tree, bool sameName, bool directTarget,

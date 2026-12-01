@@ -3,7 +3,8 @@
 Written 2026-11-30, after the Explore app run at 8524a53 gave every node
 of the Navigation Fixture its expected result. It plans the next work on
 live screen investigation and app exploration. Stage 1 and its
-fixture are built; its phone run is still to come.
+fixture are built. Its first phone run, on 2026-12-01, found four
+faults, now fixed; a second phone run is still to come.
 
 Each statement about today's recorder is marked as one of:
 
@@ -177,6 +178,37 @@ Built after the first phone run, before the second. Each point is
   summary adds a **Changes without input** review group and count line.
   The exploration report says when a screen was investigated again
   after an interruption.
+
+### First phone run
+
+Explore app on the Dynamic Fixture, 2026-12-01, with the 0c11c54
+build. **Observed** in the saved report: the quiet watch found the two
+status lines and the carousel slide, and testing went on past them.
+The Session ending dialog appeared about 16 seconds after arrival,
+during the swipe pass, became its own node, and was investigated; the
+screen was then investigated again from the start. Faults, each fixed
+and **Checked** by unit tests, not yet on a phone:
+
+- On the second investigation the proposals were matched again by
+  name, and the slide's words had changed, so it was ambiguous. A
+  proposal with no clear match on a later visit now keeps the node it
+  matched before when exactly one node of the same class is at that
+  place (`AndroidProposalTreeMatching.KeepPlaces`), as inference.
+- TalkBack reading the New messages line when its focus reached it was
+  counted as speaking the change, so the line was not listed for
+  review. Speech caused by focus, a touch, a click or a selection is now
+  reported apart, and text with no live region and no announcement
+  event is listed for review whatever TalkBack said.
+- The interrupting dialog was not listed under **Changes without
+  input** on the second investigation. It now is.
+- The dialog's Continue tap went back to the screen and was its last
+  planned tap, but its run status read as a stop. It now finishes.
+
+Show message was not tapped, because "message" is one of the words that
+mark a consequential action (`SensitiveAction`, **Checked**). The
+README expected a tap; whether the word list or the fixture changes is
+the owner's decision. Pause slides was tapped at the end of testing, so
+too little time was left to see the carousel stop.
 
 ### Fixture
 

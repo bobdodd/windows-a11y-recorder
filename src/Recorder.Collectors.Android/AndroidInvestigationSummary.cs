@@ -100,6 +100,10 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         }
         var watched = input?.QuietWatch?.Items ?? [];
         var changes = watched.Where(item => item.Review is not null).Select(item => $"{item.Name}: {Trim(item.Review!)}.").ToList();
+        if (input?.Interruption is { } interruption)
+        {
+            changes.Add(interruption.Sentence + " It interrupted the first investigation, so the screen was investigated again from the start.");
+        }
         if (input?.Appeared is { } appeared)
         {
             changes.Add(appeared.Sentence + " Testing of the screen stopped there.");
@@ -142,14 +146,16 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         };
         if (input?.QuietWatch is { } watch && counts.Length > 0)
         {
-            counts = [.. counts, $"{ChangesGroup}: the quiet watch found {Changes(watch.Items.Count).ToLowerInvariant()} in " +
-                $"{AndroidWindowAppearance.Seconds(watch.Seconds)}; {watched.Count(item => item.Review is not null)} listed for review" +
-                (input.Appeared is null ? "." : ", and a window appeared without input.")];
+            counts = [.. counts, $"{ChangesGroup}: the quiet watch found {Items(watch.Items.Count)} that changed by " +
+                $"{(watch.Items.Count == 1 ? "itself" : "themselves")} in {AndroidWindowAppearance.Seconds(watch.Seconds)}; " +
+                $"{watched.Count(item => item.Review is not null)} listed for review" +
+                (input.Appeared is null && input.Interruption is null ? "." : ", and a window appeared without input.")];
         }
         return new(headline.TrimEnd(), counts, groups, rows);
 
         static string Targets(int count) => count == 1 ? "1 vision target" : $"{count} vision targets";
         static string Changes(int count) => count == 1 ? "1 change" : $"{count} changes";
+        static string Items(int count) => count == 1 ? "1 item" : $"{count} items";
     }
 
     public static string Word(AndroidReachOutcome outcome) => outcome switch
