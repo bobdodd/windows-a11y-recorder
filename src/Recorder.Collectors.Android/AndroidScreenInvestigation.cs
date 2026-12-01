@@ -595,15 +595,18 @@ public sealed partial class AndroidInteractionExploration
                     var way = backReturns == 0 ? "the app was opened again from its launcher entry" :
                         backReturns == returns ? "Back was sent on the screen the tap opened" :
                         $"the recorder returned ({backReturns} by Back, {returns - backReturns} from the launcher entry)";
-                    var later = tapped + skipped < tapPoints.Length ? "so the remaining taps continue on a later visit." :
-                        "and no planned taps were left.";
+                    var later = tapped + skipped < tapPoints.Length ? host?.ClosedStart == true ?
+                        "which cannot be brought back on request, so the remaining taps were not sent." :
+                        "so the remaining taps continue on a later visit." : "and no planned taps were left.";
+                    var went = host?.ClosedStart == true ? "closed the dialog that was open when exploration started" :
+                        "went to a screen on the way here";
                     return left == 0 ? "" :
                         !stopped && left == 1 ? $" {taps}; {way} and the starting screen was confirmed." :
                         !stopped ? $" {taps}; each time {way} and the starting screen was confirmed." :
-                        returns == 0 ? $" {taps}; " + (resumesLater ? $"it went to a screen on the way here, {later}" :
+                        returns == 0 ? $" {taps}; " + (resumesLater ? $"it {went}, {later}" :
                             "the starting screen was not confirmed after it, so testing stopped.") :
                         $" {taps}; the starting screen was confirmed after the first {(returns == 1 ? "" : $"{returns} ")}" +
-                            (resumesLater ? $"and the last went to a screen on the way here, {later}" :
+                            (resumesLater ? $"and the last {went}, {later}" :
                                 "and not after the last, so testing stopped.");
                 }
                 string Direct(bool stopped = false) =>
@@ -750,7 +753,12 @@ public sealed partial class AndroidInteractionExploration
                             var last = tapped + skipped >= tapPoints.Length;
                             foreach (var target in targets)
                             {
-                                target.Touch.Add(resumesLater ? last ?
+                                target.Touch.Add(resumesLater && host!.ClosedStart ? last ?
+                                    "This tap closed the dialog that was open when exploration started and was the last planned tap, " +
+                                    "so testing of the dialog ended there with nothing left to send." :
+                                    "This tap closed the dialog that was open when exploration started. A dialog cannot be brought back " +
+                                    "on request, so testing of the dialog ended here and the remaining taps were not sent." :
+                                    resumesLater ? last ?
                                     "This tap went to a screen on the way here and was the last planned tap, so testing of this screen ended " +
                                     "there with nothing left to send." :
                                     "This tap went to a screen on the way here, which Back cannot return from, so testing of this screen " +
@@ -930,7 +938,8 @@ public sealed partial class AndroidInteractionExploration
         if (reopened.Problem is { } problem)
         {
             marker($"Recorder screen investigation {tag}: " + (host is null ? "the app could not be opened again. " : "the screen under test was not returned to. ") + problem);
-            throw new InvestigationStop($"{tap} {problem}" + (host?.ResumesLater == true ?
+            throw new InvestigationStop($"{tap} {problem}" + (host?.ClosedStart == true ?
+                " Testing of the dialog ended here; it cannot be brought back for any taps not yet sent." : host?.ResumesLater == true ?
                 " Testing of this screen stopped here; any taps not yet sent continue on a later visit." : " Remaining input was not sent."));
         }
         marker($"Recorder screen investigation {tag}: {reopened.Way}. {reopened.Detail}");
@@ -954,7 +963,8 @@ public sealed partial class AndroidInteractionExploration
         if (mismatch is not null)
         {
             marker($"Recorder screen investigation {tag}: the starting screen was not confirmed after the return.");
-            throw new InvestigationStop($"{opened} The starting screen was not confirmed: {mismatch}." + (host?.ResumesLater == true ?
+            throw new InvestigationStop($"{opened} The starting screen was not confirmed: {mismatch}." + (host?.ClosedStart == true ?
+                " Testing of the dialog ended here; it cannot be brought back for any taps not yet sent." : host?.ResumesLater == true ?
                 " Testing of this screen stopped here; any taps not yet sent continue on a later visit." : " Remaining input was not sent."));
         }
         viewport.Returned(current!);

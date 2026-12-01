@@ -2121,6 +2121,95 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ExplorationThatStartsOnADialogTakesTheScreenItClosesOntoAsHomeAndNeverAsksForTheDialog()
+    {
+        // As in the phone run: the fixture's Session ending dialog was in front when exploration started, and its
+        // Continue closed it. The dialog cannot be brought back, so the screen below becomes home.
+        var (rig, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("open", "Fixture open detail", "detail"));
+        app.Add("detail", 30, Viewport, null, "home", ("stay", "Fixture stay", null));
+        app.Add("dialog", 31, new(30, 150, 270, 350), "home", "home", ("continue", "Fixture continue", "home"));
+        app.Show("dialog");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Equal("Exploration finished: every screen found in the app was investigated.", report.Status);
+        var graph = report.Graph!;
+        Assert.Equal(["Dialog 1", "Screen 2", "Screen 3"], graph.Screens.Select(screen => screen.Name));
+        Assert.Same(graph.Screens[0], graph.Start);
+        Assert.Same(graph.Screens[1], graph.Home);
+        Assert.True(graph.Rehomed);
+        Assert.Null(graph.Home.FoundBy);
+        Assert.Same(graph.Home, graph.Screens[2].FoundBy!.From);
+        Assert.All(graph.Screens, screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        Assert.Equal(["Dialog 1", "Screen 2", "Screen 3"], report.Screens.Select(visit => visit.Screen.Name));
+        Assert.Equal(0, app.Asked);
+        Assert.Equal(0, app.BackOnHome);
+        // The only Back closed Screen 3; none was sent on the screen the dialog closed onto.
+        Assert.Equal(1, modes.Backs);
+        Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Touch && edge.From.Name == "Dialog 1" &&
+            edge.To.Name == "Screen 2" && edge.Action == "Fixture continue");
+        Assert.Equal("This tap closed the dialog that was open when exploration started and was the last planned tap, so testing " +
+            "of the dialog ended there with nothing left to send.", Assert.Single(report.Screens[0].Input!.Findings).DirectTouch[^1]);
+        Assert.EndsWith("1 tap left the screen; it closed the dialog that was open when exploration started, and no planned taps " +
+            "were left.", report.Screens[0].Input!.DirectTouch, StringComparison.Ordinal);
+        Assert.Equal("Investigation finished on the selected viewport.", report.Screens[0].Input!.Status);
+        var lines = graph.Describe();
+        Assert.StartsWith("Found 2 screens and 1 dialog in the app, starting from Dialog 1, Untitled screen, a dialog that was open " +
+            "when exploration started. It closed onto Screen 2, Untitled screen, which was taken as home, because a dialog " +
+            "cannot be brought back on request.", lines[0], StringComparison.Ordinal);
+        Assert.Contains(lines, line => line.StartsWith("Dialog 1, Untitled screen: open when exploration started; investigated.",
+            StringComparison.Ordinal) && line.EndsWith("No input method reached it; it was already open.", StringComparison.Ordinal));
+        Assert.Contains(rig.Markers, marker => marker.Contains("Dialog 1, open when exploration started, closed onto Screen 2, which is home now.",
+            StringComparison.Ordinal));
+        Assert.All(rig.Markers, marker => Assert.DoesNotContain("Fixture", marker));
+    }
+
+    [Fact]
+    public async Task ExplorationThatStartsOnADialogTakesHomeFromWhereTheLauncherEntryOpensTheApp()
+    {
+        var (_, app, service, _) = ExplorationRig();
+        app.AddOutside("browser", 40);
+        app.Add("home", 11, Viewport, null, null, ("stay", "Fixture stay", null));
+        app.Add("dialog", 31, new(30, 150, 270, 350), "home", "home", ("leave", "Fixture open browser", "browser"));
+        app.ReopensOn = "home";
+        app.Show("dialog");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        Assert.Equal(0, app.Asked);
+        Assert.Equal(0, app.BackOnHome);
+        Assert.True(graph.Rehomed);
+        Assert.Equal("Dialog 1", graph.Start.Name);
+        Assert.Equal(AndroidScreenKind.Screen, graph.Home.Kind);
+        Assert.Equal(AndroidScreenProgress.Investigated, graph.Home.Progress);
+        Assert.Equal("Exploration finished: every screen found in the app was investigated.", report.Status);
+    }
+
+    [Fact]
+    public async Task WhileHomeIsTheStartingDialogTheTesterIsAskedForAScreenNeverTheDialog()
+    {
+        // The launcher entry opens the app on another dialog, so nothing can be taken as home without the tester.
+        var (_, app, service, _) = ExplorationRig();
+        app.AddOutside("browser", 40);
+        app.Add("home", 11, Viewport, null, null, ("stay", "Fixture stay", null));
+        app.Add("dialog", 31, new(30, 150, 270, 350), "home", "home", ("leave", "Fixture open browser", "browser"));
+        app.Add("notice", 32, new(30, 100, 270, 300), "home", "home", ("ok", "Fixture notice OK", "home"));
+        app.ReopensOn = "notice";
+        app.Show("dialog");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var message = Assert.Single(app.Messages);
+        Assert.StartsWith("Exploration started on \"Untitled screen\" (Dialog 1), a dialog, and the recorder cannot bring a dialog back. ",
+            message, StringComparison.Ordinal);
+        Assert.Contains("Please put the app on one of its screens; the recorder takes it as home.", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Please go to", message, StringComparison.Ordinal);
+        Assert.True(graph.Rehomed);
+        Assert.Equal(AndroidScreenKind.Screen, graph.Home.Kind);
+        Assert.Equal(AndroidScreenProgress.Investigated, graph.Home.Progress);
+    }
+
+    [Fact]
     public async Task TapsLeftAfterGoingUpAreSentOnALaterTouchOnlyVisit()
     {
         var (_, app, service, _) = ExplorationRig();

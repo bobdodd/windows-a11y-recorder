@@ -41,7 +41,7 @@ public sealed class AndroidScreenNode
         Progress = signature.Kind == AndroidScreenKind.OutsideApp ? AndroidScreenProgress.NotExplored : AndroidScreenProgress.NotInvestigated;
     }
 
-    /// <summary>1 for home, then in the order found. Markers name screens by this number only.</summary>
+    /// <summary>1 for the window the exploration started on, then in the order found. Markers name screens by this number only.</summary>
     public int Number { get; }
     public AndroidScreenSignature Signature { get; }
     public string Label { get; }
@@ -165,9 +165,48 @@ public sealed class AndroidNavigationGraph
     public AndroidNavigationGraph(AndroidScreenSignature home, string label)
     {
         Home = Add(home, label);
+        Start = Home;
     }
 
-    public AndroidScreenNode Home { get; }
+    /// <summary>
+    /// The screen routes start from and the tester is asked to return to. It is the window the exploration started
+    /// on, unless that was a dialog that has since closed (<see cref="Rehome"/>).
+    /// </summary>
+    public AndroidScreenNode Home { get; private set; }
+
+    /// <summary>The window the exploration started on.</summary>
+    public AndroidScreenNode Start { get; }
+
+    /// <summary>
+    /// Whether the exploration started on a dialog that closed, so a screen of the app was taken as home instead.
+    /// </summary>
+    public bool Rehomed => !ReferenceEquals(Start, Home);
+
+    /// <summary>
+    /// Takes a screen of the app as home when the exploration started on a dialog and the dialog has closed onto
+    /// it. A dialog cannot be brought back on request, by Back or by the tester, so routes start from the screen
+    /// instead, and Back is never sent there. Screens reached only through the dialog have no route now. False,
+    /// with nothing changed, when home is not the starting dialog or the screen is a dialog or another app.
+    /// </summary>
+    public bool Rehome(AndroidScreenNode screen)
+    {
+        if (Rehomed || Home.Kind != AndroidScreenKind.Dialog || screen.Kind != AndroidScreenKind.Screen ||
+            !_screens.Contains(screen))
+        {
+            return false;
+        }
+        var dialog = Home;
+        var through = _screens.Where(other => !ReferenceEquals(other, screen) && !ReferenceEquals(other, dialog) &&
+            other.Kind != AndroidScreenKind.OutsideApp && PathTo(other).Contains(dialog) && !PathTo(other).Contains(screen)).ToArray();
+        Home = screen;
+        screen.FoundBy = null;
+        dialog.Pending = new HashSet<int>();
+        foreach (var other in through)
+        {
+            GiveUp(other, $"it was reached only from {dialog.Name}, which closed and cannot be brought back on request");
+        }
+        return true;
+    }
     public IReadOnlyList<AndroidScreenNode> Screens => _screens;
     public IReadOnlyList<AndroidNavigationEdge> Edges => _edges;
 
@@ -225,7 +264,8 @@ public sealed class AndroidNavigationGraph
             Control = Activations.Contains(method) ? control : null
         };
         _edges.Add(edge);
-        if (to.FoundBy is null && !ReferenceEquals(to, Home) && !ReferenceEquals(from, to) && Activations.Contains(method))
+        if (to.FoundBy is null && !ReferenceEquals(to, Home) && !ReferenceEquals(to, Start) && !ReferenceEquals(from, to) &&
+            Activations.Contains(method))
         {
             to.FoundBy = edge;
         }
@@ -368,7 +408,10 @@ public sealed class AndroidNavigationGraph
         var dialogs = inApp.Count(screen => screen.Kind == AndroidScreenKind.Dialog);
         var outside = _screens.Count - inApp.Length;
         lines.Add($"Found {Count(inApp.Length - dialogs, "screen")} and {Count(dialogs, "dialog")} in the app, starting from " +
-            $"{Home.Name}, {Home.Label}, taken as home" + (outside > 0 ? $", and {Count(outside, "other app")} opened from it." : "."));
+            (Rehomed ? $"{Start.Name}, {Start.Label}, a dialog that was open when exploration started. It closed onto " +
+                $"{Home.Name}, {Home.Label}, which was taken as home, because a dialog cannot be brought back on request" :
+                $"{Home.Name}, {Home.Label}, taken as home") +
+            (outside > 0 ? $", and {Count(outside, "other app")} opened from the app." : "."));
         lines.Add($"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.Investigated)} investigated, " +
             $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.PartlyInvestigated)} partly investigated, " +
             $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotInvestigated)} not yet investigated" +
@@ -379,6 +422,7 @@ public sealed class AndroidNavigationGraph
                 edge.Method == AndroidNavigationMethod.Back);
             var found = screen.FoundBy is { } by ? $"first reached from {by.From.Name} by {by.Action} ({Word(by.Method)})" :
                 ReferenceEquals(screen, Home) ? "home" :
+                ReferenceEquals(screen, Start) ? "open when exploration started" :
                 screen.Appeared is { } appeared && screen.AppearedOver is { } over ?
                     $"appeared without input over {over.Name}, {appeared.Timing}" :
                 back is not null ? $"first reached with Back on {back.From.Name}" : "reached only by the launcher entry or the tester";
@@ -417,6 +461,10 @@ public sealed class AndroidNavigationGraph
             if (screen.FoundBy is null && screen.Appeared is not null)
             {
                 line += " No input method reached it; it appeared by itself.";
+            }
+            else if (ReferenceEquals(screen, Start) && Rehomed)
+            {
+                line += " No input method reached it; it was already open.";
             }
             else if (screen.Kind != AndroidScreenKind.OutsideApp && !ReferenceEquals(screen, Home))
             {

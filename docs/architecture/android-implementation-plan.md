@@ -790,7 +790,16 @@ slice's full test goes into a validation plan,
   and tree alignment use it. A run started on a screen above the app's
   first screen showed that Back can close the app; exploration then opens
   the app once from its launcher entry, records where it opened, and asks
-  the tester only if that is not home. The tester's request names home by
+  the tester only if that is not home. A run started while a dialog that
+  appears by itself was in front showed that a dialog cannot be home: its
+  button closed it, and the tester was asked to bring back a dialog that
+  could not come back. When exploration starts on a dialog, the first
+  screen of the app it closes onto becomes home
+  (`AndroidNavigationGraph.Rehome`), with no Back sent there. The dialog
+  stays the first node, its
+  untested taps are not sent, and screens reached only through it are
+  marked not explored. While home is still the dialog, the tester is
+  asked for any screen of the app, which then becomes home. The tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog
   arrives with no source node, so such a click is tied to a node only by

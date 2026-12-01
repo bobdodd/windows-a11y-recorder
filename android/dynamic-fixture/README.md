@@ -87,6 +87,10 @@ The run of the fixture with the recorder at aca4aa9 showed (**observed**):
 
 Each fault is fixed and reproduced in the unit tests with this run's layout scaled to the test picture (`AndroidInteractionExplorationTests.FixtureRun.cs`). Each reproduction fails at aca4aa9 and passes with the fixes (**Checked**). That the phone shows the same is **inference** until the next phone run.
 
+### Phone run at 48e0382
+
+The recorder asked the tester to return the app to "Session ending" (Dialog 1) while the app was on the fixture's screen, Screen 2 (**observed** in a screenshot of the request). Node 1 is always the window the exploration started on, so Explore app started with the dialog in front and took it as home (**Checked** against the exploration code). Continue closed the dialog, which appears once per opening, so it could not be brought back. Since fixed: when exploration starts on a dialog, the screen it closes onto is taken as home, and the tester is only ever asked for a screen of the app (**Checked** by unit tests that fail without the fix). To test the fixture's screen as home, start Explore app before the dialog appears, which is after the fixture's screen has been in front for 25 seconds, or after closing the dialog. To test the starting-dialog case, start Explore app while the dialog is shown.
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

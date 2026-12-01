@@ -449,6 +449,19 @@ Changes on `main` since 1.1.0, not yet released.
     as a stop, is listed under "Reached but not shown on screen", and
     the pass goes on. After 6 such stops in a row the pass ends and
     says why.
+- Fixed exploration that starts on a dialog. In a Dynamic Fixture
+  phone run at 48e0382, Session ending was in front when **Explore
+  app** started, so the dialog was taken as home. Its Continue tap
+  closed it onto the fixture's screen, and the recorder then asked
+  the tester three times to return the app to the dialog, which
+  cannot be brought back. Now, when exploration starts on a dialog
+  and the dialog closes onto a screen of the app, that screen is taken
+  as home. Back is not sent there and the dialog's untested taps are
+  not sent. While home is still the dialog, the tester is asked for
+  any screen of the app, never for the dialog, and that screen is taken
+  as home. The report says the exploration started on a dialog and
+  which screen became home. Each case was reproduced in the unit tests,
+  and each reproduction failed before the fix and passes after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

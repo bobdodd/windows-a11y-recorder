@@ -432,6 +432,19 @@ run on a phone.
   the screen below is recognised only where the dialog has no node; and
   whether TalkBack on the phone stops on hidden pages is still to be
   seen in a phone run.
+- **Phone run at 48e0382.** The tester's request (**observed** in a
+  screenshot) asked for the app to be returned to "Session ending"
+  (Dialog 1), with the app on Screen 2, the fixture's screen. Node 1 is
+  always the window the exploration started on, so the run started
+  with the dialog in front, and the dialog was taken as home (**Checked**
+  against `AndroidAppExploration.cs`). Its Continue tap closed it onto
+  the fixture's screen, a new node, and nothing could bring the dialog
+  back. This was not the slide-show screen match fixed earlier. Now a
+  dialog the exploration starts on hands home to the first screen of
+  the app it closes onto (`AndroidNavigationGraph.Rehome`), no Back is
+  sent there, and while home is still the dialog the tester is asked
+  for any screen of the app, never for the dialog (**Checked** by unit
+  tests that fail without the fix).
 
 ### Fixture
 

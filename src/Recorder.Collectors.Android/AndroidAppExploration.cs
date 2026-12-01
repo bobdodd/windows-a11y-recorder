@@ -12,6 +12,12 @@ internal interface IAndroidNavigationHost
     /// <summary>True after a tap went to a screen on the way here: the remaining taps wait for a later visit.</summary>
     bool ResumesLater { get; }
 
+    /// <summary>
+    /// True after a tap closed the dialog the exploration started on; ResumesLater is then true as well, but no later
+    /// visit can come, since a dialog cannot be brought back on request.
+    /// </summary>
+    bool ClosedStart { get; }
+
     /// <summary>A tap that drew a response and stayed on the screen under test.</summary>
     void Stayed(AndroidNavigationControl control);
 
@@ -73,7 +79,9 @@ public sealed partial class AndroidInteractionExploration
     /// model's proposals; a tap that opens another screen of the app adds it to the graph, and Back returns, checked
     /// on arrival. A tap that goes to a screen on the way here leaves the remaining taps for a later visit. The next
     /// screen is the nearest one not yet finished. Back is never sent on home. When the recorder cannot tell how to
-    /// return safely, it asks the tester to put the app back on home. Recording markers name screens by number only.
+    /// return safely, it asks the tester to put the app back on home. When exploration starts on a dialog, the screen
+    /// of the app it closes onto is taken as home instead, since a dialog cannot be brought back on request, and the
+    /// tester is only ever asked for a screen. Recording markers name screens by number only.
     /// </summary>
     public async Task<AndroidAppExplorationReport> ExploreAppAsync(AndroidInteractionSnapshot? home,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover,
@@ -322,9 +330,12 @@ public sealed partial class AndroidInteractionExploration
         var navigated = navigator.ResumesLater || navigator.Unconfirmed is not null;
         var pending = navigated && screen.Visits + 1 < ResumeLimit ? planned.Except(sent).ToArray() : [];
         var finished = report.Status == "Investigation finished on the selected viewport.";
-        var unroutable = screen.FoundBy is null && screen.Appeared is not null;
+        var closed = ReferenceEquals(screen, graph.Start) && graph.Rehomed;
+        var unroutable = screen.FoundBy is null && (screen.Appeared is not null || closed);
         graph.Finish(screen, partly: !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
             note: !finished && !navigated ? "testing stopped early; see its section" :
+                closed && planned.Except(sent).Any() ? "it was open when exploration started and has closed; a dialog cannot be " +
+                    "brought back on request, so its remaining taps were not sent" :
                 unroutable && planned.Except(sent).Any() ? "it appeared without input, so no route leads back to it for the remaining taps" :
                 navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" : null);
         return visit with { Input = resume && visit.Input is { } first ? Merge(first, report) : report };
@@ -377,6 +388,10 @@ public sealed partial class AndroidInteractionExploration
             stack.RemoveRange(index + 1, stack.Count - index - 1);
             return here;
         }
+        if (TryRehome(graph, stack, here, at, package, marker, tag))
+        {
+            return here!;
+        }
         return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
     }
 
@@ -417,6 +432,34 @@ public sealed partial class AndroidInteractionExploration
         screen is not null ? $"The app is on {screen.Name}" + (labels ? $", \"{screen.Label}\"." : ".") :
         labels ? $"The app is on \"{Label(snapshot, package)}\", a screen not found before." : "The app is on a screen not found before.";
 
+    /// <summary>
+    /// When the exploration started on a dialog that is no longer in front and the phone is on a screen of the
+    /// app, that screen becomes home: a dialog cannot be brought back on request, by Back or by the tester.
+    /// </summary>
+    private static bool TryRehome(AndroidNavigationGraph graph, List<AndroidScreenNode> stack, AndroidInteractionSnapshot? here,
+        AndroidScreenNode? at, string package, Func<string, bool> marker, string tag)
+    {
+        if (graph.Rehomed || graph.Home.Kind != AndroidScreenKind.Dialog || here is null || here.PackageName != package ||
+            ReferenceEquals(at, graph.Home))
+        {
+            return false;
+        }
+        var signature = Sign(here, package);
+        if (signature.Kind != AndroidScreenKind.Screen)
+        {
+            return false;
+        }
+        var screen = at ?? graph.Arrive(signature, Label(here, package)).Screen;
+        if (!graph.Rehome(screen))
+        {
+            return false;
+        }
+        stack.Clear();
+        stack.Add(screen);
+        marker($"Recorder app exploration {tag}: {graph.Start.Name}, open when exploration started, has closed; {screen.Name} is home now.");
+        return true;
+    }
+
     private async Task<AndroidInteractionSnapshot> AskForHomeAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
         AndroidScreenNode? from, string package, Func<string, CancellationToken, Task<bool>> askTester,
         Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
@@ -426,9 +469,19 @@ public sealed partial class AndroidInteractionExploration
         var seen = new List<string>();
         for (var attempt = 1; attempt <= TesterAttempts; attempt++)
         {
-            marker($"Recorder app exploration {tag}: asked the tester to return the app to {graph.Home.Name}.");
-            progress?.Report($"Waiting for the tester to return the app to {graph.Home.Name}.");
-            var message = (attempt == 1 ?
+            // A dialog cannot be brought back on request, so while home is the dialog the exploration started on,
+            // the tester is asked for a screen of the app, and that screen becomes home.
+            var dialog = graph.Home.Kind == AndroidScreenKind.Dialog;
+            marker($"Recorder app exploration {tag}: asked the tester to return the app to " +
+                (dialog ? "a screen of the app." : $"{graph.Home.Name}."));
+            progress?.Report("Waiting for the tester to return the app to " + (dialog ? "a screen of the app." : $"{graph.Home.Name}."));
+            var message = dialog ?
+                (attempt == 1 ? $"Exploration started on {home}, a dialog, and the recorder cannot bring a dialog back. " :
+                    "The app was still not on one of its screens when Continue was selected. ") +
+                Where(snapshot, screen, package, labels: true) +
+                " Please put the app on one of its screens; the recorder takes it as home. If the app has closed, open it from " +
+                "its icon, but do not force-stop it or clear its data. Then select Continue. Select Stop exploration to end it." :
+                (attempt == 1 ?
                     $"Exploration started on {home}, so that screen is home, and the recorder cannot return there safely. " :
                     $"The app was still not on {home} when Continue was selected. ") +
                 Where(snapshot, screen, package, labels: true) +
@@ -439,6 +492,16 @@ public sealed partial class AndroidInteractionExploration
                 throw new InvestigationStop("The tester stopped the exploration.");
             }
             (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+            if (dialog && TryRehome(graph, stack, snapshot, screen, package, marker, tag))
+            {
+                if (from is not null && !ReferenceEquals(from, graph.Home))
+                {
+                    graph.Record(from, "Tester", AndroidNavigationMethod.Tester, graph.Home);
+                }
+                graph.TesterReturned(from);
+                marker($"Recorder app exploration {tag}: {graph.Home.Name} was confirmed after the tester's return.");
+                return snapshot!;
+            }
             if (snapshot is not null && !ReferenceEquals(screen, graph.Home))
             {
                 var where = Where(snapshot, screen, package, labels: false);
@@ -462,7 +525,8 @@ public sealed partial class AndroidInteractionExploration
                 return snapshot;
             }
         }
-        throw new InvestigationStop($"{graph.Home.Name} was not confirmed after {TesterAttempts} requests to the tester. " +
+        throw new InvestigationStop((graph.Home.Kind == AndroidScreenKind.Dialog ? "No screen of the app was confirmed" :
+            $"{graph.Home.Name} was not confirmed") + $" after {TesterAttempts} requests to the tester. " +
             (seen.Count == 0 ? "" : seen.Distinct().Count() == 1 ? $"Each time Continue was selected: {seen[0]}" :
                 $"When Continue was last selected: {seen[^1]}"));
     }
@@ -638,6 +702,7 @@ public sealed partial class AndroidInteractionExploration
     {
         public AndroidNavigationGraph Graph => graph;
         public bool ResumesLater { get; private set; }
+        public bool ClosedStart { get; private set; }
 
         /// <summary>A return the investigation has not confirmed yet: the screen it was sent from and how.</summary>
         public (AndroidScreenNode From, AndroidNavigationMethod Method)? Unconfirmed { get; private set; }
@@ -664,6 +729,19 @@ public sealed partial class AndroidInteractionExploration
                     Unconfirmed = (to, AndroidNavigationMethod.Launcher);
                 }
                 return reopened;
+            }
+            if (ReferenceEquals(screen, graph.Home) && graph.Rehome(to))
+            {
+                // The dialog the exploration started on closed onto a screen; Back there could end the app, and
+                // nothing can bring the dialog back, so that screen is home now.
+                stack.Clear();
+                stack.Add(to);
+                ResumesLater = true;
+                ClosedStart = true;
+                marker($"Recorder app exploration {tag}: {screen.Name}, open when exploration started, closed onto {to.Name}, " +
+                    "which is home now.");
+                return new($"It closed {screen.Name}, the dialog open when exploration started, onto {to.Name}. A dialog cannot " +
+                    $"be brought back on request, so {to.Name} was taken as home and Back was not sent there.", "");
             }
             var below = stack.IndexOf(to);
             if (ReferenceEquals(to, graph.Home) || below >= 0 && below < stack.Count - 1)
