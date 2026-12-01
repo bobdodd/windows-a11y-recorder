@@ -8,7 +8,7 @@ public sealed partial class AndroidInteractionExploration
 
     private async Task<AndroidInteractionSnapshot> InvestigateSwipesAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot phase, AndroidLiveTreeItems original, List<Finding> findings, bool proposalsOnly,
-        Action<string> summary, Action completed, IProgress<string>? progress, CancellationToken token)
+        Action<string> summary, Action completed, List<string> hidden, IProgress<string>? progress, CancellationToken token)
     {
         var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
         if (!before.App.Window.AccessibilityFocused ||
@@ -29,6 +29,9 @@ public sealed partial class AndroidInteractionExploration
         var returning = false;
         var matched = 0;
         var observed = 0;
+        int hiddenStops = 0, hiddenRun = 0;
+        string Hidden() => hiddenStops == 0 ? "" : $" {hiddenStops} of them {(hiddenStops == 1 ? "was" : "were")} on content Android " +
+            "reported as not visible on screen; see Reached but not shown on screen.";
         for (var step = 1; step <= SwipeLimit; step++)
         {
             before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
@@ -79,13 +82,35 @@ public sealed partial class AndroidInteractionExploration
                 }
                 moved = seen.Add(viewport.Key(focus.Node));
                 startReached |= viewport.Key(focus.Node) == startKey;
+                hiddenRun = 0;
+            }
+            else if (HiddenFocus(after, before, events, reply.Started, explore: true, compareLayer: !proposalsOnly) is { } offScreen &&
+                !(before.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray() is [var was] &&
+                    viewport.Key(was) == viewport.Key(offScreen.Node)))
+            {
+                // TalkBack's focus went to content not shown on screen, such as an off-screen page of a pager: a stop all
+                // the same, so the swipes go on past it rather than ending as if the traversal had.
+                observed++;
+                moved = seen.Add(viewport.Key(offScreen.Node));
+                if (moved)
+                {
+                    hiddenStops++;
+                    hidden.Add(HiddenStop($"Swipe {step} ({(useRight ? "right" : "left")})", offScreen.Node, offScreen.Event, offScreen.Tree));
+                }
+                if (++hiddenRun >= HiddenRunLimit)
+                {
+                    summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
+                        $"{HiddenRunLimit} successive swipes went to content not shown on screen, so the pass ended there.");
+                    completed();
+                    return after;
+                }
             }
 
-            summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items." +
+            summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()}" +
                 (step == SwipeLimit ? $" Stopped at the {SwipeLimit}-swipe limit." : ""));
             if (returning && (startReached || !moved))
             {
-                summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items. " +
+                summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
                     (startReached ? "The left swipes ended without reaching the starting TalkBack focus, so right swipes " +
                         "returned to it." : "The left swipes ended without reaching the starting TalkBack focus, and right " +
                         "swipes did not return to it. This is not proof of a traversal boundary."));
@@ -96,7 +121,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 right = returning = true;
                 seen = [];
-                if (after.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray()
+                if (after.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray()
                     is [var last])
                 {
                     seen.Add(viewport.Key(last));
@@ -106,21 +131,21 @@ public sealed partial class AndroidInteractionExploration
             {
                 if (!right)
                 {
-                    summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items. " +
+                    summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
                         "No new verified stop on the last left swipe. This is not proof of a traversal boundary.");
                     completed();
                     return after;
                 }
                 right = false;
                 seen = [];
-                var focused = after.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray();
+                var focused = after.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray();
                 if (focused.Length == 1)
                 {
                     seen.Add(viewport.Key(focused[0]));
                 }
                 else
                 {
-                    summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items. " +
+                    summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
                         "No single current TalkBack focus was available for left swipes.");
                     completed();
                     return after;

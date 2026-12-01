@@ -94,6 +94,11 @@ internal sealed class AndroidQuietWatch
         public bool[] Area { get; } = new bool[Tiles];
         public Dictionary<int, List<long>> TileTimes { get; } = [];
         public long LastChange { get; set; }
+        /// <summary>
+        /// The item's value in each tree read after the start: the tree's phone start time, the value, and whether its
+        /// node was found once among the visible nodes. Its text when no change event was sent comes from these.
+        /// </summary>
+        public List<(long Time, string? Value, bool Found)> TreeReads { get; } = [];
         public int WatchChanges { get; set; }
         public bool Moving { get; set; }
 
@@ -113,6 +118,25 @@ internal sealed class AndroidQuietWatch
 
     private long _eventSeen;
     private long _pictureSeen;
+    private long _treeSeen = -1;
+    private readonly List<(long From, long? Until)> _away = [];
+
+    /// <summary>The fewest picture tiles inside an item's bounds, with points to compare, for its slides to be followed.</summary>
+    internal const int MinimumSlideTiles = 4;
+
+    /// <summary>Moving items not followed for slides, by item index, with the reason for the report.</summary>
+    public Dictionary<int, string> Unfollowed { get; } = [];
+
+    /// <summary>
+    /// Picture tiles that changed during the watch inside a window behind this one and outside every node of this
+    /// window, as a dialog's transparent edge shows the screen below: left out, as that screen's content.
+    /// </summary>
+    public int BehindTiles { get; private set; }
+
+    private readonly bool[] _behind = new bool[Tiles];
+
+    /// <summary>The bounds of the tiles in <see cref="BehindTiles"/>, left out of picture comparisons as moving items are.</summary>
+    public AndroidNodeBounds? BehindBounds { get; private set; }
 
     private AndroidQuietWatch(TimeSpan length, AndroidInteractionSnapshot start, long startPhone, long endPhone)
     {
@@ -155,31 +179,43 @@ internal sealed class AndroidQuietWatch
                 continue;
             }
             var area = Enumerable.Range(0, Tiles).Where(tile => item.Area[tile]).ToArray();
-            var core = area.Where(tile => TileBounds(tile, width, height) is var box &&
+            var tiles = area.Where(tile => TileBounds(tile, width, height) is var box &&
                 Within(item.Bounds, (box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2)).ToArray();
-            if ((core.Length > 0 ? core : area) is { Length: > 0 } tiles)
+            var (cx, cy) = ((item.Bounds.Left + item.Bounds.Right) / 2, (item.Bounds.Top + item.Bounds.Bottom) / 2);
+            var beside = others.Where(node => node.Right > node.Left && node.Bottom > node.Top &&
+                !Within(item.Bounds, (node.Left + node.Right) / 2, (node.Top + node.Bottom) / 2) && !Within(node, cx, cy))
+                .Select(node => new AndroidNodeBounds(node.Left - margin, node.Top - margin, node.Right + margin, node.Bottom + margin))
+                .ToArray();
+            var ignored = beside.Length == 0 || tiles.Length == 0 ? null : AndroidSlideTracker.Ignored(tiles, width, height, beside);
+            var comparable = ignored is null ? tiles.Length : Enumerable.Range(0, tiles.Length)
+                .Count(tile => Enumerable.Range(0, 16).Count(point => !ignored[tile * 16 + point]) >= 2);
+            if (comparable < MinimumSlideTiles)
             {
-                var (cx, cy) = ((item.Bounds.Left + item.Bounds.Right) / 2, (item.Bounds.Top + item.Bounds.Bottom) / 2);
-                var beside = others.Where(node => node.Right > node.Left && node.Bottom > node.Top &&
-                    !Within(item.Bounds, (node.Left + node.Right) / 2, (node.Top + node.Bottom) / 2) && !Within(node, cx, cy))
-                    .Select(node => new AndroidNodeBounds(node.Left - margin, node.Top - margin, node.Right + margin, node.Bottom + margin))
-                    .ToArray();
-                items.Add((index, tiles, item.LastChange, beside.Length == 0 ? null : AndroidSlideTracker.Ignored(tiles, width, height, beside)));
+                // A thin strip, such as the edge of a sliding page caught mid-slide, cannot show one slide from another:
+                // its few points may never change, which would read as a slide show that stopped.
+                Unfollowed[index] = $"Its slides were not followed: {(comparable == 1 ? "1 picture tile" : $"{comparable} picture tiles")} " +
+                    $"inside its bounds, {item.Bounds.Right - item.Bounds.Left} by {item.Bounds.Bottom - item.Bounds.Top} px, could be compared, " +
+                    $"fewer than the {MinimumSlideTiles} needed to tell one slide from another (observation from the picture's tiles). " +
+                    "Whether it stops, and what each slide shows, is not known from it.";
+                continue;
             }
+            items.Add((index, tiles, item.LastChange, ignored));
         }
         return items;
     }
 
     /// <summary>The areas left out of picture comparisons, live or not.</summary>
-    public IReadOnlyList<AndroidNodeBounds> Areas => Items.Select(item => item.Bounds).ToArray();
+    public IReadOnlyList<AndroidNodeBounds> Areas => Items.Select(item => item.Bounds).Concat(Behind()).ToArray();
+
+    private IEnumerable<AndroidNodeBounds> Behind() => BehindBounds is { } bounds ? [bounds] : [];
 
     /// <summary>The areas of items still changing at the period the watch saw, at phone time <paramref name="now"/>.</summary>
     public IReadOnlyList<AndroidNodeBounds> LiveAreas(long now) => Items
-        .Where(item => now - item.LastChange <= Hold(item)).Select(item => item.Bounds).ToArray();
+        .Where(item => now - item.LastChange <= Hold(item)).Select(item => item.Bounds).Concat(Behind()).ToArray();
 
     public bool[] AllTiles()
     {
-        var tiles = new bool[Tiles];
+        var tiles = (bool[])_behind.Clone();
         foreach (var item in Items)
         {
             for (var tile = 0; tile < Tiles; tile++)
@@ -282,6 +318,16 @@ internal sealed class AndroidQuietWatch
             watch.Items.Add(item);
             watch.Places.Add(item.Place!);
         }
+        // The starting and ending trees are reads too; their values are already in the items.
+        watch.NoteTree(start.App.Items, note: false);
+        watch.NoteTree(end.App.Items, note: false);
+        // The window's own nodes, other than its root and others as large as the window, and the windows behind it.
+        var drawn = start.App.Items?.Nodes.Concat(end.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser &&
+            !(node.Bounds.Left <= window.Bounds.Left && node.Bounds.Top <= window.Bounds.Top &&
+              node.Bounds.Right >= window.Bounds.Right && node.Bounds.Bottom >= window.Bounds.Bottom))
+            .Select(node => node.Bounds).ToArray() ?? [];
+        var behind = start.Tree.Windows.Concat(end.Tree.Windows).Where(entry => entry.Window.DisplayId == window.DisplayId &&
+            entry.Window.Id != window.Id && entry.Window.Layer < window.Layer).Select(entry => entry.Window.Bounds).ToArray();
 
         if (tiles is { } picture && picture.Width > 0 && picture.Height > 0)
         {
@@ -312,6 +358,15 @@ internal sealed class AndroidQuietWatch
                 if (owner is not null)
                 {
                     owner.TileTimes[tile] = seen;
+                }
+                else if (behind.Any(area => Within(area, x, y)) && !drawn.Any(node => Within(node, x, y)))
+                {
+                    // Not drawn by this window: the screen below, seen through its transparent edge.
+                    watch.BehindTiles++;
+                    watch._behind[tile] = true;
+                    watch.BehindBounds = watch.BehindBounds is { } so
+                        ? new(Math.Min(so.Left, box.Left), Math.Min(so.Top, box.Top), Math.Max(so.Right, box.Right), Math.Max(so.Bottom, box.Bottom))
+                        : box;
                 }
                 else
                 {
@@ -378,7 +433,7 @@ internal sealed class AndroidQuietWatch
                     {
                         continue;
                     }
-                    var seen = picture.Times[tile].Where(time => time > _pictureSeen && time <= until).ToArray();
+                    var seen = picture.Times[tile].Where(time => time > _pictureSeen && time <= until && !Away(time)).ToArray();
                     if (seen.Length == 0)
                     {
                         continue;
@@ -394,6 +449,53 @@ internal sealed class AndroidQuietWatch
             _pictureSeen = until;
         }
     }
+
+    /// <summary>
+    /// Takes the item values in a tree read of the window, once per tree snapshot: a text item's node, found once among
+    /// the visible nodes by its place. With <paramref name="note"/>, a value read for an item Android sent no change
+    /// event for is added to its values seen.
+    /// </summary>
+    internal void NoteTree(AndroidLiveTreeItems? items, bool note = true)
+    {
+        if (items is null || items.SnapshotIndex == _treeSeen || items.StartedPhoneNanoseconds <= 0)
+        {
+            return;
+        }
+        _treeSeen = items.SnapshotIndex;
+        var nodes = Unique(items.Nodes);
+        foreach (var item in Items.Where(item => item.Kind == AndroidSelfChangeKind.Text && item.Place is not null))
+        {
+            var found = nodes.TryGetValue(item.Place!, out var node);
+            var value = found ? Value(node) : null;
+            item.TreeReads.Add((items.StartedPhoneNanoseconds, value, found));
+            if (note && found && value is not null && item.Changes.Count == 0)
+            {
+                item.Note(value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The screen under test left the front at phone time <paramref name="from"/>, after a tap: the picture shows another
+    /// screen until <see cref="Returned"/>, so its changes are not this screen's.
+    /// </summary>
+    internal void Left(long from)
+    {
+        if (_away.Count == 0 || _away[^1].Until is not null)
+        {
+            _away.Add((from, null));
+        }
+    }
+
+    internal void Returned(long at)
+    {
+        if (_away.Count > 0 && _away[^1].Until is null)
+        {
+            _away[^1] = (_away[^1].From, at);
+        }
+    }
+
+    private bool Away(long time) => _away.Any(span => time >= span.From && time < (span.Until ?? long.MaxValue));
 
     /// <summary>A toast or announcement from the app, kept for the report; true when the event is one of those.</summary>
     private bool Other(AndroidAccessibilityEvent entry)
@@ -584,7 +686,11 @@ internal sealed class AndroidQuietWatch
                     Stopped = StoppedSentence(times, every, endPhone, taps)
                 };
             }
-            if (item.Moving && slides?.FirstOrDefault(state => state.Item == index) is { } state)
+            if (item.Moving && Unfollowed.TryGetValue(index, out var unfollowed))
+            {
+                change = change with { SlideShow = new([], [unfollowed], []) };
+            }
+            else if (item.Moving && slides?.FirstOrDefault(state => state.Item == index) is { } state)
             {
                 var checks = PauseChecks.Where(check => check.Item == index).ToArray();
                 var show = AndroidSlideShow.Describe(item, state, StartPhone, endPhone, taps, checks,
@@ -605,6 +711,9 @@ internal sealed class AndroidQuietWatch
             (count == 0 ? "Nothing on it changed by itself." :
                 $"{(count == 1 ? "1 item" : $"{count} items")} changed by {(count == 1 ? "itself" : "themselves")}, so " +
                 "their changes are not credited to any input and their areas were left out of the picture check while they went on changing.") +
+            (BehindTiles > 0 ? " Content also changed in the picture around this window, where a window behind it is and this window " +
+                "has no node, so it is taken to be the screen below showing through, and is left out here and reported with that " +
+                "screen (observation from the picture; inference from the windows and the tree)." : "") +
             (EventsComplete ? "" : " Some of Android's change events were missed, so the list may be incomplete.");
         return new(seconds, items, summary)
         {

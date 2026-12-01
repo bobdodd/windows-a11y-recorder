@@ -18,6 +18,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     public const string ListedBelow = "Each is listed below under the method that did not verify it.";
     public const string LookAlikeGroup = "Looks like a control, but isn't";
     public const string ChangesGroup = "Changes without input";
+    public const string HiddenGroup = "Reached but not shown on screen";
     public const string LookAlikeNote = "Android declares no touch action where these were tapped, and nothing " +
         "responded to the tap. Each may be a control that does not work, or something that should not look like a control.";
 
@@ -112,6 +113,13 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             groups.Add(new(ChangesGroup, changes));
         }
+        var hidden = input?.HiddenStops ?? [];
+        if (hidden.Count > 0)
+        {
+            groups.Add(new(HiddenGroup, hidden));
+        }
+        var hiddenNote = hidden.Count == 0 ? "" : $" {(hidden.Count == 1 ? "1 swipe or Tab stop" : $"{hidden.Count} swipe or Tab stops")} " +
+            $"landed on content Android reported as not visible on screen, listed under {HiddenGroup}.";
 
         var total = proposals.Count;
         string headline;
@@ -128,13 +136,13 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             headline = $"All {Targets(total)} were reached by TalkBack swipe, Explore by Touch and Tab, " +
                 "and each tap produced an Android click on the matched control." +
                 (changes.Count > 0 ? $" {Changes(changes.Count)} without input {(changes.Count == 1 ? "needs" : "need")} manual review, " +
-                    $"listed under {ChangesGroup}." : "");
+                    $"listed under {ChangesGroup}." : "") + hiddenNote;
         }
         else
         {
             headline = $"{review} of {Targets(total)} {(review == 1 ? "needs" : "need")} manual review" +
                 (changes.Count > 0 ? $", and so {(changes.Count == 1 ? "does" : "do")} {Changes(changes.Count).ToLowerInvariant()} without input. " :
-                    ". ") + ListedBelow;
+                    ". ") + ListedBelow + hiddenNote;
         }
         var counts = total == 0 || input is null ? Array.Empty<string>() : new[]
         {

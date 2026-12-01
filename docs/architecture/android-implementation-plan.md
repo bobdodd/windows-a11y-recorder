@@ -852,6 +852,14 @@ slice's full test goes into a validation plan,
   that started more than 0.3 seconds after the tap
   (`AndroidQuietWatch.SlideItems`, `AndroidSlideTracker.cs`,
   `AndroidSlideShow.cs`, `AndroidSlideShowInvestigation.cs`).
+  Each slide's text is the last tree read while it was shown; an item is
+  followed only with at least 4 comparable tiles inside it; changes in
+  a window behind the one under test, outside its nodes, are taken as
+  the screen below showing through and left out; a tap that leaves the
+  screen pauses the slide show until the return; and swipe and Tab
+  stops on nodes Android reports as not visible on screen count as
+  stops and are listed for review (`AndroidQuietWatch.cs`,
+  `AndroidSwipeInvestigation.cs`, `AndroidInvestigationSummary.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

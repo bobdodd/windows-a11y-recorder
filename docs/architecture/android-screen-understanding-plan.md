@@ -398,6 +398,40 @@ run on a phone.
   swipe 10 with no new verified stop, and the slide card's Explore by
   Touch and direct tap skipped because its starting match could not be
   uniquely found again.
+- **Phone run at aca4aa9.** The run (**observed**) counted the
+  carousel as 4 slides, found Pause slides stopping it and the second
+  tap starting it again, and counted the pager as 3 pages with WCAG
+  2.2.2 listed. It also showed four faults, now fixed (**Checked** by
+  unit tests that reproduce the run's layout and fail without the
+  fixes):
+  - the carousel's text was the same for every slide, because Android
+    sent no change event and the words read at the end of the watch
+    were used. Each slide now takes the last tree read while it was
+    shown (`AndroidQuietWatch.NoteTree`, `AndroidSlideShow.TreeTextFor`).
+    A slide with no read says its text is unavailable;
+  - a strip 2 px wide at the pager's edge was followed and reported as
+    stopped by Pause slides. An item needs at least 4 comparable tiles
+    inside its bounds to be followed (`MinimumSlideTiles`), and the
+    report says when it was not followed;
+  - the dialog's transparent top edge showed the carousel below and
+    was reported as a moving region of the dialog. Changed tiles inside
+    a window behind it and outside every node of the dialog are now
+    taken as the screen below showing through (`BehindTiles`), left out
+    of its moving items and picture checks, and said so in the summary;
+  - slides were taken from the screen Continue opened. A tap that
+    leaves the screen pauses the slide show and drops slides taken
+    after the tap, and the show resumes on return
+    (`AndroidSlideTracker.Pause`, `Resume`);
+  - swipe and Tab stops on the pager's pages that Android reported as
+    not visible on screen ended the passes early (**inference** from
+    the run's stops). Such a stop now counts, is listed under
+    "Reached but not shown on screen", and the pass goes on. After 6
+    such stops in a row it ends (`HiddenRunLimit`).
+  Limits: a slide's text comes from tree reads, which are taken only
+  while the recorder checks the screen, so a short slide can have none;
+  the screen below is recognised only where the dialog has no node; and
+  whether TalkBack on the phone stops on hidden pages is still to be
+  seen in a phone run.
 
 ### Fixture
 

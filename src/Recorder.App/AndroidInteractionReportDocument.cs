@@ -527,7 +527,8 @@ internal static class AndroidInteractionReportDocument
     private static ReportPicture SlideCrop(string item, AndroidSlide slide, AndroidLivePreviewFrame frame)
     {
         var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Rgb24, null, frame.Rgb.ToArray(), frame.Width * 3);
-        var text = slide.Text is null ? "" : string.IsNullOrWhiteSpace(slide.Text) ? " Its text in the Android tree was empty." :
+        var text = slide.TextUnavailable ? " Its text in the Android tree is unavailable: no tree read was taken while it was shown." :
+            slide.Text is null ? "" : string.IsNullOrWhiteSpace(slide.Text) ? " Its text in the Android tree was empty." :
             $" Its text in the Android tree was \"{slide.Text}\".";
         return Picture($"Slide {slide.Number} of {item}, taken {AndroidWindowAppearance.Seconds(slide.SinceArrival)} after the recorder " +
             $"arrived, from recording frame {frame.Sequence}.{text}",

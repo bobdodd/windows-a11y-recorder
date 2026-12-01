@@ -214,6 +214,27 @@ public sealed class AndroidLivePreview
         }
     }
 
+    /// <summary>
+    /// The screen under test left the front at phone time <paramref name="since"/>: slides taken from then on are dropped
+    /// and pictures are not followed until <see cref="ResumeSlides"/>.
+    /// </summary>
+    internal void PauseSlides(long since)
+    {
+        lock (_gate)
+        {
+            _slides?.Pause(since);
+        }
+    }
+
+    /// <summary>The screen under test is in front again at phone time <paramref name="now"/>.</summary>
+    internal void ResumeSlides(long now)
+    {
+        lock (_gate)
+        {
+            _slides?.Resume(now);
+        }
+    }
+
     internal void StopSlides()
     {
         lock (_gate)

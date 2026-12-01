@@ -422,6 +422,33 @@ Changes on `main` since 1.1.0, not yet released.
   slide was taken" and "the tap did not stop it" before the fix, and
   "a slide show of 3 slides", stopped by the control and moving again
   after the second tap, after it.
+- Fixed four faults seen in the Dynamic Fixture's phone run at
+  aca4aa9. Each was reproduced in the unit tests with the run's layout,
+  and each reproduction failed before its fix and passes after it.
+  - Slide text: the carousel's words are in the tree, but Android sent
+    no change event for them, so every slide was given the words read
+    at the end of the watch and reported as having the same text. Each
+    slide's words are now taken from the last tree read while it was
+    shown. A slide with no such read says its text is unavailable and
+    should be checked by hand.
+  - A strip 2 px wide at the pager's edge was followed as a slide show
+    of one slide and reported as stopped by Pause slides. An item is
+    now followed only when at least 4 picture tiles inside its bounds
+    can be compared. Otherwise the report says why it was not followed.
+  - The dialog's transparent top edge, where the carousel below showed
+    through, was reported as a moving region of the dialog. Picture
+    changes inside a window behind it and outside every node of the
+    dialog are now taken as the screen below showing through, and are
+    left out of the dialog's moving items and picture checks. The
+    summary says so.
+  - Slides were taken from the screen that Continue opened. A tap that
+    leaves the screen now pauses the slide show, drops slides taken
+    after the tap, and resumes it on return.
+  - Swipe and Tab stops on pager pages that Android reported as not
+    visible on screen ended the passes early. Such a stop now counts
+    as a stop, is listed under "Reached but not shown on screen", and
+    the pass goes on. After 6 such stops in a row the pass ends and
+    says why.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

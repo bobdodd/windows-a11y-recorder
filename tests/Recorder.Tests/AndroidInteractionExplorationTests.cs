@@ -4,7 +4,7 @@ using Recorder.Contracts;
 
 namespace Recorder.Tests;
 
-public sealed class AndroidInteractionExplorationTests
+public sealed partial class AndroidInteractionExplorationTests
 {
     private const string PackageName = "org.example.synthetic";
     private const long Started = 2_000_000_000;

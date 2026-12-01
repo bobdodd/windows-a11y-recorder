@@ -74,6 +74,19 @@ The run of the fixture with the recorder at 4e1a4eb showed (**observed**):
 
 The slide comparison now leaves out points on or near the buttons beside a slide show, takes a small change in a settled slide as an outline or ripple, counts a slide first seen after the cycle closed, and checks the pause only against a transition started after the tap. With these changes the carousel is expected to be counted as 4 slides, the pager as 3, and Pause slides reported as stopping the carousel and its second tap as starting it again. This is **inference** from a unit test reproduction of the run's layout until a phone run shows it. To see the Session ending dialog again, close the fixture from Recents and open it again before the run. The items not reached above are not yet changed.
 
+### Phone run at aca4aa9
+
+The run of the fixture with the recorder at aca4aa9 showed (**observed**):
+
+- **Slide count and pause check worked.** The carousel was counted as 4 slides, Pause slides stopped it, and its second tap started it again 1.3 seconds later. The pager was counted as 3 pages, not stopped, and listed against WCAG 2.2.2. Session ending appeared after about 14 seconds, and Continue led back to the fixture's screen.
+- **Slide text was wrong.** Every carousel slide was reported with the same text, because Android sent no change event for the words and the words at the end of the watch were used.
+- **A strip at the pager's edge**, 2 px wide in the rig and about 54 px on the phone, was followed as a slide show of one slide and reported as stopped by Pause slides.
+- **The dialog's top edge** showed the carousel below and was reported as a moving region of the dialog.
+- **Slides 5 and 6** of the dialog were taken after Continue had left it.
+- **Swipe reached 2 of 7 and Tab 4 of 7** (**inference**: the stops fell on the pager's pages that are not shown on screen).
+
+Each fault is fixed and reproduced in the unit tests with this run's layout scaled to the test picture (`AndroidInteractionExplorationTests.FixtureRun.cs`). Each reproduction fails at aca4aa9 and passes with the fixes (**Checked**). That the phone shows the same is **inference** until the next phone run.
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

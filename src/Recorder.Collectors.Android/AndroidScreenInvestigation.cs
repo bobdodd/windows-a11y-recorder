@@ -83,6 +83,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// investigation; it is a change without input to review, but it did not end this investigation.
     /// </summary>
     public AndroidWindowAppearance? Interruption { get; init; }
+    /// <summary>
+    /// Swipe and Tab stops on nodes Android reported as not visible on screen, such as an off-screen page of a pager:
+    /// reachable but not shown, for manual review.
+    /// </summary>
+    public IReadOnlyList<string> HiddenStops { get; init; } = [];
 }
 
 public sealed partial class AndroidInteractionExploration
@@ -94,6 +99,8 @@ public sealed partial class AndroidInteractionExploration
     internal const int ExploreLimit = 44;
     internal const int TabLimit = 40;
     internal const int TapLimit = 36;
+    /// <summary>The most successive swipe or Tab stops on content not shown on screen before the pass ends.</summary>
+    internal const int HiddenRunLimit = 6;
     private const int ReportLimit = 500;
     private int _investigating;
     private Func<AndroidTalkBackScope, AndroidInteractionPoint, AndroidInvestigationInput, CancellationToken,
@@ -195,6 +202,7 @@ public sealed partial class AndroidInteractionExploration
         var modelProposalsOnly = false;
         InvestigationViewport? guardedViewport = null;
         var rows = new List<Finding>();
+        var hidden = new List<string>();
         var lastCount = Stopwatch.GetTimestamp();
         bool CountDue()
         {
@@ -435,7 +443,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         _pass = SwipePass;
                         phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
-                            summary => swipe = summary, () => swipeCompleted = true, progress, token).ConfigureAwait(false);
+                            summary => swipe = summary, () => swipeCompleted = true, hidden, progress, token).ConfigureAwait(false);
                     }
                 }
             }
@@ -460,7 +468,9 @@ public sealed partial class AndroidInteractionExploration
             else
             {
                 var seen = new HashSet<NodeKey>();
-                int sent = 0, consecutiveUnverified = 0;
+                int sent = 0, consecutiveUnverified = 0, hiddenTabs = 0, hiddenRun = 0;
+                string HiddenTabs() => hiddenTabs == 0 ? "" : $" {hiddenTabs} of them {(hiddenTabs == 1 ? "was" : "were")} on content " +
+                    "Android reported as not visible on screen; see Reached but not shown on screen.";
                 keyboard = touchOnly ? "Not run on this visit; see the first visit." : "No Tab key sent.";
                 _pass = TabPass;
                 for (var step = 1; step <= (touchOnly ? 0 : TabLimit); step++)
@@ -520,6 +530,29 @@ public sealed partial class AndroidInteractionExploration
                     {
                         stops.Add((chosen.Node, chosen.Event, chosen.Tree, true));
                     }
+                    if (stops.Count == 0 && HiddenFocus(phase, before, events, reply.Started, explore: false,
+                        compareLayer: !modelProposalsOnly) is { } offScreen)
+                    {
+                        // Focus moved to content not shown on screen: a stop all the same, so the pass goes on past it.
+                        if (seen.Add(viewport.Key(offScreen.Node)))
+                        {
+                            hiddenTabs++;
+                            hidden.Add(HiddenStop($"Tab {step}", offScreen.Node, offScreen.Event, offScreen.Tree));
+                        }
+                        consecutiveUnverified = 0;
+                        if (++hiddenRun >= HiddenRunLimit)
+                        {
+                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} {HiddenRunLimit} successive keys " +
+                                "went to content not shown on screen, so the pass ended there.";
+                            tabCompleted = true;
+                            break;
+                        }
+                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" +
+                            (step == TabLimit ? $" Stopped at the {TabLimit}-key limit." : "");
+                        tabCompleted = step == TabLimit;
+                        continue;
+                    }
+                    hiddenRun = 0;
                     if (stops.Count > 0)
                     {
                         foreach (var stop in stops)
@@ -534,7 +567,7 @@ public sealed partial class AndroidInteractionExploration
                         }
                         if (!stops.Select(stop => seen.Add(viewport.Key(stop.Node))).ToArray().Any(added => added))
                         {
-                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. A previous stop was revisited.";
+                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} A previous stop was revisited.";
                             tabCompleted = true;
                             break;
                         }
@@ -542,12 +575,12 @@ public sealed partial class AndroidInteractionExploration
                     }
                     else if (++consecutiveUnverified == 2)
                     {
-                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. Two successive keys did not establish a new " +
-                            "input-focus or list-selection stop.";
+                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} Two successive keys did not " +
+                            "establish a new input-focus or list-selection stop.";
                         tabCompleted = true;
                         break;
                     }
-                    keyboard = $"{sent} Tab keys sent; {seen.Count} items verified." +
+                    keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" +
                         (step == TabLimit ? $" Stopped at the {TabLimit}-key limit." : "");
                     tabCompleted = step == TabLimit;
                 }
@@ -698,11 +731,17 @@ public sealed partial class AndroidInteractionExploration
                     var control = host is null ? null : ControlOf(targets[0], original, box);
                     if (left is not null)
                     {
+                        // The picture shows another screen from the tap until the return: none of it is this screen's slides.
+                        _preview.PauseSlides(reply.Started);
+                        viewport.Watch?.Left(reply.Started);
                         AndroidReopenResult way;
                         try
                         {
                             (phase, way) = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token,
                                 host, control).ConfigureAwait(false);
+                            var back = phase.Frame?.PhoneNanoseconds ?? PhoneNow();
+                            viewport.Watch?.Returned(back);
+                            _preview.ResumeSlides(back);
                         }
                         catch (InvestigationStop)
                         {
@@ -838,7 +877,8 @@ public sealed partial class AndroidInteractionExploration
                 "and excluded from the screen-change check. It does not establish a response to input." : null,
             StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null,
             QuietWatch = guardedViewport?.Watch is { } watch ? WatchReport(watch, rows) : null,
-            Appeared = appeared
+            Appeared = appeared,
+            HiddenStops = hidden.ToArray()
         };
     }
 
@@ -1116,6 +1156,7 @@ public sealed partial class AndroidInteractionExploration
         {
             throw Stop("The visible app structure changed.");
         }
+        viewport.Watch?.NoteTree(current.App.Items);
         return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor,
             current.FeedsReady, current.EventIndex, current.CapturedAt);
 
@@ -1282,9 +1323,30 @@ public sealed partial class AndroidInteractionExploration
         item.ReceivedPhoneNanoseconds - started <= 1_700_000_000 &&
         item.EventTimeMilliseconds >= (started - 500_000) / 1_000_000;
 
+    /// <summary>
+    /// A focus stop on a node Android reports as not visible to the user, such as a page of a pager that is off the
+    /// screen: verified as <see cref="VerifiedFocus"/> verifies a visible stop, by one focused node in a later tree of the
+    /// same window and one matching focus event, with the node's key once in the tree.
+    /// </summary>
+    internal static (AndroidTreeNode Node, long Event, long Tree)? HiddenFocus(AndroidInteractionSnapshot after,
+        AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool explore,
+        bool compareLayer = true) =>
+        VerifiedFocus(after, before, events, started, explore, allowHover: false, compareLayer, hidden: true);
+
+    /// <summary>A sentence naming a stop on a node not shown on screen, for the pass summary and the review list.</summary>
+    internal static string HiddenStop(string how, AndroidTreeNode node, long focusEvent, long tree)
+    {
+        var label = AndroidQuietWatch.Value(node) is { Length: > 0 } text ? $"\"{text}\"" : "a node with no text";
+        var kind = node.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "node";
+        var box = node.Bounds;
+        return $"{how} reached {label} ({kind}, bounds {box.Left},{box.Top} to {box.Right},{box.Bottom}), which Android reported " +
+            $"as not visible on screen (observation from the focus event {focusEvent} and tree {tree}). A user can reach it but not " +
+            "see it, as on a page of a pager that is off the screen.";
+    }
+
     internal static (AndroidTreeNode Node, long Event, long Tree)? VerifiedFocus(AndroidInteractionSnapshot after,
         AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool explore,
-        bool allowHover = true, bool compareLayer = true)
+        bool allowHover = true, bool compareLayer = true, bool hidden = false)
     {
         if (after.App.Items is not { } items || items.SnapshotIndex <= before.App.Items!.SnapshotIndex ||
             !SameWindow(before, after.App, compareLayer) || !(explore ? after.App.Window.AccessibilityFocused : after.App.Window.Focused))
@@ -1292,7 +1354,7 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var focused = items.Nodes.Where(node => explore ? node.AccessibilityFocused : node.Focused).Take(2).ToArray();
-        if (focused.Length != 1 || !focused[0].VisibleToUser || focused[0].PackageName != before.PackageName)
+        if (focused.Length != 1 || focused[0].VisibleToUser == hidden || focused[0].PackageName != before.PackageName)
         {
             return null;
         }
@@ -1306,7 +1368,7 @@ public sealed partial class AndroidInteractionExploration
         var preferred = matches.Where(entry => entry.EventTypeName == (explore ? AndroidTalkBackSignals.Focus : InputFocus)).ToArray();
         var candidates = preferred.Length > 0 ? preferred : matches.Where(entry => NodeKey.Of(entry.Source!) == key).ToArray();
         return candidates.Length == 1 && NodeKey.Of(candidates[0].Source!) == key &&
-            items.Nodes.Count(node => node.VisibleToUser && NodeKey.Of(node) == key) == 1 ?
+            items.Nodes.Count(node => (hidden || node.VisibleToUser) && NodeKey.Of(node) == key) == 1 ?
             (focused[0], candidates[0].Index, items.SnapshotIndex) : null;
     }
 

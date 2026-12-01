@@ -62,7 +62,7 @@ public sealed partial class AndroidInteractionExploration
         HashSet<int> checkedItems, AndroidInteractionSnapshot phase, Finding pauseTarget, long tapped,
         AndroidInteractionPoint point, AndroidNodeBounds box, IProgress<string>? progress, CancellationToken token)
     {
-        var moving = _preview.Slides().Where(state => !state.Continuous && !state.Lost && !checkedItems.Contains(state.Item) &&
+        var moving = _preview.Slides().Where(state => !state.Continuous && !state.Lost && !state.Paused && !checkedItems.Contains(state.Item) &&
             (state.Changes.Count > 0 || AndroidQuietWatch.Period(watch.Items[state.Item].Times) is not null)).ToArray();
         if (moving.Length == 0)
         {

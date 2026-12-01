@@ -1,7 +1,14 @@
 namespace Recorder.Collectors.Android;
 
 /// <summary>One different slide of a slide show, as taken once its area had settled.</summary>
-public sealed record AndroidSlide(int Number, string? Text, AndroidLivePreviewFrame? Picture, double SinceArrival);
+public sealed record AndroidSlide(int Number, string? Text, AndroidLivePreviewFrame? Picture, double SinceArrival)
+{
+    /// <summary>
+    /// True when the item's text is followed by the tree alone and no tree read was taken while this slide was shown,
+    /// so its text in the tree is not known.
+    /// </summary>
+    public bool TextUnavailable { get; init; }
+}
 
 /// <summary>
 /// The slide show part of an item the quiet watch saw moving (android-screen-understanding-plan.md, stage 1
@@ -44,7 +51,7 @@ internal static class AndroidSlideShow
     /// </summary>
     internal static bool Finished(AndroidSlideTrackState state, long now, double? itemPeriod, long lastInput = 0)
     {
-        if (state.Lost || state.Continuous || state.ClosedAt is not null || state.Kept >= AndroidSlideTracker.SlideLimit ||
+        if (state.Lost || state.Paused || state.Continuous || state.ClosedAt is not null || state.Kept >= AndroidSlideTracker.SlideLimit ||
             (now - state.Registered) / 1e9 >= FollowSeconds)
         {
             return true;
@@ -67,7 +74,20 @@ internal static class AndroidSlideShow
         for (var slide = 0; slide < state.Kept; slide++)
         {
             var first = state.Captures.First(capture => capture.Slide == slide);
-            slides.Add(new(slide + 1, text ? TextAt(item, first.Settled) : null, state.Pictures[slide], (first.Settled - arrival) / 1e9));
+            if (!text)
+            {
+                slides.Add(new(slide + 1, null, state.Pictures[slide], (first.Settled - arrival) / 1e9));
+            }
+            else if (item.Changes.Count > 0)
+            {
+                slides.Add(new(slide + 1, TextAt(item, first.Settled), state.Pictures[slide], (first.Settled - arrival) / 1e9));
+            }
+            else
+            {
+                // No change event for it: its text when the slide was shown is only known from a tree read taken then.
+                var read = TreeTextFor(item, state, slide);
+                slides.Add(new(slide + 1, read, state.Pictures[slide], (first.Settled - arrival) / 1e9) { TextUnavailable = read is null });
+            }
         }
         int? count = null;
         if (state.ClosedAt is { } closed)
@@ -121,15 +141,20 @@ internal static class AndroidSlideShow
 
         if (text && slides.Count > 0)
         {
+            var known = slides.Where(slide => !slide.TextUnavailable).ToArray();
             lines.Add("Its text in the Android tree when each slide was taken: " + string.Join("; ", slides.Select(slide =>
-                $"slide {slide.Number} " + (string.IsNullOrWhiteSpace(slide.Text) ? "none" : $"\"{slide.Text}\""))) + " (observation).");
-            var empty = slides.Where(slide => string.IsNullOrWhiteSpace(slide.Text)).Select(slide => slide.Number).ToArray();
+                $"slide {slide.Number} " + (slide.TextUnavailable ? "unavailable (no tree read while it was shown)" :
+                    string.IsNullOrWhiteSpace(slide.Text) ? "none" : $"\"{slide.Text}\""))) +
+                (item.Changes.Count > 0 ? " (observation)." :
+                    " (observation from the tree reads taken while each slide was shown; Android sent no change event for it).") +
+                (known.Length < slides.Count ? " Where it is unavailable, check the slide's text by hand." : ""));
+            var empty = known.Where(slide => string.IsNullOrWhiteSpace(slide.Text)).Select(slide => slide.Number).ToArray();
             if (empty.Length > 0)
             {
                 reviews.Add($"{Slides(empty)} {(empty.Length == 1 ? "has" : "have")} no text in the Android tree, so what " +
                     $"{(empty.Length == 1 ? "it shows" : "they show")} is not in the tree for TalkBack");
             }
-            foreach (var group in slides.Where(slide => !string.IsNullOrWhiteSpace(slide.Text)).GroupBy(slide => slide.Text).Where(group => group.Count() > 1))
+            foreach (var group in known.Where(slide => !string.IsNullOrWhiteSpace(slide.Text)).GroupBy(slide => slide.Text).Where(group => group.Count() > 1))
             {
                 reviews.Add($"{Slides(group.Select(slide => slide.Number).ToArray())} look different but have the same text in the " +
                     $"Android tree, \"{group.Key}\", so what each shows is not all in the tree for TalkBack");
@@ -230,6 +255,34 @@ internal static class AndroidSlideShow
         }
         return value;
     }
+
+    /// <summary>
+    /// The item's text from the last tree read that found its node while <paramref name="slide"/> was shown: from the
+    /// start of the transition to it until shortly before the next transition started, so a read of the next slide's
+    /// text taken as its picture began to change is not used. Null when no such read was taken.
+    /// </summary>
+    internal static string? TreeTextFor(AndroidQuietWatch.Item item, AndroidSlideTrackState state, int slide)
+    {
+        for (var at = 0; at < state.Captures.Count; at++)
+        {
+            var capture = state.Captures[at];
+            if (capture.Slide != slide)
+            {
+                continue;
+            }
+            var until = (at + 1 < state.Captures.Count ? state.Captures[at + 1].TransitionStart :
+                state.PendingChange ?? long.MaxValue / 2) - NextSlideMargin;
+            var reads = item.TreeReads.Where(read => read.Found && read.Time >= capture.TransitionStart && read.Time < until).ToArray();
+            if (reads.Length > 0)
+            {
+                return reads[^1].Value ?? "";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>How long before the next transition a tree read is still taken for the slide shown before it.</summary>
+    private const long NextSlideMargin = 300_000_000;
 
     private static string Plural(int count, string word) => count == 1 ? $"1 {word}" : $"{count} {word}s";
 }

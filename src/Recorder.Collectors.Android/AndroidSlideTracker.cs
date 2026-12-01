@@ -3,7 +3,14 @@ using Recorder.Contracts;
 namespace Recorder.Collectors.Android;
 
 /// <summary>One slide change of a followed item: when its transition started, when it settled and the slide it showed.</summary>
-internal sealed record AndroidSlideCapture(long TransitionStart, long Settled, int Slide, double TransitionSeconds);
+internal sealed record AndroidSlideCapture(long TransitionStart, long Settled, int Slide, double TransitionSeconds)
+{
+    /// <summary>
+    /// True for the first slide taken after the screen came back to the front: it may differ from the one before, but
+    /// when it changed is not known, so it is not a slide change.
+    /// </summary>
+    public bool Resumed { get; init; }
+}
 
 /// <summary>
 /// What the slide tracker saw for one moving item of the quiet watch, copied out of the preview's lock.
@@ -27,6 +34,8 @@ internal sealed record AndroidSlideTrackState(int Item, AndroidNodeBounds Region
     public double LongestSettle { get; init; }
     /// <summary>The capture at which a slide seen before was shown again, closing the cycle, or null.</summary>
     public int? ClosedAt { get; init; }
+    /// <summary>True while the screen under test is not in front, after a tap left it; nothing is followed then.</summary>
+    public bool Paused { get; init; }
     /// <summary>
     /// When the transition under way started, if the area already looks like a different slide from the last one
     /// taken; null when it is still or still looks like the same slide.
@@ -36,7 +45,7 @@ internal sealed record AndroidSlideTrackState(int Item, AndroidNodeBounds Region
     public int Kept => Pictures.Count;
 
     /// <summary>The slide changes: captures whose slide differs from the one before.</summary>
-    public IReadOnlyList<AndroidSlideCapture> Changes => Captures.Where((capture, index) => index > 0).ToArray();
+    public IReadOnlyList<AndroidSlideCapture> Changes => Captures.Where((capture, index) => index > 0 && !capture.Resumed).ToArray();
 }
 
 /// <summary>
@@ -82,6 +91,8 @@ internal sealed class AndroidSlideTracker
         public long LongestSettle { get; set; }
         public int Unkept { get; set; }
         public int? ClosedAt { get; set; }
+        /// <summary>True from a return to the screen until the first slide after it is taken.</summary>
+        public bool Resumed { get; set; }
         public List<byte[]> Signatures { get; } = [];
         public List<AndroidLivePreviewFrame?> Pictures { get; } = [];
         public List<AndroidSlideCapture> Captures { get; } = [];
@@ -89,6 +100,7 @@ internal sealed class AndroidSlideTracker
 
     private readonly List<Track> _tracks = [];
     private bool _lost;
+    private bool _paused;
 
     /// <summary>
     /// Starts following <paramref name="items"/>, each by the motion tiles of its area, in pictures of
@@ -123,7 +135,7 @@ internal sealed class AndroidSlideTracker
     /// <summary>A new picture from the phone at <paramref name="time"/>.</summary>
     public void Frame(AndroidLivePreviewFrame frame, long time)
     {
-        if (_lost || _tracks.Count == 0)
+        if (_lost || _paused || _tracks.Count == 0)
         {
             return;
         }
@@ -177,7 +189,7 @@ internal sealed class AndroidSlideTracker
     /// <summary>The phone sent the current picture again at <paramref name="time"/>: it still looked like this then.</summary>
     public void Repeat(AndroidLivePreviewFrame frame, long time)
     {
-        if (_lost || _tracks.Count == 0 || frame.Width != Width || frame.Height != Height ||
+        if (_lost || _paused || _tracks.Count == 0 || frame.Width != Width || frame.Height != Height ||
             _tracks.All(track => track.Settled) || AndroidPreviewSample.Read(frame) is not { } sample)
         {
             return;
@@ -191,6 +203,54 @@ internal sealed class AndroidSlideTracker
 
     public void Lose() => _lost = true;
 
+    /// <summary>
+    /// The screen under test left the front at phone time <paramref name="since"/>: slides taken from then on were of
+    /// another screen, so they are dropped, with the slides first seen in them, and pictures are not followed until
+    /// <see cref="Resume"/>.
+    /// </summary>
+    public void Pause(long since)
+    {
+        _paused = true;
+        foreach (var track in _tracks)
+        {
+            var keep = track.Captures.Count(capture => capture.Settled < since);
+            track.Captures.RemoveRange(keep, track.Captures.Count - keep);
+            var slides = keep == 0 ? 0 : track.Captures.Max(capture => capture.Slide) + 1;
+            if (track.Signatures.Count > slides)
+            {
+                track.Signatures.RemoveRange(slides, track.Signatures.Count - slides);
+                track.Pictures.RemoveRange(slides, track.Pictures.Count - slides);
+            }
+            if (track.ClosedAt >= keep)
+            {
+                track.ClosedAt = null;
+            }
+            track.Settled = true;
+            track.LastChange = Math.Min(track.LastChange, since);
+        }
+    }
+
+    /// <summary>
+    /// The screen under test is in front again at phone time <paramref name="now"/>: the next settled picture is taken as
+    /// its slide, with no slide change counted for it.
+    /// </summary>
+    public void Resume(long now)
+    {
+        if (!_paused)
+        {
+            return;
+        }
+        _paused = false;
+        foreach (var track in _tracks)
+        {
+            track.Baseline = null;
+            track.Settled = false;
+            track.Resumed = true;
+            track.TransitionStart = track.LastChange = now;
+            track.LongestGap = 0;
+        }
+    }
+
     public IReadOnlyList<AndroidSlideTrackState> States() => _tracks.Select(track => new AndroidSlideTrackState(track.Item,
         track.Region, track.Registered, track.Pictures.ToArray(), track.Captures.ToArray())
     {
@@ -202,7 +262,8 @@ internal sealed class AndroidSlideTracker
         Unkept = track.Unkept,
         LongestSettle = track.LongestSettle / 1e9,
         ClosedAt = track.ClosedAt,
-        PendingChange = !track.Settled && track.Baseline is { } baseline && track.Captures.Count > 0 &&
+        Paused = _paused,
+        PendingChange = !_paused && !track.Settled && track.Baseline is { } baseline && track.Captures.Count > 0 &&
             !Same(track.Signatures[track.Captures[^1].Slide], baseline, track.Comparable) ? track.TransitionStart : null
     }).ToArray();
 
@@ -224,6 +285,8 @@ internal sealed class AndroidSlideTracker
                 continue;
             }
             track.Settled = true;
+            var resumed = track.Resumed;
+            track.Resumed = false;
             if (!same)
             {
                 track.LongestSettle = Math.Max(track.LongestSettle, settle);
@@ -250,7 +313,8 @@ internal sealed class AndroidSlideTracker
                 continue;
             }
             var seenBefore = track.Captures.Any(capture => capture.Slide == slide);
-            track.Captures.Add(new(track.TransitionStart, time, slide, (track.LastChange - track.TransitionStart) / 1e9));
+            track.Captures.Add(new(track.TransitionStart, time, slide, resumed ? 0 : (track.LastChange - track.TransitionStart) / 1e9)
+                { Resumed = resumed });
             if (seenBefore && track.ClosedAt is null)
             {
                 track.ClosedAt = track.Captures.Count - 1;
