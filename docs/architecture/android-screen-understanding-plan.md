@@ -206,8 +206,8 @@ and **Checked** by unit tests, not yet on a phone:
 
 Show message was not tapped, because "message" is one of the words that
 mark a consequential action (`SensitiveAction`, **Checked**). The
-README expected a tap; whether the word list or the fixture changes is
-the owner's decision. Pause slides was tapped at the end of testing, so
+button is now labelled Show notice, so its tap and toast are tested.
+Pause slides was tapped at the end of testing, so
 too little time was left to see the carousel stop.
 
 ### Fixture
@@ -217,7 +217,7 @@ Built as the separate Dynamic Fixture app
 
 - a download progress line in a polite live region, every 4 seconds;
 - a new messages line with no live region, every 3 seconds;
-- a Show message button that shows a toast;
+- a Show notice button that shows a toast;
 - a carousel card that moves on every 4 seconds, by Android's
   recommended accessibility timeout, with a Pause slides button;
 - a Session ending dialog with Continue, which appears by itself 25

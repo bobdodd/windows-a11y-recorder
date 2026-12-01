@@ -25,7 +25,7 @@ import android.widget.Toast;
  *    by 10% every 4 seconds, so TalkBack announces each change.
  * 2. New messages: a status line with no live region that goes up by one
  *    every 3 seconds, so nothing announces it.
- * 3. Show message: a button whose only response is a short toast.
+ * 3. Show notice: a button whose only response is a short toast.
  * 4. A carousel card that moves to its next slide on its own. Its interval
  *    is Android's recommended timeout for a 4 second base, so it is 4
  *    seconds unless the phone's "Time to take action" setting is longer.
@@ -90,11 +90,11 @@ public final class DynamicFixtureActivity extends Activity {
         showProgress();
         showMessages();
 
-        Button message = new Button(this);
-        message.setText("Show message");
-        screen.addView(message, new LinearLayout.LayoutParams(-1, -2));
-        message.setOnClickListener(view ->
-                Toast.makeText(this, "Message shown", Toast.LENGTH_SHORT).show());
+        Button notice = new Button(this);
+        notice.setText("Show notice");
+        screen.addView(notice, new LinearLayout.LayoutParams(-1, -2));
+        notice.setOnClickListener(view ->
+                Toast.makeText(this, "Notice shown", Toast.LENGTH_SHORT).show());
 
         slideCard = new FrameLayout(this);
         slideText = new TextView(this);

@@ -306,7 +306,7 @@ Changes on `main` since 1.1.0, not yet released.
   polite live region every 4 seconds, a new messages line with no live
   region every 3 seconds, and a carousel card that moves on every 4
   seconds, using Android's recommended accessibility timeout, with a
-  Pause slides button. A Show message button shows a toast. A Session
+  Pause slides button. A Show notice button shows a toast. A Session
   ending dialog with Continue appears by itself 25 seconds after the
   screen opens, once per opening. The README gives the results stage 1
   should produce, and what the recorder as built is expected to do. See
@@ -352,7 +352,10 @@ Changes on `main` since 1.1.0, not yet released.
   and was the last planned tap now ends the screen's testing as
   finished, not stopped. Each changing text is named by the text it was
   last read as, and its crop caption no longer says the screenshot
-  showed that text. The count line counts items, not changes.
+  showed that text. The count line counts items, not changes. The
+  Dynamic Fixture's Show message button is now Show notice, because
+  "message" marks a consequential action and the recorder would not
+  tap it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click
