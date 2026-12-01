@@ -52,6 +52,8 @@ At 329cfd4 the recorder has no quiet watch. This is **inference** from the scree
 - The Session ending dialog is a change of window. If it arrives during testing, input stops with "The active Android app or window changed."
 - A status line change that lands during a tap's wait is not told apart from a response to the tap.
 
+First phone run, Explore app with the 1401696 recorder build: the first point happened. Discovery stopped before any input was sent, with "The app picture changed substantially during discovery. About 15% of sampled app points changed outside detected motion, within (47, 460) to (1033, 1118) in picture pixels." That area runs from the status lines to the bottom of the slide card. Every target was reported Not tested, and the screen was the only node, partly investigated. The Session ending dialog never appeared, because the run ended before 25 seconds. The model proposed Show message, Pause slides and the slide card, as the card row above allows, and did not propose the status lines. The cause is **inference** from `AndroidPreviewMotion.cs`: a point counts as motion only when it changed within the last 2.2 seconds, and these items change every 3 or 4 seconds, so each change was taken as a change outside motion.
+
 ### APK evidence
 
 The app calls Android's recommended accessibility timeout once, for the carousel. The APK check is expected to list that call site as an APK-wide declaration. That it is found is **inference** until the APK check is run on this build.

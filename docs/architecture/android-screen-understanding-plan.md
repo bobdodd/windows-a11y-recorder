@@ -86,7 +86,15 @@ Android implementation plan and the project wiki.
    watch (same node or region, same kind of change) is not credited to
    an input. The report says the item changed by itself during the
    watch.
-3. **Windows that appear without input.** A window that arrives with no
+3. **The picture check.** The regions the watch finds are left out of
+   the picture check, as ongoing motion is today. **Checked** on the
+   Dynamic Fixture's first phone run at 1401696: without this,
+   discovery stopped before any input. The cause is **inference**:
+   today's motion check counts a point as moving only when it changed
+   within the last 2.2 seconds (`AndroidPreviewMotion.cs`), and the
+   fixture's status lines and card change every 3 or 4 seconds. A region keeps its exclusion while it
+   goes on changing at the period the watch saw.
+4. **Windows that appear without input.** A window that arrives with no
    input in flight becomes its own graph node, "appeared without input",
    with the seconds since arrival and since the last input. The current
    pass ends cleanly and says it was interrupted. The new window is
@@ -95,12 +103,12 @@ Android implementation plan and the project wiki.
    return it, as after a caught Back. If it has gone to a sign-in
    screen, the session is taken to have ended and sign-in is handled as
    in stage 5.
-4. **Announcements.** For text that changed without input, the report
+5. **Announcements.** For text that changed without input, the report
    states, as separate items:
    - whether the node declared a live region (declaration);
    - whether TalkBack spoke the new text (observation from its log);
    - whether an announcement event was sent (observation).
-5. **Timeouts and moving content.** A window that appears without input
+6. **Timeouts and moving content.** A window that appears without input
    is reported with its time. The APK's timeout call sites are shown
    beside it as an APK-wide declaration, not as proof for that screen.
    Content that changes on a period, such as a carousel, is reported
