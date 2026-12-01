@@ -823,7 +823,15 @@ slice's full test goes into a validation plan,
   (`AndroidProposalTreeMatching.Disagreement`); and a focused node whose
   words changed between the focus event and the tree read is the same
   stop when its identity apart from its words is unique
-  (`FocusMatch.Reworded`). The tester's request names home by
+  (`FocusMatch.Reworded`). The c5381e0 run's recording showed two more:
+  a focus outline along two rows of sampled points changed half a
+  pager's tiles and was taken for a new slide, so a tile now counts as
+  repainted only when its changed points span more than one row and
+  column (`AndroidSlideTracker.Repainted`); and Explore by Touch and the
+  tap skipped targets on a slide that was not shown at that moment, so
+  each now waits, with no input, for the slide to be shown again
+  (`SlideBackAsync`), ahead of stage 2's slide child screens. The
+  tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog
   arrives with no source node, so such a click is tied to a node only by

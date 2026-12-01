@@ -53,6 +53,68 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
+    /// Before Explore by Touch or a direct tap at <paramref name="box"/>, when its target could not be found at its place
+    /// because it is inside a followed slide show or pager that has moved on to another slide or page: waits, with no
+    /// input, for the slide or page that holds it to be shown again and to stay still, for up to one cycle of the moving
+    /// content once its cycle has closed, or up to 30 seconds before then. A target found on one slide of the model's screenshot is on the screen only while that slide is shown, so
+    /// testing it when another slide is shown says nothing about it. Content that has stopped is not waited for, and the
+    /// wait keeps a minute of the investigation's three-minute limit for the passes after it. Returns the screen as last
+    /// checked, the seconds waited and whether the target is back; seconds is null when there was nothing to wait for.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot Current, double? Seconds, bool Back)> SlideBackAsync(InvestigationViewport viewport,
+        AndroidInteractionSnapshot current, AndroidNodeBounds box, IReadOnlyList<Finding> targets, long begunAt,
+        IProgress<string>? progress, CancellationToken token)
+    {
+        if (viewport.PointProblem(current, box, targets) != InvestigationViewport.NotReverified || SlideUnder(viewport, box) is not { } slide ||
+            _preview.Slides().FirstOrDefault(state => state.Item == slide.Index) is not { Lost: false, Paused: false } state)
+        {
+            return (current, null, false);
+        }
+        var now = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
+        if (!state.InTransition && now - state.LastChange > (long)(AndroidSlideShow.StopAfter(slide.Period) * 1e9))
+        {
+            return (current, null, false);
+        }
+        // The slides seen so far make a whole cycle only once a slide was shown again; until then more may follow.
+        var cycle = slide.Period is { } period && state.ClosedAt is not null ?
+            period * Math.Max(state.Kept, 2) + AndroidSlideTracker.MaximumSettle / 1e9 : AndroidSlideShow.EndWaitSeconds;
+        var left = TimeSpan.FromMinutes(3) - Stopwatch.GetElapsedTime(begunAt) - TimeSpan.FromMinutes(1);
+        var seconds = Math.Min(Math.Min(cycle, AndroidSlideShow.EndWaitSeconds), left.TotalSeconds);
+        if (seconds < 1)
+        {
+            return (current, null, false);
+        }
+        progress?.Report($"Waiting up to {seconds:0} seconds for the slide or page that holds {TargetName(targets[0])} to be shown again. " +
+            "Leave the phone untouched.");
+        var from = now;
+        var rounds = (int)Math.Ceiling(seconds / 0.25) + 4;
+        for (var round = 0; round < rounds; round++)
+        {
+            await _watchWait(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            current = VerifyScope(viewport, current.Cursor, false, null, null);
+            var shown = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
+            if (viewport.PointProblem(current, box, targets) != InvestigationViewport.NotReverified &&
+                _preview.Slides().FirstOrDefault(entry => entry.Item == slide.Index) is { InTransition: false })
+            {
+                return (current, Math.Max(0, shown - from) / 1e9, true);
+            }
+            if (from > 0 && shown - from >= (long)(seconds * 1e9))
+            {
+                break;
+            }
+        }
+        return (current, seconds, false);
+    }
+
+    /// <summary>The sentence for a target's result after <see cref="SlideBackAsync"/> waited.</summary>
+    private static string SlideBackNote(double seconds, bool back) => back ?
+        $"The recorder waited {AndroidWindowAppearance.Seconds(seconds)}, with no input, for the slide or page that holds it to be " +
+            "shown again before testing it (observation from the tree and the picture)." :
+        $"The slide or page that holds it was not shown again in {AndroidWindowAppearance.Seconds(seconds)} of waiting with no input " +
+            "(observation from the tree and the picture)";
+
+    /// <summary>
     /// After a direct tap on a control whose label suggests it pauses moving content, waits twice the content's period
     /// plus 1 second, up to 12 seconds, to see whether the content moves again. When it does not, the control stopped
     /// it, and the recorder taps the same point again to start it moving again, checking that tap as it checks any other.

@@ -286,6 +286,78 @@ public sealed class AndroidSlideTrackerTests
         Assert.Equal(2, state.ClosedAt);
     }
 
+    // A pager four tile rows tall, as on the Dynamic Fixture, with a text node as wide as the pager inside it. In these
+    // 300 by 500 pictures the sampled pixels are about 4 px apart, so a 2 px outline is as thin, for the samples, as
+    // TalkBack's outline on the phone, whose sampled pixels are about 19 px apart.
+    private static readonly AndroidNodeBounds Pager = new(15, 266, 285, 328);
+
+    private static int[] PagerTiles() => Enumerable.Range(0, AndroidPreviewSample.Columns * AndroidPreviewSample.Rows)
+        .Where(tile => AndroidQuietWatch.TileBounds(tile, 300, 500) is var box &&
+            (box.Left + box.Right) / 2 is var x && (box.Top + box.Bottom) / 2 is var y &&
+            x >= Pager.Left && x < Pager.Right && y >= Pager.Top && y < Pager.Bottom).ToArray();
+
+    /// <summary>The pager in <paramref name="shade"/>, with or without a 2 px focus outline round its full-width text.</summary>
+    private static AndroidLivePreviewFrame PagerFrame(long time, byte[] shade, bool outlined)
+    {
+        var rgb = new byte[300 * 500 * 3];
+        Array.Fill(rgb, (byte)250);
+        void Fill(int left, int top, int right, int bottom, byte r, byte g, byte b)
+        {
+            for (var row = top; row < bottom; row++)
+            {
+                for (var col = left; col < right; col++)
+                {
+                    var at = (row * 300 + col) * 3;
+                    (rgb[at], rgb[at + 1], rgb[at + 2]) = (r, g, b);
+                }
+            }
+        }
+        Fill(Pager.Left, Pager.Top, Pager.Right, Pager.Bottom, shade[0], shade[1], shade[2]);
+        if (outlined)
+        {
+            // Its top line falls in the pager's first tile row, its bottom line in its third, and its sides cross the
+            // second: together they cross more than half the pager's tiles.
+            Fill(15, 271, 285, 273, 90, 200, 60);
+            Fill(15, 302, 285, 304, 90, 200, 60);
+            Fill(15, 271, 17, 304, 90, 200, 60);
+            Fill(283, 271, 285, 304, 90, 200, 60);
+        }
+        return new(++_sequence, 300, 500, rgb) { PhoneNanoseconds = time };
+    }
+
+    [Fact]
+    public void AFocusOutlineThatCrossesMostOfAPagersTilesIsNotANewSlide()
+    {
+        var tiles = PagerTiles();
+        Assert.Equal(4 * 18, tiles.Length);
+        var tracker = new AndroidSlideTracker(300, 500, PagerFrame(0, Shades[0], false), [(0, tiles, -3 * Second, null)]);
+        long Show(long from, int slide, bool outlined)
+        {
+            var frame = PagerFrame(from, Shades[slide], outlined);
+            tracker.Frame(frame, from);
+            for (var at = from + Second / 4; at < from + 4 * Second; at += Second / 4)
+            {
+                tracker.Repeat(frame, at);
+            }
+            return from + 4 * Second;
+        }
+        var time = Show(4 * Second, 1, false);
+        // TalkBack's focus comes to the text on the page shown: the outline crosses 38 of the 72 tiles, but it is a thin
+        // line in each of them, so no transition starts and no slide is taken.
+        tracker.Frame(PagerFrame(time, Shades[1], true), time);
+        var state = Assert.Single(tracker.States());
+        Assert.False(state.InTransition);
+        time = Show(time, 1, true);
+        Assert.Equal([0, 1], Assert.Single(tracker.States()).Captures.Select(capture => capture.Slide));
+        // The page shown again with the outline still on it is the same page, so the cycle closes on it.
+        time = Show(time, 0, false);
+        Show(time, 1, true);
+        state = Assert.Single(tracker.States());
+        Assert.Equal(2, state.Kept);
+        Assert.Equal([0, 1, 0, 1], state.Captures.Select(capture => capture.Slide));
+        Assert.Equal(2, state.ClosedAt);
+    }
+
     [Fact]
     public void ASlideFirstSeenAfterTheCycleClosedIsCountedToo()
     {

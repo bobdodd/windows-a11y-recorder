@@ -115,6 +115,16 @@ The run started on the fixture's screen, Screen 1, and no dialog appeared, so th
 
   Both recorder cases fail at ff7d842 and pass with the fixes in the unit tests (**Checked**). The companion change needs the updated companion on the phone; that it reads fresh nodes is **inference** until the next run.
 
+### Phone run at c5381e0
+
+The companion's version code matched the c5381e0 build, and the trees followed the pager and the carousel as the picture did (**observed** in the recording). The run started on carousel slide 3, New arrivals. Swipe reached 7 of 8, Explore by Touch 6, Tab 7 and touch 6. The recorder's slide 2 is the fixture's picture-only slide, Members save 20%, so its having no words in the tree is a real finding. Tab reaching See delivery and See gift cards on pager pages that were not shown is also a real finding.
+
+- **Causes, from this run's recording,** each fixed as a general rule:
+  - **Pager with 4 slides.** Its fourth slide was page 3 with TalkBack's outline round Offer 3 of 3. The outline's top and bottom lines lay on two rows of the points the tracker samples, so 40 of the pager's 80 tiles differed (**observed**). A tile now counts as repainted only when its changed points span more than one row and more than one column.
+  - **See events and See discount skipped by Explore by Touch and the tap.** Each was on a slide or page that was not shown when the pass came to it, and was shown again seconds later (**observed** from the frames). Both passes now wait, with no input, for the slide to be shown again, then test the target.
+
+  Both cases fail at c5381e0 and pass with the fixes in the unit tests (**Checked**). The swipe and Tab passes still missed See events because slide 2 was not shown when they reached the carousel; slide child screens (stage 2, below) address that.
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

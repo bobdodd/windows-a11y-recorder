@@ -520,6 +520,33 @@ run on a phone.
   it in the unit tests (**Checked**). The companion change has no unit
   test; that it reads fresh nodes is **inference** until a phone run
   with the updated companion.
+- **Causes, from the c5381e0 run's recording.** The companion's
+  version matched the build, and the trees now followed the pager and
+  the carousel as the picture did (**observed**), so reading past the
+  node cache works on the phone. Swipe reached 7 of 8, Explore by Touch
+  6, Tab 7 and touch 6. The carousel slide with no words in the tree is
+  the fixture's picture-only slide, a real finding. Two causes, each
+  fixed as a general rule:
+  - Focus outline as a slide. The pager was reported with 4 slides.
+    The fourth was page 3 with TalkBack's outline round its words, and
+    the outline's top and bottom lines lay on two rows of the points the
+    tracker samples, so 40 of its 80 tiles differed (**observed**). A
+    tile now counts as repainted only when at least 2 of its 16 points
+    changed and they span more than one row and more than one column of
+    points.
+  - Targets on another slide. Explore by Touch and the tap skipped See
+    events and See discount as not uniquely reverified. Each was on a
+    slide or page that was not shown at that moment and was shown again
+    seconds later (**observed** from the frames). When a target is under
+    a followed slide show that is still moving, Explore by Touch and the
+    tap now wait, with no input, for one cycle of the slides seen or up
+    to 30 seconds, then test it, and the result says how long they
+    waited. This is a stage 1 measure; the swipe and Tab passes still
+    reach such a target only if its slide is shown, which stage 2's
+    slide child screens address.
+  Both cases fail before the fix and pass after it in the unit tests
+  (**Checked**). That the phone shows the same is **inference** until
+  the next phone run.
 
 ### Fixture
 

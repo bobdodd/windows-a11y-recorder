@@ -42,16 +42,28 @@ public sealed partial class AndroidInteractionExplorationTests
         /// node keeps its place while its text changes with the pages.
         /// </summary>
         public bool PagesShareId { get; }
+        /// <summary>
+        /// When set, the second slide holds a real button, in the tree only while that slide is shown, as See events on the
+        /// Dynamic Fixture's carousel; the screen starts on that slide, as the model's screenshot showed it.
+        /// </summary>
+        public bool SlideButton { get; }
+        public static readonly AndroidNodeBounds SlideButtonBox = new(120, 205, 180, 225);
+        public readonly AndroidTreeNode Events = Node(7, SlideButtonBox) with
+        {
+            Text = "See events", Clickable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/see_events"
+        };
         public long Phone = Started - 50_000_000;
-        public int Slide, Page, Taps, AwayFrames;
+        public int Slide, Page, Taps, AwayFrames, EventsTaps;
         public bool Paused, Away;
         private long _lastSlide = Started - 50_000_000, _lastPage = Started - 50_000_000, _pressedUntil = long.MinValue;
         private ulong _frame = 1;
         private long _tree = 2;
 
-        public FixtureRunScreen(bool pagesShareId = false)
+        public FixtureRunScreen(bool pagesShareId = false, bool slideButton = false)
         {
             PagesShareId = pagesShareId;
+            SlideButton = slideButton;
+            Slide = slideButton ? 1 : 0;
             Rig.Publish(_tree, nodes: Nodes());
             Show();
         }
@@ -69,8 +81,11 @@ public sealed partial class AndroidInteractionExplorationTests
             Node(6, Edge) with
             {
                 Text = $"Offer {(Page + 1) % 3 + 1} of 3", ClassName = "android.widget.TextView", ViewId = "fixture:id/offer_edge"
-            }
+            },
+            .. EventsShown ? [Events] : Array.Empty<AndroidTreeNode>()
         ];
+
+        public bool EventsShown => SlideButton && Slide == 1;
 
         public void Advance(long nanoseconds)
         {
@@ -101,8 +116,14 @@ public sealed partial class AndroidInteractionExplorationTests
             Show();
         }
 
-        public void Tap()
+        public void Tap(AndroidInteractionPoint? point = null)
         {
+            if (point is { } at && EventsShown && AndroidInteractionInventory.Contains(SlideButtonBox, new(at.X, at.Y, at.X + 1, at.Y + 1)))
+            {
+                EventsTaps++;
+                Rig.Event("TYPE_VIEW_CLICKED", Events, Phone + 20_000_000);
+                return;
+            }
             Taps++;
             if (LeavesOnTap)
             {
@@ -146,6 +167,10 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             var picture = Paint();
             Colour(picture, CardBox, Shades[Slide][0], Shades[Slide][1], Shades[Slide][2]);
+            if (EventsShown)
+            {
+                Colour(picture, SlideButtonBox, 214, 214, 214);
+            }
             Colour(picture, PagerBox, Pages[Page][0], Pages[Page][1], Pages[Page][2]);
             if (Phone < _pressedUntil)
             {

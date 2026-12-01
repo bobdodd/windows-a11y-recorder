@@ -55,9 +55,10 @@ internal sealed record AndroidSlideTrackState(int Item, AndroidNodeBounds Region
 /// changes during the transition, up to 3 seconds. Each slide is compared, by a small picture signature, with the
 /// slides seen before it; a slide that looks like an earlier one, other than the one just before it, closes the cycle.
 /// Picture points on or near a control beside the item are left out of every comparison, so its press, focus tint or
-/// TalkBack focus outline is not taken for a change. While the area is still, a change to at most a tenth of its tiles,
-/// such as a focus outline inside it, does not start a transition. Two slides are the same unless most of the area's
-/// tiles differ, as most of the area changed when the quiet watch found it moving.
+/// TalkBack focus outline is not taken for a change. While the area is still, a change that repaints at most a tenth of
+/// its tiles, such as a focus outline inside it, does not start a transition. Two slides are the same unless most of the
+/// area's tiles are repainted, as most of the area changed when the quiet watch found it moving; a tile crossed only by a
+/// thin line, such as the edge of a focus outline, is not repainted (see <see cref="Repainted"/>).
 /// Not thread-safe: <see cref="AndroidLivePreview"/> calls it under its lock.
 /// </summary>
 internal sealed class AndroidSlideTracker
@@ -158,10 +159,11 @@ internal sealed class AndroidSlideTracker
             {
                 continue;
             }
-            if (track.Settled && differing * 10 <= track.Comparable)
+            if (track.Settled && Repainted(track.Baseline, signature) * 10 <= track.Comparable)
             {
                 // A small change while the area is still, such as a focus outline: not a transition. Only the tiles that
-                // changed are taken in, so a slow fade elsewhere still adds up.
+                // changed are taken in, so a slow fade elsewhere still adds up. A thin outline counts for nothing here,
+                // however wide it is, as it repaints no tile.
                 Absorb(track.Baseline, signature);
                 continue;
             }
@@ -421,8 +423,39 @@ internal sealed class AndroidSlideTracker
     }
 
     /// <summary>
-    /// Two slides look the same unless most of the area's <paramref name="tiles"/> that can change differ: a slide change
-    /// changes most of the area, while a focus outline, a pressed button or a focus tint changes only part of it.
+    /// Tiles repainted: tiles in which at least 2 of the 16 pixels differ clearly and the pixels that differ are not all on
+    /// one row or one column of the tile's pixels. A focus outline, keyboard focus ring or selection frame is a thin line,
+    /// so where it crosses a tile it changes the pixels of at most one row or column; a slide change repaints the tile.
+    /// A wide outline round a node as wide as the area, as TalkBack draws, can cross half the area's tiles, so counting
+    /// those tiles as changed would take the outlined slide for a new one.
     /// </summary>
-    internal static bool Same(byte[] a, byte[] b, int tiles) => Differing(a, b) * 2 <= tiles;
+    internal static int Repainted(byte[] a, byte[] b)
+    {
+        var repainted = 0;
+        for (var tile = 0; tile < a.Length / (Side * Side * 3); tile++)
+        {
+            int changed = 0, rows = 0, columns = 0;
+            for (var pixel = 0; pixel < Side * Side; pixel++)
+            {
+                var i = (tile * Side * Side + pixel) * 3;
+                if (Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]) >= 60)
+                {
+                    changed++;
+                    rows |= 1 << (pixel / Side);
+                    columns |= 1 << (pixel % Side);
+                }
+            }
+            repainted += changed >= 2 && !IsPowerOfTwo(rows) && !IsPowerOfTwo(columns) ? 1 : 0;
+        }
+        return repainted;
+
+        static bool IsPowerOfTwo(int bits) => (bits & (bits - 1)) == 0;
+    }
+
+    /// <summary>
+    /// Two slides look the same unless most of the area's <paramref name="tiles"/> that can change are repainted: a slide
+    /// change repaints most of the area, while a focus outline, a pressed button or a focus tint changes only part of it
+    /// or only thin lines across it.
+    /// </summary>
+    internal static bool Same(byte[] a, byte[] b, int tiles) => Repainted(a, b) * 2 <= tiles;
 }

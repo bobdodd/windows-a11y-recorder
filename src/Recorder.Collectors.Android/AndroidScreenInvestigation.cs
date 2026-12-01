@@ -317,7 +317,26 @@ public sealed partial class AndroidInteractionExploration
                             progress?.Report($"TalkBack Explore by Touch: {sent} sampled, {skipped} skipped, {explorePoints.Length} planned.");
                         }
                         var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
-                        if (ExplorePointProblem(viewport, before, box, targets, out var point) is { } problem)
+                        var problem = ExplorePointProblem(viewport, before, box, targets, out var point);
+                        if (problem == InvestigationViewport.NotReverified &&
+                            await SlideBackAsync(viewport, before, box, targets, begunAt, progress, token).ConfigureAwait(false) is
+                                { Seconds: { } exploreWait } exploreBack)
+                        {
+                            if (exploreBack.Back)
+                            {
+                                foreach (var target in targets)
+                                {
+                                    target.Explore.Add(SlideBackNote(exploreWait, true));
+                                }
+                                before = await VerifyAsync(viewport, exploreBack.Current.Cursor, token).ConfigureAwait(false);
+                                problem = ExplorePointProblem(viewport, before, box, targets, out point);
+                            }
+                            else
+                            {
+                                problem = $"{SlideBackNote(exploreWait, false)}, so {problem}";
+                            }
+                        }
+                        if (problem is not null)
                         {
                             skipped++;
                             NoteExplore(targets, $"Not sampled: {problem}.", AndroidReachOutcome.Skipped, problem);
@@ -666,6 +685,25 @@ public sealed partial class AndroidInteractionExploration
                     var pointProblem = modelProposalsOnly ? viewport.PointProblem(before, box, targets) :
                         targets.All(row => row.Candidate.Item.NodeIndex is null || row.Candidate.Item.Role == "Inline link") &&
                         PixelsChanged(start.Frame!, before.Frame!, box) ? "the picture at this point changed" : null;
+                    if (pointProblem == InvestigationViewport.NotReverified &&
+                        await SlideBackAsync(viewport, before, box, targets, begunAt, progress, token).ConfigureAwait(false) is
+                            { Seconds: { } tapWait } tapBack)
+                    {
+                        if (tapBack.Back)
+                        {
+                            foreach (var target in targets)
+                            {
+                                target.Touch.Add(SlideBackNote(tapWait, true));
+                            }
+                            before = await VerifyAsync(viewport, tapBack.Current.Cursor, token).ConfigureAwait(false);
+                            pointProblem = !TryPoint(before, box, out point) ? "the point was covered or outside the app" :
+                                viewport.PointProblem(before, box, targets);
+                        }
+                        else
+                        {
+                            pointProblem = $"{SlideBackNote(tapWait, false)}, so {pointProblem}";
+                        }
+                    }
                     if (pointProblem is not null)
                     {
                         skipped++;
@@ -2138,6 +2176,8 @@ public sealed partial class AndroidInteractionExploration
                 group.Key.Text ?? group.Key.Description ?? group.Key.Hint) && group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single());
 
+        internal const string NotReverified = "the starting Android match could not be uniquely reverified at this point";
+
         public string? PointProblem(AndroidInteractionSnapshot current, AndroidNodeBounds box, IReadOnlyList<Finding> targets)
         {
             var (x, y) = Center(box);
@@ -2154,7 +2194,7 @@ public sealed partial class AndroidInteractionExploration
                     _live.Unique(key) is not { } live || !AndroidInteractionInventory.Contains(live.Bounds, at) ||
                     !SamePointState(original, live))
                 {
-                    return "the starting Android match could not be uniquely reverified at this point";
+                    return NotReverified;
                 }
                 fixedTouchControl &= target.Candidate.Item.Role != "Inline link" && AndroidProposalInputPlan.AcceptsTouch(live);
             }

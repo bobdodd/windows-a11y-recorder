@@ -302,6 +302,77 @@ public sealed partial class AndroidInteractionExplorationTests
         }
     }
 
+    /// <summary>
+    /// A button that is on one slide of a carousel only, shown in the model's screenshot: when Explore by Touch and the
+    /// direct tap come to it while another slide is shown, it is not in the tree, so each waits, with no input, for its
+    /// slide to be shown again and then tests it, instead of skipping it.
+    /// </summary>
+    [Fact]
+    public async Task ATargetOnOneSlideIsTestedWhenItsSlideIsShownAgain()
+    {
+        var screen = new FixtureRunScreen(slideButton: true);
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        Assert.True(screen.EventsShown);
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Events.Text, screen.Events.Bounds)],
+            new("Fixture tree", [Match(screen.Events)]));
+        var modes = new ModeRig();
+        var explored = new List<bool>();
+        var tapped = new List<bool>();
+        // Phone time moves only in the quiet watch and while the recorder says it is waiting for the button's slide, so
+        // each input pass comes to the button while another slide is shown.
+        var waiting = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            var at = new AndroidNodeBounds(point.X, point.Y, point.X + 1, point.Y + 1);
+            if (AndroidInteractionInventory.Contains(FixtureRunScreen.SlideButtonBox, at))
+            {
+                (kind == AndroidInvestigationInput.Tap ? tapped : kind == AndroidInvestigationInput.Explore ? explored : []).Add(screen.EventsShown);
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                screen.Tap(point);
+            }
+            if (kind == AndroidInvestigationInput.Explore && waiting)
+            {
+                // The carousel moves on from the button's slide before the direct tap comes to it.
+                waiting = false;
+                screen.Advance(2_000_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", screen.Phone + 5_000_000)));
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            // The watch sees 3.5 s of phone time, so when it ends the carousel has moved on from the button's slide.
+            screen.Advance(waiting ? 250_000_000 : modes.Changes.Count == 0 && ++waits <= 7 ? 500_000_000 : 0);
+            await Task.Delay(15, token);
+        });
+        var progress = new SynchronousProgress(message => waiting |= message.StartsWith("Waiting up to ", StringComparison.Ordinal));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, progress, TestContext.Current.CancellationToken);
+
+        Assert.Contains("Investigation finished", report.Status);
+        var finding = Assert.Single(report.Findings);
+        Assert.Equal([true], explored);
+        Assert.Equal([true], tapped);
+        Assert.Equal(1, screen.EventsTaps);
+        Assert.Contains(finding.ExploreByTouch, line => line.StartsWith("The recorder waited ", StringComparison.Ordinal) &&
+            line.EndsWith("for the slide or page that holds it to be shown again before testing it (observation from the tree and the picture).",
+                StringComparison.Ordinal));
+        Assert.Contains(finding.DirectTouch, line => line.StartsWith("The recorder waited ", StringComparison.Ordinal));
+        Assert.DoesNotContain(finding.ExploreByTouch, line => line.StartsWith("Not sampled", StringComparison.Ordinal));
+        Assert.DoesNotContain(finding.DirectTouch, line => line.StartsWith("Not tapped", StringComparison.Ordinal));
+    }
+
+    /// <summary>Reports each message as it is made, unlike <see cref="Progress{T}"/>, which posts it for later.</summary>
+    private sealed class SynchronousProgress(Action<string> report) : IProgress<string>
+    {
+        public void Report(string value) => report(value);
+    }
+
     /// <summary>A proposal whose place the tree and the picture disagree about is not tapped as if it were matched.</summary>
     [Fact]
     public void AProposalTheTreeAndThePictureDisagreeAboutIsNotTapped()

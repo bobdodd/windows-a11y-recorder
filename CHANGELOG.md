@@ -544,6 +544,26 @@ Changes on `main` since 1.1.0, not yet released.
   says its words changed.
   The second and third were reproduced as general cases in unit tests
   that fail before the fix and pass after it.
+- Fixed a focus outline being counted as a new slide. In the c5381e0
+  run, the pager was reported with 4 slides when it has 3: TalkBack's
+  outline round a page's words ran along two rows of the points sampled
+  in each tile, so half of the pager's tiles differed. A tile now counts
+  as repainted only when at least 2 of its 16 points changed and they
+  span more than one row and more than one column of points, so a line
+  1 or 2 pixels thick no longer changes a tile on its own.
+- Explore by Touch and the direct tap no longer skip a target on one
+  slide or page because another one is shown when they come to it. In
+  the c5381e0 run, See events (on one carousel slide) and See discount
+  (on one pager page) were skipped as not uniquely reverified. When the
+  target is under a followed slide show that is still moving, the
+  recorder now waits with no input, for one cycle of the slides it has
+  seen or up to 30 seconds, for the slide to be shown again, then tests
+  it. The result says how long it waited, or that the slide was not
+  shown again. The swipe and Tab passes still reach such a target only
+  if its slide is shown at that moment; slides as child screens (stage
+  2 of the screen understanding plan) cover them.
+  Both were reproduced as general cases in unit tests that fail before
+  the fix and pass after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click
