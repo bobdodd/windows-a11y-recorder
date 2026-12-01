@@ -22,6 +22,31 @@ The rules that already govern investigation still hold:
 - The report stays one clear, simple document, with screenshots of the
   relevant parts of the screen.
 
+The owner's decisions on the open points are recorded in
+[Decisions of 2026-11-30](#decisions-of-2026-11-30).
+
+## Asking the tester
+
+Several stages need the tester's say before an input is sent: typing,
+submitting a form, signing in and tapping a risky control. All of them
+use one kind of question, built on the existing request that asks the
+tester to return the app to home.
+
+- **One question per screen.** The recorder collects every item that
+  needs a choice on the screen and asks once, with a crop of each item
+  highlighted. Each item has its own choice, such as Do it or Skip,
+  and there is a Skip all.
+- **No input while waiting.** The recorder sends nothing to the phone
+  until the tester answers, and checks that the screen is still the
+  one asked about before acting.
+- **In the report.** Each choice is reported with the item, for example
+  "skipped at the tester's choice" or "tapped at the tester's choice",
+  so a skipped item is never mistaken for a missed one.
+- **Project instructions.** A question is not asked when the project
+  description's instructions explicitly cover the item (stage 4). The
+  report then quotes the instruction that was followed. When it is not
+  clear that an instruction covers the item, the tester is asked.
+
 ## Order of work
 
 | Stage | Area | Why in this place |
@@ -30,7 +55,7 @@ The rules that already govern investigation still hold:
 | 2 | Modal dialogs and the screen hierarchy | Modals drawn inside the app's window are recorded as new screens today. |
 | 3 | Complete screens: scrolling | Only the visible part of a screen is tested today. Stages 1 and 2 tell scrolling apart from changes without input and set the container to scroll. |
 | 4 | Project description and screen understanding | The description field is small and can land at any point; screen purposes and predictions use the stitched screens of stage 3. |
-| 5 | Form fields | Depends on the open decisions on typing and on closing the keyboard. |
+| 5 | Form fields and sign-in | Uses the example content and instructions of stage 4, and the questions to the tester. |
 
 Each stage adds a fixture screen or app, unit tests on recorded fixture
 data, a phone run chosen by the owner, and entries in CHANGELOG.md, the
@@ -51,8 +76,8 @@ Android implementation plan and the project wiki.
 ### Changes
 
 1. **Quiet watch.** On arriving at a screen, before any input, the
-   recorder watches for a fixed time (5 seconds unless the owner
-   decides otherwise). It records tree changes, window changes,
+   recorder watches for 5 seconds (owner, 2026-11-30: "let's try 5
+   seconds"). It records tree changes, window changes,
    announcement events, toast notifications, moving picture regions and
    what TalkBack said. The result is a list of nodes and regions that
    change by themselves, kept on the screen's node.
@@ -65,8 +90,10 @@ Android implementation plan and the project wiki.
    with the seconds since arrival and since the last input. The current
    pass ends cleanly and says it was interrupted. The new window is
    investigated where it is, because a timer cannot be routed to. If
-   the app has left the screen under test, for example to a sign-in
-   screen, the tester is asked to return it, as after a caught Back.
+   the app has left the screen under test, the tester is asked to
+   return it, as after a caught Back. If it has gone to a sign-in
+   screen, the session is taken to have ended and sign-in is handled as
+   in stage 5.
 4. **Announcements.** For text that changed without input, the report
    states, as separate items:
    - whether the node declared a live region (declaration);
@@ -264,12 +291,21 @@ fixture has it, and every method ends back at the start.
 
 ### Changes
 
-1. **Description field.**
-   - A nullable description column on projects.
-   - A wrapped, copyable text box in Project settings, for the purpose
-     of the app or website.
-   - The text is passed to every model prompt for that project. Each
-     report and marker states the text used, so a run can be repeated.
+1. **Project description.** Project settings gains wrapped, copyable
+   text boxes, each stored in a nullable column on projects:
+   - **Purpose**: what the app or website is for and who uses it.
+   - **Example content**: the test data to type, such as names,
+     addresses, search terms, dates and the test account's user name.
+   - **Instructions for the recorder**: what it may do without asking,
+     for example "deleting items in the list is fine".
+   - **Test account password**: protected for the Windows user with the
+     Windows Data Protection API before it is written, like the
+     project's API key, and never shown again. It is never written to
+     markers, reports or model prompts, and is sent only to the phone.
+
+   The purpose, example content and instructions are passed to every
+   model prompt for the project. Each report states the text used, so a
+   run can be repeated.
 2. **Screen titles, without AI first.** Pane title, then window title,
    then the first heading. Only a screen with none of these gets a
    model title, marked as such.
@@ -291,8 +327,12 @@ fixture has it, and every method ends back at the start.
      example, when several list items open screens of one shape, the
      others are predicted to do the same.
 5. **Risky controls.** The same prediction flags targets likely to sign
-   out, delete, buy, send or call. What the recorder does with them
-   depends on decision 3.
+   out, delete, buy, send or call. The tester is asked before any of
+   them is tapped, unless the project's instructions explicitly allow
+   it (owner, 2026-11-30: "definitely ask unless explicit instructions
+   in the project description"). Whether an instruction covers a
+   target is a model judgement, so it is marked as inference, and any
+   doubt means the tester is asked.
 
 ### Done when
 
@@ -300,7 +340,7 @@ On the fixtures, the description is shown in the report, every screen
 has a title and a purpose, and every target has a prediction that
 matches or is listed.
 
-## Stage 5: form fields
+## Stage 5: form fields and sign-in
 
 ### Today
 
@@ -317,8 +357,22 @@ matches or is listed.
 1. **Activation evidence for fields.** Input focus on the field, and the
    keyboard window appearing, give the outcome "took text input focus".
 2. **The keyboard window.** It is an overlay, not a screen or another
-   app. Targets it covers are planned again after it closes, and it is
-   closed as decision 2 says.
+   app. Targets it covers are planned again after it closes. The owner
+   left the method to the recorder (2026-11-30: "What every you feel
+   works"):
+   - The field is first focused with the keyboard allowed, so that the
+     keyboard window appearing is seen as evidence.
+   - The phone app then hides the keyboard through Android's soft
+     keyboard controller for accessibility services, and the recorder
+     checks that the keyboard window has gone. The keyboard's normal
+     behaviour is restored when the investigation ends or stops, and a
+     failed restore is reported, as for TalkBack.
+   - Hiding does not send a key, so it cannot end the app. Back, which
+     can, is used only as a fallback, only on app screens other than
+     home, and is checked like every other Back.
+   - **Not checked**: that hiding works with the owner's phone and
+     keyboard, and that typing reaches a field while the keyboard is
+     hidden. A phone test chosen by the owner settles both.
 3. **Labels, as separate items:**
    - the name comes only from a hint, which goes when text is typed;
    - a visible label is not linked to its field;
@@ -327,10 +381,29 @@ matches or is listed.
 
    What the screen shows comes from model proposals matched to the
    tree, and is marked as inference.
-4. **Typing**, only as decision 1 allows. Fixed test text is chosen by
-   input type (text, email, number, phone, password), followed by
-   text-change, error and invalid-content checks, then the field is
-   cleared.
+4. **Submitting and typing, in this order, each only after asking**
+   (owner, 2026-11-30: "submit with no data if possible and see what we
+   get before populating fields. Again we should ask before doing
+   that"). One question per form covers the three steps, and the
+   tester can allow any of them:
+   1. **Submit empty.** Tap the form's submit control with no data.
+      The report gives what came back, as separate items:
+      - which fields gained error text or were marked invalid;
+      - whether the error is linked to its field;
+      - where TalkBack and input focus went;
+      - what TalkBack said, and whether an announcement event was sent;
+      - whether the screen changed instead.
+   2. **Fill.** Type into each field from the project's example
+      content, matched to the field by its input type and label. A
+      field with no matching example content is left empty and
+      reported. Each entry is checked for a text-change event, and the
+      field's error and invalid states are read again.
+   3. **Submit filled.** Tap submit again and report the outcome as for
+      an empty submit. A submit that leaves the screen is followed like
+      any other navigation.
+
+   Fields are cleared afterwards when the screen is still showing. A
+   form with no submit control gets only the fill step.
 5. **Other inputs.**
    - Switches and checkboxes: a change of state is the evidence, and a
      second tap restores it.
@@ -338,6 +411,34 @@ matches or is listed.
    - Spinners and pickers: these open a list, which is closed again.
    - Tab order through the fields, and the keyboard's Next and Done
      keys.
+
+6. **Sign-in.**
+   - **Recognising it:** a screen with a password field and a submit
+     control is a sign-in screen (from the tree). The screen's purpose
+     from stage 4 can support this, marked as inference. Arriving at a
+     sign-in screen when it was not the expected destination means
+     the session has ended.
+   - **Testing it:** a sign-in screen is investigated like any other
+     screen, including the empty submit when the tester allows it.
+   - **Signing in, after asking.** The tester chooses one of:
+     - Sign in for me: the recorder types the user name from the
+       example content and the protected password, then submits.
+     - I'll sign in: the tester signs in on the phone, and the recorder
+       waits without input.
+     - Skip: the screens behind sign-in are reported as not reached.
+   - **Checking it:** in each case the recorder checks that the app
+     reached a screen other than the sign-in screen before going on,
+     then routes back to where it was through the graph, checking each
+     arrival.
+   - **Always the tester:** two-step codes, CAPTCHA and similar checks
+     are always left to the tester.
+   - **Signing out:** sign-out controls are risky controls, so the
+     tester is asked first.
+   - **The recording:** the screen video and touch record show the
+     keyboard while the password is typed. That is acceptable for test
+     accounts, and is stated in the report. Android does not give a
+     password field's text in the tree (inference, checked on the
+     fixture).
 
 ### Fixture
 
@@ -351,20 +452,34 @@ A Form Fixture screen with:
 - a password field;
 - a switch, a checkbox, a slider and a spinner.
 
+And a sign-in screen for a fixed fixture account, whose details are
+constants of the fixture and of no real service. It signs the account
+out after a delay, so the end of a session in stage 1 is tested too.
+
 ### Done when
 
 Every field and input has its expected outcome, and each label item is
-reported once.
+reported once. The empty submit, fill and filled submit each happen
+only after the tester allows them. Sign-in works by both of the
+tester's choices, and the fixture's sign-out is followed by sign-in and
+a return to the screen under test.
 
-## Open decisions for the owner
+## Decisions of 2026-11-30
 
-1. **Typing:** never type, type fixed test text only, or ask the tester
-   first.
-2. **Closing the keyboard:** Back while the keyboard is showing, which
-   normally closes only the keyboard, or Escape or a tap elsewhere.
-3. **Risky controls:** skip them, ask the tester, or tap them because
-   the data is test data.
-4. **Quiet watch length:** 5 seconds is proposed.
+1. **Typing:** ask the tester first ("Typing: ask, but we should
+   probably expand the description to give example content to use").
+   The project description gains example content (stage 4).
+2. **Forms:** submit empty first, then fill, asking before each ("With
+   forms, I would generally want to submit with no data if possible and
+   see what we get before populating fields. Again we should ask before
+   doing that"), and handle sign-in ("We should probably extend this in
+   the plan to specifically handle login when necessary"). See stage 5.
+3. **Closing the keyboard:** left to the recorder ("What every you feel
+   works"). The phone app hides it, with a checked Back off home as the
+   fallback (stage 5).
+4. **Risky controls:** "definitely ask unless explicit instructions in
+   the project description" (stages 4 and 5).
+5. **Quiet watch:** "let's try 5 seconds" (stage 1).
 
 The page limit for mapping (10 pages) and the use of the accessibility
 scroll action for mapping are set in this plan and can be changed by
