@@ -1,3 +1,4 @@
+using Recorder.Contracts;
 using NodeKey = Recorder.Collectors.Android.AndroidTalkBackExploration.NodeKey;
 
 namespace Recorder.Collectors.Android;
@@ -5,6 +6,8 @@ namespace Recorder.Collectors.Android;
 public sealed partial class AndroidInteractionExploration
 {
     private const int SwipeLimit = 24;
+    /// <summary>The most times one swipe pass puts TalkBack's focus back on screen after moving content took it off.</summary>
+    private const int FocusRecoveryLimit = 2;
 
     private async Task<AndroidInteractionSnapshot> InvestigateSwipesAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot phase, AndroidLiveTreeItems original, List<Finding> findings, bool proposalsOnly,
@@ -23,6 +26,12 @@ public sealed partial class AndroidInteractionExploration
         var starting = before.App.Items.Nodes.Single(node => node.VisibleToUser && node.AccessibilityFocused);
         var startKey = viewport.StopKey(starting, before.App.Items.Nodes);
         var seen = new HashSet<NodeKey> { startKey };
+        // The stops of the current direction in the order they were first reached, and those a swipe may reach again
+        // without ending the pass after TalkBack's focus was put back on an earlier stop.
+        var order = new List<NodeKey> { startKey };
+        var passing = new HashSet<NodeKey>();
+        var recoveries = 0;
+        var recovered = new List<string>();
         // The starting focus is reached by a swipe only when another swipe returns to it, so if the right sweep could
         // not move off it (it was the last stop), a final right sweep after the left one returns to it.
         var startReached = false;
@@ -30,8 +39,19 @@ public sealed partial class AndroidInteractionExploration
         var matched = 0;
         var observed = 0;
         int hiddenStops = 0, hiddenRun = 0;
-        string Hidden() => hiddenStops == 0 ? "" : $" {hiddenStops} of them {(hiddenStops == 1 ? "was" : "were")} on content Android " +
-            "reported as not visible on screen; see Reached but not shown on screen.";
+        string Hidden() => (hiddenStops == 0 ? "" : $" {hiddenStops} of them {(hiddenStops == 1 ? "was" : "were")} on content Android " +
+            "reported as not visible on screen; see Reached but not shown on screen.") +
+            string.Concat(recovered.Select(note => " " + note));
+        bool Reached(NodeKey stop)
+        {
+            if (seen.Add(stop))
+            {
+                order.Add(stop);
+                passing.Clear();
+                return true;
+            }
+            return passing.Remove(stop);
+        }
         for (var step = 1; step <= SwipeLimit; step++)
         {
             before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
@@ -65,6 +85,7 @@ public sealed partial class AndroidInteractionExploration
                 hit = null;
             }
             var moved = false;
+            var hiddenHit = false;
             if (hit is { } focus)
             {
                 observed++;
@@ -81,7 +102,7 @@ public sealed partial class AndroidInteractionExploration
                     }
                 }
                 var stop = viewport.StopKey(focus.Node, after.App.Items!.Nodes);
-                moved = seen.Add(stop);
+                moved = Reached(stop);
                 startReached |= stop == startKey;
                 hiddenRun = 0;
             }
@@ -92,8 +113,11 @@ public sealed partial class AndroidInteractionExploration
                 // TalkBack's focus went to content not shown on screen, such as an off-screen page of a pager: a stop all
                 // the same, so the swipes go on past it rather than ending as if the traversal had.
                 observed++;
-                moved = seen.Add(viewport.StopKey(offScreen.Node, after.App.Items!.Nodes));
-                if (moved)
+                hiddenHit = true;
+                var key = viewport.StopKey(offScreen.Node, after.App.Items!.Nodes);
+                var fresh = !seen.Contains(key);
+                moved = Reached(key);
+                if (fresh)
                 {
                     hiddenStops++;
                     hidden.Add(HiddenStop($"Swipe {step} ({(useRight ? "right" : "left")})", offScreen.Node, offScreen.Event, offScreen.Tree));
@@ -105,6 +129,40 @@ public sealed partial class AndroidInteractionExploration
                     completed();
                     return after;
                 }
+            }
+
+            if (!moved && hit is null && !hiddenHit && recoveries < FocusRecoveryLimit && step < SwipeLimit && LostFocus(after) is { } lost)
+            {
+                // Moving content, such as a pager turning its page, carried TalkBack's focus off the screen and the swipe
+                // found nothing to move to from there. Focus is put back on the latest stop still shown, by touch, and
+                // the swipes go on in the same direction.
+                recoveries++;
+                var back = await RecoverFocusAsync(viewport, after, order, proposalsOnly, token).ConfigureAwait(false);
+                var how = $"After swipe {step} ({(useRight ? "right" : "left")}), TalkBack's focus was " +
+                    (lost.Node is { } gone ? $"on {AndroidTalkBackExploration.ItemLabel(gone)}, which Android reported as not visible on screen" :
+                        "on no item of the app") +
+                    $", and the swipe moved it nowhere: no focus event followed (observation from the events and tree " +
+                    $"{after.App.Items!.SnapshotIndex}). Content that moves by itself took the focused item off the screen, so a " +
+                    "swipe could not go on from it (inference).";
+                if (back is { } got && got.Landed && got.Target is { } target)
+                {
+                    var key = viewport.StopKey(got.Node!, got.Current.App.Items!.Nodes);
+                    var at = order.IndexOf(key);
+                    passing = at < 0 ? [] : order.Skip(at + 1).ToHashSet();
+                    recovered.Add($"{how} Explore by Touch at ({got.Point.X}, {got.Point.Y}) put the focus back on " +
+                        $"{AndroidTalkBackExploration.ItemLabel(target)}, a stop already reached, and the swipes went on from " +
+                        "there; that touch is not counted as reaching any item by swipe.");
+                    summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()}");
+                    before = got.Current;
+                    continue;
+                }
+                recovered.Add(back is { } miss && miss.Target is { } missed ?
+                    $"{how} Explore by Touch at ({miss.Point.X}, {miss.Point.Y}) on {AndroidTalkBackExploration.ItemLabel(missed)}, a " +
+                        "stop already reached, did not verifiably put the focus there, so the pass ended." :
+                    $"{how} No stop already reached was shown on screen to put the focus back on, so the pass ended.");
+                summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()}");
+                completed();
+                return back?.Current ?? after;
             }
 
             summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()}" +
@@ -122,10 +180,12 @@ public sealed partial class AndroidInteractionExploration
             {
                 right = returning = true;
                 seen = [];
+                order = [];
+                passing = [];
                 if (after.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray()
                     is [var last])
                 {
-                    seen.Add(viewport.StopKey(last, after.App.Items!.Nodes));
+                    Reached(viewport.StopKey(last, after.App.Items!.Nodes));
                 }
             }
             else if (!moved)
@@ -139,10 +199,12 @@ public sealed partial class AndroidInteractionExploration
                 }
                 right = false;
                 seen = [];
+                order = [];
+                passing = [];
                 var focused = after.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray();
                 if (focused.Length == 1)
                 {
-                    seen.Add(viewport.StopKey(focused[0], after.App.Items!.Nodes));
+                    Reached(viewport.StopKey(focused[0], after.App.Items!.Nodes));
                 }
                 else
                 {
@@ -156,6 +218,62 @@ public sealed partial class AndroidInteractionExploration
         }
         completed();
         return before;
+    }
+
+    /// <summary>
+    /// TalkBack's focus in <paramref name="current"/> when no item of the app shown on screen has it: on one item Android
+    /// reports as not visible, or on none. Null while a shown item has it.
+    /// </summary>
+    private static (AndroidTreeNode? Node, bool None)? LostFocus(AndroidInteractionSnapshot current)
+    {
+        var focused = current.App.Items?.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray() ?? [];
+        return focused switch
+        {
+            [] => (null, true),
+            [var only] when !only.VisibleToUser => (only, false),
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// Puts TalkBack's focus back on the latest stop of <paramref name="order"/> shown on screen in
+    /// <paramref name="current"/>, by Explore by Touch at its centre, preferring stops outside the areas the quiet watch
+    /// saw changing by themselves. <c>Landed</c> is true when a focus event and the next tree show it there. Null when no
+    /// such stop could be touched.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot Current, AndroidTreeNode? Target, AndroidTreeNode? Node, AndroidInteractionPoint Point, bool Landed)?>
+        RecoverFocusAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, IReadOnlyList<NodeKey> order,
+            bool proposalsOnly, CancellationToken token)
+    {
+        var nodes = current.App.Items!.Nodes;
+        var shown = Enumerable.Range(0, order.Count).Reverse().Select(index => order[index])
+            .Select(key => nodes.Where(node => node.VisibleToUser && viewport.StopKey(node, nodes) == key).Take(2).ToArray())
+            .Where(found => found.Length == 1).Select(found => found[0])
+            .Where(node => TryPoint(current, node.Bounds, out _)).ToArray();
+        var target = shown.FirstOrDefault(node => !viewport.WatchedAreas.Any(area =>
+                AndroidInteractionInventory.Intersection(area, node.Bounds) is not null)) ?? shown.FirstOrDefault();
+        if (target is null || !TryPoint(current, target.Bounds, out var point))
+        {
+            return null;
+        }
+        var key = viewport.StopKey(target, nodes);
+        var reply = await SendAsync(current, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
+        if (reply.Status != "dispatched" || reply.Started <= 0)
+        {
+            if (UnsafeReply(reply))
+            {
+                throw new InvestigationStop(InputProblem(reply.Status) + " Remaining input was not sent.");
+            }
+            return (current, target, null, point, false);
+        }
+        _lastAction = $"Explore by Touch at ({point.X}, {point.Y}) to put TalkBack's focus back on screen";
+        await _settle(token).ConfigureAwait(false);
+        var landed = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+        var events = Events(current);
+        var focus = ExploreGesture(events, reply.Started, current.App.Window.Id) ?
+            VerifiedFocus(landed, current, events, reply.Started, explore: true, compareLayer: !proposalsOnly) : null;
+        return focus is { } hit && viewport.StopKey(hit.Node, landed.App.Items!.Nodes) == key ?
+            (landed, target, hit.Node, point, true) : (landed, target, null, point, false);
     }
 
     private async Task<CompanionNavigationReply> SendSwipeAsync(AndroidInteractionSnapshot start, bool right, CancellationToken token)

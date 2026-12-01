@@ -271,10 +271,11 @@ public sealed partial class AndroidInteractionExploration
             // The model's proposals from the first visit are matched to the screen again; the model is not asked again.
             visit = earlier! with { Interrupted = earlier!.Interrupted ?? earlier.Input, Input = null };
             var proposals = visit.Discovery.Proposals!;
-            var tree = await rematch(current, proposals, token).ConfigureAwait(false);
+            AndroidProposalTreeReport? tree;
+            (current, tree) = await RematchShownAsync(current, visit.Discovery.Tree, proposals, rematch, progress, token)
+                .ConfigureAwait(false);
             if (tree is not null)
             {
-                tree = AndroidProposalTreeMatching.KeepPlaces(visit.Discovery.Tree, tree, current);
                 visit = visit with { Rematch = tree };
             }
             plan = tree is null ? new([], "The model's proposals could not be matched to the screen again.") :
@@ -295,8 +296,9 @@ public sealed partial class AndroidInteractionExploration
         {
             visit = earlier!;
             var proposals = visit.Discovery.Proposals!;
-            var tree = await rematch(current, proposals, token).ConfigureAwait(false);
-            tree = tree is null ? null : AndroidProposalTreeMatching.KeepPlaces(visit.Discovery.Tree, tree, current);
+            AndroidProposalTreeReport? tree;
+            (current, tree) = await RematchShownAsync(current, visit.Discovery.Tree, proposals, rematch, progress, token)
+                .ConfigureAwait(false);
             var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, proposals, tree);
             plan = full with { Candidates = full.Candidates.Where(candidate => candidate.Tap &&
                 candidate.ProposalIndex is { } index && screen.Pending.Contains(index)).ToArray() };
@@ -673,6 +675,67 @@ public sealed partial class AndroidInteractionExploration
 
     private static AndroidNavigationControl ControlOf(Finding target, AndroidLiveTreeItems items, AndroidNodeBounds box) =>
         ControlOf(target.Candidate, items, box);
+
+    /// <summary>
+    /// Matches the model's proposals from the first visit to the screen again, as <see cref="AndroidProposalTreeMatching.KeepPlaces"/>
+    /// does. When some that matched one node then are now only on items Android reports as not visible, as on a slide
+    /// or page of moving content not shown now, waits with no input for up to 30 seconds of phone time for a tree of the
+    /// same window in which they match again, and starts from that tree, so they are tested where the model saw them.
+    /// The match's summary says what was waited for and whether it was shown.
+    /// </summary>
+    internal async Task<(AndroidInteractionSnapshot Current, AndroidProposalTreeReport? Tree)> RematchShownAsync(
+        AndroidInteractionSnapshot current, AndroidProposalTreeReport? earlier, IReadOnlyList<AndroidVisionProposal> proposals,
+        Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidVisionProposal>, CancellationToken, Task<AndroidProposalTreeReport?>> rematch,
+        IProgress<string>? progress, CancellationToken token)
+    {
+        async Task<AndroidProposalTreeReport?> Match(AndroidInteractionSnapshot snapshot) =>
+            await rematch(snapshot, proposals, token).ConfigureAwait(false) is { } found ?
+                AndroidProposalTreeMatching.KeepPlaces(earlier, found, snapshot) : null;
+        var tree = await Match(current).ConfigureAwait(false);
+        var missing = tree is null ? 0 : AndroidProposalTreeMatching.NotShown(earlier, tree, current).Count;
+        if (tree is null || missing == 0)
+        {
+            return (current, tree);
+        }
+        var seconds = AndroidSlideShow.EndWaitSeconds;
+        var what = missing == 1 ? "1 item the model found" : $"{missing} items the model found";
+        progress?.Report($"Waiting up to {seconds:0} seconds for {what} to be shown again. Leave the phone untouched.");
+        var from = current.Frame?.PhoneNanoseconds ?? 0;
+        var shown = current.App.Items?.SnapshotIndex;
+        var waited = 0d;
+        var left = missing;
+        var rounds = (int)Math.Ceiling(seconds / 0.25) + 4;
+        for (var round = 0; round < rounds && left > 0; round++)
+        {
+            await _watchWait(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (Capture() is not { } next || next.App.Window.Id != current.App.Window.Id || next.PackageName != current.PackageName)
+            {
+                break;
+            }
+            var now = next.Frame?.PhoneNanoseconds ?? 0;
+            waited = from > 0 && now > from ? (now - from) / 1e9 : waited;
+            if (next.App.Items?.SnapshotIndex != shown && await Match(next).ConfigureAwait(false) is { } again &&
+                AndroidProposalTreeMatching.NotShown(earlier, again, next).Count is var count && count < left)
+            {
+                (current, tree, left) = (next, again, count);
+                shown = next.App.Items?.SnapshotIndex;
+            }
+            if (from > 0 && now - from >= (long)(seconds * 1e9))
+            {
+                break;
+            }
+        }
+        var those = missing == 1 ? "it" : "them";
+        var note = $" {(missing == 1 ? "1 proposal" : $"{missing} proposals")} matched on the first visit {(missing == 1 ? "was" : "were")} " +
+            "then only on items Android reported as not visible on screen, as on a slide or page of moving content not shown " +
+            "then (observation from the tree). " + (left == 0 ?
+                $"The recorder waited {AndroidWindowAppearance.Seconds(waited)}, with no input, for {those} to be shown, and matched " +
+                    "the screen again then." :
+                $"The recorder waited {AndroidWindowAppearance.Seconds(waited)} with no input; {(left == missing ? those : $"{left} of {those}")} " +
+                    $"{(left == 1 ? "was" : "were")} not shown again, so {(left == 1 ? "it is" : "they are")} listed without a match.");
+        return (current, tree with { Summary = tree.Summary + note });
+    }
 
     /// <summary>Waits for a screen to settle and reads it until two reads agree on the screen's signature.</summary>
     private async Task<AndroidInteractionSnapshot?> SettledAsync(CancellationToken token)

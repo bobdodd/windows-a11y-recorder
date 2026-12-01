@@ -547,6 +547,37 @@ run on a phone.
   Both cases fail before the fix and pass after it in the unit tests
   (**Checked**). That the phone shows the same is **inference** until
   the next phone run.
+- **Causes, from the second c5381e0 run's recording.** The companion's
+  version code was still the c5381e0 build's (**observed**), so the
+  fixes above were not on the phone. Swipe reached 2 of 7, Explore by
+  Touch 6, Tab 6 and touch 6. Tab reaching the pager's hidden pages and
+  a swipe reaching the off-screen Offer 3 of 3 are real findings, as
+  are New messages not announced, the carousel slide with no words, and
+  the pager moving while focused. Three causes, each fixed as a general
+  rule:
+  - Focus taken off the screen. A left swipe reached Offer 3 of 3, the
+    pager turned its page, and the next tree had the focused text not
+    visible. The next swipe sent no focus event, and TalkBack's log said
+    it found no focused node to go on from (**observed**). The pass now
+    puts the focus back on the latest stop of its direction still shown,
+    by Explore by Touch, checks it landed, and goes on in the same
+    direction past stops already reached, at most twice a pass. The
+    touch credits no item.
+  - Proposal lost when matched again. After the Session ending dialog,
+    Screen 1 was matched again while the pager showed another page, so
+    See discount had no match (**observed**). Matching by place no
+    longer takes another item of the same kind when the earlier words
+    are on an item off the screen, and the recorder waits, with no
+    input, up to 30 seconds for a tree in which such proposals match.
+  - Dialog edge. The dialog's window was 39 px wider than its content
+    on the right, and the pager showed through (**observed** from the
+    frames). The picture tiles there are centred outside the window, so
+    they were never counted as the screen beneath (**inference** from
+    the code), and testing stopped. The strips round a modal window's
+    content are now left out of its picture checks.
+  All three fail before the fix and pass after it in the unit tests
+  (**Checked**). That the phone shows the same is **inference** until
+  the next phone run.
 
 ### Fixture
 

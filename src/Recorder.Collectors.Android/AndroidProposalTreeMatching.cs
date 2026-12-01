@@ -179,7 +179,9 @@ public static class AndroidProposalTreeMatching
                 return match;
             }
             var same = items.Where(entry => entry.Item.Role == before.Item.Role && entry.Boxes.Contains(before.Bounds)).ToArray();
-            if (same.Length != 1)
+            // Words now only on an item off the screen moved there, as a pager's page does: they did not change, and the
+            // item now at the place is another one.
+            if (same.Length != 1 || OffScreen(app, before.Item).Any())
             {
                 return match;
             }
@@ -198,6 +200,33 @@ public static class AndroidProposalTreeMatching
             $"{(kept == 1 ? "was" : "were")} matched by place alone, to the node of the same kind at the place matched earlier, " +
             "because its words had changed (inference).", matches);
     }
+
+    /// <summary>
+    /// The proposals of <paramref name="now"/> that matched one item in <paramref name="earlier"/>, have no match now,
+    /// and whose earlier item's role and words are now only on nodes of <paramref name="current"/> that Android reports
+    /// as not visible on screen, as on a slide or page of moving content not shown now.
+    /// </summary>
+    public static IReadOnlyList<int> NotShown(AndroidProposalTreeReport? earlier, AndroidProposalTreeReport now,
+        AndroidInteractionSnapshot current)
+    {
+        if (earlier is null || earlier.Matches.Count != now.Matches.Count || current.App is not { Items: not null } app)
+        {
+            return [];
+        }
+        return Enumerable.Range(0, now.Matches.Count).Where(index => now.Matches[index].Kind != AndroidProposalTreeMatchKind.Matched &&
+            earlier.Matches[index] is { Kind: AndroidProposalTreeMatchKind.Matched, Candidates: [var before, ..] } &&
+            OffScreen(app, before.Item).Any() &&
+            !app.Items!.Nodes.Any(node => node.VisibleToUser && SameWords(node, before.Item))).ToArray();
+    }
+
+    /// <summary>The nodes Android reports as not visible on screen with <paramref name="item"/>'s role and words.</summary>
+    private static IEnumerable<AndroidTreeNode> OffScreen(AndroidLiveWindowSnapshot app, AndroidInteractionCandidate item) =>
+        app.Items?.Nodes.Where(node => !node.VisibleToUser && SameWords(node, item)) ?? [];
+
+    private static bool SameWords(AndroidTreeNode node, AndroidInteractionCandidate item) =>
+        node.ClassName == item.Role && AndroidInteractionInventory.Normalized(item.Label) is { Length: > 0 } words &&
+        AndroidInteractionInventory.Normalized(node.ContentDescription is { Length: > 0 } description &&
+            !string.IsNullOrWhiteSpace(description) ? description : node.Text ?? "") == words;
 
     /// <summary>The note on a proposal whose words the tree gives only to a node off the screen.</summary>
     public const string Disagreement = "The picture shows these words where the tree has a node with other words, and " +

@@ -146,6 +146,14 @@ internal sealed class AndroidQuietWatch
     /// <summary>The bounds of the tiles in <see cref="BehindTiles"/>, left out of picture comparisons as moving items are.</summary>
     public AndroidNodeBounds? BehindBounds { get; private set; }
 
+    /// <summary>
+    /// The strips of this window round its nodes, other than its root and others as large as the window, when a window
+    /// behind it is listed or it does not cover the display with the windows above it: a dialog's transparent edge,
+    /// which shows the screen below whether or not that screen changed during the watch. Left out of picture comparisons
+    /// as <see cref="BehindBounds"/> is.
+    /// </summary>
+    public IReadOnlyList<AndroidNodeBounds> Margins { get; private set; } = [];
+
     private AndroidQuietWatch(TimeSpan length, AndroidInteractionSnapshot start, long startPhone, long endPhone)
     {
         Length = length;
@@ -215,7 +223,7 @@ internal sealed class AndroidQuietWatch
     /// <summary>The areas left out of picture comparisons, live or not.</summary>
     public IReadOnlyList<AndroidNodeBounds> Areas => Items.Select(item => item.Bounds).Concat(Behind()).ToArray();
 
-    private IEnumerable<AndroidNodeBounds> Behind() => BehindBounds is { } bounds ? [bounds] : [];
+    private IEnumerable<AndroidNodeBounds> Behind() => (BehindBounds is { } bounds ? [bounds] : Array.Empty<AndroidNodeBounds>()).Concat(Margins);
 
     /// <summary>The areas of items still changing at the period the watch saw, at phone time <paramref name="now"/>.</summary>
     public IReadOnlyList<AndroidNodeBounds> LiveAreas(long now) => Items
@@ -349,6 +357,10 @@ internal sealed class AndroidQuietWatch
                 .Select(box => ((box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2))
                 .Any(point => !Within(window.Bounds, point.Item1, point.Item2) &&
                     !above.Any(area => Within(area, point.Item1, point.Item2)));
+            if (uncovered || behind.Length > 0)
+            {
+                watch.Margins = EdgeStrips(window.Bounds, drawn);
+            }
             foreach (var item in watch.Items)
             {
                 new AndroidPictureExclusion(item.Bounds).Mark(item.Area, picture.Width, picture.Height);
@@ -678,6 +690,31 @@ internal sealed class AndroidQuietWatch
     private static long Overlap(AndroidNodeBounds a, AndroidNodeBounds b) =>
         AndroidInteractionInventory.Intersection(a, b) is { } shared ? (long)(shared.Right - shared.Left) * (shared.Bottom - shared.Top) : 0;
 
+    /// <summary>
+    /// The strips of <paramref name="window"/> outside the box that holds all of <paramref name="drawn"/>, clipped to the
+    /// window: up to four, left, right, above and below. None when nothing is drawn, as nothing then says where the
+    /// window's content is.
+    /// </summary>
+    internal static AndroidNodeBounds[] EdgeStrips(AndroidNodeBounds window, IReadOnlyCollection<AndroidNodeBounds> drawn)
+    {
+        var inside = drawn.Select(node => AndroidInteractionInventory.Intersection(node, window)).OfType<AndroidNodeBounds>()
+            .Where(node => node.Right > node.Left && node.Bottom > node.Top).ToArray();
+        if (inside.Length == 0)
+        {
+            return [];
+        }
+        var content = new AndroidNodeBounds(inside.Min(node => node.Left), inside.Min(node => node.Top),
+            inside.Max(node => node.Right), inside.Max(node => node.Bottom));
+        AndroidNodeBounds[] strips =
+        [
+            new(window.Left, window.Top, content.Left, window.Bottom),
+            new(content.Right, window.Top, window.Right, window.Bottom),
+            new(content.Left, window.Top, content.Right, content.Top),
+            new(content.Left, content.Bottom, content.Right, window.Bottom)
+        ];
+        return strips.Where(strip => strip.Right > strip.Left && strip.Bottom > strip.Top).ToArray();
+    }
+
     private static bool Within(AndroidNodeBounds box, int x, int y) => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom;
 
     private static AndroidNodeBounds Clip(AndroidNodeBounds box, AndroidNodeBounds window) =>
@@ -779,6 +816,8 @@ internal sealed class AndroidQuietWatch
                 "window behind it is listed or this window does not cover the screen, so it is taken to be the screen below " +
                 "showing through, and is left out here and reported with that screen (observation from the picture; inference " +
                 "from the windows and the tree)." : "") +
+            (Margins.Count > 0 ? " This window's edge round its content, where it has no node, is left out of the picture check " +
+                "too, as the screen below shows through it there (inference from the windows and the tree)." : "") +
             (EventsComplete ? "" : " Some of Android's change events were missed, so the list may be incomplete.");
         return new(seconds, items, summary)
         {

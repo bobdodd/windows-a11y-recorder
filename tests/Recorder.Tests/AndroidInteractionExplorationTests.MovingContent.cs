@@ -52,6 +52,72 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A modal window whose transparent edge below its content is thinner than half a picture tile, so the tiles there
+    /// are centred outside the window: the screen beneath changes there while input is being tested. That strip is the
+    /// screen beneath showing through, as wider edges are, so testing goes on and the summary says the edge was left out.
+    /// </summary>
+    [Fact]
+    public async Task AModalWindowsThinTransparentEdgeShowsTheScreenBeneathDuringInput()
+    {
+        var rig = new Rig();
+        var dialogBox = new AndroidNodeBounds(8, 297, 292, 397);
+        var content = new AndroidNodeBounds(8, 297, 292, 390);
+        var title = Node(1, new(20, 310, 280, 330)) with { Text = "Session ending" };
+        var ok = Node(2, new(100, 350, 200, 380)) with
+        {
+            Text = "Continue", Clickable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/continue"
+        };
+        var dialog = App with
+        {
+            Bounds = dialogBox, Layer = 1, Focused = true, TransitionTimeMilliseconds = 1,
+            Items = [Node(0, dialogBox), Node(3, content), title, ok]
+        };
+        rig.PublishWindows(2, [dialog]);
+        var beneath = new AndroidNodeBounds(0, 380, 300, 430);
+        long phone = Started - 50_000_000;
+        ulong frame = 1;
+        var slide = 0;
+        byte[][] shades = [[30, 90, 170], [40, 125, 50], [105, 30, 155], [160, 60, 30]];
+        void Show()
+        {
+            var shade = shades[slide % 4];
+            var picture = Paint();
+            Colour(picture, beneath, shade[0], shade[1], shade[2]);
+            Colour(picture, content, 230, 230, 230);
+            Colour(picture, ok.Bounds, 0, 90, 160);
+            rig.Preview.Publish(1, ++frame, 300, 500, picture, phone);
+        }
+        Show();
+        phone += 500_000_000;
+        Show();
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(ok.Text, ok.Bounds)], new("Fixture tree", [Match(ok)]));
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, kind, _) =>
+            {
+                // The screen beneath moves to its next slide while each input is sent.
+                slide++;
+                phone += 200_000_000;
+                Show();
+                return Task.FromResult(new CompanionNavigationReply(1,
+                    kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", phone + 10_000_000));
+            },
+            () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", phone + 5_000_000)));
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            phone += 500_000_000;
+            Show();
+            await Task.Delay(15, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.Contains("edge round its content", report.QuietWatch!.Summary);
+    }
+
+    /// <summary>
     /// A modal window that does not cover the display, with a transparent inset round its content, while Android lists
     /// no window behind it: the picture changing in the inset is the screen beneath showing through, not a moving item
     /// of the modal window.
@@ -209,6 +275,191 @@ public sealed partial class AndroidInteractionExplorationTests
                 accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
         }
     }
+    /// <summary>
+    /// A screen investigated again from the start after a window interrupted it, while its pager shows another page
+    /// than the one the model saw: the button the model found is now on a page off the screen, and another page's
+    /// button of the same kind is at its place. That button is not taken for it; the recorder waits, with no input, for
+    /// a tree in which the model's button is shown again and starts from that tree, and the match's summary says so.
+    /// </summary>
+    [Fact]
+    public async Task AProposalOnAPageNotShownWhenMatchedAgainWaitsForItsPage()
+    {
+        var rig = new Rig();
+        var place = new AndroidNodeBounds(60, 260, 240, 300);
+        var away = new AndroidNodeBounds(-250, 260, -70, 300);
+        AndroidTreeNode PageButton(int index, string label, bool shown) => Node(index, shown ? place : away) with
+        {
+            Text = label, Clickable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/page_button",
+            VisibleToUser = shown
+        };
+        var pause = Node(3, new(100, 400, 200, 440)) with { Text = "Pause slides", Clickable = true, ClassName = "android.widget.Button" };
+        AndroidTreeNode[] Page(int shown) =>
+            [Node(0, Viewport), PageButton(1, "See delivery", shown == 1), PageButton(2, "See discount", shown == 3), pause];
+        long phone = Started;
+        ulong frame = 1;
+        var tree = 2;
+        void Show(int page)
+        {
+            rig.Publish(++tree, nodes: Page(page));
+            rig.Preview.Publish(1, ++frame, 300, 500, Paint(), phone);
+        }
+        Show(3);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var first = service.Capture()!;
+        var described = AndroidInteractionInventory.Describe(first.App, includeWithoutActions: true, redactPasswords: false);
+        AndroidProposalTreeMatch Matched(AndroidInteractionCandidate item) => new(AndroidProposalTreeMatchKind.Matched, [new(item, item.Boxes[0])]);
+        var earlier = new AndroidProposalTreeReport("Earlier", [Matched(described.Single(item => item.Label == "See discount")),
+            Matched(described.Single(item => item.Label == "Pause slides"))]);
+        AndroidVisionProposal[] proposals = [Proposal("See discount", place), Proposal("Pause slides", pause.Bounds)];
+        Task<AndroidProposalTreeReport?> Rematch(AndroidInteractionSnapshot snapshot, IReadOnlyList<AndroidVisionProposal> asked, CancellationToken _)
+        {
+            var items = AndroidInteractionInventory.Describe(snapshot.App, includeWithoutActions: true, redactPasswords: false);
+            return Task.FromResult<AndroidProposalTreeReport?>(new($"Tree {snapshot.App.Items!.SnapshotIndex}.", asked
+                .Select(proposal => items.SingleOrDefault(item => item.Label == proposal.Label) is { } item ? Matched(item) : NoMatch).ToArray()));
+        }
+
+        // When matched again, the pager shows page 1: its button is at the place the model's button was.
+        Show(1);
+        var current = service.Capture()!;
+        var now = (await Rematch(current, proposals, TestContext.Current.CancellationToken))!;
+        var kept = AndroidProposalTreeMatching.KeepPlaces(earlier, now, current);
+        Assert.NotEqual(AndroidProposalTreeMatchKind.Matched, kept.Matches[0].Kind);
+        Assert.Equal([0], AndroidProposalTreeMatching.NotShown(earlier, kept, current));
+
+        // The pager turns to page 3 on the third wait.
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), token =>
+        {
+            phone += 1_000_000_000;
+            Show(++waits == 3 ? 3 : 1);
+            return Task.CompletedTask;
+        });
+        var (shown, again) = await service.RematchShownAsync(current, earlier, proposals, Rematch, null, TestContext.Current.CancellationToken);
+        Assert.Equal(AndroidProposalTreeMatchKind.Matched, again!.Matches[0].Kind);
+        Assert.Equal("See discount", again.Matches[0].Candidates[0].Item.Label);
+        Assert.True(shown.App.Items!.SnapshotIndex > current.App.Items!.SnapshotIndex);
+        Assert.Contains("only on items Android reported as not visible on screen", again.Summary);
+        Assert.Contains("The recorder waited 3.0 s, with no input, for it to be shown, and matched the screen again then.", again.Summary);
+    }
+
+    /// <summary>
+    /// A pager turns its page while TalkBack's focus is on the page's text: the focused text is then off the screen,
+    /// Android reports it as not visible, and the next swipe moves focus nowhere, with no focus event, as TalkBack on the
+    /// phone could not find where to go on from. The swipe pass puts the focus back on the latest stop still shown, by
+    /// Explore by Touch, and goes on in the same direction past the stops already reached, so the items before the pager
+    /// are reached by swipe; the summary says what happened, and the touch credits no item.
+    /// </summary>
+    [Fact]
+    public async Task SwipesGoOnWhenAPagerTakesTalkBacksFocusOffTheScreen()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        AndroidTreeNode Button(int index, string label, AndroidNodeBounds box) => Node(index, box) with
+        {
+            Text = label, Clickable = true, Focusable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/button_" + index
+        };
+        AndroidTreeNode Page(int index, string label) => Node(index, new(20, 200, 280, 230)) with
+        {
+            Text = label, ClassName = "android.widget.TextView", ViewId = "fixture:id/page_text"
+        };
+        var title = Node(1, new(20, 60, 280, 90)) with { Text = "Offers", ClassName = "android.widget.TextView" };
+        var notice = Button(2, "Show notice", new(20, 120, 280, 160));
+        var pageOne = Page(3, "Offer 1 of 3");
+        var pageThree = Page(4, "Offer 3 of 3");
+        var previous = Button(5, "Previous offer", new(20, 330, 140, 370));
+        var next = Button(6, "Next offer", new(160, 330, 280, 370));
+        AndroidTreeNode[] sequence = [title, notice, pageOne, pageThree, previous, next];
+        AndroidTreeNode[] targets = [notice, previous, next];
+        var turned = false;
+        int tree = 2, at = -1, tabbed = 0;
+        long started = Started;
+        rig.Publish(tree, nodes: Nodes());
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var proposals = targets.Select(target => Proposal(target.Text, target.Bounds)).ToArray();
+        var matching = new AndroidProposalTreeReport("Fixture tree", targets.Select(Match).ToArray());
+        var plan = AndroidProposalInputPlan.Build(start, proposals, matching);
+        var shownOrder = () => sequence.Where(Shown).ToArray();
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                var order = shownOrder();
+                if (++tabbed < order.Length)
+                {
+                    Focus(order[tabbed], AndroidInteractionExploration.InputFocus, false);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                if (shownOrder().FirstOrDefault(node => AndroidInteractionInventory.Contains(node.Bounds,
+                    new(point.X, point.Y, point.X + 1, point.Y + 1))) is { } touched)
+                {
+                    Focus(touched, AndroidTalkBackSignals.Focus, true);
+                }
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ =>
+        {
+            rig.Publish(++tree, nodes: Nodes(), layer: modes.Changes[^1] == "on" ? 2 : 0);
+            rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, started, windowChanges: 0x90);
+            return Task.CompletedTask;
+        }, (right, _, _) =>
+        {
+            started += 2_000_000_000;
+            if (at >= 0 && sequence[at] == pageThree && !turned)
+            {
+                // The pager turns to page 1 while focus is on page 3's text: no focus event follows, as on the phone.
+                turned = true;
+                rig.Publish(++tree, nodes: Nodes(pageThree.Index, true), at: started + 70_000_000, accessibilityFocused: true, layer: 2);
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+            }
+            if (at >= 0 && !Shown(sequence[at]))
+            {
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+            }
+            var order = shownOrder();
+            var from = Array.IndexOf(order, sequence[at]);
+            var to = from + (right ? 1 : -1);
+            if (to >= 0 && to < order.Length)
+            {
+                Focus(order[to], AndroidTalkBackSignals.Focus, true);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.True(report.Findings.All(finding => finding.SwipeOutcome == AndroidReachOutcome.Reached), report.Status + " | " + report.Swipe);
+        Assert.Contains("which Android reported as not visible on screen, and the swipe moved it nowhere", report.Swipe);
+        Assert.Contains("put the focus back on", report.Swipe);
+        var shownNotice = report.Findings.Single(finding => finding.Item.Label.Contains("Show notice", StringComparison.Ordinal));
+        Assert.DoesNotContain(shownNotice.Swipe, line => line.Contains("Explore", StringComparison.Ordinal));
+
+        bool Shown(AndroidTreeNode node) => node != (turned ? pageThree : pageOne);
+        AndroidTreeNode[] Nodes(int? focusedIndex = null, bool accessibility = false) => new[] { root }.Concat(sequence)
+            .Select(node => (Shown(node) ? node : node with { VisibleToUser = false, Bounds = new(-260, 200, 0, 230) }) with
+            {
+                AccessibilityFocused = accessibility && node.Index == focusedIndex,
+                Focused = !accessibility && node.Index == focusedIndex
+            }).ToArray();
+        void Focus(AndroidTreeNode target, string eventName, bool accessibility)
+        {
+            if (accessibility)
+            {
+                at = Array.IndexOf(sequence, target);
+            }
+            rig.Event(eventName, target, started);
+            rig.Publish(++tree, nodes: Nodes(target.Index, accessibility), at: started + 70_000_000,
+                accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
+        }
+    }
+
     /// <summary>
     /// A carousel's slide changes its words by itself while focus is on it: the focus event has the words before the
     /// change, the tree read after it the words after, at the same place.

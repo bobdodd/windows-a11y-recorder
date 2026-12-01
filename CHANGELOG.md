@@ -564,6 +564,40 @@ Changes on `main` since 1.1.0, not yet released.
   2 of the screen understanding plan) cover them.
   Both were reproduced as general cases in unit tests that fail before
   the fix and pass after it.
+- Swipes now go on when moving content takes TalkBack's focus off the
+  screen. In the second c5381e0 run, a left swipe reached the pager's
+  Offer 3 of 3, the pager then turned its page, and Android reported
+  the focused text as not visible. The next swipe moved focus nowhere,
+  with no focus event, so the pass ended at 2 of 7. Now, when a swipe
+  finds no stop and TalkBack's focus is on an item not shown or on
+  none, the recorder uses Explore by Touch to put the focus back on the
+  latest stop of that direction still shown, preferring one outside
+  content that changes by itself. It checks that the focus landed there
+  and goes on swiping in the same direction, past the stops already
+  reached. This happens at most twice in a pass. The pass summary says
+  what happened, and the touch is not counted as reaching any item.
+- A screen investigated again from the start now waits for proposals
+  that are on a slide or page not shown. In the same run, Screen 1 was
+  matched again after the Session ending dialog while the pager showed
+  another page, so See discount had no match in any method. Matching by
+  place no longer takes another item of the same kind at the place
+  when the earlier item's words are now only on an item off the screen.
+  When such proposals remain, the recorder waits, with no input, for up
+  to 30 seconds for a tree in which they match again, and starts from
+  that tree. The match's summary says how long it waited and whether
+  they were shown.
+- Fixed a dialog's thin transparent edge stopping input testing. In the
+  same run, the Session ending dialog's window was 39 px wider than its
+  content on the right, and the pager behind it showed through there.
+  The picture tiles covering that strip are centred outside the window,
+  so the quiet watch never counted them as the screen beneath, and
+  testing stopped with 6% of the window's points changed. Now, for a
+  window that does not cover the display or has a window behind it, the
+  strips round its content, where it has no node but its root, are left
+  out of the picture checks whether or not they changed during the
+  watch, and the watch's summary says so.
+  All three were reproduced as general cases in unit tests that fail
+  before the fix and pass after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

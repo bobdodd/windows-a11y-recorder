@@ -830,7 +830,19 @@ slice's full test goes into a validation plan,
   column (`AndroidSlideTracker.Repainted`); and Explore by Touch and the
   tap skipped targets on a slide that was not shown at that moment, so
   each now waits, with no input, for the slide to be shown again
-  (`SlideBackAsync`), ahead of stage 2's slide child screens. The
+  (`SlideBackAsync`), ahead of stage 2's slide child screens.
+  The second c5381e0 run showed three more: a pager that turned its
+  page while TalkBack's focus was on it left the focus off the screen,
+  so the swipe pass now puts it back on the latest stop still shown, by
+  Explore by Touch, and goes on (`RecoverFocusAsync`); a screen matched
+  again after an interruption while its pager showed another page lost
+  a proposal, so matching by place no longer takes another item when
+  the earlier words are off the screen, and the recorder waits for the
+  proposal's page (`RematchShownAsync`,
+  `AndroidProposalTreeMatching.NotShown`); and a dialog's transparent
+  edge thinner than half a picture tile was not counted as the screen
+  beneath, so the strips round a modal window's content are left out of
+  its picture checks (`AndroidQuietWatch.Margins`). The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog

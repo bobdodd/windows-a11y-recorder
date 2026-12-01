@@ -125,6 +125,17 @@ The companion's version code matched the c5381e0 build, and the trees followed t
 
   Both cases fail at c5381e0 and pass with the fixes in the unit tests (**Checked**). The swipe and Tab passes still missed See events because slide 2 was not shown when they reached the carousel; slide child screens (stage 2, below) address that.
 
+### Second phone run at c5381e0
+
+The companion's version code was still the c5381e0 build's, so the fixes from the first c5381e0 run were not on the phone (**observed** in the recording). The pager happened to be reported with 3 slides. The Session ending dialog interrupted Screen 1 about 15 s in, as designed; the dialog was investigated and then Screen 1 again from the start. Swipe reached 2 of 7, Explore by Touch 6, Tab 6 and touch 6. Real findings: Tab reached See delivery, See gift cards and See discount on pager pages not shown, a swipe reached Offer 3 of 3 off the screen, New messages was not announced, carousel slide 3 has no words in the tree, and the pager moved while focused.
+
+- **Causes, from this run's recording,** each fixed as a general rule:
+  - **Swipe 2 of 7.** A left swipe reached Offer 3 of 3, the pager turned its page, and Android then reported the focused text as not visible. The next swipe moved focus nowhere, with no focus event (**observed**), and the pass ended. Now the pass puts TalkBack's focus back on the latest stop still shown, by Explore by Touch, and goes on swiping.
+  - **See discount with no match.** Screen 1 was matched again while the pager showed another page (**observed**). Matching by place no longer takes another page's button at the place, and the recorder waits, with no input, for the page with the model's button before starting.
+  - **Dialog testing stopped.** The pager showed through the dialog's 39 px transparent right edge, whose picture tiles are centred outside the window (**observed** from the frames), so the change there stopped testing. The strips round a modal window's content are now left out of its picture checks.
+
+  All three fail at c5381e0 and pass with the fixes in the unit tests (**Checked**).
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:
