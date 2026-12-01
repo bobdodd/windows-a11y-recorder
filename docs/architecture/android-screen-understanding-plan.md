@@ -502,6 +502,13 @@ Add to the Dynamic Fixture:
 
 Case 3 is covered by unit tests on recorded fixture data.
 
+The Dynamic Fixture's part is built (2026-12-01). The pager's pages
+not shown are moved off to either side and clipped, as a pager keeps
+its neighbouring pages. With the recorder as built, a backward step to
+a slide already seen closes the cycle early, so the slide count can be
+too low (**inference** from `AndroidSlideShow.Describe`); stepping
+slides by input is this stage's work.
+
 ### Done when
 
 Both in-window modals are overlay nodes, only the first is reported as

@@ -836,7 +836,10 @@ slice's full test goes into a validation plan,
   Stage 2 of that plan makes every slide a child screen of the screen it
   is on, investigated with the model first, whether or not its part of
   the tree has nodes, because a slide built as a picture can still show
-  a call to action.
+  a call to action. The Dynamic Fixture's screens for it are built: a
+  carousel that can be paused and stepped, with a real button on one
+  slide and a drawn button with no node on another, and a pager that can
+  only be stepped and keeps its hidden pages in the tree.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

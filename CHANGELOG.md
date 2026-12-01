@@ -379,6 +379,17 @@ Changes on `main` since 1.1.0, not yet released.
   report shows a crop of each slide with its tree text. The Dynamic
   Fixture's carousel now has a fourth slide whose words are only drawn,
   and fades between slides over about 0.8 seconds.
+- Added the Dynamic Fixture's screens for the planned slide child
+  screens of stage 2. The carousel gains Previous slide and Next slide
+  buttons beside Pause slides, a See events button on its second slide,
+  and a Join now button drawn on its fourth slide, with no node, whose
+  drawn area responds to a direct tap with a toast. A second carousel,
+  of three offers, is built as a pager: the pages not shown are moved
+  off to the side but kept in the tree with their buttons. It moves on
+  by itself, cannot be paused, and is stepped with Previous offer and
+  Next offer. The README gives the results expected from the recorder
+  as built, including a slide count that a backward step can make too
+  low, and from stage 2.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

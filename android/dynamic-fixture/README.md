@@ -1,6 +1,6 @@
 # Android dynamic fixture
 
-A small installable **Dynamic Fixture** app for the quiet watch of stage 1 in [Live Android investigation: complete screens and screen understanding](../../docs/architecture/android-screen-understanding-plan.md). Its one screen changes without input in known ways: a status line that is announced, one that is not, a carousel that moves on by itself, and a dialog that appears by itself after a delay. Two buttons give responses that do come from input, so the report can tell the two apart. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs and expected results are unchanged.
+A small installable **Dynamic Fixture** app for the quiet watch of stage 1, its slide show extension, and the slide child screens of stage 2 in [Live Android investigation: complete screens and screen understanding](../../docs/architecture/android-screen-understanding-plan.md). Its one screen changes without input in known ways: a status line that is announced, one that is not, two carousels that move on by themselves, and a dialog that appears by itself after a delay. Its buttons give responses that do come from input, so the report can tell the two apart. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs and expected results are unchanged.
 
 ## Build
 
@@ -15,7 +15,7 @@ The output is `artifacts\dynamic-fixture-app\output\a11yrecorder-dynamic-fixture
 
 ## Screen
 
-One native Views screen, portrait only, with no scrolling. The timers run only while the screen is in front, and each period is shorter than the 5 second quiet watch, so every status line and the carousel change at least once during it. From top to bottom:
+One native Views screen, portrait only, with no scrolling. The timers run only while the screen is in front, and each period is shorter than the 5 second quiet watch, so every status line and both carousels change at least once during it. From top to bottom:
 
 | Item | What it is | How it changes |
 | --- | --- | --- |
@@ -23,8 +23,10 @@ One native Views screen, portrait only, with no scrolling. The timers run only w
 | **Download progress: N%** | Text in a polite live region | Goes up by 10% every 4 seconds, from 0% to 100% and round again. Android sends each change to TalkBack as a live region change, so TalkBack announces it. |
 | **New messages: N** | Text with no live region | Goes up by one every 3 seconds. Nothing announces it. |
 | **Show notice** | Button | Each tap shows the toast "Notice shown". The toast is its only response. |
-| **Slide N of 4** | A coloured card with white text, not a control | Moves to the next of Morning offers, Weekend events, New arrivals and Members save 20%, changing colour, every 4 seconds. Each change fades the card out and in again over about 0.8 seconds, so the recorder's settle time is tested against a transition rather than an instant change; with the phone's animations turned off the change is instant. The fourth slide is only a picture: its words are drawn on the card and its text view is empty. The interval is Android's recommended accessibility timeout for a 4 second base, so it is longer if the phone's "Time to take action" setting is longer. The card does not stop while TalkBack's focus is on it. |
-| **Pause slides** | Button | Stops the carousel and becomes **Play slides**; a second tap starts it again. |
+| **Slide N of 4** | A coloured card with white text, not a control | Moves to the next of Morning offers, Weekend events, New arrivals and Members save 20%, changing colour, every 4 seconds. Each change fades the card out and in again over about 0.8 seconds, so the recorder's settle time is tested against a transition rather than an instant change; with the phone's animations turned off the change is instant. The fourth slide is only a picture: its words are drawn on the card and its text view is empty. The interval is Android's recommended accessibility timeout for a 4 second base, so it is longer if the phone's "Time to take action" setting is longer. The card does not stop while TalkBack's focus is on it. Slide 2 holds a real **See events** button, shown only on that slide, whose tap shows the toast "Events shown". Slide 4 also has a **Join now** button that is only drawn: it has no node, and a direct tap on its drawn area shows the toast "Joined". |
+| **Previous slide**, **Pause slides**, **Next slide** | Three buttons in a row | Previous slide and Next slide step the carousel at once, without the fade; a moving carousel then waits its full interval again. Pause slides stops the carousel and becomes **Play slides**; a second tap starts it again. |
+| **Offer N of 3** | A pager of three coloured pages, not a control | Free delivery, Gift cards and Student discount, each with its own button: **See delivery**, **See gift cards** and **See discount**, whose taps show the toasts "Free delivery shown", "Gift cards shown" and "Student discount shown". One page is shown; the other two are moved off to either side of the pager, clipped from the picture but kept in the tree with their buttons, as a pager keeps its neighbouring pages. It slides to its next page over half a second at the same interval as the carousel, and it cannot be paused. |
+| **Previous offer**, **Next offer** | Two buttons in a row | Slide the pager to its previous or next page; it then waits its full interval again. |
 | **Session ending** | Dialog with a **Continue** button | Appears by itself once per opening of the screen, 25 seconds after the screen first came to the front, counting only time in front. Continue, Back or a tap outside it closes it, and it does not come back until the app is opened again. |
 
 ## Expected results
@@ -54,6 +56,22 @@ With the slide show extension in [the plan](../../docs/architecture/android-scre
 - **WCAG 2.2.2 Pause, Stop, Hide** is not expected to be listed, because the Pause slides tap stopped it.
 - **End wait.** After the taps, the recorder follows the card for up to 30 seconds to see the cycle close; it does not stop by itself, so the wait ends when the cycle is seen or at its limit.
 
+With the Previous slide, Next slide and pager added for stage 2, the recorder as built at 97c0022 is also expected to show the following. This is **inference** from the code, not from a phone run:
+
+- **The pager is a second slide show** of 3 pages, with its own slides and period. The Pause slides tap does not stop it, so its pause check says so, and it is listed for review against WCAG 2.2.2, which is correct for a pager with no pause control.
+- **The slide count can be too low.** The recorder takes a slide shown again as the end of the cycle (`AndroidSlideShow.Describe`). A tap on Previous slide or Previous offer that goes back to a slide already seen, before the cycle has gone round, closes the cycle early, so the number of slides is reported as fewer than there are. Stepping slides by input is the work of stage 2.
+- **Slide controls are tested only as the first picture shows them.** See events, Join now and the pager buttons are tested only if the model proposes them from the screen's first picture, and a tap on one lands on whatever is shown at the time.
+- **The pager's hidden pages** are in the tree. Whether the swipe and Tab passes reach their buttons is not known until a phone run.
+
+### Slide child screens, stage 2 (planned, not built)
+
+With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:
+
+- **Carousel, case 1.** Pause slides is shown by the pause check to stop the carousel, so the recorder pauses it and steps to each of the 4 slides with Previous slide and Next slide, checking each step by picture. Slides 1 and 3 are expected to have no targets. Slide 2's See events is tested by every method. Slide 4's Join now is reported as drawn with no node, so not in the tree for TalkBack or Tab, and its direct tap is reported with the toast "Joined". Play slides is tapped at the end and the carousel is checked to move again.
+- **Pager, case 2.** It cannot be paused, so the recorder steps to each page with Previous offer and Next offer and checks by picture, before each input and each result, that the same page is still shown. A page that slides on during a test gives "the slide moved on" for that result, and the page is tried again once.
+- **Hidden pages.** On each page, the buttons of the two pages not shown are reported as in the tree, with whether swipe, Explore by Touch or Tab reached them.
+- **Hierarchy.** The navigation section lists the 4 slides and 3 pages under the fixture's screen, with the stepping controls as their edges.
+
 The run is expected to finish on the screen with every control tested. The only items for review are the unannounced New messages line, any proposed look-alike card, and the Session ending dialog as a change without input.
 
 The button was first labelled Show message. "Message" is one of the words that mark a consequential action (`SensitiveAction` in `AndroidScreenInvestigation.cs`, **Checked**), so the recorder did not tap it, and it was renamed Show notice on 2026-12-01 so its tap and toast are tested.
@@ -80,4 +98,5 @@ The app calls Android's recommended accessibility timeout once, for the carousel
 - **Announced and unannounced changes are told apart**, with the live region declaration, TalkBack's speech and announcement events kept as separate items.
 - **Periodic motion is described**, with its period and the pause control.
 - **A slide show is recognised and counted**, each slide pictured with its tree text, a picture-only slide flagged, the settle time tested against a fade, and the pause control checked by its effect and tapped again.
+- **Each slide is a child screen** (stage 2): a real button on one slide, a drawn button with no node on another, a slide show that can be paused and stepped, and a pager that can only be stepped and keeps its hidden pages in the tree.
 - **A window that appears by itself is its own node**, not a result of the last input, and the pass it interrupts says so.
