@@ -137,6 +137,8 @@ public sealed partial class AndroidInteractionExploration
                     order.Add(screen);
                 }
                 visits[screen] = visit;
+                graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
+                    report?.QuietWatch?.Items.Where(item => item.Moving).Select(item => item.Bounds) ?? []));
 
                 // A window that appeared without input is a node of its own, investigated next when it is the app's.
                 if (visit.Input?.Appeared is { } appeared && navigator.Unconfirmed is null)

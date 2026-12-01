@@ -28,13 +28,57 @@ public enum AndroidScreenKind
 /// a new screen, and runs of items with the same shape inside a list count once, so a longer list is the same
 /// screen. Android's window number is left out too, because Android gives a new number each time a screen
 /// opens. Two screens with the same window and the same shape are taken to be one screen; the rule is
-/// inference, stated in the report.
+/// inference, stated in the report. A screen with a slide show is also matched with the nodes inside the slide
+/// show's area left out (<see cref="ShapeWithout"/>), because each slide can hold different nodes.
 /// </summary>
 public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKind Kind, string WindowType,
     string? WindowTitle, string Shape, bool Partial)
 {
     /// <summary>A short, stable identity for the match. Equal keys mean the same screen.</summary>
     public string Key { get; } = Hash($"{PackageName}\n{Kind}\n{WindowType}\n{WindowTitle}\n{Shape}");
+
+    /// <summary>The tree the shape was read from, for matching with areas left out. Not part of the identity.</summary>
+    internal IReadOnlyList<AndroidTreeNode> Nodes { get; init; } = [];
+
+    /// <summary>Whether the window parts of the identity, all but the shape, are the same.</summary>
+    internal bool SameWindow(AndroidScreenSignature other) => PackageName == other.PackageName && Kind == other.Kind &&
+        WindowType == other.WindowType && WindowTitle == other.WindowTitle;
+
+    /// <summary>
+    /// The shape with every node inside one of <paramref name="areas"/> left out, with the nodes below it: a node
+    /// is inside when its centre is in the area and it is no bigger than the area, with a margin of a tenth of the
+    /// area's size or 16 pixels, whichever is more, for a picture region's edges.
+    /// </summary>
+    internal string ShapeWithout(IReadOnlyList<AndroidNodeBounds> areas)
+    {
+        static bool Inside(AndroidNodeBounds node, AndroidNodeBounds area)
+        {
+            var (width, height) = (area.Right - area.Left, area.Bottom - area.Top);
+            var (x, y) = (Math.Max(16, width / 10), Math.Max(16, height / 10));
+            var (centreX, centreY) = ((node.Left + node.Right) / 2, (node.Top + node.Bottom) / 2);
+            return centreX >= area.Left && centreX < area.Right && centreY >= area.Top && centreY < area.Bottom &&
+                node.Left >= area.Left - x && node.Right <= area.Right + x && node.Top >= area.Top - y && node.Bottom <= area.Bottom + y;
+        }
+        var left = new HashSet<int>(Nodes.Where(node => node.Parent is not null && areas.Any(area => Inside(node.Bounds, area)))
+            .Select(node => node.Index));
+        var parents = Nodes.ToDictionary(node => node.Index, node => node.Parent);
+        bool Out(int index)
+        {
+            for (int? at = index; at is { } here; at = parents.GetValueOrDefault(here))
+            {
+                if (left.Contains(here))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return ShapeOf(Nodes.Where(node => !Out(node.Index)).ToArray());
+    }
+
+    public bool Equals(AndroidScreenSignature? other) => other is not null && Key == other.Key && Partial == other.Partial;
+
+    public override int GetHashCode() => HashCode.Combine(Key, Partial);
 
     /// <summary>
     /// The signature of the app window under test, read from the same tree snapshot. Other windows on the main
@@ -54,7 +98,7 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
         var narrower = window.Bounds.Right - window.Bounds.Left < widest;
         var kind = below || narrower ? AndroidScreenKind.Dialog : AndroidScreenKind.Screen;
         return new(packageName, kind, window.TypeName, Clean(window.Title), ShapeOf(nodes),
-            app.Items is null || app.Items.Truncated || app.Items.MissingChildren > 0);
+            app.Items is null || app.Items.Truncated || app.Items.MissingChildren > 0) { Nodes = nodes };
     }
 
     /// <summary>The node for another app in front. One per app; its name is for the report only.</summary>

@@ -351,6 +351,18 @@ run on a phone.
   show and its number of slides. Each slide show's lines join its item
   in **Changes without input**, with one crop per slide, captioned with
   its time since arrival, its recording frame and its tree text.
+- **Screen identity across slides.** The first phone run of the
+  fixture at d1c7fd1 (**observed**) showed the starting screen taken for
+  a new Screen 2 after the dialog's Continue tap, because the See events
+  button is in the tree only on slide 2 and so the tree's shape was
+  different. Each screen now keeps the areas its quiet watch found
+  moving (`AndroidNavigationGraph.Moving`). When a screen's signature
+  matches no screen exactly, it is compared, in the same window, with
+  each screen's shape with the nodes inside those areas left out
+  (`AndroidScreenSignature.ShapeWithout`), so a screen is found again
+  on any slide (**Checked** by unit tests). A screen reached on
+  different slides before its own quiet watch has run has no areas yet
+  and can still be taken for two screens.
 
 ### Fixture
 

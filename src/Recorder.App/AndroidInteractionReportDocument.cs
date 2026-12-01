@@ -118,7 +118,9 @@ internal static class AndroidInteractionReportDocument
         {
             blocks.Heading(2, "App navigation");
             blocks.Paragraph("Screens are told apart by their window and the shape of their Android tree, not by their words, so " +
-                "two screens with the same shape are taken to be one: this is inference. Back was sent only on app screens " +
+                "two screens with the same shape are taken to be one: this is inference. On a screen whose quiet watch found a " +
+                "slide show or other moving content, the nodes inside its area are left out when matching, because each slide " +
+                "can hold different nodes, so the screen is the same whichever slide it shows. Back was sent only on app screens " +
                 "other than home, and every arrival was checked. Returns by the launcher entry or the tester are the " +
                 "recorder's, not the app's. A screen reached with Back counts as reached by each method that reached the " +
                 "screen Back was sent from, because Back is open to every user.");

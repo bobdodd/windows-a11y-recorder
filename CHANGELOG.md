@@ -390,6 +390,19 @@ Changes on `main` since 1.1.0, not yet released.
   Next offer. The README gives the results expected from the recorder
   as built, including a slide count that a backward step can make too
   low, and from stage 2.
+- Fixed Explore app taking its starting screen for a new screen when it
+  came back to it showing a different slide. A screen is known by its
+  window and the shape of its tree, and a control shown on only one
+  slide, such as the fixture's See events button, changed that shape.
+  After the Session ending dialog's Continue tap, the starting screen
+  was therefore named Screen 2, and the recorder asked the tester to
+  return the app to the dialog. The areas the quiet
+  watch finds moving by themselves are now kept with each screen, and a
+  screen that does not match exactly is matched again with the nodes
+  inside those areas left out, in the same window. The navigation
+  section says when a screen was found this way, as inference. A screen
+  reached on different slides before its own quiet watch can still be
+  taken for two screens.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

@@ -54,6 +54,39 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void AScreenShowingAnotherSlideIsTheSameScreenOnceItsSlideShowAreaIsKnown()
+    {
+        var card = new AndroidNodeBounds(0, 300, 1080, 700);
+        AndroidLiveWindowSnapshot Slide(bool button, bool extraOutside = false) => Window(1, "Fixture app", Display,
+            [Root(), Heading(1, "Dynamic fixture"),
+             Node(2, 0, "android.widget.FrameLayout") with { Bounds = card },
+             Node(3, 2, "android.widget.TextView") with { Bounds = card, Text = button ? "Slide 2 of 4" : "" },
+             .. button ? [Button(4, "See events", parent: 2) with { Bounds = new(400, 600, 680, 690) }] : Array.Empty<AndroidTreeNode>(),
+             .. extraOutside ? [Button(5, "More") with { Bounds = new(0, 900, 1080, 990) }] : Array.Empty<AndroidTreeNode>()]);
+
+        // The home screen was first seen on a slide with a button, and comes back on one without.
+        var graph = new AndroidNavigationGraph(Signature(Slide(button: true)), "Dynamic fixture");
+        Assert.NotEqual(Signature(Slide(button: true)).Key, Signature(Slide(button: false)).Key);
+        Assert.Null(graph.Find(Signature(Slide(button: false))));
+
+        graph.Moving(graph.Home, [card]);
+        Assert.Same(graph.Home, graph.Find(Signature(Slide(button: false))));
+        var (back, found) = graph.Arrive(Signature(Slide(button: false)), "Dynamic fixture");
+        Assert.Same(graph.Home, back);
+        Assert.False(found);
+        Assert.True(graph.Home.MatchedWithoutMoving);
+        Assert.Contains(graph.Describe(), line => line.Contains("matched with the nodes inside those areas left out (inference)"));
+
+        // A change outside the slide show's area is still another screen.
+        Assert.Null(graph.Find(Signature(Slide(button: false, extraOutside: true))));
+        // So is a dialog with the same shape.
+        var steady = Signature(Slide(button: false));
+        var dialog = new AndroidScreenSignature(PackageName, AndroidScreenKind.Dialog, steady.WindowType, steady.WindowTitle,
+            steady.Shape, Partial: false) { Nodes = steady.Nodes };
+        Assert.Null(graph.Find(dialog));
+    }
+
+    [Fact]
     public void AnIncompleteTreeIsMarkedPartial()
     {
         var window = Window(1, "Fixture app", Display, Root());

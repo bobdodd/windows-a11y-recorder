@@ -840,6 +840,10 @@ slice's full test goes into a validation plan,
   carousel that can be paused and stepped, with a real button on one
   slide and a drawn button with no node on another, and a pager that can
   only be stepped and keeps its hidden pages in the tree.
+  A screen that comes back showing another slide is found again: when
+  its signature matches no screen exactly, it is matched in the same
+  window with the nodes inside the areas its quiet watch found moving
+  left out (`AndroidNavigationGraph.cs`, `AndroidScreenSignature.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

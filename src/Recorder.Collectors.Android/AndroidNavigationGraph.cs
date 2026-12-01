@@ -69,6 +69,23 @@ public sealed class AndroidScreenNode
     /// <summary>The screen it appeared over, for a window that appeared without input.</summary>
     public AndroidScreenNode? AppearedOver { get; internal set; }
 
+    /// <summary>
+    /// The areas of the screen's slide shows and other moving content, from its quiet watch. Arrivals are matched to
+    /// the screen with the nodes inside these areas left out, so it is the same screen whichever slide is shown.
+    /// </summary>
+    public IReadOnlyList<AndroidNodeBounds> MovingAreas { get; private set; } = [];
+
+    /// <summary>Whether an arrival was matched to this screen only with its moving areas left out.</summary>
+    public bool MatchedWithoutMoving { get; internal set; }
+
+    internal string? SteadyShape { get; private set; }
+
+    internal void Moving(IReadOnlyList<AndroidNodeBounds> areas)
+    {
+        MovingAreas = areas;
+        SteadyShape = areas.Count == 0 ? null : Signature.ShapeWithout(areas);
+    }
+
     /// <summary>How many times the screen was investigated again from the start after a window interrupted it.</summary>
     public int Restarts { get; internal set; }
 
@@ -156,10 +173,37 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>The node for a screen the phone is on, added when no screen with the same signature is known.</summary>
     public (AndroidScreenNode Screen, bool Found) Arrive(AndroidScreenSignature signature, string label) =>
-        _byKey.TryGetValue(signature.Key, out var known) ? (known, false) : (Add(signature, label), true);
+        Find(signature) is { } known ? (known, false) : (Add(signature, label), true);
 
-    /// <summary>The known screen with this signature, or null; nothing is added.</summary>
-    public AndroidScreenNode? Find(AndroidScreenSignature signature) => _byKey.GetValueOrDefault(signature.Key);
+    /// <summary>
+    /// The known screen with this signature, or null; nothing is added. When no screen has the same signature, a
+    /// screen with moving areas whose shape matches with the nodes inside those areas left out is the one, as a
+    /// screen showing another slide of its slide show is.
+    /// </summary>
+    public AndroidScreenNode? Find(AndroidScreenSignature signature)
+    {
+        if (_byKey.TryGetValue(signature.Key, out var known))
+        {
+            return known;
+        }
+        var steady = _screens.FirstOrDefault(screen => screen.SteadyShape is { } shape && screen.Signature.SameWindow(signature) &&
+            signature.ShapeWithout(screen.MovingAreas) == shape);
+        if (steady is not null)
+        {
+            steady.MatchedWithoutMoving = true;
+        }
+        return steady;
+    }
+
+    /// <summary>Notes the areas of a screen's moving content, from its quiet watch, for matching later arrivals.</summary>
+    public void Moving(AndroidScreenNode screen, IEnumerable<AndroidNodeBounds> areas)
+    {
+        var known = screen.MovingAreas.Concat(areas).Distinct().ToArray();
+        if (known.Length > screen.MovingAreas.Count)
+        {
+            screen.Moving(known);
+        }
+    }
 
     /// <summary>
     /// Records that an action taken with one method left the phone on a screen. The first edge that reaches a
@@ -349,6 +393,11 @@ public sealed class AndroidNavigationGraph
                 .Select(edge => edge.To).Distinct().ToArray();
             var appearedOver = _edges.Where(edge => ReferenceEquals(edge.From, screen) && !edge.StaysOnScreen &&
                 edge.Method == AndroidNavigationMethod.WithoutInput).Select(edge => edge.To).Distinct().ToArray();
+            if (screen.MatchedWithoutMoving)
+            {
+                line += $" It was found again showing other content in {(screen.MovingAreas.Count == 1 ? "its slide show or moving area" : "its slide shows or moving areas")}, " +
+                    "matched with the nodes inside those areas left out (inference).";
+            }
             if (stays > 0)
             {
                 line += $" {Count(stays, "action")} stayed on it.";
