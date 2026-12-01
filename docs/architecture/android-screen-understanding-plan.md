@@ -2,7 +2,8 @@
 
 Written 2026-11-30, after the Explore app run at 8524a53 gave every node
 of the Navigation Fixture its expected result. It plans the next work on
-live screen investigation and app exploration. Nothing in it is built.
+live screen investigation and app exploration. Only the stage 1
+fixture is built so far.
 
 Each statement about today's recorder is marked as one of:
 
@@ -108,14 +109,19 @@ Android implementation plan and the project wiki.
 
 ### Fixture
 
-A Dynamic Fixture screen with:
+Built as the separate Dynamic Fixture app
+(`android/dynamic-fixture/README.md`), with:
 
-- a status line that changes every few seconds in a live region;
-- one that changes without a live region;
-- a button that shows a toast;
-- an auto-advancing carousel with a pause button;
-- a "session ending" dialog that appears after a delay, with a Continue
-  button.
+- a download progress line in a polite live region, every 4 seconds;
+- a new messages line with no live region, every 3 seconds;
+- a Show message button that shows a toast;
+- a carousel card that moves on every 4 seconds, by Android's
+  recommended accessibility timeout, with a Pause slides button;
+- a Session ending dialog with Continue, which appears by itself 25
+  seconds after the screen opens, once per opening.
+
+Every period is shorter than the 5 second quiet watch. The README gives
+the expected results for stage 1.
 
 ### Done when
 

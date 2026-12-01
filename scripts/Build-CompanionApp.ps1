@@ -49,6 +49,11 @@
     app, from android\navigation-fixture, with the same pinned tools and
     its own key.
 
+    -App dynamic-fixture builds the dynamic fixture app, a still screen
+    whose status lines, carousel and session dialog change without input,
+    from android\dynamic-fixture, with the same pinned tools and its own
+    key.
+
     Runs on Windows PowerShell 5.1 and on PowerShell 7 on Windows or Linux.
 
     See docs\architecture\android-implementation-plan.md, part 0.
@@ -56,7 +61,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture", "navigation-fixture")] [string] $App = "companion",
+    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture", "navigation-fixture", "dynamic-fixture")] [string] $App = "companion",
     [string] $WorkFolder = "",
     [string] $DownloadFolder = "",
     [string] $SigningFolder = "",
@@ -135,6 +140,17 @@ $apps = @{
         Key         = "navigation-fixture"
         Title       = "navigation fixture app"
         DisplayName = "Windows A11y Recorder navigation fixture"
+        MakeR       = $false
+    }
+    "dynamic-fixture" = @{
+        Source      = "dynamic-fixture"
+        WorkFolder  = "dynamic-fixture-app"
+        Package     = "io.github.bobdodd.a11yrecorder.dynamicfixture"
+        Apk         = "a11yrecorder-dynamic-fixture.apk"
+        Info        = "dynamic-fixture-app.txt"
+        Key         = "dynamic-fixture"
+        Title       = "dynamic fixture app"
+        DisplayName = "Windows A11y Recorder dynamic fixture"
         MakeR       = $false
     }
 }

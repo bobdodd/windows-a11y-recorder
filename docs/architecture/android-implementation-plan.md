@@ -811,6 +811,9 @@ slice's full test goes into a validation plan,
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in
   [Live Android investigation: complete screens and screen understanding](android-screen-understanding-plan.md).
+  Its stage 1 fixture is the separate dynamic fixture app
+  (`android/dynamic-fixture/README.md`), whose one screen changes without
+  input in known ways.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

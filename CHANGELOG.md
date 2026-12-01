@@ -300,6 +300,17 @@ Changes on `main` since 1.1.0, not yet released.
   time the phone repeated its current picture, observed evidence that
   the screen still looked like it then, and the screen checks use that
   time.
+- Added a separate dynamic fixture app for the planned quiet watch,
+  built with `scripts/Build-CompanionApp.ps1 -App dynamic-fixture`. Its
+  still screen changes without input: a download progress line in a
+  polite live region every 4 seconds, a new messages line with no live
+  region every 3 seconds, and a carousel card that moves on every 4
+  seconds, using Android's recommended accessibility timeout, with a
+  Pause slides button. A Show message button shows a toast. A Session
+  ending dialog with Continue appears by itself 25 seconds after the
+  screen opens, once per opening. The README gives the results stage 1
+  should produce, and what the recorder as built is expected to do. See
+  `android/dynamic-fixture/README.md`.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click
