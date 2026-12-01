@@ -21,7 +21,10 @@ public enum AndroidNavigationMethod
     Launcher,
 
     /// <summary>The tester put the app back on a screen, after the recorder asked for help.</summary>
-    Tester
+    Tester,
+
+    /// <summary>A window of the app appeared over a screen while the recorder was waiting, with no input to cause it.</summary>
+    WithoutInput
 }
 
 /// <summary>How much of a screen the exploration has investigated.</summary>
@@ -59,6 +62,18 @@ public sealed class AndroidScreenNode
 
     /// <summary>Why the screen was not explored or not fully investigated, for the report.</summary>
     public string? Note { get; internal set; }
+
+    /// <summary>When the window appeared without input, its timing; null for a window reached by an action.</summary>
+    public AndroidWindowAppearance? Appeared { get; internal set; }
+
+    /// <summary>The screen it appeared over, for a window that appeared without input.</summary>
+    public AndroidScreenNode? AppearedOver { get; internal set; }
+
+    /// <summary>How many times the screen was investigated again from the start after a window interrupted it.</summary>
+    public int Restarts { get; internal set; }
+
+    /// <summary>True while the screen waits to be investigated again from the start.</summary>
+    public bool Restarting { get; internal set; }
 
     public string Name => Kind switch
     {
@@ -186,6 +201,35 @@ public sealed class AndroidNavigationGraph
         screen.Note = note ?? screen.Note;
     }
 
+    /// <summary>
+    /// A window that appeared without input interrupted the screen's testing: it is investigated again from the
+    /// start, once. False when it already was, and the screen stays partly investigated.
+    /// </summary>
+    public bool Restart(AndroidScreenNode screen, int limit = 1)
+    {
+        if (screen.Restarts >= limit)
+        {
+            return false;
+        }
+        screen.Restarts++;
+        screen.Visits++;
+        screen.Restarting = true;
+        screen.Pending = new HashSet<int>();
+        screen.Progress = AndroidScreenProgress.NotInvestigated;
+        return true;
+    }
+
+    /// <summary>Records that a window appeared over a screen without input.</summary>
+    public void AppearedOver(AndroidScreenNode over, AndroidScreenNode window, AndroidWindowAppearance appearance)
+    {
+        Record(over, "Appeared without input", AndroidNavigationMethod.WithoutInput, window);
+        if (window.Appeared is null && window.FoundBy is null)
+        {
+            window.Appeared = appearance;
+            window.AppearedOver = over;
+        }
+    }
+
     /// <summary>Marks a screen the exploration will not route to again, with the reason for the report.</summary>
     public void GiveUp(AndroidScreenNode screen, string note)
     {
@@ -291,6 +335,8 @@ public sealed class AndroidNavigationGraph
                 edge.Method == AndroidNavigationMethod.Back);
             var found = screen.FoundBy is { } by ? $"first reached from {by.From.Name} by {by.Action} ({Word(by.Method)})" :
                 ReferenceEquals(screen, Home) ? "home" :
+                screen.Appeared is { } appeared && screen.AppearedOver is { } over ?
+                    $"appeared without input over {over.Name}, {appeared.Timing}" :
                 back is not null ? $"first reached with Back on {back.From.Name}" : "reached only by the launcher entry or the tester";
             var line = screen.Kind == AndroidScreenKind.OutsideApp ?
                 $"{screen.Name}: {screen.Signature.PackageName}, {found}; not explored." :
@@ -299,7 +345,10 @@ public sealed class AndroidNavigationGraph
             var stays = _edges.Where(edge => ReferenceEquals(edge.From, screen) && edge.StaysOnScreen).Select(edge => edge.Action).Distinct().Count();
             // Returns by the launcher entry or the tester are the recorder's, not the app's, so they lead nowhere.
             var leads = _edges.Where(edge => ReferenceEquals(edge.From, screen) && !edge.StaysOnScreen &&
-                edge.Method is not (AndroidNavigationMethod.Launcher or AndroidNavigationMethod.Tester)).Select(edge => edge.To).Distinct().ToArray();
+                edge.Method is not (AndroidNavigationMethod.Launcher or AndroidNavigationMethod.Tester or AndroidNavigationMethod.WithoutInput))
+                .Select(edge => edge.To).Distinct().ToArray();
+            var appearedOver = _edges.Where(edge => ReferenceEquals(edge.From, screen) && !edge.StaysOnScreen &&
+                edge.Method == AndroidNavigationMethod.WithoutInput).Select(edge => edge.To).Distinct().ToArray();
             if (stays > 0)
             {
                 line += $" {Count(stays, "action")} stayed on it.";
@@ -308,7 +357,19 @@ public sealed class AndroidNavigationGraph
             {
                 line += $" Leads to {string.Join(", ", leads.Select(to => to.Name))}.";
             }
-            if (screen.Kind != AndroidScreenKind.OutsideApp && !ReferenceEquals(screen, Home))
+            if (appearedOver.Length > 0)
+            {
+                line += $" {string.Join(" and ", appearedOver.Select(to => to.Name))} appeared over it without input.";
+            }
+            if (screen.Restarts > 0)
+            {
+                line += " A window that appeared without input interrupted its testing, so it was investigated again from the start.";
+            }
+            if (screen.FoundBy is null && screen.Appeared is not null)
+            {
+                line += " No input method reached it; it appeared by itself.";
+            }
+            else if (screen.Kind != AndroidScreenKind.OutsideApp && !ReferenceEquals(screen, Home))
             {
                 line += " " + string.Join("; ", Activations.Select(method => $"{Word(method)}: {Word(Reach(screen, method))}")) + ".";
             }
@@ -372,6 +433,7 @@ public sealed class AndroidNavigationGraph
         AndroidNavigationMethod.Keyboard => "keyboard",
         AndroidNavigationMethod.Back => "Back",
         AndroidNavigationMethod.Launcher => "the launcher entry",
+        AndroidNavigationMethod.WithoutInput => "no input",
         _ => "the tester"
     };
 

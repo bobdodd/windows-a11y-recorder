@@ -2,8 +2,8 @@
 
 Written 2026-11-30, after the Explore app run at 8524a53 gave every node
 of the Navigation Fixture its expected result. It plans the next work on
-live screen investigation and app exploration. Only the stage 1
-fixture is built so far.
+live screen investigation and app exploration. Stage 1 and its
+fixture are built; its phone run is still to come.
 
 Each statement about today's recorder is marked as one of:
 
@@ -92,8 +92,11 @@ Android implementation plan and the project wiki.
    discovery stopped before any input. The cause is **inference**:
    today's motion check counts a point as moving only when it changed
    within the last 2.2 seconds (`AndroidPreviewMotion.cs`), and the
-   fixture's status lines and card change every 3 or 4 seconds. A region keeps its exclusion while it
-   goes on changing at the period the watch saw.
+   fixture's status lines and card change every 3 or 4 seconds. The
+   ongoing rule, which needs 3 changes over at least 1 second, did not
+   fire either: discovery took about 2.9 seconds and testing 1.1
+   seconds, so each item changed only once. A region keeps its
+   exclusion while it goes on changing at the period the watch saw.
 4. **Windows that appear without input.** A window that arrives with no
    input in flight becomes its own graph node, "appeared without input",
    with the seconds since arrival and since the last input. The current
@@ -114,6 +117,66 @@ Android implementation plan and the project wiki.
    Content that changes on a period, such as a carousel, is reported
    with its period. Whether a pause control exists is a model proposal
    matched to the tree, marked as inference.
+
+### As built
+
+Built after the first phone run, before the second. Each point is
+**Checked** in the source named and by the unit tests in
+`AndroidInteractionExplorationTests.cs`, not yet on a phone.
+
+- **Quiet watch** (`AndroidQuietWatch.cs`). It runs after the model's
+  proposals are matched and before the first input. It counts 5 seconds
+  from the starting picture, so the time the model took counts too, and
+  it checks the scope as it goes. A node is watched when Android sent a
+  text, description or state description change for it in the app's
+  window, or when its text differs between the starting tree and the
+  tree at the end of the watch. A picture region is watched when its
+  tiles changed with no watched node there. A watched node is known by
+  its place, its class, view id and bounds, without its text, so a
+  target there can still be matched after it relabels itself.
+- **Attribution.** A watched node's text change is not a scope change.
+  A tap with no Android click whose response area is a watched area is
+  **No response**, with the sentence "the picture here changes by
+  itself, as the quiet watch saw, so a change after the tap was not
+  counted as a response". A toast from the app within 4 seconds of a tap
+  is added to the tap's evidence.
+- **Picture check.** Watched areas are left out of every picture
+  comparison and of the tap point check, while they go on changing: an
+  area keeps its place out of the check for twice its period, or the
+  watch's length, after its last change. No new motion is learned there.
+- **Windows that appear without input.** A new window of the app, or
+  another app's, that comes to the front with no tap, return or route in
+  flight stops the pass with "Testing was interrupted by a window that
+  appeared without input". The report gives the seconds since arrival
+  and since the last input, and the pass it came during. In app
+  exploration, an app window becomes its own node, reached by an edge
+  "Appeared without input" that is not an input method, and is
+  investigated next where it is. The screen it interrupted is
+  investigated again from the start, once, with the model's first
+  proposals matched again and no new model call. A window of another
+  package within 1 second before to 6 seconds after a toast from the app
+  is taken as the toast's window (**inference** from timing) and does
+  not stop testing. A sign-in screen is not told apart yet; that is
+  stage 5.
+- **Announcements.** Each watched text item states its live region
+  declaration, whether TalkBack spoke the new text (from the speech
+  lines the TalkBack log gives, matched by the cause event's time or by
+  text within 8 seconds), and whether an announcement event carried it.
+  Text with no live region and no speech or announcement is listed for
+  review, unless most of its area moved at once, as a carousel's slide.
+- **Timeouts and moving content.** A region that changes on a period is
+  reported with its period. A matched proposal whose label has pause,
+  stop, play, resume or freeze is named as a possible pause control
+  (**inference** from the label). When it stopped changing after a tap,
+  the report says so as timing, not proof. The APK's timeout call sites
+  are not read during live investigation; the report says the APK check
+  lists them as an APK-wide declaration. This differs from change 6,
+  which put them beside the window.
+- **Report.** A **Changes without input** section follows **How the test
+  ran**, with a crop of the model input screenshot for each item. The
+  summary adds a **Changes without input** review group and count line.
+  The exploration report says when a screen was investigated again
+  after an interruption.
 
 ### Fixture
 

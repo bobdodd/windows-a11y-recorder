@@ -27,6 +27,36 @@ internal sealed class AndroidTalkBackSignals
 
     public long Cursor { get { lock (_gate) { return _cursor; } } }
 
+    /// <summary>The index of the last event observed, 0 before the first or after a gap.</summary>
+    public long EventIndex { get { lock (_gate) { return _index; } } }
+
+    // Changes Android reports without being asked, for the quiet watch: text, description and state description
+    // changes, announcements and toasts. Kept apart from the queue above, so the passes that read it are unchanged.
+    private const int ChangeCapacity = 1024;
+    internal const string ContentChanged = "TYPE_WINDOW_CONTENT_CHANGED";
+    internal const string Announcement = "TYPE_ANNOUNCEMENT";
+    internal const string Notification = "TYPE_NOTIFICATION_STATE_CHANGED";
+    private readonly Queue<AndroidAccessibilityEvent> _changes = new();
+    private long _changeGapAt;
+
+    /// <summary>A text (2), description (4) or state description (0x40) change, an announcement or a notification such as a toast.</summary>
+    internal static bool IsChange(AndroidAccessibilityEvent item) =>
+        item.EventTypeName is Announcement or Notification ||
+        item.EventTypeName == ContentChanged && (item.ContentChangeTypes & (0x2 | 0x4 | 0x40)) != 0;
+
+    /// <summary>
+    /// The changes with an event index after <paramref name="eventIndex"/>. Complete is false when events were missed
+    /// after it or older changes were dropped to stay within the capacity.
+    /// </summary>
+    public (AndroidAccessibilityEvent[] Events, bool Complete) ChangesAfter(long eventIndex)
+    {
+        lock (_gate)
+        {
+            var dropped = _changes.Count == ChangeCapacity && _changes.Peek().Index > eventIndex + 1;
+            return (_changes.Where(item => item.Index > eventIndex).ToArray(), !dropped && _changeGapAt <= eventIndex);
+        }
+    }
+
     /// <summary>
     /// A list's selection moving, which is how a focused list answers Tab. Kept for the screen investigation's Tab pass;
     /// the TalkBack swipe pass below passes over it, as it did before these events were kept.
@@ -40,8 +70,17 @@ internal sealed class AndroidTalkBackSignals
             if (item is null || (_index > 0 && item.Index != _index + 1))
             {
                 Keep(null);
+                _changeGapAt = Math.Max(_changeGapAt, Math.Max(_index, (item?.Index ?? 1) - 1));
             }
             _index = item?.Index ?? 0;
+            if (item is not null && IsChange(item))
+            {
+                if (_changes.Count == ChangeCapacity)
+                {
+                    _changes.Dequeue();
+                }
+                _changes.Enqueue(item);
+            }
             if (item is not null && (item.EventTypeName is Focus or "TYPE_VIEW_FOCUSED" or "TYPE_VIEW_HOVER_ENTER" or
                 "TYPE_TOUCH_EXPLORATION_GESTURE_START" or "TYPE_TOUCH_EXPLORATION_GESTURE_END" or "TYPE_VIEW_SCROLLED" or
                 AndroidAccessibilityRecords.WindowStateChangedName or "TYPE_VIEW_CLICKED" or "TYPE_VIEW_LONG_CLICKED" or

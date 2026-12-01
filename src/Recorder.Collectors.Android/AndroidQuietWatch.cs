@@ -1,0 +1,732 @@
+using System.Diagnostics;
+using Recorder.Contracts;
+using NodeKey = Recorder.Collectors.Android.AndroidTalkBackExploration.NodeKey;
+
+namespace Recorder.Collectors.Android;
+
+public enum AndroidSelfChangeKind
+{
+    /// <summary>A node whose text, description or state description changed.</summary>
+    Text,
+    /// <summary>A region of the picture that changed with no node's text changing there.</summary>
+    Picture
+}
+
+/// <summary>
+/// Something on the screen under test that changed with no input from the recorder, first seen by the quiet watch.
+/// Each sentence states its evidence: a declaration of the app, an observation, or inference.
+/// </summary>
+public sealed record AndroidSelfChange(AndroidSelfChangeKind Kind, AndroidNodeBounds Bounds, int WatchChanges)
+{
+    /// <summary>The node's latest text, description or state description; null for a picture region.</summary>
+    public string? Label { get; init; }
+    public string? ClassName { get; init; }
+    /// <summary>The values seen in order, starting with the value on the starting screen when it is known.</summary>
+    public IReadOnlyList<string> Values { get; init; } = [];
+    /// <summary>Changes seen after the watch, while testing went on.</summary>
+    public int LaterChanges { get; init; }
+    /// <summary>The middle gap between changes, in seconds, when at least two were seen.</summary>
+    public double? PeriodSeconds { get; init; }
+    /// <summary>True when most of the item's area changed in the picture at once, as a carousel's slide does.</summary>
+    public bool Moving { get; init; }
+    /// <summary>Android's live region setting: 0 none, 1 polite, 2 assertive; null for a picture region.</summary>
+    public int? LiveRegion { get; init; }
+    public string Declaration { get; init; } = "";
+    public string Speech { get; init; } = "";
+    public string AnnouncementEvent { get; init; } = "";
+    /// <summary>Why the item is listed for review, or null.</summary>
+    public string? Review { get; init; }
+    /// <summary>A sentence on the item stopping after a tap, as timing, not proof of cause.</summary>
+    public string? Stopped { get; init; }
+    /// <summary>A sentence naming a proposed control that may pause the item, as inference.</summary>
+    public string? PauseControl { get; init; }
+
+    /// <summary>The item's name for the report: its latest text, or where a picture region is.</summary>
+    public string Name => Label is { Length: > 0 } label ? $"\"{label}\"" :
+        $"Picture region at {Bounds.Left},{Bounds.Top} to {Bounds.Right},{Bounds.Bottom}";
+}
+
+public sealed record AndroidQuietWatchReport(double Seconds, IReadOnlyList<AndroidSelfChange> Items, string Summary)
+{
+    /// <summary>Toasts the app showed during the watch, by Android's notification event.</summary>
+    public IReadOnlyList<string> Toasts { get; init; } = [];
+    /// <summary>Announcement events from the app during the watch, by their text.</summary>
+    public IReadOnlyList<string> Announcements { get; init; } = [];
+}
+
+/// <summary>A window that came to the front while no activating input was in flight.</summary>
+public sealed record AndroidWindowAppearance(double SinceArrival, double? SinceInput, string? LastInput, string Pass, string What)
+{
+    public string Sentence => $"{What} appeared without input about {Seconds(SinceArrival)} after the recorder arrived on the screen" +
+        (SinceInput is { } input ? $" and {Seconds(input)} after its last input ({LastInput ?? "an input"})" : ", before any input") + ".";
+
+    /// <summary>The timing alone, for the navigation section.</summary>
+    public string Timing => $"about {Seconds(SinceArrival)} after the recorder arrived" +
+        (SinceInput is { } input ? $" and {Seconds(input)} after its last input" : ", before any input") + $", during {Pass}";
+
+    public static string Seconds(double value) => value < 10 ? $"{value:0.0} s" : $"{Math.Round(value):0} s";
+}
+
+/// <summary>
+/// The quiet watch's evidence for one screen: the nodes whose text changed by themselves, by Android's content change
+/// events in the app window and by the starting and later trees, and the picture regions that changed with no such
+/// node. After the watch it goes on following the same nodes and regions, so their changes are never credited to an
+/// input, and a region keeps its place out of the picture check while it goes on changing at the period seen.
+/// </summary>
+internal sealed class AndroidQuietWatch
+{
+    private const int Tiles = AndroidPreviewSample.Columns * AndroidPreviewSample.Rows;
+    private const long Cluster = 500_000_000;
+
+    internal sealed class Item(AndroidSelfChangeKind kind, AndroidNodeBounds bounds)
+    {
+        public AndroidSelfChangeKind Kind { get; } = kind;
+        public AndroidNodeBounds Bounds { get; set; } = bounds;
+        public NodeKey? Place { get; init; }
+        public string? ClassName { get; set; }
+        public int? LiveRegion { get; set; }
+        public bool TreeOnly { get; init; }
+        /// <summary>Text changes by event: phone time, event index, event time and the new value.</summary>
+        public List<(long Time, long Event, long EventMilliseconds, string Value)> Changes { get; } = [];
+        public List<string> Values { get; } = [];
+        public bool[] Area { get; } = new bool[Tiles];
+        public Dictionary<int, List<long>> TileTimes { get; } = [];
+        public long LastChange { get; set; }
+        public int WatchChanges { get; set; }
+        public bool Moving { get; set; }
+
+        public IEnumerable<long> PictureTimes => Clusters(TileTimes.Values.SelectMany(times => times));
+
+        public IReadOnlyList<long> Times => Kind == AndroidSelfChangeKind.Text && Changes.Count > 0 ?
+            Changes.Select(change => change.Time).ToArray() : PictureTimes.ToArray();
+
+        public void Note(string value)
+        {
+            if (Values.Count == 0 || Values[^1] != value)
+            {
+                Values.Add(value);
+            }
+        }
+    }
+
+    private long _eventSeen;
+    private long _pictureSeen;
+
+    private AndroidQuietWatch(TimeSpan length, AndroidInteractionSnapshot start, long startPhone, long endPhone)
+    {
+        Length = length;
+        Start = start;
+        StartPhone = startPhone;
+        EndPhone = endPhone;
+    }
+
+    public TimeSpan Length { get; }
+    public AndroidInteractionSnapshot Start { get; }
+    public long StartPhone { get; }
+    public long EndPhone { get; }
+    public List<Item> Items { get; } = [];
+    public HashSet<NodeKey> Places { get; } = [];
+    public List<(long Time, string Text)> Toasts { get; } = [];
+    public List<(long Time, string Text)> Announcements { get; } = [];
+    public bool EventsComplete { get; private set; } = true;
+
+    /// <summary>The areas left out of picture comparisons, live or not.</summary>
+    public IReadOnlyList<AndroidNodeBounds> Areas => Items.Select(item => item.Bounds).ToArray();
+
+    /// <summary>The areas of items still changing at the period the watch saw, at phone time <paramref name="now"/>.</summary>
+    public IReadOnlyList<AndroidNodeBounds> LiveAreas(long now) => Items
+        .Where(item => now - item.LastChange <= Hold(item)).Select(item => item.Bounds).ToArray();
+
+    public bool[] AllTiles()
+    {
+        var tiles = new bool[Tiles];
+        foreach (var item in Items)
+        {
+            for (var tile = 0; tile < Tiles; tile++)
+            {
+                tiles[tile] |= item.Area[tile];
+            }
+        }
+        return tiles;
+    }
+
+    private long Hold(Item item) => Math.Max(Length.Ticks * 100, 2 * (long)((Period(item.Times) ?? 0) * 1e9));
+
+    internal static NodeKey PlaceOf(AndroidAccessibilityNode node) => NodeKey.Of(node) with { Text = null, Description = null };
+
+    internal static string? Value(AndroidAccessibilityNode? node, int types = 0) => node is null || node.Password ? null :
+        (types & 0x2) != 0 ? node.Text :
+        (types & 0x4) != 0 ? node.ContentDescription :
+        (types & 0x40) != 0 ? node.StateDescription :
+        node.Text ?? node.ContentDescription ?? node.StateDescription;
+
+    private static string Joined(AndroidTreeNode node) => string.Join(" | ", node.Text, node.ContentDescription, node.StateDescription);
+
+    /// <summary>
+    /// Builds the watch from the starting snapshot, the snapshot at the end of the watch, the changes Android reported
+    /// after the start and the picture tiles' change times.
+    /// </summary>
+    internal static AndroidQuietWatch Build(TimeSpan length, AndroidInteractionSnapshot start, AndroidInteractionSnapshot end,
+        (AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles)
+    {
+        var startPhone = start.Frame?.PhoneNanoseconds ?? 0;
+        var endPhone = Math.Max(startPhone, end.Frame?.PhoneNanoseconds ?? startPhone);
+        var watch = new AndroidQuietWatch(length, start, startPhone, endPhone)
+        {
+            _eventSeen = start.EventIndex,
+            _pictureSeen = endPhone,
+            EventsComplete = changes.Complete
+        };
+        var window = start.App.Window;
+        var startNodes = Unique(start.App.Items?.Nodes ?? []);
+        var endNodes = Unique(end.App.Items?.Nodes ?? []);
+        var byPlace = new Dictionary<NodeKey, Item>();
+
+        foreach (var entry in changes.Events)
+        {
+            watch._eventSeen = Math.Max(watch._eventSeen, entry.Index);
+            if (watch.Other(entry))
+            {
+                continue;
+            }
+            if (!Mine(entry, start) || entry.Source is not { } source || Value(source, entry.ContentChangeTypes) is not { } value)
+            {
+                continue;
+            }
+            var place = PlaceOf(source);
+            if (!byPlace.TryGetValue(place, out var item))
+            {
+                item = new Item(AndroidSelfChangeKind.Text, Clip(source.Bounds, window.Bounds))
+                {
+                    Place = place,
+                    ClassName = source.ClassName,
+                    LiveRegion = source.LiveRegion
+                };
+                if (startNodes.TryGetValue(place, out var before) && Value(before, entry.ContentChangeTypes) is { } first)
+                {
+                    item.Note(first);
+                }
+                byPlace[place] = item;
+            }
+            item.LiveRegion = Math.Max(item.LiveRegion ?? 0, source.LiveRegion);
+            if (item.Values.Count == 0 || item.Values[^1] != value)
+            {
+                item.Note(value);
+                item.Changes.Add((entry.ReceivedPhoneNanoseconds, entry.Index, entry.EventTimeMilliseconds, value));
+            }
+        }
+        foreach (var (place, node) in startNodes)
+        {
+            if (!byPlace.ContainsKey(place) && endNodes.TryGetValue(place, out var later) && !node.Password &&
+                Joined(node) != Joined(later) && Value(later) is { } now)
+            {
+                var item = new Item(AndroidSelfChangeKind.Text, Clip(later.Bounds, window.Bounds))
+                {
+                    Place = place,
+                    ClassName = later.ClassName,
+                    LiveRegion = later.LiveRegion,
+                    TreeOnly = true
+                };
+                if (Value(node) is { } first)
+                {
+                    item.Note(first);
+                }
+                item.Note(now);
+                byPlace[place] = item;
+            }
+        }
+        foreach (var item in byPlace.Values.Where(item => item.Changes.Count > 0 || item.TreeOnly))
+        {
+            item.WatchChanges = item.TreeOnly ? 1 : item.Changes.Count;
+            item.LastChange = item.TreeOnly ? endPhone : item.Changes[^1].Time;
+            watch.Items.Add(item);
+            watch.Places.Add(item.Place!);
+        }
+
+        if (tiles is { } picture && picture.Width > 0 && picture.Height > 0)
+        {
+            foreach (var item in watch.Items)
+            {
+                new AndroidPictureExclusion(item.Bounds).Mark(item.Area, picture.Width, picture.Height);
+            }
+            var unassigned = new bool[Tiles];
+            var times = new List<long>[Tiles];
+            for (var tile = 0; tile < Tiles; tile++)
+            {
+                var seen = picture.Times[tile].Where(time => time > startPhone && time <= endPhone).ToList();
+                if (seen.Count == 0)
+                {
+                    continue;
+                }
+                var box = TileBounds(tile, picture.Width, picture.Height);
+                var (x, y) = ((box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2);
+                if (!Within(window.Bounds, x, y) || start.Occluders.Concat(end.Occluders).Any(area => Within(area, x, y)))
+                {
+                    continue;
+                }
+                // A tile that a changing node overlaps is that node's, as text that grows into the next tile row is.
+                var owner = watch.Items.Where(item => Overlap(item.Bounds, box) > 0)
+                    .OrderByDescending(item => Overlap(item.Bounds, box))
+                    .ThenBy(item => (long)(item.Bounds.Right - item.Bounds.Left) * (item.Bounds.Bottom - item.Bounds.Top))
+                    .FirstOrDefault();
+                if (owner is not null)
+                {
+                    owner.TileTimes[tile] = seen;
+                }
+                else
+                {
+                    unassigned[tile] = true;
+                    times[tile] = seen;
+                }
+            }
+            foreach (var region in Regions(unassigned))
+            {
+                var bounds = region.Select(tile => TileBounds(tile, picture.Width, picture.Height))
+                    .Aggregate((a, b) => new(Math.Min(a.Left, b.Left), Math.Min(a.Top, b.Top), Math.Max(a.Right, b.Right), Math.Max(a.Bottom, b.Bottom)));
+                var item = new Item(AndroidSelfChangeKind.Picture, Clip(bounds, window.Bounds)) { Moving = true };
+                foreach (var tile in region)
+                {
+                    item.Area[tile] = true;
+                    item.TileTimes[tile] = times[tile];
+                }
+                item.WatchChanges = item.PictureTimes.Count();
+                item.LastChange = item.PictureTimes.Max();
+                watch.Items.Add(item);
+            }
+            foreach (var item in watch.Items.Where(item => item.Kind == AndroidSelfChangeKind.Text))
+            {
+                item.Moving = Moves(item);
+                if (item.TileTimes.Count > 0)
+                {
+                    item.LastChange = Math.Max(item.LastChange, item.TileTimes.Values.SelectMany(seen => seen).Max());
+                }
+            }
+        }
+        return watch;
+    }
+
+    /// <summary>
+    /// Follows the watched nodes and regions after the watch: their text changes by Android's events, and their picture
+    /// by the tiles' change times, through phone time <paramref name="until"/>. Toasts and announcements are kept too.
+    /// </summary>
+    public void Refresh((AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles, long until)
+    {
+        EventsComplete &= changes.Complete;
+        foreach (var entry in changes.Events.Where(entry => entry.Index > _eventSeen))
+        {
+            _eventSeen = entry.Index;
+            if (Other(entry) || !Mine(entry, Start) || entry.Source is not { } source ||
+                Value(source, entry.ContentChangeTypes) is not { } value)
+            {
+                continue;
+            }
+            var place = PlaceOf(source);
+            if (Items.FirstOrDefault(item => item.Place == place) is { } item && (item.Values.Count == 0 || item.Values[^1] != value))
+            {
+                item.Note(value);
+                item.Changes.Add((entry.ReceivedPhoneNanoseconds, entry.Index, entry.EventTimeMilliseconds, value));
+                item.LastChange = Math.Max(item.LastChange, entry.ReceivedPhoneNanoseconds);
+            }
+        }
+        if (tiles is { } picture && until > _pictureSeen)
+        {
+            foreach (var item in Items)
+            {
+                for (var tile = 0; tile < Tiles; tile++)
+                {
+                    if (!item.Area[tile])
+                    {
+                        continue;
+                    }
+                    var seen = picture.Times[tile].Where(time => time > _pictureSeen && time <= until).ToArray();
+                    if (seen.Length == 0)
+                    {
+                        continue;
+                    }
+                    if (!item.TileTimes.TryGetValue(tile, out var list))
+                    {
+                        item.TileTimes[tile] = list = [];
+                    }
+                    list.AddRange(seen);
+                    item.LastChange = Math.Max(item.LastChange, seen.Max());
+                }
+            }
+            _pictureSeen = until;
+        }
+    }
+
+    /// <summary>A toast or announcement from the app, kept for the report; true when the event is one of those.</summary>
+    private bool Other(AndroidAccessibilityEvent entry)
+    {
+        if (entry.PackageName != Start.PackageName)
+        {
+            return entry.EventTypeName is AndroidTalkBackSignals.Announcement or AndroidTalkBackSignals.Notification;
+        }
+        if (entry.EventTypeName == AndroidTalkBackSignals.Announcement)
+        {
+            Announcements.Add((entry.ReceivedPhoneNanoseconds, string.Join(" ", entry.Text).Trim()));
+            return true;
+        }
+        if (entry.EventTypeName == AndroidTalkBackSignals.Notification)
+        {
+            if (IsToast(entry))
+            {
+                Toasts.Add((entry.ReceivedPhoneNanoseconds, string.Join(" ", entry.Text).Trim()));
+            }
+            return true;
+        }
+        return false;
+    }
+
+    internal static bool IsToast(AndroidAccessibilityEvent entry) =>
+        entry.EventTypeName == AndroidTalkBackSignals.Notification && entry.ClassName?.Contains("Toast", StringComparison.Ordinal) == true;
+
+    private static bool Mine(AndroidAccessibilityEvent entry, AndroidInteractionSnapshot start) =>
+        entry.EventTypeName == AndroidTalkBackSignals.ContentChanged && entry.WindowId == start.App.Window.Id &&
+        entry.PackageName == start.PackageName;
+
+    private static Dictionary<NodeKey, AndroidTreeNode> Unique(IEnumerable<AndroidTreeNode> nodes) => nodes
+        .Where(node => node.VisibleToUser).GroupBy(PlaceOf).Where(group => group.Count() == 1)
+        .ToDictionary(group => group.Key, group => group.Single());
+
+    // Most of the item's area changing at once is a slide or colour change, not new text in the same place.
+    private static bool Moves(Item item)
+    {
+        var area = item.Area.Count(value => value);
+        if (area == 0 || item.TileTimes.Count == 0)
+        {
+            return false;
+        }
+        return item.PictureTimes.Any(time => item.TileTimes.Values.Count(times =>
+            times.Any(seen => Math.Abs(seen - time) <= Cluster)) * 2 >= area);
+    }
+
+    /// <summary>The first time of each run of times no more than half a second apart.</summary>
+    internal static IEnumerable<long> Clusters(IEnumerable<long> times)
+    {
+        long? last = null;
+        foreach (var time in times.Order())
+        {
+            if (last is null || time - last > Cluster)
+            {
+                yield return time;
+            }
+            last = time;
+        }
+    }
+
+    /// <summary>The middle gap between changes, in seconds, or null with fewer than two.</summary>
+    internal static double? Period(IReadOnlyList<long> times)
+    {
+        var ordered = times.Order().ToArray();
+        if (ordered.Length < 2)
+        {
+            return null;
+        }
+        var gaps = ordered.Zip(ordered.Skip(1), (a, b) => (b - a) / 1e9).Order().ToArray();
+        return gaps.Length % 2 == 1 ? gaps[gaps.Length / 2] : (gaps[gaps.Length / 2 - 1] + gaps[gaps.Length / 2]) / 2;
+    }
+
+    internal static AndroidNodeBounds TileBounds(int tile, int width, int height)
+    {
+        const int columns = AndroidPreviewSample.Columns, rows = AndroidPreviewSample.Rows;
+        int row = tile / columns, col = tile % columns;
+        return new(col * width / columns, row * height / rows, (col + 1) * width / columns, (row + 1) * height / rows);
+    }
+
+    private static IEnumerable<int[]> Regions(bool[] tiles)
+    {
+        const int columns = AndroidPreviewSample.Columns, rows = AndroidPreviewSample.Rows;
+        var seen = new bool[Tiles];
+        for (var first = 0; first < Tiles; first++)
+        {
+            if (!tiles[first] || seen[first])
+            {
+                continue;
+            }
+            var region = new List<int>();
+            var pending = new Stack<int>();
+            seen[first] = true;
+            pending.Push(first);
+            while (pending.TryPop(out var tile))
+            {
+                region.Add(tile);
+                int row = tile / columns, col = tile % columns;
+                for (var dy = -1; dy <= 1; dy++)
+                {
+                    for (var dx = -1; dx <= 1; dx++)
+                    {
+                        int r = row + dy, c = col + dx;
+                        if (r >= 0 && r < rows && c >= 0 && c < columns && tiles[r * columns + c] && !seen[r * columns + c])
+                        {
+                            seen[r * columns + c] = true;
+                            pending.Push(r * columns + c);
+                        }
+                    }
+                }
+            }
+            yield return region.ToArray();
+        }
+    }
+
+    private static long Overlap(AndroidNodeBounds a, AndroidNodeBounds b) =>
+        AndroidInteractionInventory.Intersection(a, b) is { } shared ? (long)(shared.Right - shared.Left) * (shared.Bottom - shared.Top) : 0;
+
+    private static bool Within(AndroidNodeBounds box, int x, int y) => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom;
+
+    private static AndroidNodeBounds Clip(AndroidNodeBounds box, AndroidNodeBounds window) =>
+        AndroidInteractionInventory.Intersection(box, window) ?? box;
+
+    /// <summary>
+    /// The report's view of the watch at the end of testing. <paramref name="speech"/> is null when TalkBack's speech
+    /// was not collected; <paramref name="talkBackOn"/> holds the phone times the recorder had TalkBack on.
+    /// </summary>
+    internal AndroidQuietWatchReport Report(IReadOnlyList<AndroidTalkBackFragment>? speech,
+        IReadOnlyList<(long From, long? Until)> talkBackOn, long endPhone,
+        IReadOnlyList<(long Time, string Target, int X, int Y)> taps, IReadOnlyList<string> pauseControls)
+    {
+        var items = new List<AndroidSelfChange>();
+        foreach (var item in Items)
+        {
+            var times = item.Times;
+            var period = Period(times);
+            var later = times.Count(time => time > EndPhone);
+            var label = item.Kind == AndroidSelfChangeKind.Text ? item.Values.LastOrDefault() : null;
+            var change = new AndroidSelfChange(item.Kind, item.Bounds, item.WatchChanges)
+            {
+                Label = label,
+                ClassName = item.ClassName,
+                Values = item.Values.ToArray(),
+                LaterChanges = later,
+                PeriodSeconds = period,
+                Moving = item.Moving,
+                LiveRegion = item.LiveRegion
+            };
+            if (item.Kind == AndroidSelfChangeKind.Text)
+            {
+                change = change with
+                {
+                    Declaration = item.LiveRegion switch
+                    {
+                        1 => "Declared a polite live region (declaration).",
+                        2 => "Declared an assertive live region (declaration).",
+                        _ => "Declared no live region (declaration)."
+                    },
+                    Speech = SpeechSentence(item, speech, talkBackOn, endPhone, out var spoken, out var knownOn),
+                    AnnouncementEvent = AnnouncementSentence(item, out var announced)
+                };
+                var unannounced = spoken == 0 && announced == 0;
+                var heard = speech is { Count: > 0 } && item.Changes.Count > 0 && knownOn > 0;
+                change = change with
+                {
+                    Review = item.Moving ? null :
+                        unannounced && item.LiveRegion is null or 0 ? (heard ?
+                            "it changed without input and was not announced: no live region, no TalkBack speech of it and no announcement event" :
+                            "it changed without input with no live region and no announcement event; whether TalkBack spoke it is unavailable") :
+                        unannounced && knownOn > 0 ?
+                            "it declared a live region, but TalkBack did not speak it while TalkBack was known to be on" : null
+                };
+            }
+            if (item.Moving && period is { } every)
+            {
+                change = change with
+                {
+                    PauseControl = pauseControls.Count == 0 ? "The model proposed no control whose label suggests it pauses or stops this content (inference from the labels)." :
+                        $"The model proposed {string.Join(" and ", pauseControls.Select(label => $"\"{label}\""))}, matched to the Android tree, " +
+                        "whose label suggests it pauses or stops moving content (inference from the label).",
+                    Stopped = StoppedSentence(times, every, endPhone, taps)
+                };
+            }
+            items.Add(change);
+        }
+        var seconds = Math.Round(Length.TotalSeconds, 1);
+        var count = items.Count;
+        var summary = $"The screen was watched for {seconds:0.#} s before any input. " +
+            (count == 0 ? "Nothing on it changed by itself." :
+                $"{(count == 1 ? "1 item" : $"{count} items")} changed by {(count == 1 ? "itself" : "themselves")}, so " +
+                "their changes are not credited to any input and their areas were left out of the picture check while they went on changing.") +
+            (EventsComplete ? "" : " Some of Android's change events were missed, so the list may be incomplete.");
+        return new(seconds, items, summary)
+        {
+            Toasts = Toasts.Where(toast => toast.Time <= EndPhone).Select(toast => toast.Text).ToArray(),
+            Announcements = Announcements.Where(entry => entry.Time <= EndPhone).Select(entry => entry.Text).ToArray()
+        };
+    }
+
+    private static string SpeechSentence(Item item, IReadOnlyList<AndroidTalkBackFragment>? speech,
+        IReadOnlyList<(long From, long? Until)> talkBackOn, long endPhone, out int spoken, out int knownOn)
+    {
+        spoken = knownOn = 0;
+        if (speech is null)
+        {
+            return "Whether TalkBack spoke it is unavailable: TalkBack's speech was not collected.";
+        }
+        if (speech.Count == 0)
+        {
+            return "Whether TalkBack spoke it is unavailable: no TalkBack speech lines were read, as when TalkBack is off " +
+                "or its log level is not Verbose.";
+        }
+        if (item.Changes.Count == 0)
+        {
+            return "Whether TalkBack spoke it is unavailable: Android sent no change event for it, so there is no time to compare speech with.";
+        }
+        foreach (var (time, _, milliseconds, value) in item.Changes)
+        {
+            var on = talkBackOn.Any(period => time >= period.From && time <= (period.Until ?? endPhone)) ||
+                speech.Any(line => Math.Abs(line.PhoneMicroseconds * 1000 - time) <= 3_000_000_000);
+            var said = speech.Any(line => line.CausePhoneMilliseconds == milliseconds && Same(line.Text, value) ||
+                line.PhoneMicroseconds * 1000 >= time - 500_000_000 && line.PhoneMicroseconds * 1000 <= time + 8_000_000_000 &&
+                Same(line.Text, value));
+            spoken += said ? 1 : 0;
+            knownOn += on || said ? 1 : 0;
+        }
+        var changes = item.Changes.Count;
+        return spoken > 0 ? $"TalkBack spoke the new text after {spoken} of its {Times(changes)} (observation from TalkBack's log)." :
+            knownOn > 0 ? $"TalkBack did not speak the new text after any of the {Times(knownOn)} it was known to be on for " +
+                "(observation from TalkBack's log)." :
+            "Not observed: TalkBack was not known to be on during any of its changes.";
+
+        static string Times(int count) => count == 1 ? "1 change" : $"{count} changes";
+    }
+
+    private string AnnouncementSentence(Item item, out int announced)
+    {
+        var values = item.Changes.Count > 0 ? item.Changes.Select(change => change.Value).ToArray() : item.Values.Skip(1).ToArray();
+        announced = Announcements.Count(entry => values.Any(value => Same(entry.Text, value)));
+        return announced > 0 ? $"An announcement event from the app carried its new text {announced} time{(announced == 1 ? "" : "s")} (observation)." :
+            "No announcement event from the app carried its new text (observation).";
+    }
+
+    private static string? StoppedSentence(IReadOnlyList<long> times, double period, long endPhone,
+        IReadOnlyList<(long Time, string Target, int X, int Y)> taps)
+    {
+        if (times.Count == 0)
+        {
+            return null;
+        }
+        var last = times.Max();
+        var quiet = (endPhone - last) / 1e9;
+        if (quiet < 2 * period + 1)
+        {
+            return null;
+        }
+        return taps.Where(tap => tap.Time > last).OrderBy(tap => tap.Time).FirstOrDefault() is { Target: not null } tap ?
+            $"It stopped changing after the direct tap at ({tap.X}, {tap.Y}) on {tap.Target}, and had not changed again " +
+            $"{AndroidWindowAppearance.Seconds(quiet)} later when testing ended (timing, not proof that the tap stopped it)." :
+            null;
+    }
+
+    private static bool Same(string? spoken, string? value)
+    {
+        static string Plain(string? text) => string.Join(' ', (text ?? "").ToLowerInvariant()
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var (a, b) = (Plain(spoken), Plain(value));
+        return a.Length >= 3 && b.Length >= 3 && (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal));
+    }
+}
+
+public sealed partial class AndroidInteractionExploration
+{
+    private const string ExplorePass = "the TalkBack Explore by Touch pass";
+    private const string SwipePass = "the TalkBack swipe pass";
+    private const string TabPass = "the keyboard Tab pass";
+    private const string TouchPass = "the direct touch pass";
+
+    /// <summary>
+    /// Waits, with no input, until the quiet watch's length has passed since the starting picture, checking the scope
+    /// as it goes; the time the model took counts. Then builds the watch and gives it to the viewport.
+    /// </summary>
+    private async Task WatchAsync(InvestigationViewport viewport, AndroidInteractionSnapshot start, IProgress<string>? progress,
+        CancellationToken token)
+    {
+        if (_quietWatch <= TimeSpan.Zero)
+        {
+            return;
+        }
+        _pass = "the quiet watch";
+        if (Stopwatch.GetElapsedTime(start.CapturedAt) < _quietWatch)
+        {
+            progress?.Report($"Watching the screen for changes without input ({_quietWatch.TotalSeconds:0} seconds). Leave the phone untouched.");
+        }
+        var current = VerifyScope(viewport, start.Cursor, false, null, null);
+        while (Stopwatch.GetElapsedTime(start.CapturedAt) < _quietWatch)
+        {
+            await _watchWait(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            current = VerifyScope(viewport, start.Cursor, false, null, null);
+        }
+        viewport.SetWatch(AndroidQuietWatch.Build(_quietWatch, start, current, _signals.ChangesAfter(start.EventIndex),
+            _preview.TileChanges(current.Preview)));
+    }
+
+    /// <summary>Brings the watch up to date and returns the areas still changing at its period, for the picture check.</summary>
+    private IReadOnlyList<AndroidNodeBounds>? RefreshWatch(InvestigationViewport viewport, AndroidInteractionSnapshot current)
+    {
+        if (viewport.Watch is not { } watch)
+        {
+            return null;
+        }
+        var now = current.Frame?.PhoneNanoseconds ?? 0;
+        watch.Refresh(_signals.ChangesAfter(viewport.Start.EventIndex), _preview.TileChanges(current.Preview), now);
+        return watch.LiveAreas(now);
+    }
+
+    /// <summary>
+    /// A stop for a window that came to the front, or began to, with no tap, return or route in flight, as a timer's
+    /// dialog does. Null while such an input is in flight: the existing checks then say what the input did.
+    /// </summary>
+    private WindowAppearedStop? Appeared(InvestigationViewport viewport, string what)
+    {
+        if (_activating)
+        {
+            return null;
+        }
+        var arrival = Stopwatch.GetElapsedTime(viewport.Start.CapturedAt).TotalSeconds;
+        double? input = _lastInputAt == 0 ? null : Stopwatch.GetElapsedTime(_lastInputAt).TotalSeconds;
+        return new(new(arrival, input, input is null ? null : _lastAction, _pass, what));
+    }
+
+    private void Sent() => _lastInputAt = Stopwatch.GetTimestamp();
+
+    private long PhoneNow() => _preview.Current.Frame?.PhoneNanoseconds ?? 0;
+
+    private static string TargetName(Finding target) =>
+        $"\"{(target.Candidate.VisionLabel is { Length: > 0 } label ? label : target.Candidate.Item.Label)}\"";
+
+    /// <summary>The phone times of the toasts the app showed since the screen's starting picture.</summary>
+    private long[] ToastTimes(AndroidInteractionSnapshot start) => _signals.ChangesAfter(start.EventIndex).Events
+        .Where(entry => entry.PackageName == start.PackageName && AndroidQuietWatch.IsToast(entry))
+        .Select(entry => entry.ReceivedPhoneNanoseconds).ToArray();
+
+    /// <summary>
+    /// A window change of another package's window shortly before or after the app showed a toast, which Android draws
+    /// in a window of its own. Inference from timing: the window itself is not identified as the toast.
+    /// </summary>
+    internal static bool ToastWindow(AndroidAccessibilityEvent entry, AndroidInteractionSnapshot start, IReadOnlyList<long> toasts) =>
+        entry.EventTypeName == AndroidAccessibilityRecords.WindowsChangedName && entry.WindowId != start.App.Window.Id &&
+        entry.PackageName != start.PackageName && toasts.Any(time =>
+            entry.ReceivedPhoneNanoseconds >= time - 1_000_000_000 && entry.ReceivedPhoneNanoseconds <= time + 6_000_000_000);
+
+    /// <summary>A sentence for a toast from the app that followed a tap within its response time, or empty.</summary>
+    private string ToastAfter(AndroidInteractionSnapshot before, long started)
+    {
+        var toast = _signals.ChangesAfter(before.EventIndex).Events.FirstOrDefault(entry => entry.PackageName == before.PackageName &&
+            AndroidQuietWatch.IsToast(entry) && entry.ReceivedPhoneNanoseconds >= started &&
+            entry.ReceivedPhoneNanoseconds - started <= 4_000_000_000);
+        return toast is null ? "" : $" A toast from the app followed the tap: \"{string.Join(" ", toast.Text).Trim()}\" (event {toast.Index}).";
+    }
+
+    private AndroidQuietWatchReport WatchReport(AndroidQuietWatch watch, IReadOnlyList<Finding> rows)
+    {
+        var current = _preview.Current;
+        var now = current.Frame?.PhoneNanoseconds ?? watch.EndPhone;
+        watch.Refresh(_signals.ChangesAfter(watch.Start.EventIndex), _preview.TileChanges(current), now);
+        var pause = rows.Where(row => row.Candidate.Item.NodeIndex is not null &&
+                PauseWords.Any(word => (row.Candidate.VisionLabel ?? row.Candidate.Item.Label ?? "")
+                    .Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(part => part.Trim('.', ',', '"').Equals(word, StringComparison.OrdinalIgnoreCase))))
+            .Select(row => row.Candidate.VisionLabel ?? row.Candidate.Item.Label ?? "").Distinct().ToArray();
+        return watch.Report(_speech?.Invoke(), _talkBackOn.ToArray(), now, _taps.ToArray(), pause);
+    }
+
+    private static readonly string[] PauseWords = ["pause", "stop", "play", "resume", "freeze"];
+}

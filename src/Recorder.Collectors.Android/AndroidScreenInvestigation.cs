@@ -74,6 +74,10 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     public string? MotionNotice { get; init; }
     public string? StillScrollNotice { get; init; }
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
+    /// <summary>What the quiet watch saw change by itself before any input, followed through testing; null when not run.</summary>
+    public AndroidQuietWatchReport? QuietWatch { get; init; }
+    /// <summary>A window that came to the front with no activating input in flight, which ended testing of this screen.</summary>
+    public AndroidWindowAppearance? Appeared { get; init; }
 }
 
 public sealed partial class AndroidInteractionExploration
@@ -94,6 +98,27 @@ public sealed partial class AndroidInteractionExploration
     private Func<bool> _investigationSupported = () => true;
     private Func<CancellationToken, Task> _modeSettle = token => Task.Delay(1200, token);
     private Func<CancellationToken, Task> _motionSettle = token => Task.Delay(1100, token);
+    // The quiet watch (android-screen-understanding-plan.md, stage 1): 5 seconds on the phone, none in tests unless set.
+    private TimeSpan _quietWatch;
+    private Func<CancellationToken, Task> _watchWait = token => Task.Delay(250, token);
+    private Func<IReadOnlyList<AndroidTalkBackFragment>>? _speech;
+    // A tap, a return or a route that can open a window, from when it is sent until the check after it passes.
+    private bool _activating;
+    private long _lastInputAt;
+    private string _pass = "the quiet watch";
+    private readonly List<(long From, long? Until)> _talkBackOn = [];
+    private readonly List<(long Time, string Target, int X, int Y)> _taps = [];
+
+    internal void ConfigureQuietWatch(TimeSpan length, Func<CancellationToken, Task>? wait = null,
+        Func<IReadOnlyList<AndroidTalkBackFragment>>? speech = null)
+    {
+        _quietWatch = length;
+        if (wait is not null)
+        {
+            _watchWait = wait;
+        }
+        _speech = speech ?? _speech;
+    }
 
     internal void ConfigureInvestigation(
         Func<AndroidTalkBackScope, AndroidInteractionPoint, AndroidInvestigationInput, CancellationToken, Task<CompanionNavigationReply>> dispatch,
@@ -149,6 +174,12 @@ public sealed partial class AndroidInteractionExploration
         bool swipeCompleted = false, tabCompleted = false;
         var status = "Investigation finished on the selected viewport.";
         _lastAction = null;
+        _activating = false;
+        _lastInputAt = 0;
+        _pass = "the quiet watch";
+        _talkBackOn.Clear();
+        _taps.Clear();
+        AndroidWindowAppearance? appeared = null;
         string? restoration = null;
         var modeTouched = false;
         var modelProposalsOnly = false;
@@ -203,6 +234,7 @@ public sealed partial class AndroidInteractionExploration
             }
 
             var viewport = guardedViewport = new InvestigationViewport(start, original, modelProposalsOnly ? rows : null);
+            await WatchAsync(viewport, start, progress, token).ConfigureAwait(false);
             var verifiedStart = await VerifyAsync(viewport, start.Cursor, token, beforeInput: true).ConfigureAwait(false);
             var explorePoints = Points(rows.Where(row => row.Candidate.SampleByTouch))
                 .OrderBy(entry => !entry.Row.Candidate.Tap).GroupBy(entry => Center(entry.Box))
@@ -228,7 +260,13 @@ public sealed partial class AndroidInteractionExploration
             {
                 progress?.Report($"Testing TalkBack Explore by Touch ({Math.Min(ExploreLimit, explorePoints.Length)} point limit). Leave the phone untouched.");
                 _lastAction = "the switch to TalkBack on";
+                _pass = "the switch to TalkBack on";
                 mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
+                Sent();
+                if (mode is null)
+                {
+                    _talkBackOn.Add((PhoneNow(), null));
+                }
                 await _modeSettle(token).ConfigureAwait(false);
                 phase = await VerifyAsync(viewport, verifiedStart.Cursor, token, beforeMode: verifiedStart).ConfigureAwait(false);
                 if (mode is not null)
@@ -241,6 +279,7 @@ public sealed partial class AndroidInteractionExploration
                     int sent = 0, observed = 0, reached = 0, skipped = 0, wholeWindow = 0;
                     var retriedMode = false;
                     talkBack = "Interrupted before a point was tested.";
+                    _pass = ExplorePass;
                     // Recomputed after skips too, so trailing skipped points are not
                     // reported as still to be sampled.
                     string ExploreSummary() =>
@@ -311,7 +350,7 @@ public sealed partial class AndroidInteractionExploration
                         if (focus is { } hit && AndroidInteractionInventory.Contains(hit.Node.Bounds,
                             new(point.X, point.Y, point.X + 1, point.Y + 1)))
                         {
-                            var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly);
+                            var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly, viewport);
                             if (modelProposalsOnly)
                             {
                                 matched = matched.Intersect(targets).ToArray();
@@ -377,6 +416,7 @@ public sealed partial class AndroidInteractionExploration
                     }
                     if (_investigationSwipe is not null)
                     {
+                        _pass = SwipePass;
                         phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
                             summary => swipe = summary, () => swipeCompleted = true, progress, token).ConfigureAwait(false);
                     }
@@ -387,7 +427,13 @@ public sealed partial class AndroidInteractionExploration
             progress?.Report(touchOnly ? "Turning TalkBack off for direct taps." : "Testing keyboard Tab without TalkBack intercepting it.");
             token.ThrowIfCancellationRequested();
             _lastAction = touchOnly ? "the switch to TalkBack off for direct taps" : "the switch to TalkBack off for keyboard testing";
+            _pass = "the switch to TalkBack off";
             mode = await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
+            Sent();
+            if (mode is null && _talkBackOn.Count > 0 && _talkBackOn[^1].Until is null)
+            {
+                _talkBackOn[^1] = (_talkBackOn[^1].From, PhoneNow());
+            }
             await _modeSettle(token).ConfigureAwait(false);
             phase = await VerifyAsync(viewport, phase.Cursor, token, beforeMode: phase).ConfigureAwait(false);
             if (mode is not null)
@@ -399,6 +445,7 @@ public sealed partial class AndroidInteractionExploration
                 var seen = new HashSet<NodeKey>();
                 int sent = 0, consecutiveUnverified = 0;
                 keyboard = touchOnly ? "Not run on this visit; see the first visit." : "No Tab key sent.";
+                _pass = TabPass;
                 for (var step = 1; step <= (touchOnly ? 0 : TabLimit); step++)
                 {
                     if (CountDue())
@@ -434,6 +481,7 @@ public sealed partial class AndroidInteractionExploration
                     // The mode implementation has its own short ADB timeout.
                     _lastAction = $"Tab {step}";
                     var keyProblem = await modes.TabAsync(CancellationToken.None).ConfigureAwait(false);
+                    Sent();
                     token.ThrowIfCancellationRequested();
                     if (keyProblem is { } problem)
                     {
@@ -459,7 +507,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         foreach (var stop in stops)
                         {
-                            foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly))
+                            foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly, viewport))
                             {
                                 matched.Tabbed();
                                 matched.Tab.Add($"{(modelProposalsOnly ? "Matched Android node reached" : "Reached")} on Tab {step}; " +
@@ -467,7 +515,7 @@ public sealed partial class AndroidInteractionExploration
                                         : $"input focus (event {stop.Event}, tree {stop.Tree})."));
                             }
                         }
-                        if (!stops.Select(stop => seen.Add(NodeKey.Of(stop.Node))).ToArray().Any(added => added))
+                        if (!stops.Select(stop => seen.Add(viewport.Key(stop.Node))).ToArray().Any(added => added))
                         {
                             keyboard = $"{sent} Tab keys sent; {seen.Count} items verified. A previous stop was revisited.";
                             tabCompleted = true;
@@ -514,6 +562,7 @@ public sealed partial class AndroidInteractionExploration
                     (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "") +
                     Returns(stopped);
                 direct = "No direct-tap points were available.";
+                _pass = TouchPass;
                 foreach (var (box, targets) in tapPoints)
                 {
                     if (tapped >= TapLimit)
@@ -585,6 +634,8 @@ public sealed partial class AndroidInteractionExploration
                         break;
                     }
                     _lastAction = $"the direct tap at ({point.X}, {point.Y})";
+                    _activating = true;
+                    _taps.Add((reply.Started, TargetName(targets[0]), point.X, point.Y));
                     tapped++;
                     direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click). Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);
@@ -601,7 +652,8 @@ public sealed partial class AndroidInteractionExploration
                     }
                     var afterMotion = modelProposalsOnly && after is not null ? viewport.MotionAt(_preview, after) : null;
                     var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly,
-                        beforeMotion, afterMotion);
+                        beforeMotion, afterMotion, viewport.WatchedAreas);
+                    var toast = ToastAfter(before, reply.Started);
                     clicks += result.ClickEvent.HasValue ? 1 : 0;
                     visual += result.AfterFrame.HasValue ? 1 : 0;
                     var focusNote = viewport.FocusHighlightNote(before, box);
@@ -622,7 +674,7 @@ public sealed partial class AndroidInteractionExploration
                         {
                             evidence += $" After the tap {left}.";
                         }
-                        target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}{focusNote}");
+                        target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}{toast}{focusNote}");
                         target.Touched(outcome, reason);
                     }
                     direct = Direct();
@@ -665,7 +717,7 @@ public sealed partial class AndroidInteractionExploration
                     phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: result.ClickEvent,
                         pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
                     if (after is not null && result.AfterFrame.HasValue &&
-                        !FrameChangedOutside(before.Frame!, after.Frame!, before.App.Window.Bounds, box, afterMotion) &&
+                        !FrameChangedOutside(before.Frame!, after.Frame!, before.App.Window.Bounds, box, afterMotion, viewport.WatchedAreas) &&
                         AndroidInvestigationPictures.TapPair(before, after, box) is { } pictures)
                     {
                         foreach (var row in targets)
@@ -678,6 +730,28 @@ public sealed partial class AndroidInteractionExploration
                 {
                     direct = $"All {skipped} direct-tap points were skipped; see the individual reasons below.";
                 }
+            }
+        }
+        catch (WindowAppearedStop exception)
+        {
+            appeared = exception.Appearance;
+            status = $"Testing was interrupted by a window that appeared without input: {appeared.Sentence} " +
+                $"It came during {appeared.Pass}. No further input was sent on this screen.";
+            const string interrupted = " Interrupted by a window that appeared without input; see the run status.";
+            switch (appeared.Pass)
+            {
+                case ExplorePass:
+                    talkBack += interrupted;
+                    break;
+                case SwipePass:
+                    swipe += interrupted;
+                    break;
+                case TabPass:
+                    keyboard += interrupted;
+                    break;
+                case TouchPass:
+                    direct += interrupted;
+                    break;
             }
         }
         catch (InvestigationStop exception)
@@ -726,7 +800,9 @@ public sealed partial class AndroidInteractionExploration
             MotionNotice = guardedViewport?.Picture is { MotionAllowed: true } moving ?
                 $"Repeated visual motion, such as video or animation, was detected over about {moving.MotionPercent}% of the app window " +
                 "and excluded from the screen-change check. It does not establish a response to input." : null,
-            StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null
+            StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null,
+            QuietWatch = guardedViewport?.Watch is { } watch ? WatchReport(watch, rows) : null,
+            Appeared = appeared
         };
     }
 
@@ -752,6 +828,7 @@ public sealed partial class AndroidInteractionExploration
     {
         // The stop reason is also written to the ending marker, so it never names the app that came to the front.
         var tap = $"The direct tap at ({point.X}, {point.Y}) left the screen under test; the target's touch result says what came to the front.";
+        _activating = true;
         if (modes is null)
         {
             throw new InvestigationStop(tap + " Opening the app again was unavailable. Remaining input was not sent.");
@@ -764,6 +841,7 @@ public sealed partial class AndroidInteractionExploration
             marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; returning to it.");
             _lastAction = $"returning after the direct tap at ({point.X}, {point.Y})";
             reopened = await host.ReturnAsync(modes, before, control, token).ConfigureAwait(false);
+            Sent();
         }
         else
         {
@@ -771,6 +849,7 @@ public sealed partial class AndroidInteractionExploration
             marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; opening the app again from its launcher entry.");
             _lastAction = $"opening the app again after the direct tap at ({point.X}, {point.Y})";
             reopened = await modes.ReopenAsync(viewport.Start.PackageName, token).ConfigureAwait(false);
+            Sent();
         }
         if (reopened.Problem is { } problem)
         {
@@ -864,7 +943,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 var excluded = viewport.PictureExclusions(current, tappedBox);
                 viewport.ObserveMotion(_preview, current);
-                valid = reference.Check(viewport.Motion, bounds, tappedBox, excluded);
+                valid = reference.Check(viewport.Motion, bounds, tappedBox, excluded, RefreshWatch(viewport, current));
             }
             else
             {
@@ -874,6 +953,7 @@ public sealed partial class AndroidInteractionExploration
             var controlsRelocated = valid && viewport.ControlsRelocated(current.Frame!);
             if (valid && !controlsRelocated)
             {
+                _activating = false;
                 return current;
             }
             if (viewport.Picture is not null && attempt == 0)
@@ -940,7 +1020,8 @@ public sealed partial class AndroidInteractionExploration
         if (activeWindow.Id != startingWindow.Id || activeWindow.DisplayId != startingWindow.DisplayId ||
             current.PackageName != viewport.Start.PackageName)
         {
-            throw Stop("The active Android app or window changed.");
+            throw Appeared(viewport, current.PackageName == viewport.Start.PackageName ? "Another window of this app" : "Another app") ??
+                Stop("The active Android app or window changed.");
         }
         if (activeWindow.Bounds != startingWindow.Bounds)
         {
@@ -967,11 +1048,14 @@ public sealed partial class AndroidInteractionExploration
         {
             throw Stop("Accessibility events were missing.");
         }
+        var toasts = ToastTimes(viewport.Start);
         foreach (var entry in batch.Events.OfType<AndroidAccessibilityEvent>())
         {
-            if (IsWindowChange(entry, current, beforeMode, viewport.ProposalsOnly))
+            if (IsWindowChange(entry, current, beforeMode, viewport.ProposalsOnly) &&
+                !ToastWindow(entry, viewport.Start, toasts))
             {
-                throw Stop("Android reported a window change.");
+                throw (entry.PackageName == viewport.Start.PackageName && entry.WindowId != startingWindow.Id ?
+                    Appeared(viewport, "A window of this app") : null) ?? Stop("Android reported a window change.");
             }
             if (entry.EventTypeName == "TYPE_VIEW_SCROLLED")
             {
@@ -980,6 +1064,11 @@ public sealed partial class AndroidInteractionExploration
                     throw Stop(ScrollReport(entry, current.App.Window.Bounds));
                 }
                 viewport.NoteStillScroll(entry.Index);
+            }
+            if (entry.EventTypeName == "TYPE_VIEW_TEXT_CHANGED" && viewport.Watched(entry.Source))
+            {
+                // Text the quiet watch saw changing by itself.
+                continue;
             }
             if (entry.EventTypeName is "TYPE_VIEW_LONG_CLICKED" or "TYPE_VIEW_TEXT_CHANGED" ||
                 entry.EventTypeName == "TYPE_VIEW_CLICKED" && (!afterTap || entry.Index != expectedClick))
@@ -991,7 +1080,8 @@ public sealed partial class AndroidInteractionExploration
         {
             throw Stop("The visible app structure changed.");
         }
-        return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor);
+        return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor,
+            current.FeedsReady, current.EventIndex, current.CapturedAt);
 
         static InvestigationStop Stop(string reason) => new(reason + " Remaining input was not sent.");
     }
@@ -1112,6 +1202,7 @@ public sealed partial class AndroidInteractionExploration
             }
             token.ThrowIfCancellationRequested();
             var reply = await _investigationDispatch!(current.Scope, point, input, timeout.Token).ConfigureAwait(false);
+            Sent();
             token.ThrowIfCancellationRequested();
             return reply;
         }
@@ -1222,7 +1313,8 @@ public sealed partial class AndroidInteractionExploration
 
     private static AndroidInteractionTapResult ClickOrPicture(AndroidInteractionSnapshot before, AndroidInteractionSnapshot? after,
         AndroidAccessibilityEvent[] events, long started, AndroidNodeBounds box, AndroidInteractionPoint point,
-        bool explicitProposal, AndroidPreviewMotion? beforeMotion, AndroidPreviewMotion? afterMotion)
+        bool explicitProposal, AndroidPreviewMotion? beforeMotion, AndroidPreviewMotion? afterMotion,
+        IReadOnlyList<AndroidNodeBounds>? watched = null)
     {
         var clicks = events.Where(entry => MatchesClick(entry, before.Scope, started, point.X, point.Y)).Take(2).ToArray();
         if (clicks.Length == 1)
@@ -1249,6 +1341,11 @@ public sealed partial class AndroidInteractionExploration
             return new("Android reported a click, but its source could not be tied to the sampled point.") { Outcome = AndroidTouchOutcome.Unclear };
         }
         var responseArea = PointPictureRegion(box);
+        if (explicitProposal && watched?.Any(area => AndroidInteractionInventory.Intersection(area, responseArea) is not null) == true)
+        {
+            return new("No Android click was matched; the picture here changes by itself, as the quiet watch saw, so a change " +
+                "after the tap was not counted as a response.");
+        }
         if (explicitProposal && (beforeMotion?.Intersects(responseArea) == true || afterMotion?.Intersects(responseArea) == true))
         {
             return new("Tap completed; motion at the sampled region prevented verification of a visual response. No Android click was matched.")
@@ -1259,7 +1356,7 @@ public sealed partial class AndroidInteractionExploration
             picture.Sequence > before.Frame!.Sequence && picture.PhoneNanoseconds >= started + 55_000_000 &&
             PixelsChanged(before.Frame, picture, box))
         {
-            if (explicitProposal && FrameChangedOutside(before.Frame, picture, before.App.Window.Bounds, box, afterMotion))
+            if (explicitProposal && FrameChangedOutside(before.Frame, picture, before.App.Window.Bounds, box, afterMotion, watched))
             {
                 return new($"The picture changed at and beyond the sampled region (frame {picture.Sequence}); no target activation was verified.")
                     { Outcome = AndroidTouchOutcome.Unclear };
@@ -1271,7 +1368,8 @@ public sealed partial class AndroidInteractionExploration
     }
 
     internal static bool FrameChangedOutside(AndroidLivePreviewFrame before, AndroidLivePreviewFrame after,
-        AndroidNodeBounds viewport, AndroidNodeBounds? target = null, AndroidPreviewMotion? motion = null)
+        AndroidNodeBounds viewport, AndroidNodeBounds? target = null, AndroidPreviewMotion? motion = null,
+        IReadOnlyList<AndroidNodeBounds>? watched = null)
     {
         if (before.Sequence == after.Sequence)
         {
@@ -1296,7 +1394,8 @@ public sealed partial class AndroidInteractionExploration
                 }
                 var i = (y * before.Width + x) * 3;
                 samples++;
-                if (motion?.AtPixel(x, y) == true)
+                if (motion?.AtPixel(x, y) == true ||
+                    watched?.Any(area => x >= area.Left && x < area.Right && y >= area.Top && y < area.Bottom) == true)
                 {
                     continue;
                 }
@@ -1317,14 +1416,15 @@ public sealed partial class AndroidInteractionExploration
         item.Role == "Inline link" || item.Evidence.Split(", ").Contains("Editable", StringComparer.Ordinal) ? 1 : 0;
 
     private static IReadOnlyList<Finding> FocusTargets(List<Finding> findings, AndroidLiveTreeItems original,
-        AndroidTreeNode focused, bool proposalsOnly)
+        AndroidTreeNode focused, bool proposalsOnly, InvestigationViewport? viewport = null)
     {
         if (!proposalsOnly)
         {
             return [FocusRow(findings, original, focused)];
         }
-        var key = NodeKey.Of(focused);
-        var nodes = original.Nodes.Where(node => node.VisibleToUser && NodeKey.Of(node) == key).Take(2).ToArray();
+        Func<AndroidAccessibilityNode, NodeKey> keyOf = viewport is null ? NodeKey.Of : viewport.Key;
+        var key = keyOf(focused);
+        var nodes = original.Nodes.Where(node => node.VisibleToUser && keyOf(node) == key).Take(2).ToArray();
         return nodes.Length != 1 ? [] : findings.Where(finding => finding.Candidate.Item.NodeIndex == nodes[0].Index &&
             finding.Candidate.Item.Role != "Inline link").ToArray();
     }
@@ -1574,8 +1674,10 @@ public sealed partial class AndroidInteractionExploration
 
     private sealed class InvestigationViewport
     {
-        private readonly VisibleTree _original;
-        private readonly Dictionary<int, NodeKey> _matchedTargets;
+        private VisibleTree _original;
+        private Dictionary<int, NodeKey> _matchedTargets;
+        private readonly AndroidLiveTreeItems _originalItems;
+        private readonly HashSet<int> _targetIds;
         private readonly (NodeKey Identity, AndroidNodeBounds Box)[] _anchors;
         private readonly ViewportNode[] _legacyNodes;
         private AndroidLiveTreeItems _last;
@@ -1589,13 +1691,14 @@ public sealed partial class AndroidInteractionExploration
             Transition = start.App.Window.TransitionTimeMilliseconds;
             ProposalsOnly = proposals is not null;
             Picture = ProposalsOnly && start.Frame is { } frame ? new(frame) : null;
-            _original = _live = new(original);
+            _original = _live = new(original, Key);
+            _originalItems = original;
             _last = original;
             _startFocusAreas = FocusAreas(original.Nodes, start.App.Window.Bounds);
             _legacyNodes = ProposalsOnly ? [] : Nodes(original);
-            var ids = proposals?.Select(finding => finding.Candidate.Item.NodeIndex).OfType<int>().ToHashSet() ?? [];
-            _matchedTargets = _original.Nodes.Where(node => ids.Contains(node.Index))
-                .ToDictionary(node => node.Index, NodeKey.Of);
+            _targetIds = proposals?.Select(finding => finding.Candidate.Item.NodeIndex).OfType<int>().ToHashSet() ?? [];
+            _matchedTargets = _original.Nodes.Where(node => _targetIds.Contains(node.Index))
+                .ToDictionary(node => node.Index, node => Key(node));
             var controlIds = proposals?.Where(finding => finding.Candidate.Item.Role != "Inline link")
                 .Select(finding => finding.Candidate.Item.NodeIndex).OfType<int>().ToHashSet() ?? [];
             _anchors = controlIds.Count < 2 ? [] : UniqueLocations(_original.Nodes)
@@ -1607,6 +1710,50 @@ public sealed partial class AndroidInteractionExploration
 
         public AndroidInteractionSnapshot Start { get; }
         public bool ProposalsOnly { get; }
+
+        /// <summary>The quiet watch, once it has run.</summary>
+        public AndroidQuietWatch? Watch { get; private set; }
+
+        /// <summary>The areas the quiet watch saw changing by themselves, left out of every picture comparison.</summary>
+        public IReadOnlyList<AndroidNodeBounds> WatchedAreas { get; private set; } = [];
+
+        /// <summary>
+        /// Takes the watch's nodes and regions. A watched node is known by its place, without its text or description,
+        /// which change by themselves, so a target there can still be reverified; no new motion is learned in its area.
+        /// </summary>
+        public void SetWatch(AndroidQuietWatch watch)
+        {
+            Watch = watch;
+            WatchedAreas = watch.Areas;
+            var tiles = watch.AllTiles();
+            for (var tile = 0; tile < tiles.Length; tile++)
+            {
+                _inputTiles[tile] |= tiles[tile];
+            }
+            if (watch.Places.Count == 0)
+            {
+                return;
+            }
+            _original = new(_originalItems, Key);
+            _live = new(_last, Key);
+            _matchedTargets = _original.Nodes.Where(node => _targetIds.Contains(node.Index))
+                .ToDictionary(node => node.Index, node => Key(node));
+        }
+
+        /// <summary>A node's identity for this screen: its place alone for a node the quiet watch saw changing.</summary>
+        public NodeKey Key(AndroidAccessibilityNode node)
+        {
+            var key = NodeKey.Of(node);
+            if (Watch is not { Places.Count: > 0 } watch)
+            {
+                return key;
+            }
+            var place = key with { Text = null, Description = null };
+            return watch.Places.Contains(place) ? place : key;
+        }
+
+        public bool Watched(AndroidAccessibilityNode? node) =>
+            node is not null && Watch?.Places.Contains(AndroidQuietWatch.PlaceOf(node)) == true;
 
         /// <summary>The scroll events let through because they reported no movement; see <see cref="IsStillScroll"/>.</summary>
         public IReadOnlyList<long> StillScrolls => _stillScrolls;
@@ -1735,7 +1882,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 if (ProposalsOnly)
                 {
-                    _live = new(items);
+                    _live = new(items, Key);
                     if (_anchors.Length >= 2)
                     {
                         var locations = UniqueLocations(_live.Nodes);
@@ -1819,9 +1966,9 @@ public sealed partial class AndroidInteractionExploration
             // over the point. Compare actual touch declarations, not focus flags.
             var originalHits = _original.TouchHits(at).ToArray();
             var liveHits = _live.TouchHits(at).ToArray();
-            if (!SameBag(originalHits.Select(NodeKey.Of), liveHits.Select(NodeKey.Of)) ||
-                liveHits.Any(node => _original.Unique(NodeKey.Of(node)) is not { } original ||
-                    _live.Unique(NodeKey.Of(node)) is null || !SamePointState(original, node)) ||
+            if (!SameBag(originalHits.Select(Key), liveHits.Select(Key)) ||
+                liveHits.Any(node => _original.Unique(Key(node)) is not { } original ||
+                    _live.Unique(Key(node)) is null || !SamePointState(original, node)) ||
                 !SameBag(_original.LinksAt(at), _live.LinksAt(at)))
             {
                 return "the Android touch targets at this point changed or were not unique";
@@ -1830,7 +1977,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 return "motion covers the point and a fixed Android touch target could not be verified";
             }
-            return PixelsChanged(Start.Frame!, current.Frame!, box, Motion, FocusHighlights(current))
+            return PixelsChanged(Start.Frame!, current.Frame!, box, Motion,
+                    FocusHighlights(current).Concat(WatchedAreas.Select(area => new AndroidPictureExclusion(area))).ToArray())
                 ? "the picture at this point changed outside detected motion" : null;
         }
 
@@ -1902,10 +2050,10 @@ public sealed partial class AndroidInteractionExploration
             return counts.Count == 0;
         }
 
-        private sealed class VisibleTree(AndroidLiveTreeItems items)
+        private sealed class VisibleTree(AndroidLiveTreeItems items, Func<AndroidAccessibilityNode, NodeKey> key)
         {
             private readonly Dictionary<NodeKey, AndroidTreeNode> _uniqueNodes = items.Nodes.Where(node => node.VisibleToUser)
-                .GroupBy(NodeKey.Of).Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
+                .GroupBy(node => key(node)).Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
             public AndroidTreeNode[] Nodes { get; } = items.Nodes.Where(node => node.VisibleToUser).ToArray();
 
             public AndroidTreeNode? Unique(NodeKey key) => _uniqueNodes.GetValueOrDefault(key);
@@ -1918,7 +2066,7 @@ public sealed partial class AndroidInteractionExploration
                 from link in node.Links ?? []
                 from box in link.Boxes
                 where AndroidInteractionInventory.Contains(box, at)
-                select (NodeKey.Of(node), link.Start, link.End, link.Kind, link.Url, box);
+                select (key(node), link.Start, link.End, link.Kind, link.Url, box);
         }
 
         // Focus and selected-state changes are expected. Changes to positions, control labels,
@@ -1936,7 +2084,12 @@ public sealed partial class AndroidInteractionExploration
         private sealed record ViewportNode(NodeKey Key, int Depth, bool Enabled, bool Clickable, bool Focusable, bool Editable);
     }
 
-    private sealed class InvestigationStop(string message) : Exception(message);
+    private class InvestigationStop(string message) : Exception(message);
+
+    private sealed class WindowAppearedStop(AndroidWindowAppearance appearance) : InvestigationStop(appearance.Sentence)
+    {
+        public AndroidWindowAppearance Appearance { get; } = appearance;
+    }
 
     /// <summary>The most recent input or mode change, named in a stop message.</summary>
     private string? _lastAction;

@@ -57,6 +57,22 @@ public sealed class AndroidTalkBackCollector : ICaptureCollector
     private readonly Channel<(string Line, long ReceivedAt)> _lines =
         Channel.CreateUnbounded<(string, long)>(new UnboundedChannelOptions { SingleReader = true });
 
+    // The latest utterances, for a live investigation that asks whether TalkBack spoke a change.
+    private const int SpokenCapacity = 512;
+    private readonly Queue<AndroidTalkBackFragment> _spoken = new();
+
+    /// <summary>
+    /// The latest utterances TalkBack's log gave, oldest first, with their phone times on CLOCK_MONOTONIC. Empty when no
+    /// speech line was read, as when TalkBack is off or its log level is not Verbose.
+    /// </summary>
+    public IReadOnlyList<AndroidTalkBackFragment> RecentSpeech()
+    {
+        lock (_spoken)
+        {
+            return _spoken.ToArray();
+        }
+    }
+
     private CollectorInitializationContext? _context;
     private IAdbRunning? _logcat;
     private Task? _running;
@@ -390,6 +406,14 @@ public sealed class AndroidTalkBackCollector : ICaptureCollector
             case AndroidTalkBackRecords.UtteranceStartedEventType:
                 Interlocked.Increment(ref _utterances);
                 _latest = Shortened(((AndroidTalkBackFragment)speech.Payload).Text);
+                lock (_spoken)
+                {
+                    if (_spoken.Count == SpokenCapacity)
+                    {
+                        _spoken.Dequeue();
+                    }
+                    _spoken.Enqueue((AndroidTalkBackFragment)speech.Payload);
+                }
                 break;
             case AndroidTalkBackRecords.UtteranceInterruptedEventType:
                 Interlocked.Increment(ref _interrupted);

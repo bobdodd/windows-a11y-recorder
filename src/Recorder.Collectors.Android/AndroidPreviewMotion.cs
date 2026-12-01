@@ -176,8 +176,16 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
     /// <summary>Changed share and area outside motion from the latest failed check.</summary>
     public (int Percent, AndroidNodeBounds Area)? LastChange { get; private set; }
 
+    /// <summary>True once a change was seen in an area the quiet watch saw changing by itself; not counted as motion.</summary>
+    public bool WatchedChange { get; private set; }
+
+    /// <summary>
+    /// Compares the picture with the reference. Samples in <paramref name="watched"/>, the areas the quiet watch saw
+    /// changing by themselves, are left out like the excluded areas, and on success their reference is brought up to
+    /// date, so an area whose exclusion lapses is compared with how it last looked.
+    /// </summary>
     public bool Check(AndroidPreviewMotion? motion, AndroidNodeBounds window, AndroidNodeBounds? tapped,
-        IReadOnlyList<AndroidPictureExclusion>? excluded = null)
+        IReadOnlyList<AndroidPictureExclusion>? excluded = null, IReadOnlyList<AndroidNodeBounds>? watched = null)
     {
         if (_reference is null || motion is null)
         {
@@ -186,7 +194,7 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         var frame = motion.Sample;
         int samples = 0, changed = 0, moving = 0;
         int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
-        bool ignoredChange = false;
+        bool ignoredChange = false, watchedChange = false;
         for (int row = 0; row < AndroidPreviewSample.Down; row++)
         {
             var y = frame.Y(row);
@@ -200,6 +208,13 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
                 if (x < window.Left || x >= window.Right || InTap(x, y, tapped) ||
                     excluded?.Any(area => area.Contains(x, y)) == true)
                 {
+                    continue;
+                }
+                if (InWatched(x, y, watched))
+                {
+                    var w = (row * AndroidPreviewSample.Across + col) * 3;
+                    watchedChange |= Math.Abs(_reference[w] - frame.Rgb[w]) + Math.Abs(_reference[w + 1] - frame.Rgb[w + 1]) +
+                        Math.Abs(_reference[w + 2] - frame.Rgb[w + 2]) >= 60;
                     continue;
                 }
                 samples++;
@@ -227,6 +242,7 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
             return false;
         }
         LastChange = null;
+        WatchedChange |= watchedChange;
         if (ignoredChange && samples > 0)
         {
             MotionAllowed = true;
@@ -236,7 +252,7 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         {
             for (int col = 0; col < AndroidPreviewSample.Across; col++)
             {
-                if (motion.AtSample(col, row) || InTap(frame.X(col), frame.Y(row), tapped))
+                if (motion.AtSample(col, row) || InTap(frame.X(col), frame.Y(row), tapped) || InWatched(frame.X(col), frame.Y(row), watched))
                 {
                     int i = (row * AndroidPreviewSample.Across + col) * 3;
                     frame.Rgb.AsSpan(i, 3).CopyTo(_reference.AsSpan(i, 3));
@@ -244,6 +260,9 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
             }
         }
         return true;
+
+        static bool InWatched(int x, int y, IReadOnlyList<AndroidNodeBounds>? areas) => areas is not null &&
+            areas.Any(area => x >= area.Left && x < area.Right && y >= area.Top && y < area.Bottom);
 
         static bool InTap(int x, int y, AndroidNodeBounds? box) => box is { } region &&
             x >= region.Left - 8 && x < region.Right + 8 && y >= region.Top - 8 && y < region.Bottom + 8;
@@ -357,6 +376,9 @@ internal sealed class AndroidPreviewActivity
             }
         }
     }
+
+    /// <summary>Each tile's change times, oldest first, as kept for the last five minutes.</summary>
+    public long[][] ChangeTimes() => _changes.Select(queue => queue.ToArray()).ToArray();
 
     /// <summary>
     /// Ongoing tiles in the period, filled to the rectangle around each connected area.

@@ -2165,6 +2165,298 @@ public sealed class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A screen whose progress line and message count change by themselves, slowly enough that motion is never learned.
+    /// Each step moves the progress bar and its text and, every other step, the message count.
+    /// </summary>
+    private sealed class SelfChangingScreen
+    {
+        public readonly Rig Rig = new();
+        public readonly AndroidTreeNode Root = Node(0, Viewport);
+        public readonly AndroidTreeNode Progress = Node(1, new(15, 35, 285, 75)) with { Text = "Download progress: 10%", LiveRegion = 1 };
+        public readonly AndroidTreeNode Messages = Node(2, new(15, 400, 285, 440)) with { Text = "New messages: 1" };
+        public readonly AndroidTreeNode Button = Node(3, new(100, 200, 200, 240)) with { Text = "Fixture action", Clickable = true };
+        public static readonly AndroidNodeBounds Card = new(15, 260, 285, 390);
+        public long Phone = Started - 50_000_000;
+        public int Percent = 10, Count = 1, Steps;
+        public readonly List<AndroidTalkBackFragment> Speech = [];
+        private ulong _frame = 1;
+        private long _tree = 2;
+
+        public SelfChangingScreen()
+        {
+            Rig.Publish(_tree, nodes: Nodes());
+        }
+
+        public AndroidTreeNode[] Nodes() =>
+            [Root, Progress with { Text = $"Download progress: {Percent}%" }, Messages with { Text = $"New messages: {Count}" }, Button];
+
+        public void Step()
+        {
+            Steps++;
+            Percent += 10;
+            Count += Steps % 2;
+            Phone += 1_000_000_000;
+            var picture = Paint();
+            Colour(picture, new(15, 35, 15 + Percent * 2, 75), 30, 30, 200);
+            Colour(picture, new(15, 400, 15 + Count * 20, 440), 200, 30, 30);
+            // A card with no Android node whose whole picture changes, as a carousel's slide does.
+            var shade = (byte)(Steps % 2 == 1 ? 60 : 180);
+            Colour(picture, Card, shade, shade, shade);
+            Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Phone);
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
+            var nodes = Nodes();
+            Rig.Event(AndroidTalkBackSignals.ContentChanged, nodes[1], Phone, contentChanges: 2);
+            // TalkBack speaks the polite live region, caused by the change event.
+            Speech.Add(new("fixture", nodes[1].Text!, "event", AndroidTalkBackSignals.ContentChanged, Phone / 1_000_000 + 60, "",
+                (Phone + 200_000_000) / 1000, 0, 1));
+            if (Steps % 2 == 1)
+            {
+                Rig.Event(AndroidTalkBackSignals.ContentChanged, nodes[2], Phone, contentChanges: 2);
+            }
+            Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Phone + 100_000_000);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheQuietWatchLetsTestingGoOnPastTextThatChangesByItselfAndReportsItsSpeech(bool watched)
+    {
+        var screen = new SelfChangingScreen();
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Button.Text, screen.Button.Bounds)],
+            new("Fixture tree", [Match(screen.Button)]));
+        var modes = new ModeRig { OnTab = screen.Step };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                screen.Rig.Event("TYPE_VIEW_CLICKED", screen.Nodes()[3], screen.Phone + 20_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", screen.Phone + 5_000_000)));
+        if (!watched)
+        {
+            // The same changes during the model's discovery, with no watch to learn them.
+            screen.Step();
+            screen.Step();
+        }
+        var waits = watched ? 0 : 2;
+        service.ConfigureQuietWatch(watched ? TimeSpan.FromMilliseconds(400) : TimeSpan.Zero, async token =>
+        {
+            if (waits++ < 2)
+            {
+                screen.Step();
+            }
+            await Task.Delay(30, token);
+        }, () => screen.Speech);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, null, TestContext.Current.CancellationToken);
+        if (!watched)
+        {
+            Assert.StartsWith("The app picture changed substantially during discovery", report.Status, StringComparison.Ordinal);
+            Assert.Null(report.QuietWatch);
+            return;
+        }
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.Equal(AndroidTouchOutcome.Click, Assert.Single(report.Findings).TouchOutcome);
+        var watch = report.QuietWatch!;
+        Assert.Equal("The screen was watched for 0.4 s before any input. 3 items changed by themselves, so their changes are not " +
+            "credited to any input and their areas were left out of the picture check while they went on changing.", watch.Summary);
+        Assert.Equal("At (150, 220): Android reported a click on the matched node (event 7).", Assert.Single(report.Findings[0].DirectTouch));
+        var progress = Assert.Single(watch.Items, item => item.Label?.StartsWith("Download progress", StringComparison.Ordinal) == true);
+        Assert.Equal(["Download progress: 10%", "Download progress: 20%", "Download progress: 30%", "Download progress: 40%",
+            "Download progress: 50%"], progress.Values);
+        Assert.Equal((2, 2), (progress.WatchChanges, progress.LaterChanges));
+        Assert.False(progress.Moving);
+        Assert.Equal(1.0, progress.PeriodSeconds!.Value, 2);
+        Assert.Equal("Declared a polite live region (declaration).", progress.Declaration);
+        Assert.Equal("TalkBack spoke the new text after 4 of its 4 changes (observation from TalkBack's log).", progress.Speech);
+        Assert.Null(progress.Review);
+        var messages = Assert.Single(watch.Items, item => item.Label?.StartsWith("New messages", StringComparison.Ordinal) == true);
+        Assert.Equal("Declared no live region (declaration).", messages.Declaration);
+        Assert.Equal("TalkBack did not speak the new text after any of the 2 changes it was known to be on for " +
+            "(observation from TalkBack's log).", messages.Speech);
+        Assert.Equal("it changed without input and was not announced: no live region, no TalkBack speech of it and no announcement event",
+            messages.Review);
+        var card = Assert.Single(watch.Items, item => item.Kind == AndroidSelfChangeKind.Picture);
+        Assert.True(card.Moving);
+        Assert.Null(card.Review);
+        Assert.Equal(1.0, card.PeriodSeconds!.Value, 2);
+        Assert.Equal("The model proposed no control whose label suggests it pauses or stops this content (inference from the labels).",
+            card.PauseControl);
+
+        var summary = AndroidInvestigationSummary.Build([Proposal(screen.Button.Text, screen.Button.Bounds)],
+            new("Fixture tree", [Match(screen.Button)]), report, null);
+        var group = Assert.Single(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.ChangesGroup);
+        Assert.StartsWith($"\"{messages.Label}\": it changed without input", Assert.Single(group.Targets), StringComparison.Ordinal);
+        Assert.Contains(summary.Counts, line => line.StartsWith("Changes without input: the quiet watch found 3 changes in 0.4 s; 1 listed for review",
+            StringComparison.Ordinal));
+        Assert.Contains("and so does 1 change without input", summary.Headline, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATapOnAControlThatChangesByItselfIsStillSentButItsOwnChangeIsNotCountedAsAResponse()
+    {
+        var rig = new Rig();
+        var skip = Node(1, new(100, 200, 200, 240)) with { Text = "Skip in 5", Clickable = true };
+        rig.Publish(2, nodes: [Node(0, Viewport), skip]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(skip.Text, skip.Bounds)], new("Fixture tree", [Match(skip)]));
+        long phone = Started - 50_000_000;
+        ulong frame = 1;
+        var left = 5;
+        long tree = 2;
+        void Step()
+        {
+            left--;
+            phone += 1_000_000_000;
+            var picture = Paint();
+            var shade = (byte)(left % 2 == 0 ? 40 : 200);
+            Colour(picture, skip.Bounds, shade, shade, shade);
+            var now = skip with { Text = $"Skip in {left}" };
+            rig.Preview.Publish(1, ++frame, 300, 500, picture, phone);
+            rig.Publish(++tree, nodes: [Node(0, Viewport), now], at: phone);
+            rig.Event(AndroidTalkBackSignals.ContentChanged, now, phone, contentChanges: 2);
+            rig.Preview.Publish(1, ++frame, 300, 500, picture, phone + 100_000_000);
+        }
+        var modes = new ModeRig { OnTab = Step };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            var started = phone + 10_000_000;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                // No click: only the control's own countdown changes the picture after the tap.
+                Step();
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", phone + 5_000_000)));
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(300), async token =>
+        {
+            if (waits++ < 2)
+            {
+                Step();
+            }
+            await Task.Delay(30, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        var finding = Assert.Single(report.Findings);
+        Assert.Equal(AndroidTouchOutcome.NoResponse, finding.TouchOutcome);
+        Assert.Contains("No Android click was matched; the picture here changes by itself, as the quiet watch saw, so a change " +
+            "after the tap was not counted as a response.", Assert.Single(finding.DirectTouch), StringComparison.Ordinal);
+        var item = Assert.Single(report.QuietWatch!.Items);
+        Assert.StartsWith("Skip in ", item.Label, StringComparison.Ordinal);
+        Assert.Equal("Skip in 5", item.Values[0]);
+    }
+
+    [Fact]
+    public async Task AWindowThatAppearsDuringTheQuietWatchStopsTestingAndSaysWhenItCame()
+    {
+        var rig = new Rig();
+        var button = Node(1, new(100, 200, 200, 240)) with { Text = "Fixture action", Clickable = true };
+        rig.Publish(2, nodes: [Node(0, Viewport), button]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(button.Text, button.Bounds)], new("Fixture tree", [Match(button)]));
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, _, _) => throw new InvalidOperationException("No input during the watch"),
+            () => modes, _ => Task.CompletedTask);
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(300), async token =>
+        {
+            if (++waits == 2)
+            {
+                rig.PublishInFront(3, 31, PackageName);
+                rig.Event(AndroidAccessibilityRecords.WindowStateChangedName, null, Started + 100_000_000, windowId: 31);
+            }
+            await Task.Delay(20, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        var appeared = report.Appeared!;
+        Assert.Equal("the quiet watch", appeared.Pass);
+        Assert.Null(appeared.SinceInput);
+        Assert.StartsWith("Testing was interrupted by a window that appeared without input: Another window of this app appeared " +
+            "without input about ", report.Status, StringComparison.Ordinal);
+        Assert.Contains("after the recorder arrived on the screen, before any input.", report.Status, StringComparison.Ordinal);
+        Assert.Empty(modes.Changes);
+        var summary = AndroidInvestigationSummary.Build([Proposal(button.Text, button.Bounds)], null, report, null);
+        Assert.Contains(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.ChangesGroup &&
+            group.Targets.Any(line => line.EndsWith("Testing of the screen stopped there.", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task AWindowThatAppearsWithoutInputIsItsOwnNodeAndTheScreenItInterruptedIsInvestigatedAgain()
+    {
+        var (_, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("stay", "Fixture stay", null));
+        app.Add("ending", 31, new(30, 150, 270, 350), "home", "home", ("continue", "Fixture continue", "home"));
+        app.Show("home");
+        var watches = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(150), async token =>
+        {
+            if (++watches == 1)
+            {
+                app.Show("ending");
+            }
+            await Task.Delay(20, token);
+        });
+
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+        var graph = report.Graph!;
+        Assert.Equal(["Screen 1", "Dialog 2"], graph.Screens.Select(screen => screen.Name));
+        var dialog = graph.Screens[1];
+        Assert.NotNull(dialog.Appeared);
+        Assert.Same(graph.Home, dialog.AppearedOver);
+        Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.WithoutInput && edge.From == graph.Home && edge.To == dialog);
+        Assert.Null(dialog.FoundBy);
+        Assert.Equal(1, graph.Home.Restarts);
+        Assert.Equal(AndroidScreenProgress.Investigated, graph.Home.Progress);
+        var home = Assert.Single(report.Screens, visit => visit.Screen == graph.Home);
+        Assert.NotNull(home.Interrupted?.Appeared);
+        Assert.Contains("Investigation finished", home.Input!.Status);
+        Assert.Null(home.Input.Appeared);
+        var lines = graph.Describe();
+        Assert.Contains(lines, line => line.StartsWith("Dialog 2, ", StringComparison.Ordinal) &&
+            line.Contains(": appeared without input over Screen 1, about ", StringComparison.Ordinal) &&
+            line.Contains(", before any input, during the quiet watch;", StringComparison.Ordinal) &&
+            line.EndsWith("No input method reached it; it appeared by itself.", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.StartsWith("Screen 1, ", StringComparison.Ordinal) &&
+            line.Contains(" Dialog 2 appeared over it without input.", StringComparison.Ordinal) &&
+            line.Contains("investigated again from the start", StringComparison.Ordinal) && !line.Contains("Leads to", StringComparison.Ordinal));
+        Assert.Equal(0, app.BackOnHome);
+        Assert.Equal(0, modes.Backs);
+        Assert.Equal(0, app.Asked);
+    }
+
+    [Fact]
+    public void AnotherPackagesWindowChangeNearAToastIsTheToastsWindow()
+    {
+        var rig = new Rig();
+        var start = rig.Service(() => throw new InvalidOperationException()).Capture()!;
+        AndroidAccessibilityEvent Change(long at, string package = "com.android.systemui", int window = 99) => new()
+        {
+            Index = 9, EventType = 0x400000, EventTypeName = AndroidAccessibilityRecords.WindowsChangedName,
+            EventTimeMilliseconds = at / 1_000_000, ReceivedPhoneNanoseconds = at, HandledPhoneNanoseconds = at,
+            WindowId = window, PackageName = package
+        };
+        long[] toasts = [Started];
+        Assert.True(AndroidInteractionExploration.ToastWindow(Change(Started - 500_000_000), start, toasts));
+        Assert.True(AndroidInteractionExploration.ToastWindow(Change(Started + 5_500_000_000), start, toasts));
+        Assert.False(AndroidInteractionExploration.ToastWindow(Change(Started + 7_000_000_000), start, toasts));
+        Assert.False(AndroidInteractionExploration.ToastWindow(Change(Started, PackageName, 31), start, toasts));
+        Assert.False(AndroidInteractionExploration.ToastWindow(Change(Started), start, []));
+    }
+
+    /// <summary>
     /// Exploration started on a screen above the app's first screen; a tap went down to the first screen, where Back closes
     /// the app. The app is opened again once from its launcher entry, as from its icon, and never force-stopped.
     /// </summary>
@@ -2469,9 +2761,10 @@ public sealed class AndroidInteractionExplorationTests
 
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,
             int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0,
-            int itemCount = 0, int toIndex = 0, string? className = null, IReadOnlyList<string>? text = null) => Signals.Observe(new()
+            int itemCount = 0, int toIndex = 0, string? className = null, IReadOnlyList<string>? text = null,
+            int contentChanges = 0) => Signals.Observe(new()
         {
-            MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex, ClassName = className, Text = text ?? [],
+            ContentChangeTypes = contentChanges, MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex, ClassName = className, Text = text ?? [],
             Index = ++_eventIndex, EventType = 1, EventTypeName = name, EventTimeMilliseconds = started / 1_000_000 + 60,
             ReceivedPhoneNanoseconds = started + 61_000_000, HandledPhoneNanoseconds = started + 63_000_000,
             WindowId = windowId ?? App.Id, DisplayId = 0, PackageName = package, Source = source, WindowChanges = windowChanges

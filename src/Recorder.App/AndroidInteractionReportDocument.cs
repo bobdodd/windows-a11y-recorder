@@ -107,7 +107,8 @@ internal static class AndroidInteractionReportDocument
             var headline = summary.Headline.EndsWith(AndroidInvestigationSummary.ListedBelow, StringComparison.Ordinal) ?
                 summary.Headline[..^AndroidInvestigationSummary.ListedBelow.Length] + "See its section for which methods did not verify them." :
                 summary.Headline;
-            lines.Add($"{name}: {headline}");
+            lines.Add($"{name}: {headline}" + (visit.Interrupted is null ? "" :
+                " A window that appeared without input interrupted the first investigation, so the screen was investigated again from the start."));
         }
         if (lines.Count > 0)
         {
@@ -126,6 +127,13 @@ internal static class AndroidInteractionReportDocument
         foreach (var visit in exploration.Screens)
         {
             blocks.Heading(2, $"{visit.Screen.Name}: {visit.Screen.Label}");
+            if (visit.Interrupted is { } first)
+            {
+                blocks.Paragraph("The first investigation of this screen was interrupted. " +
+                    (first.Appeared?.Sentence ?? "A window appeared without input.") + " The screen was then investigated again from " +
+                    "the start, with the model's first proposals matched to the screen again; the model was not asked again. " +
+                    "The results below are from the second investigation. The first investigation's status: " + first.Status);
+            }
             if (visit.Discovery.Detail is AndroidModelDiscoveryReport detail)
             {
                 ComposeScreen(blocks, detail with
@@ -227,6 +235,7 @@ internal static class AndroidInteractionReportDocument
         }
         if (report.InputPng is not { } png)
         {
+            ComposeChanges(blocks, report, level, null, new(0, 0, 0, 0));
             return;
         }
 
@@ -234,6 +243,7 @@ internal static class AndroidInteractionReportDocument
         using var stream = new MemoryStream(png, writable: false);
         var bitmap = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         var full = new AndroidNodeBounds(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
+        ComposeChanges(blocks, report, level, bitmap, full);
         blocks.Heading(level, "Model input screenshot");
         var input = $"Model input screenshot: recording frame {report.Frame}, {full.Right} by {full.Bottom} pixels.";
         blocks.Add(Picture(input, "The phone screenshot sent to the vision model.", bitmap, full, null, null, maxHeight: 500));
@@ -297,6 +307,78 @@ internal static class AndroidInteractionReportDocument
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// What changed on the screen with no input: each item the quiet watch found, with its evidence in words and a crop
+    /// of the model input screenshot, and any window that appeared without input.
+    /// </summary>
+    private static void ComposeChanges(InvestigationReport blocks, AndroidModelDiscoveryReport report, int level,
+        BitmapSource? bitmap, AndroidNodeBounds full)
+    {
+        if (report.Input is not { } run || run.QuietWatch is null && run.Appeared is null)
+        {
+            return;
+        }
+        blocks.Heading(level, AndroidInvestigationSummary.ChangesGroup);
+        if (run.QuietWatch is { } watch)
+        {
+            blocks.Paragraph(watch.Summary);
+            if (watch.Toasts.Count > 0)
+            {
+                blocks.Paragraph("Toasts the app showed during the watch, by Android's notification event: " +
+                    string.Join("; ", watch.Toasts.Select(toast => $"\"{toast}\"")) + ".");
+            }
+            if (watch.Announcements.Count > 0)
+            {
+                blocks.Paragraph("Announcement events from the app during the watch: " +
+                    string.Join("; ", watch.Announcements.Select(text => $"\"{text}\"")) + ".");
+            }
+            foreach (var item in watch.Items)
+            {
+                blocks.Heading(level + 1, item.Name);
+                var lines = new List<string>
+                {
+                    $"Changes seen: {item.WatchChanges} during the watch, {item.LaterChanges} while testing went on" +
+                        (item.PeriodSeconds is { } period ? $", about every {AndroidWindowAppearance.Seconds(period)}." : ".")
+                };
+                if (item.Values.Count > 1)
+                {
+                    lines.Add("Values seen, in order: " + string.Join("; ", item.Values.Take(6).Select(value => $"\"{value}\"")) +
+                        (item.Values.Count > 6 ? $"; and {item.Values.Count - 6} more." : "."));
+                }
+                if (item.Moving)
+                {
+                    lines.Add("Most of its area changed in the picture at once, as moving content such as a carousel does.");
+                }
+                lines.AddRange(new[] { item.Declaration, item.Speech, item.AnnouncementEvent, item.PauseControl, item.Stopped }
+                    .Where(line => !string.IsNullOrWhiteSpace(line))!);
+                if (item.Review is { } review)
+                {
+                    lines.Add("For review: " + review);
+                }
+                blocks.List(lines);
+                if (bitmap is not null)
+                {
+                    var outline = Scale(item.Bounds, report.ScreenSize, full);
+                    var pad = Math.Clamp(Math.Min(full.Right, full.Bottom) / 22, 8, 48);
+                    var crop = new AndroidNodeBounds(Math.Max(0, outline.Left - pad), Math.Max(0, outline.Top - pad),
+                        Math.Min(full.Right, outline.Right + pad), Math.Min(full.Bottom, outline.Bottom + pad));
+                    if (crop.Right > crop.Left && crop.Bottom > crop.Top)
+                    {
+                        blocks.Add(Picture($"{item.Name}, as it was in the model input screenshot.",
+                            $"Screenshot crop around {item.Name}, which changed without input, outlined in solid lines.",
+                            bitmap, crop, outline, null, maxHeight: 320));
+                    }
+                }
+            }
+        }
+        if (run.Appeared is { } appeared)
+        {
+            blocks.Paragraph(appeared.Sentence + $" It came during {appeared.Pass}, and testing of the screen stopped there.");
+        }
+        blocks.Paragraph("The APK's timeout call sites are not read during live investigation; the APK check lists them as an " +
+            "APK-wide declaration.");
     }
 
     /// <summary>Shows the report as selectable text, with headings and a table exposed to assistive technology.</summary>

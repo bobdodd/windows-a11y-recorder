@@ -42,6 +42,12 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
 {
     public AndroidInvestigationReport? Input { get; init; }
     public string? InputUnavailable { get; init; }
+
+    /// <summary>
+    /// The first investigation, when a window that appeared without input interrupted it and the screen was then
+    /// investigated again from the start; Input holds the second.
+    /// </summary>
+    public AndroidInvestigationReport? Interrupted { get; init; }
 }
 
 public sealed record AndroidAppExplorationReport(string Status, AndroidNavigationGraph? Graph,
@@ -125,6 +131,27 @@ public sealed partial class AndroidInteractionExploration
                     order.Add(screen);
                 }
                 visits[screen] = visit;
+
+                // A window that appeared without input is a node of its own, investigated next when it is the app's.
+                if (visit.Input?.Appeared is { } appeared && navigator.Unconfirmed is null)
+                {
+                    var (there, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                    var window = there is null ? null : graph.Arrive(Sign(there, package), Label(there, package)).Screen;
+                    if (window is not null && !ReferenceEquals(window, screen))
+                    {
+                        graph.AppearedOver(screen, window, appeared);
+                        marker($"Recorder app exploration {tag}: {window.Name} appeared over {screen.Name} without input.");
+                        if (window.Kind != AndroidScreenKind.OutsideApp && window.Progress == AndroidScreenProgress.NotInvestigated &&
+                            stack.IndexOf(screen) is var below and >= 0 && !stack.Contains(window))
+                        {
+                            stack.RemoveRange(below + 1, stack.Count - below - 1);
+                            stack.Add(window);
+                            screen = window;
+                            current = there!;
+                            continue;
+                        }
+                    }
+                }
 
                 // Where the phone is now: the screen under test, a screen on the way here, or somewhere the recorder cannot route from.
                 var (here, at) = await LocateAsync(graph, package, token).ConfigureAwait(false);
@@ -213,11 +240,25 @@ public sealed partial class AndroidInteractionExploration
     {
         var graph = navigator.Graph;
         var resume = visits.TryGetValue(screen, out var earlier);
-        progress?.Report(resume ? $"Returning to {screen.Name} to send its remaining taps." : $"Investigating {screen.Name}.");
-        marker($"Recorder app exploration {tag}: investigating {screen.Name}" + (resume ? ", remaining taps only." : "."));
+        var restart = resume && screen.Restarting;
+        resume &= !restart;
+        screen.Restarting = false;
+        progress?.Report(resume ? $"Returning to {screen.Name} to send its remaining taps." :
+            restart ? $"Investigating {screen.Name} again from the start." : $"Investigating {screen.Name}.");
+        marker($"Recorder app exploration {tag}: investigating {screen.Name}" + (resume ? ", remaining taps only." :
+            restart ? " again from the start." : "."));
         AndroidScreenVisit visit;
         AndroidInvestigationInventory plan;
-        if (!resume)
+        if (restart)
+        {
+            // The model's proposals from the first visit are matched to the screen again; the model is not asked again.
+            visit = earlier! with { Interrupted = earlier!.Interrupted ?? earlier.Input, Input = null };
+            var proposals = visit.Discovery.Proposals!;
+            var tree = await rematch(current, proposals, token).ConfigureAwait(false);
+            plan = tree is null ? new([], "The model's proposals could not be matched to the screen again.") :
+                AndroidProposalInputPlan.Build(current, proposals, tree);
+        }
+        else if (!resume)
         {
             var found = await discover(current, token).ConfigureAwait(false);
             visit = new(screen, found);
@@ -239,12 +280,23 @@ public sealed partial class AndroidInteractionExploration
         }
         if (plan.Candidates.Count == 0)
         {
-            var reason = resume ? "the remaining taps could not be matched to the screen again" : "no input could be planned";
+            var reason = resume ? "the remaining taps could not be matched to the screen again" :
+                restart ? "its proposals could not be matched to the screen again after the interruption" : "no input could be planned";
             graph.Finish(screen, partly: true, note: reason);
             return resume ? visit : visit with { InputUnavailable = plan.Coverage + " No phone input was sent." };
         }
         var report = await InvestigateFromAsync(current, (_, _) => Task.FromResult(plan), marker, progress, token,
             touchOnly: resume, host: navigator).ConfigureAwait(false);
+        if (report.Appeared is not null && !resume)
+        {
+            if (graph.Restart(screen))
+            {
+                screen.Note = "a window that appeared without input interrupted its testing; it is investigated again from the start";
+                return visit with { Input = report };
+            }
+            graph.Finish(screen, partly: true, note: "a window that appeared without input interrupted its testing again");
+            return visit with { Input = report };
+        }
         var planned = plan.Candidates.Where(candidate => candidate.Tap && candidate.Item.Enabled != false)
             .Select(candidate => candidate.ProposalIndex).OfType<int>().ToHashSet();
         var sent = report.Findings.Where(finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun)
@@ -252,9 +304,12 @@ public sealed partial class AndroidInteractionExploration
         var navigated = navigator.ResumesLater || navigator.Unconfirmed is not null;
         var pending = navigated && screen.Visits + 1 < ResumeLimit ? planned.Except(sent).ToArray() : [];
         var finished = report.Status == "Investigation finished on the selected viewport.";
-        graph.Finish(screen, partly: !finished && !navigated || navigated && planned.Except(sent).Any(), pending,
+        var unroutable = screen.FoundBy is null && screen.Appeared is not null;
+        graph.Finish(screen, partly: !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
             note: !finished && !navigated ? "testing stopped early; see its section" :
-                navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" : null);
+                unroutable && planned.Except(sent).Any() ? "it appeared without input, so no route leads back to it for the remaining taps" :
+                navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" :
+                restart ? "investigated again from the start after a window that appeared without input interrupted it" : null);
         return visit with { Input = resume && visit.Input is { } first ? Merge(first, report) : report };
     }
 

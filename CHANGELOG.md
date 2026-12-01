@@ -311,6 +311,28 @@ Changes on `main` since 1.1.0, not yet released.
   screen opens, once per opening. The README gives the results stage 1
   should produce, and what the recorder as built is expected to do. See
   `android/dynamic-fixture/README.md`.
+- Added stage 1 of the screen understanding plan: content that changes
+  without input. Before the first input on each screen, the recorder
+  watches it for 5 seconds, counting the time the model took. Nodes
+  whose text Android reports changing, and picture regions that change
+  with no such node, are kept for the rest of the screen's testing.
+  Their changes are not credited to taps, their areas are left out of
+  the picture check while they go on changing, and a node that relabels
+  itself is still matched by its place. A tap with no click whose only
+  change is a watched one is **No response**; a toast after a tap is
+  added to its evidence. A window that comes to the front with no input
+  in flight stops the pass, with its time since arrival and since the
+  last input. In app exploration it becomes its own node, reached
+  without input, and the screen it interrupted is investigated again
+  from the start once, reusing the model's proposals. Each changing
+  text states its live region declaration, whether TalkBack spoke it
+  and whether an announcement event carried it. Text with none of these
+  is listed under a new **Changes without input** review group. Moving
+  content is reported with its period and any proposed pause control,
+  as inference. The Word report adds a **Changes without input**
+  section with a crop for each item. The Dynamic Fixture's first run
+  stopped in discovery because each item changed only once in the
+  4 seconds before testing, so neither motion rule fired.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

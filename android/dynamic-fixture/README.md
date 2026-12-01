@@ -29,9 +29,9 @@ One native Views screen, portrait only, with no scrolling. The timers run only w
 
 ## Expected results
 
-### With the quiet watch (stage 1, not built)
+### With the quiet watch (stage 1, built)
 
-These are what stage 1 of the plan should produce. They are read from the plan and the fixture's code, not from a recorder build, and a phone run chosen by the owner confirms them once stage 1 is built.
+These are what stage 1 of the plan should produce. They are read from the plan, the fixture's code and the stage 1 unit tests, not from a phone run with the stage 1 build, which the owner chooses.
 
 | Item | Quiet watch, 5 seconds | During testing |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ These are what stage 1 of the plan should produce. They are read from the plan a
 | Slide card | Changed by itself once or twice, about every 4 seconds, with its moving region. A pause control is proposed by the model and matched to Pause slides, marked as inference. | Its changes are not credited to taps. If the model proposes the card as a control, a tap on it gives no response of its own, so it may appear in the **Looks like a control, but isn't** group. |
 | Show message | Did not change. | Its tap is credited: an Android click on the button, and the toast arriving after it. |
 | Pause slides | Did not change. | Its tap is credited: an Android click, the button's new text, and the carousel no longer changing. |
-| Session ending | Not yet shown, because 25 seconds have not passed. | Appears without input about 25 seconds after arrival, during testing. It becomes its own node, "appeared without input", with its time since arrival and since the last input. The pass in progress ends and says it was interrupted. The dialog is investigated where it is; its Continue is the way back to the screen. |
+| Session ending | Not yet shown, because 25 seconds have not passed. | Appears without input about 25 seconds after arrival, during testing. It becomes its own node, "appeared without input", with its time since arrival and since the last input. The pass in progress ends and says it was interrupted. The dialog is investigated where it is; its Continue is the way back to the screen. The screen is then investigated again from the start, once, with the model's first proposals; the dialog does not come back, because it appears once per opening. |
 
 The run is expected to finish on the screen with every control tested. The only items for review are the unannounced New messages line, any proposed look-alike card, and the Session ending dialog as a change without input.
 
@@ -52,7 +52,7 @@ At 329cfd4 the recorder has no quiet watch. This is **inference** from the scree
 - The Session ending dialog is a change of window. If it arrives during testing, input stops with "The active Android app or window changed."
 - A status line change that lands during a tap's wait is not told apart from a response to the tap.
 
-First phone run, Explore app with the 1401696 recorder build: the first point happened. Discovery stopped before any input was sent, with "The app picture changed substantially during discovery. About 15% of sampled app points changed outside detected motion, within (47, 460) to (1033, 1118) in picture pixels." That area runs from the status lines to the bottom of the slide card. Every target was reported Not tested, and the screen was the only node, partly investigated. The Session ending dialog never appeared, because the run ended before 25 seconds. The model proposed Show message, Pause slides and the slide card, as the card row above allows, and did not propose the status lines. The cause is **inference** from `AndroidPreviewMotion.cs`: a point counts as motion only when it changed within the last 2.2 seconds, and these items change every 3 or 4 seconds, so each change was taken as a change outside motion.
+First phone run, Explore app with the 1401696 recorder build: the first point happened. Discovery stopped before any input was sent, with "The app picture changed substantially during discovery. About 15% of sampled app points changed outside detected motion, within (47, 460) to (1033, 1118) in picture pixels." That area runs from the status lines to the bottom of the slide card. Every target was reported Not tested, and the screen was the only node, partly investigated. The Session ending dialog never appeared, because the run ended before 25 seconds. The model proposed Show message, Pause slides and the slide card, as the card row above allows, and did not propose the status lines. The cause is **inference** from `AndroidPreviewMotion.cs` and the recording's timing. A point counts as motion when it changed 3 times within the last 2.2 seconds, or 3 times over at least 1 second for ongoing motion. Discovery took about 2.9 seconds and testing 1.1 seconds, so each item changed only once, and neither rule fired. Each change was taken as a change outside motion.
 
 ### APK evidence
 

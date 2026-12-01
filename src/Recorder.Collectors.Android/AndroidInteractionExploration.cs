@@ -7,8 +7,10 @@ public sealed class AndroidInteractionSnapshot
 {
     internal AndroidInteractionSnapshot(AndroidLiveTreeSnapshot tree, AndroidLiveWindowSnapshot app,
         AndroidTalkBackScope scope, AndroidLivePreviewSnapshot preview, AndroidDisplayState? display,
-        AndroidTalkBackInput input, long cursor, bool feedsReady = true)
+        AndroidTalkBackInput input, long cursor, bool feedsReady = true, long eventIndex = 0, long capturedAt = 0)
     {
+        EventIndex = eventIndex;
+        CapturedAt = capturedAt == 0 ? Stopwatch.GetTimestamp() : capturedAt;
         Tree = tree;
         App = app;
         Scope = scope;
@@ -37,6 +39,10 @@ public sealed class AndroidInteractionSnapshot
     internal AndroidTalkBackInput Input { get; }
     internal long Cursor { get; }
     internal bool FeedsReady { get; }
+    /// <summary>The index of the last accessibility event seen when this was captured, for the quiet watch's changes.</summary>
+    internal long EventIndex { get; }
+    /// <summary>The host Stopwatch time of the capture; a copy made from a later tree keeps the first capture's time.</summary>
+    internal long CapturedAt { get; }
 }
 
 public sealed record AndroidInteractionTapResult(string Evidence, long? ClickEvent = null, ulong? AfterFrame = null)
@@ -70,7 +76,7 @@ public sealed partial class AndroidInteractionExploration
 
     public AndroidInteractionExploration(AndroidLivePreview preview, AndroidLiveTree tree,
         AndroidAccessibilityCollector events, AndroidTouchCollector touch, AndroidCompanionCollector companion,
-        IAdb adb, string serial)
+        IAdb adb, string serial, AndroidTalkBackCollector? talkBack = null)
         : this(preview, tree, events.LiveSignals,
             () => events.ExplorationEventsAvailable && touch.ExplorationInputAvailable,
             () => touch.ExplorationInput, companion.DisplayAt, companion.ProbeInteractionAsync,
@@ -80,6 +86,8 @@ public sealed partial class AndroidInteractionExploration
         _investigationSwipe = companion.NavigateTalkBackAsync;
         _investigationModes = () => new AndroidInvestigationModes(adb, serial);
         _investigationSupported = () => companion.SupportsScreenInvestigation;
+        _quietWatch = TimeSpan.FromSeconds(5);
+        _speech = talkBack is null ? null : talkBack.RecentSpeech;
     }
 
     internal AndroidInteractionExploration(AndroidLivePreview preview, AndroidLiveTree tree, AndroidTalkBackSignals signals,
@@ -102,6 +110,7 @@ public sealed partial class AndroidInteractionExploration
         var ready = _ready();
         var input = _input();
         var cursor = _signals.Cursor;
+        var eventIndex = _signals.EventIndex;
         var picture = _preview.Current;
         var current = _tree.Current;
         var app = AndroidTalkBackScope.ActiveApp(current);
@@ -111,7 +120,7 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var display = picture.Frame?.PhoneNanoseconds is { } time ? _displayAt(time) : null;
-        return new(current, app, new(app.Window, package), picture, display, input, cursor, ready);
+        return new(current, app, new(app.Window, package), picture, display, input, cursor, ready, eventIndex);
     }
 
     public string? TapProblem(AndroidInteractionSnapshot snapshot, AndroidNodeBounds box)

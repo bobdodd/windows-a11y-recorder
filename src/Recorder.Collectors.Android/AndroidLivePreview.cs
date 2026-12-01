@@ -167,6 +167,24 @@ public sealed class AndroidLivePreview
         return current is null ? null : AndroidPreviewMotion.Detect(current, earlier).With(ongoing);
     }
 
+    /// <summary>
+    /// The picture tiles' change times on the phone's clock, from the activity the preview keeps, for the quiet watch.
+    /// Null when the stream changed or no activity was kept for frames of this size.
+    /// </summary>
+    internal (int Width, int Height, long[][] Times)? TileChanges(AndroidLivePreviewSnapshot preview)
+    {
+        if (preview.Frame is not { } frame)
+        {
+            return null;
+        }
+        lock (_gate)
+        {
+            return preview.StreamSession == _current.StreamSession && _activity is { } activity &&
+                activity.Width == frame.Width && activity.Height == frame.Height ?
+                (frame.Width, frame.Height, activity.ChangeTimes()) : null;
+        }
+    }
+
     private void Clear()
     {
         _samples.Clear();

@@ -17,6 +17,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     /// <summary>Ends the headline when targets need review; a summary of several screens leaves it out.</summary>
     public const string ListedBelow = "Each is listed below under the method that did not verify it.";
     public const string LookAlikeGroup = "Looks like a control, but isn't";
+    public const string ChangesGroup = "Changes without input";
     public const string LookAlikeNote = "Android declares no touch action where these were tapped, and nothing " +
         "responded to the tap. Each may be a control that does not work, or something that should not look like a control.";
 
@@ -97,6 +98,16 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             groups.Add(new(LookAlikeGroup, lookAlikes));
         }
+        var watched = input?.QuietWatch?.Items ?? [];
+        var changes = watched.Where(item => item.Review is not null).Select(item => $"{item.Name}: {Trim(item.Review!)}.").ToList();
+        if (input?.Appeared is { } appeared)
+        {
+            changes.Add(appeared.Sentence + " Testing of the screen stopped there.");
+        }
+        if (changes.Count > 0)
+        {
+            groups.Add(new(ChangesGroup, changes));
+        }
 
         var total = proposals.Count;
         string headline;
@@ -111,11 +122,15 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         else if (review == 0)
         {
             headline = $"All {Targets(total)} were reached by TalkBack swipe, Explore by Touch and Tab, " +
-                "and each tap produced an Android click on the matched control.";
+                "and each tap produced an Android click on the matched control." +
+                (changes.Count > 0 ? $" {Changes(changes.Count)} without input {(changes.Count == 1 ? "needs" : "need")} manual review, " +
+                    $"listed under {ChangesGroup}." : "");
         }
         else
         {
-            headline = $"{review} of {Targets(total)} {(review == 1 ? "needs" : "need")} manual review. " + ListedBelow;
+            headline = $"{review} of {Targets(total)} {(review == 1 ? "needs" : "need")} manual review" +
+                (changes.Count > 0 ? $", and so {(changes.Count == 1 ? "does" : "do")} {Changes(changes.Count).ToLowerInvariant()} without input. " :
+                    ". ") + ListedBelow;
         }
         var counts = total == 0 || input is null ? Array.Empty<string>() : new[]
         {
@@ -125,9 +140,16 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             $"{TouchMethod}: {clicked} of {total} produced an Android click on the matched control.",
             $"{LookAlikeGroup}: {lookAlikes.Count} of {total} had no Android touch action and no response to a tap."
         };
+        if (input?.QuietWatch is { } watch && counts.Length > 0)
+        {
+            counts = [.. counts, $"{ChangesGroup}: the quiet watch found {Changes(watch.Items.Count).ToLowerInvariant()} in " +
+                $"{AndroidWindowAppearance.Seconds(watch.Seconds)}; {watched.Count(item => item.Review is not null)} listed for review" +
+                (input.Appeared is null ? "." : ", and a window appeared without input.")];
+        }
         return new(headline.TrimEnd(), counts, groups, rows);
 
         static string Targets(int count) => count == 1 ? "1 vision target" : $"{count} vision targets";
+        static string Changes(int count) => count == 1 ? "1 change" : $"{count} changes";
     }
 
     public static string Word(AndroidReachOutcome outcome) => outcome switch

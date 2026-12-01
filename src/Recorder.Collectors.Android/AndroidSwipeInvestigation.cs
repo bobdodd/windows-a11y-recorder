@@ -21,7 +21,7 @@ public sealed partial class AndroidInteractionExploration
         progress?.Report("Testing TalkBack reachability with right and left swipes. Leave the phone untouched.");
         var right = true;
         var starting = before.App.Items.Nodes.Single(node => node.VisibleToUser && node.AccessibilityFocused);
-        var startKey = NodeKey.Of(starting);
+        var startKey = viewport.Key(starting);
         var seen = new HashSet<NodeKey> { startKey };
         // The starting focus is reached by a swipe only when another swipe returns to it, so if the right sweep could
         // not move off it (it was the last stop), a final right sweep after the left one returns to it.
@@ -57,7 +57,7 @@ public sealed partial class AndroidInteractionExploration
             var hit = VerifiedFocus(after, before, events, reply.Started, explore: true, allowHover: false,
                 compareLayer: !proposalsOnly);
             var previous = before.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray();
-            if (hit is { } same && previous.Length == 1 && NodeKey.Of(same.Node) == NodeKey.Of(previous[0]))
+            if (hit is { } same && previous.Length == 1 && viewport.Key(same.Node) == viewport.Key(previous[0]))
             {
                 hit = null;
             }
@@ -65,7 +65,7 @@ public sealed partial class AndroidInteractionExploration
             if (hit is { } focus)
             {
                 observed++;
-                var targets = FocusTargets(findings, original, focus.Node, proposalsOnly);
+                var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport);
                 if (targets.Count > 0)
                 {
                     matched++;
@@ -77,8 +77,8 @@ public sealed partial class AndroidInteractionExploration
                             $"accessibility focus (event {focus.Event}, tree {focus.Tree}).");
                     }
                 }
-                moved = seen.Add(NodeKey.Of(focus.Node));
-                startReached |= NodeKey.Of(focus.Node) == startKey;
+                moved = seen.Add(viewport.Key(focus.Node));
+                startReached |= viewport.Key(focus.Node) == startKey;
             }
 
             summary($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items." +
@@ -99,7 +99,7 @@ public sealed partial class AndroidInteractionExploration
                 if (after.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray()
                     is [var last])
                 {
-                    seen.Add(NodeKey.Of(last));
+                    seen.Add(viewport.Key(last));
                 }
             }
             else if (!moved)
@@ -116,7 +116,7 @@ public sealed partial class AndroidInteractionExploration
                 var focused = after.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray();
                 if (focused.Length == 1)
                 {
-                    seen.Add(NodeKey.Of(focused[0]));
+                    seen.Add(viewport.Key(focused[0]));
                 }
                 else
                 {

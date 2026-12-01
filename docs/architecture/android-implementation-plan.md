@@ -813,7 +813,13 @@ slice's full test goes into a validation plan,
   [Live Android investigation: complete screens and screen understanding](android-screen-understanding-plan.md).
   Its stage 1 fixture is the separate dynamic fixture app
   (`android/dynamic-fixture/README.md`), whose one screen changes without
-  input in known ways.
+  input in known ways. Stage 1 is built: a 5 second quiet watch before
+  the first input on each screen keeps the nodes and picture regions
+  that change by themselves out of attribution and the picture check,
+  reports their live region, TalkBack speech and announcement events,
+  and makes a window that appears without input its own exploration
+  node, with the interrupted screen investigated again once
+  (`AndroidQuietWatch.cs`). Its phone run is still to come.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
