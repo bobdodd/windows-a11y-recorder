@@ -824,7 +824,15 @@ slice's full test goes into a validation plan,
   again by its place, TalkBack reading text on focus is not speech of a
   change, the interrupting window is listed for review on the second
   investigation, and a last tap that goes back up finishes the screen.
-  A second phone run is still to come.
+  A second phone run is still to come. The stage 1 extension for slide
+  shows is built and unit tested: each moving item is followed for the
+  rest of the screen's testing, its slides are taken after a settle time
+  of 1 to 3 seconds and compared by picture until the cycle closes, a
+  matched pause control is checked by its effect and tapped again, the
+  focus hold under Explore by Touch says whether it moves on while
+  TalkBack's focus is on it, and slides whose words are not in the tree
+  are listed for review (`AndroidSlideTracker.cs`,
+  `AndroidSlideShow.cs`, `AndroidSlideShowInvestigation.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

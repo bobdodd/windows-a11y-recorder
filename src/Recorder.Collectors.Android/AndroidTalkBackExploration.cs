@@ -57,6 +57,20 @@ internal sealed class AndroidTalkBackSignals
         }
     }
 
+    // TalkBack's focus arriving and leaving, for the slide show check of whether moving content stops while TalkBack's
+    // focus is on it. Kept apart from the change queue, so busy focus traffic cannot crowd text changes out of it.
+    internal const string FocusCleared = "TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED";
+    private readonly Queue<AndroidAccessibilityEvent> _focus = new();
+
+    /// <summary>TalkBack focus and focus cleared events with an event index after <paramref name="eventIndex"/>.</summary>
+    public AndroidAccessibilityEvent[] FocusAfter(long eventIndex)
+    {
+        lock (_gate)
+        {
+            return _focus.Where(item => item.Index > eventIndex).ToArray();
+        }
+    }
+
     /// <summary>
     /// A list's selection moving, which is how a focused list answers Tab. Kept for the screen investigation's Tab pass;
     /// the TalkBack swipe pass below passes over it, as it did before these events were kept.
@@ -80,6 +94,14 @@ internal sealed class AndroidTalkBackSignals
                     _changes.Dequeue();
                 }
                 _changes.Enqueue(item);
+            }
+            if (item is not null && item.EventTypeName is Focus or FocusCleared)
+            {
+                if (_focus.Count == ChangeCapacity)
+                {
+                    _focus.Dequeue();
+                }
+                _focus.Enqueue(item);
             }
             if (item is not null && (item.EventTypeName is Focus or "TYPE_VIEW_FOCUSED" or "TYPE_VIEW_HOVER_ENTER" or
                 "TYPE_TOUCH_EXPLORATION_GESTURE_START" or "TYPE_TOUCH_EXPLORATION_GESTURE_END" or "TYPE_VIEW_SCROLLED" or

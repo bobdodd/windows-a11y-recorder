@@ -2,7 +2,12 @@ package io.github.bobdodd.a11yrecorder.dynamicfixture;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
 import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,9 +31,12 @@ import android.widget.Toast;
  * 2. New messages: a status line with no live region that goes up by one
  *    every 3 seconds, so nothing announces it.
  * 3. Show notice: a button whose only response is a short toast.
- * 4. A carousel card that moves to its next slide on its own. Its interval
- *    is Android's recommended timeout for a 4 second base, so it is 4
- *    seconds unless the phone's "Time to take action" setting is longer.
+ * 4. A carousel card that moves to its next slide on its own, fading out
+ *    and in over about 0.8 seconds. Its interval is Android's recommended
+ *    timeout for a 4 second base, so it is 4 seconds unless the phone's
+ *    "Time to take action" setting is longer. The fourth of its four
+ *    slides is only a picture: its words are drawn and its text view is
+ *    empty, so what it shows is not in the accessibility tree.
  * 5. Pause slides: a button that stops and restarts the carousel.
  *
  * Once per opening of the screen, a Session ending dialog appears by itself
@@ -43,8 +51,11 @@ public final class DynamicFixtureActivity extends Activity {
     private static final long SILENT_MS = 3_000;
     private static final int SLIDE_BASE_MS = 4_000;
     private static final long SESSION_MS = 25_000;
-    private static final String[] SLIDES = {"Morning offers", "Weekend events", "New arrivals"};
-    private static final int[] SLIDE_COLOURS = {0xff1f5fa8, 0xff2e7d32, 0xff6a1b9a};
+    private static final long FADE_MS = 400;
+    private static final String[] SLIDES = {"Morning offers", "Weekend events", "New arrivals", "Members save 20%"};
+    private static final int[] SLIDE_COLOURS = {0xff1f5fa8, 0xff2e7d32, 0xff6a1b9a, 0xffb3541e};
+    /** The slide whose words are drawn, not set as text. */
+    private static final int PICTURE_SLIDE = 3;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable announcedTick = this::announcedTick;
@@ -166,8 +177,13 @@ public final class DynamicFixtureActivity extends Activity {
     }
 
     private void slideTick() {
-        slide = (slide + 1) % SLIDES.length;
-        showSlide();
+        // Fade out, change slide, fade in: about 0.8 seconds in all, unless
+        // the phone's animations are turned off.
+        slideCard.animate().alpha(0f).setDuration(FADE_MS).withEndAction(() -> {
+            slide = (slide + 1) % SLIDES.length;
+            showSlide();
+            slideCard.animate().alpha(1f).setDuration(FADE_MS).start();
+        }).start();
         main.postDelayed(slideTick, slideMs);
     }
 
@@ -191,8 +207,51 @@ public final class DynamicFixtureActivity extends Activity {
     }
 
     private void showSlide() {
-        slideCard.setBackgroundColor(SLIDE_COLOURS[slide]);
-        slideText.setText("Slide " + (slide + 1) + " of " + SLIDES.length + ": " + SLIDES[slide]);
+        if (slide == PICTURE_SLIDE) {
+            slideCard.setBackground(new WordsDrawable(SLIDE_COLOURS[slide], SLIDES[slide], dp(24)));
+            slideText.setText("");
+        } else {
+            slideCard.setBackgroundColor(SLIDE_COLOURS[slide]);
+            slideText.setText("Slide " + (slide + 1) + " of " + SLIDES.length + ": " + SLIDES[slide]);
+        }
+    }
+
+    /** A coloured background with words drawn on it, which no accessibility node carries. */
+    private static final class WordsDrawable extends Drawable {
+        private final int colour;
+        private final String words;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        WordsDrawable(int colour, String words, float size) {
+            this.colour = colour;
+            this.words = words;
+            paint.setColor(0xffffffff);
+            paint.setTextSize(size);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setFakeBoldText(true);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            canvas.drawColor(colour);
+            float baseline = getBounds().exactCenterY() - (paint.descent() + paint.ascent()) / 2;
+            canvas.drawText(words, getBounds().exactCenterX(), baseline, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {
+            paint.setColorFilter(filter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.OPAQUE;
+        }
     }
 
     private TextView addStatus(LinearLayout parent) {

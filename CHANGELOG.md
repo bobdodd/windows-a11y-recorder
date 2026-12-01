@@ -356,6 +356,29 @@ Changes on `main` since 1.1.0, not yet released.
   Dynamic Fixture's Show message button is now Show notice, because
   "message" marks a consequential action and the recorder would not
   tap it.
+- Added the stage 1 extension of the screen understanding plan: slide
+  shows. Each moving item the quiet watch finds is followed in every
+  picture for the rest of the screen's testing. A slide is taken once
+  the item's area has stayed still for its settle time, at least
+  1 second or twice the longest gap between changes during its
+  transition, up to 3 seconds, so a slow fade is waited for. A slide
+  that looks like an earlier one closes the cycle, and the report gives
+  the number of slides, their order and the period. An item still
+  changing after 10 seconds is reported as moving content, not slides.
+  At the end of testing the recorder waits up to 30 seconds without
+  input for the cycle to close, and reports a slide show that stopped
+  by itself. After a tap on a matched pause control it waits twice the
+  period plus 1 second, up to 12 seconds, reports whether the control
+  stopped it, and taps it again to start it moving again. When Explore
+  by Touch puts TalkBack's focus on a slide show, it waits for up to a
+  period plus 1.5 seconds and reports whether the slide show moved on
+  while focused. Slides with no text in the tree, or with the same text
+  as a different slide, are listed for review, and a slide show that
+  moved for more than 5 seconds with no control seen to stop it is
+  listed for review against WCAG 2.2.2 Pause, Stop, Hide. The Word
+  report shows a crop of each slide with its tree text. The Dynamic
+  Fixture's carousel now has a fourth slide whose words are only drawn,
+  and fades between slides over about 0.8 seconds.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

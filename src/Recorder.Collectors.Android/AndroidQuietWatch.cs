@@ -40,6 +40,8 @@ public sealed record AndroidSelfChange(AndroidSelfChangeKind Kind, AndroidNodeBo
     public string? Stopped { get; init; }
     /// <summary>A sentence naming a proposed control that may pause the item, as inference.</summary>
     public string? PauseControl { get; init; }
+    /// <summary>What following a moving item's slides found, or null when it was not followed.</summary>
+    public AndroidSlideShowReport? SlideShow { get; init; }
 
     /// <summary>The item's name for the report: the text it was last read as, or where a picture region is.</summary>
     public string Name => Label is { Length: > 0 } label ? $"Text last read as \"{label}\"" :
@@ -129,6 +131,34 @@ internal sealed class AndroidQuietWatch
     public List<(long Time, string Text)> Toasts { get; } = [];
     public List<(long Time, string Text)> Announcements { get; } = [];
     public bool EventsComplete { get; private set; } = true;
+    /// <summary>Taps on controls whose label suggests they pause moving content, with what followed.</summary>
+    public List<AndroidPauseCheck> PauseChecks { get; } = [];
+
+    /// <summary>
+    /// The moving items to follow for slide shows in pictures of <paramref name="width"/> by <paramref name="height"/>:
+    /// each by the tiles of its area whose centre is inside its bounds, so a neighbouring control's label is left out,
+    /// or by all its area's tiles when none is.
+    /// </summary>
+    internal IReadOnlyList<(int Item, int[] Tiles, long LastChange)> SlideItems(int width, int height)
+    {
+        var items = new List<(int, int[], long)>();
+        for (var index = 0; index < Items.Count; index++)
+        {
+            var item = Items[index];
+            if (!item.Moving)
+            {
+                continue;
+            }
+            var area = Enumerable.Range(0, Tiles).Where(tile => item.Area[tile]).ToArray();
+            var core = area.Where(tile => TileBounds(tile, width, height) is var box &&
+                Within(item.Bounds, (box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2)).ToArray();
+            if ((core.Length > 0 ? core : area) is { Length: > 0 } tiles)
+            {
+                items.Add((index, tiles, item.LastChange));
+            }
+        }
+        return items;
+    }
 
     /// <summary>The areas left out of picture comparisons, live or not.</summary>
     public IReadOnlyList<AndroidNodeBounds> Areas => Items.Select(item => item.Bounds).ToArray();
@@ -483,11 +513,13 @@ internal sealed class AndroidQuietWatch
     /// </summary>
     internal AndroidQuietWatchReport Report(IReadOnlyList<AndroidTalkBackFragment>? speech,
         IReadOnlyList<(long From, long? Until)> talkBackOn, long endPhone,
-        IReadOnlyList<(long Time, string Target, int X, int Y)> taps, IReadOnlyList<string> pauseControls)
+        IReadOnlyList<(long Time, string Target, int X, int Y)> taps, IReadOnlyList<string> pauseControls,
+        IReadOnlyList<AndroidSlideTrackState>? slides = null, IReadOnlyList<(long Time, AndroidNodeBounds? Focused)>? focus = null)
     {
         var items = new List<AndroidSelfChange>();
-        foreach (var item in Items)
+        for (var index = 0; index < Items.Count; index++)
         {
+            var item = Items[index];
             var times = item.Times;
             var period = Period(times);
             var later = times.Count(time => time > EndPhone);
@@ -542,6 +574,19 @@ internal sealed class AndroidQuietWatch
                     Stopped = StoppedSentence(times, every, endPhone, taps)
                 };
             }
+            if (item.Moving && slides?.FirstOrDefault(state => state.Item == index) is { } state)
+            {
+                var checks = PauseChecks.Where(check => check.Item == index).ToArray();
+                var show = AndroidSlideShow.Describe(item, state, StartPhone, endPhone, taps, checks,
+                    FocusSpans(item, focus ?? [], talkBackOn, endPhone));
+                change = change with
+                {
+                    SlideShow = show,
+                    PeriodSeconds = AndroidSlideShow.Period(state) ?? change.PeriodSeconds,
+                    Stopped = checks.Length > 0 ? null : change.Stopped,
+                    Review = show.Reviews.Count > 0 ? string.Join("; ", show.Reviews) : change.Review
+                };
+            }
             items.Add(change);
         }
         var seconds = Math.Round(Length.TotalSeconds, 1);
@@ -556,6 +601,35 @@ internal sealed class AndroidQuietWatch
             Toasts = Toasts.Where(toast => toast.Time <= EndPhone).Select(toast => toast.Text).ToArray(),
             Announcements = Announcements.Where(entry => entry.Time <= EndPhone).Select(entry => entry.Text).ToArray()
         };
+    }
+
+    /// <summary>
+    /// The times TalkBack's focus was on a node inside the item: from a focus event on it to the next focus or focus
+    /// cleared event, or until TalkBack was turned off or testing ended.
+    /// </summary>
+    internal static IReadOnlyList<(long From, long Until)> FocusSpans(Item item, IReadOnlyList<(long Time, AndroidNodeBounds? Focused)> focus,
+        IReadOnlyList<(long From, long? Until)> talkBackOn, long endPhone)
+    {
+        var spans = new List<(long, long)>();
+        var ordered = focus.OrderBy(entry => entry.Time).ToArray();
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            if (ordered[i].Focused is not { } box || !Within(item.Bounds, (box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2))
+            {
+                continue;
+            }
+            var from = ordered[i].Time;
+            var until = i + 1 < ordered.Length ? ordered[i + 1].Time : endPhone;
+            foreach (var (_, off) in talkBackOn.Where(period => period.Until is { } end && end > from && end < until))
+            {
+                until = off!.Value;
+            }
+            if (until > from)
+            {
+                spans.Add((from, until));
+            }
+        }
+        return spans;
     }
 
     private static string SpeechSentence(Item item, IReadOnlyList<AndroidTalkBackFragment>? speech,
@@ -689,8 +763,13 @@ public sealed partial class AndroidInteractionExploration
             token.ThrowIfCancellationRequested();
             current = VerifyScope(viewport, start.Cursor, false, null, null);
         }
-        viewport.SetWatch(AndroidQuietWatch.Build(_quietWatch, start, current, _signals.ChangesAfter(start.EventIndex),
-            _preview.TileChanges(current.Preview)));
+        var watch = AndroidQuietWatch.Build(_quietWatch, start, current, _signals.ChangesAfter(start.EventIndex),
+            _preview.TileChanges(current.Preview));
+        viewport.SetWatch(watch);
+        if (current.Frame is { } frame)
+        {
+            _preview.TrackSlides(watch.SlideItems(frame.Width, frame.Height));
+        }
     }
 
     /// <summary>Brings the watch up to date and returns the areas still changing at its period, for the picture check.</summary>
@@ -759,7 +838,13 @@ public sealed partial class AndroidInteractionExploration
                 PauseWords.Any(word => (row.Candidate.VisionLabel ?? row.Candidate.Item.Label ?? "")
                     .Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(part => part.Trim('.', ',', '"').Equals(word, StringComparison.OrdinalIgnoreCase))))
             .Select(row => row.Candidate.VisionLabel ?? row.Candidate.Item.Label ?? "").Distinct().ToArray();
-        return watch.Report(_speech?.Invoke(), _talkBackOn.ToArray(), now, _taps.ToArray(), pause);
+        var slides = _preview.Slides();
+        _preview.StopSlides();
+        var focus = _signals.FocusAfter(watch.Start.EventIndex).Where(entry => entry.PackageName == watch.Start.PackageName ||
+                entry.EventTypeName == AndroidTalkBackSignals.FocusCleared)
+            .Select(entry => (entry.ReceivedPhoneNanoseconds, entry.EventTypeName == AndroidTalkBackSignals.Focus &&
+                entry.WindowId == watch.Start.App.Window.Id ? entry.Source?.Bounds : null)).ToArray();
+        return watch.Report(_speech?.Invoke(), _talkBackOn.ToArray(), now, _taps.ToArray(), pause, slides, focus);
     }
 
     private static readonly string[] PauseWords = ["pause", "stop", "play", "resume", "freeze"];

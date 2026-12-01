@@ -23,7 +23,7 @@ One native Views screen, portrait only, with no scrolling. The timers run only w
 | **Download progress: N%** | Text in a polite live region | Goes up by 10% every 4 seconds, from 0% to 100% and round again. Android sends each change to TalkBack as a live region change, so TalkBack announces it. |
 | **New messages: N** | Text with no live region | Goes up by one every 3 seconds. Nothing announces it. |
 | **Show notice** | Button | Each tap shows the toast "Notice shown". The toast is its only response. |
-| **Slide N of 3** | A coloured card with white text, not a control | Moves to the next of Morning offers, Weekend events and New arrivals, changing colour, every 4 seconds. The interval is Android's recommended accessibility timeout for a 4 second base, so it is longer if the phone's "Time to take action" setting is longer. |
+| **Slide N of 4** | A coloured card with white text, not a control | Moves to the next of Morning offers, Weekend events, New arrivals and Members save 20%, changing colour, every 4 seconds. Each change fades the card out and in again over about 0.8 seconds, so the recorder's settle time is tested against a transition rather than an instant change; with the phone's animations turned off the change is instant. The fourth slide is only a picture: its words are drawn on the card and its text view is empty. The interval is Android's recommended accessibility timeout for a 4 second base, so it is longer if the phone's "Time to take action" setting is longer. The card does not stop while TalkBack's focus is on it. |
 | **Pause slides** | Button | Stops the carousel and becomes **Play slides**; a second tap starts it again. |
 | **Session ending** | Dialog with a **Continue** button | Appears by itself once per opening of the screen, 25 seconds after the screen first came to the front, counting only time in front. Continue, Back or a tap outside it closes it, and it does not come back until the app is opened again. |
 
@@ -41,6 +41,18 @@ These are what stage 1 of the plan should produce. They are read from the plan, 
 | Show notice | Did not change. | Its tap is credited: an Android click on the button, and the toast arriving after it. |
 | Pause slides | Did not change. | Its tap is credited: an Android click, the button's new text, and the carousel no longer changing. |
 | Session ending | Not yet shown, because 25 seconds have not passed. | Appears without input about 25 seconds after arrival, during testing. It becomes its own node, "appeared without input", with its time since arrival and since the last input. The pass in progress ends and says it was interrupted. The dialog is investigated where it is; its Continue is the way back to the screen. The screen is then investigated again from the start, once, with the model's first proposals; the dialog does not come back, because it appears once per opening. |
+
+### Slide show, stage 1 extension
+
+With the slide show extension in [the plan](../../docs/architecture/android-screen-understanding-plan.md), the slide card is expected to be reported as follows. This is **inference** from the code and the unit tests until a phone run shows it.
+
+- **Recognised as a slide show of 4 slides**, the cycle closing when slide 1 is shown again, with the order and a slide change about every 4 seconds. Each slide is pictured in the report.
+- **Settle time.** The longest transition is about 0.8 seconds, so the settle time used is between 1 and about 1.6 seconds, twice the longest gap between changes during a fade.
+- **Slide 4 has no words in the tree.** Its text view is empty, and Android may send no text change for it, in which case the tree still holds slide 3's words when slide 4 is taken. Slide 4 is then listed for review either as having no text in the Android tree or as looking different from slide 3 with the same text.
+- **TalkBack's focus.** If the swipe or Explore by Touch pass puts TalkBack's focus on the card for longer than a slide, it is expected to move on while focused and be listed for review.
+- **Pause check.** After the direct tap on Pause slides, the card is expected not to change for 9 seconds, twice its period plus 1, so it is reported as stopped by that control. The recorder then taps Play slides to start it again, and the card is expected to move again within about 4 seconds.
+- **WCAG 2.2.2 Pause, Stop, Hide** is not expected to be listed, because the Pause slides tap stopped it.
+- **End wait.** After the taps, the recorder follows the card for up to 30 seconds to see the cycle close; it does not stop by itself, so the wait ends when the cycle is seen or at its limit.
 
 The run is expected to finish on the screen with every control tested. The only items for review are the unannounced New messages line, any proposed look-alike card, and the Session ending dialog as a change without input.
 
@@ -67,4 +79,5 @@ The app calls Android's recommended accessibility timeout once, for the carousel
 - **A change without input is not a response.** Taps are credited only for their own clicks and toasts, never for the status lines, the carousel or the dialog.
 - **Announced and unannounced changes are told apart**, with the live region declaration, TalkBack's speech and announcement events kept as separate items.
 - **Periodic motion is described**, with its period and the pause control.
+- **A slide show is recognised and counted**, each slide pictured with its tree text, a picture-only slide flagged, the settle time tested against a fade, and the pause control checked by its effect and tapped again.
 - **A window that appears by itself is its own node**, not a result of the last input, and the pass it interrupts says so.

@@ -184,6 +184,11 @@ public sealed partial class AndroidInteractionExploration
         _pass = "the quiet watch";
         _talkBackOn.Clear();
         _taps.Clear();
+        _preview.StopSlides();
+        var begunAt = Stopwatch.GetTimestamp();
+        var held = new HashSet<int>();
+        var pauseChecked = new HashSet<int>();
+        var away = false;
         AndroidWindowAppearance? appeared = null;
         string? restoration = null;
         var modeTouched = false;
@@ -409,6 +414,13 @@ public sealed partial class AndroidInteractionExploration
                             }
                         }
                         talkBack = ExploreSummary();
+                        if (focus is { } focused && SlideUnder(viewport, focused.Node.Bounds) is { } slideItem && held.Add(slideItem.Index))
+                        {
+                            // Keep TalkBack's focus on the slide show for longer than a slide, to see whether it moves on.
+                            var hold = Math.Min((slideItem.Period ?? 4) + 1.5, 8);
+                            progress?.Report($"Holding TalkBack's focus on moving content for {hold:0.#} seconds. Leave the phone untouched.");
+                            await QuietAsync(viewport, phase.Cursor, hold, () => false, token).ConfigureAwait(false);
+                        }
                     }
                     if (sent + skipped > 0)
                     {
@@ -710,6 +722,7 @@ public sealed partial class AndroidInteractionExploration
                             if (resumesLater && last)
                             {
                                 // Every planned input was sent: the screen's testing is finished, though the recorder is elsewhere.
+                                away = true;
                                 break;
                             }
                             throw;
@@ -738,10 +751,20 @@ public sealed partial class AndroidInteractionExploration
                             row.Pictures.Add(pictures);
                         }
                     }
+                    if (targets.FirstOrDefault(row => PauseLabel(row.Candidate.VisionLabel ?? row.Candidate.Item.Label)) is { } pauseTarget &&
+                        viewport.Watch is { } pauseWatch)
+                    {
+                        phase = await PauseCheckAsync(viewport, pauseWatch, pauseChecked, phase, pauseTarget, reply.Started, point, box,
+                            progress, token).ConfigureAwait(false);
+                    }
                 }
                 if (tapped == 0 && skipped > 0 && skipped == tapPoints.Length)
                 {
                     direct = $"All {skipped} direct-tap points were skipped; see the individual reasons below.";
+                }
+                if (!away && viewport.Watch is { } endWatch)
+                {
+                    await SlidesEndAsync(viewport, endWatch, phase, begunAt, progress, token).ConfigureAwait(false);
                 }
             }
         }

@@ -4,7 +4,8 @@ Written 2026-11-30, after the Explore app run at 8524a53 gave every node
 of the Navigation Fixture its expected result. It plans the next work on
 live screen investigation and app exploration. Stage 1 and its
 fixture are built. Its first phone run, on 2026-12-01, found four
-faults, now fixed; a second phone run is still to come.
+faults, now fixed; a second phone run is still to come. The stage 1
+extension for slide shows was added on 2026-12-01.
 
 Each statement about today's recorder is marked as one of:
 
@@ -54,6 +55,7 @@ tester to return the app to home.
 | Stage | Area | Why in this place |
 |---|---|---|
 | 1 | Content that changes without input | A change from a timer that lands after a tap is credited to the tap today, so every later result depends on this. |
+| 1a | Slide shows | Extends stage 1: a carousel is recognised, its slides counted and compared, and its pause control checked. |
 | 2 | Modal dialogs and the screen hierarchy | Modals drawn inside the app's window are recorded as new screens today. |
 | 3 | Complete screens: scrolling | Only the visible part of a screen is tested today. Stages 1 and 2 tell scrolling apart from changes without input and set the container to scroll. |
 | 4 | Project description and screen understanding | The description field is small and can land at any point; screen purposes and predictions use the stitched screens of stage 3. |
@@ -231,6 +233,140 @@ the expected results for stage 1.
 The fixture run reports each self-changing item once. No tap is
 credited with a change from the timers, and the delayed dialog is its
 own node.
+
+## Stage 1 extension: slide shows
+
+Added 2026-12-01 at the owner's request: "Ideally, I would like to
+recognize the slide show. When content changes on us, maybe we should
+question if that is a slide change, wait for stability and compare. If
+it is, maybe we should then wait and see if there are more slides, with
+a timeout in case it stops?"
+
+### Today
+
+- **Checked** (`AndroidQuietWatch.cs`): an item whose area mostly
+  changes at once is marked as moving, with its change count and
+  period. Nothing says whether it is a slide show, how many slides it
+  has, or whether it stops by itself.
+- **Observed** in the Explore app report of 2026-12-01: the 5 second
+  watch saw the Dynamic Fixture's carousel change once, and testing saw
+  7 more changes. A watch that short never sees a whole cycle of slides
+  that change every 4 seconds.
+
+### Changes
+
+1. **Is it a slide change?** Each moving item from the quiet watch is
+   followed in every picture the phone sends, for as long as the screen
+   is tested. A change starts a transition. The slide is taken once the
+   item's area has stayed still for its settle time. The settle time is
+   at least 1 second, or twice the longest gap between changes during
+   that transition, whichever is longer, up to 3 seconds, so a slow
+   fade or slide is waited for (owner, 2026-12-01: "that may be too
+   fast for some slide transitions, we may need a longer timeout"). An
+   item that is still changing 10 seconds after a transition started
+   is reported as changing all the time, not as slides.
+2. **What is kept for a slide.** A small picture signature of the
+   item's area, the item's text in the Android tree at that time, and a
+   crop of the picture for the report. Up to 12 different slides are
+   kept.
+3. **Is it a slide show?** Each slide is compared with the slides seen
+   before it, by picture. A slide that looks like an earlier one closes
+   the cycle: the report gives the number of slides, their order and
+   how long each was shown. A slide that looks the same as the one
+   before it is not a slide change.
+4. **Waiting for more slides.** When testing ends with a slide show
+   whose cycle is not complete, the recorder waits without input, still
+   checking the scope. It stops when the cycle closes, when nothing has
+   changed for twice the period plus 1 second (at least 5 seconds), or
+   after 30 seconds of waiting, and never follows an item for more than
+   60 seconds in all. No change for that long is reported as "stopped by
+   itself".
+5. **Pause, Stop, Hide.** A slide show that moved by itself for more
+   than 5 seconds is listed for review against WCAG 2.2.2 Pause, Stop,
+   Hide, unless a control was seen to stop it. The review is for the
+   tester: whether the slide show is presented in parallel with other
+   content, and whether its movement is essential, is a judgement the
+   recorder does not make.
+6. **The pause control.** After a direct tap on a matched control whose
+   label suggests it pauses or stops moving content, the recorder waits
+   twice the period plus 1 second, up to 12 seconds, with no input. No
+   slide change in that time is reported as the control stopping it
+   (**observation**). The recorder then taps the same point again to
+   start it moving again, and says whether it moved again.
+7. **Content not in the tree.** A slide with no text in the tree, or two
+   slides that look different but have the same text in the tree, are
+   listed for review: what the slide shows is not in the tree for
+   TalkBack. For a picture region with no node whose text changed, the
+   report says no node's text changed with its slides.
+8. **TalkBack focus.** When Explore by Touch puts TalkBack's focus on a
+   slide show, the recorder waits up to the period plus 1.5 seconds,
+   at most 8 seconds, before the next point, with no input. From
+   Android's focus events and the slides' times, the report says
+   whether the slide show moved on while TalkBack's focus was on it. A
+   slide show that does is listed for review.
+9. **Announcements.** The quiet watch's speech and announcement lines
+   stay as they are for a slide show whose text changes.
+10. **Report.** Each slide show gets a slide show part under its item in
+    **Changes without input**, with one crop for each slide. Its review
+    reasons join the item's line in the **Changes without input** review
+    group.
+
+### As built
+
+Built on 2026-12-01 and checked by unit tests (**Checked**); not yet
+run on a phone.
+
+- `AndroidSlideTracker.cs` follows each moving item in every picture the
+  live preview publishes. The quiet watch hands it the items when the
+  watch ends, and it stops when the next screen investigation starts or
+  the stream or picture size changes. An item is compared over its core
+  tiles only, the picture tiles whose centre lies inside its bounds, so
+  a neighbouring status line that shares an edge tile does not start a
+  transition. A slide is compared with the slides kept so far by its
+  picture signature; a slide that matches one already kept closes the
+  cycle.
+- `AndroidSlideShow.cs` turns a followed item into the report's lines
+  and review reasons, and `AndroidSlideShowInvestigation.cs` holds the
+  investigation's waits: the Explore by Touch focus hold, the pause check
+  and the end wait. Each wait sends no input and checks the scope as the
+  quiet watch does. It is capped by phone picture time and also by a
+  number of rounds, so a still screen whose picture time does not move
+  on cannot hold it longer.
+- **TalkBack focus** is read from a separate queue of Android's
+  accessibility focus events in the TalkBack signals, so focus events
+  are not counted as changes of the screen. The focus hold happens once
+  per item in an investigation.
+- **The pause check** happens once per item in an investigation, after
+  the tap on the first matched control whose label holds pause, stop,
+  play, resume or freeze. The item counts as moving again only if it
+  changed more than 0.3 seconds after the tap. The second tap is checked
+  like any other: its Android click, whether it left the screen, and
+  the scope after it.
+- **The end wait** is skipped when the last tap left the screen. It is
+  kept 20 seconds inside the investigation's 3 minute limit. An item's
+  quiet time counts from the later of its last change and the last
+  input, so the tap that starts it moving again does not end the wait
+  at once.
+- **Report.** The summary's counts line names each recognised slide
+  show and its number of slides. Each slide show's lines join its item
+  in **Changes without input**, with one crop per slide, captioned with
+  its time since arrival, its recording frame and its tree text.
+
+### Fixture
+
+The Dynamic Fixture's carousel gains:
+
+- a fourth slide that is only a picture: its words are drawn, and the
+  slide's text view is empty;
+- a fade between slides of about 0.8 seconds, so the settle time is
+  tested against a transition, not an instant change.
+
+### Done when
+
+The fixture run reports one slide show of 4 slides, each with a crop,
+in order and with the period; lists the picture-only slide for review;
+reports Pause slides as stopping it, and its second tap as starting it
+again; and no slide is taken in the middle of a fade.
 
 ## Stage 2: modal dialogs and the screen hierarchy
 
@@ -598,6 +734,11 @@ a return to the screen under test.
 4. **Risky controls:** "definitely ask unless explicit instructions in
    the project description" (stages 4 and 5).
 5. **Quiet watch:** "let's try 5 seconds" (stage 1).
+6. **Slide shows** (2026-12-01): recognise them, wait for each slide to
+   settle and compare, and wait for more slides with a timeout (stage 1
+   extension). The settle time is longer than first proposed: "that may
+   be too fast for some slide transitions, we may need a longer
+   timeout".
 
 The page limit for mapping (10 pages) and the use of the accessibility
 scroll action for mapping are set in this plan and can be changed by

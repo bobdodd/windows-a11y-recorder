@@ -2312,6 +2312,118 @@ public sealed class AndroidInteractionExplorationTests
         Assert.Contains("and so does 1 change without input", summary.Headline, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A card that moves to the next of three slides, changing colour and text, every 2 seconds of phone time, with a
+    /// button that pauses and restarts it. Phone time moves on only when the recorder waits.
+    /// </summary>
+    private sealed class SlideShowScreen
+    {
+        public readonly Rig Rig = new();
+        public static readonly AndroidNodeBounds CardBox = new(15, 260, 285, 390);
+        public readonly AndroidTreeNode Card = Node(1, CardBox) with { Text = "Slide 1 of 3: Morning offers", ClassName = "android.widget.TextView" };
+        public readonly AndroidTreeNode Pause = Node(2, new(100, 400, 200, 440)) with { Text = "Pause slides", Clickable = true };
+        private static readonly string[] Names = ["Morning offers", "Weekend events", "New arrivals"];
+        private static readonly byte[][] Shades = [[30, 90, 170], [40, 125, 50], [105, 30, 155]];
+        public long Phone = Started - 50_000_000;
+        public int Slide, Taps;
+        public bool Paused;
+        private long _lastSlide = Started - 50_000_000;
+        private ulong _frame = 1;
+        private long _tree = 2;
+
+        public SlideShowScreen()
+        {
+            Rig.Publish(_tree, nodes: Nodes());
+            Show();
+        }
+
+        public AndroidTreeNode[] Nodes() => [Node(0, Viewport),
+            Card with { Text = $"Slide {Slide + 1} of 3: {Names[Slide]}" }, Pause with { Text = Paused ? "Play slides" : "Pause slides" }];
+
+        public void Advance(long nanoseconds)
+        {
+            Phone += nanoseconds;
+            if (!Paused && Phone - _lastSlide >= 2_000_000_000)
+            {
+                _lastSlide = Phone;
+                Slide = (Slide + 1) % 3;
+                Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
+                Rig.Event(AndroidTalkBackSignals.ContentChanged, Nodes()[1], Phone, contentChanges: 2);
+            }
+            Show();
+        }
+
+        public void Tap()
+        {
+            Taps++;
+            Paused = !Paused;
+            _lastSlide = Phone;
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
+            Rig.Event("TYPE_VIEW_CLICKED", Nodes()[2], Phone + 20_000_000);
+        }
+
+        private void Show()
+        {
+            var picture = Paint();
+            Colour(picture, CardBox, Shades[Slide][0], Shades[Slide][1], Shades[Slide][2]);
+            Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Phone);
+        }
+    }
+
+    [Fact]
+    public async Task AControlThatPausesASlideShowIsCheckedAndTappedAgainAndTheSlidesAreCounted()
+    {
+        var screen = new SlideShowScreen();
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Pause.Text, screen.Pause.Bounds)],
+            new("Fixture tree", [Match(screen.Pause)]));
+        var modes = new ModeRig();
+        var testing = false;
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            testing = true;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                screen.Tap();
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", screen.Phone + 5_000_000)));
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            // The watch is timed by the clock; later waits by the phone's picture time.
+            screen.Advance(testing ? 250_000_000 : 500_000_000);
+            await Task.Delay(15, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.Equal(2, screen.Taps);
+        Assert.False(screen.Paused);
+        var finding = Assert.Single(report.Findings);
+        Assert.Contains(finding.DirectTouch, line => line.StartsWith("Its label suggests it pauses moving content, and the moving " +
+            "content did not change for 5.0 s after the tap (observation from the picture). The recorder tapped it again at (150, 420) " +
+            "to start the content moving again; Android reported a click (event ", StringComparison.Ordinal));
+        var card = Assert.Single(report.QuietWatch!.Items, item => item.Moving);
+        var show = card.SlideShow!;
+        Assert.Equal(3, show.Count);
+        Assert.Equal(["Slide 1 of 3: Morning offers", "Slide 2 of 3: Weekend events", "Slide 3 of 3: New arrivals"],
+            show.Slides.Select(slide => slide.Text).Distinct().Order());
+        Assert.All(show.Slides, slide => Assert.NotNull(slide.Picture));
+        Assert.Contains(show.Lines, line => line.StartsWith("Recognised as a slide show of 3 slides: slide ", StringComparison.Ordinal));
+        Assert.Contains(show.Lines, line => line == "After the direct tap on \"Pause slides\", it did not change for 5.0 s, " +
+            "twice its period plus 1 s (observation): the control stopped it.");
+        Assert.Contains(show.Lines, line => line.StartsWith("The recorder tapped \"Pause slides\" again to start it moving again; " +
+            "Android reported a click (event ", StringComparison.Ordinal) && line.Contains(", and it moved again ", StringComparison.Ordinal));
+        Assert.DoesNotContain(show.Reviews, review => review.Contains("2.2.2", StringComparison.Ordinal));
+        Assert.Null(card.Stopped);
+        var summary = AndroidInvestigationSummary.Build([Proposal(screen.Pause.Text, screen.Pause.Bounds)],
+            new("Fixture tree", [Match(screen.Pause)]), report, null);
+        Assert.Contains(summary.Counts, line => line.EndsWith($"{card.Name} was recognised as a slide show of 3 slides.", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task ATapOnAControlThatChangesByItselfIsStillSentButItsOwnChangeIsNotCountedAsAResponse()
     {

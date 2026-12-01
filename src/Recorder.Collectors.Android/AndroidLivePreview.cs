@@ -98,6 +98,10 @@ public sealed class AndroidLivePreview
                     }
                 }
                 Volatile.Write(ref _current, new(AndroidLivePreviewState.ShowingFrames, session, frame));
+                if (_slides is { } slides && phoneNanoseconds is > 0 and var shown)
+                {
+                    slides.Frame(frame, shown);
+                }
             }
         }
     }
@@ -124,6 +128,7 @@ public sealed class AndroidLivePreview
                 if (frame.PhoneNanoseconds is > 0 && time > (frame.ShownPhoneNanoseconds ?? 0))
                 {
                     Volatile.Write(ref _current, _current with { Frame = frame with { RepeatedPhoneNanoseconds = time } });
+                    _slides?.Repeat(frame, time);
                 }
             }
             else if (_current.Frame is null || sequence > _current.Frame.Sequence)
@@ -185,10 +190,43 @@ public sealed class AndroidLivePreview
         }
     }
 
+    private AndroidSlideTracker? _slides;
+
+    /// <summary>
+    /// Starts following the quiet watch's moving items, each by the motion tiles of its area, for slide shows; replaces
+    /// any items followed before. Nothing is followed when there is no picture or no item.
+    /// </summary>
+    internal void TrackSlides(IReadOnlyList<(int Item, int[] Tiles, long LastChange)> items)
+    {
+        lock (_gate)
+        {
+            _slides = Accepting && items.Count > 0 && _current.Frame is { PhoneNanoseconds: > 0 } frame ?
+                new(frame.Width, frame.Height, frame, items) : null;
+        }
+    }
+
+    /// <summary>What the slide tracker saw, or empty when nothing is followed.</summary>
+    internal IReadOnlyList<AndroidSlideTrackState> Slides()
+    {
+        lock (_gate)
+        {
+            return _slides?.States() ?? [];
+        }
+    }
+
+    internal void StopSlides()
+    {
+        lock (_gate)
+        {
+            _slides = null;
+        }
+    }
+
     private void Clear()
     {
         _samples.Clear();
         _activity = null;
+        _slides?.Lose();
     }
 
     internal void StreamUnavailable() => End(AndroidLivePreviewState.StreamUnavailable);

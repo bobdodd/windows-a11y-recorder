@@ -149,7 +149,9 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             counts = [.. counts, $"{ChangesGroup}: the quiet watch found {Items(watch.Items.Count)} that changed by " +
                 $"{(watch.Items.Count == 1 ? "itself" : "themselves")} in {AndroidWindowAppearance.Seconds(watch.Seconds)}; " +
                 $"{watched.Count(item => item.Review is not null)} listed for review" +
-                (input.Appeared is null && input.Interruption is null ? "." : ", and a window appeared without input.")];
+                (input.Appeared is null && input.Interruption is null ? "." : ", and a window appeared without input.") +
+                string.Concat(watched.Where(item => item.SlideShow?.Count is not null).Select(item =>
+                    $" {item.Name} was recognised as a slide show of {item.SlideShow!.Count} slides."))];
         }
         return new(headline.TrimEnd(), counts, groups, rows);
 

@@ -71,7 +71,7 @@ internal static class AndroidInvestigationPictures
     private static IEnumerable<AndroidNodeBounds> ProtectedAreas(AndroidInteractionSnapshot snapshot) =>
         snapshot.Occluders.Concat(snapshot.App.Items!.Nodes.Where(node => node.Password).Select(node => node.Bounds));
 
-    private static AndroidLivePreviewFrame Pixels(AndroidLivePreviewFrame frame, AndroidNodeBounds region)
+    internal static AndroidLivePreviewFrame Pixels(AndroidLivePreviewFrame frame, AndroidNodeBounds region)
     {
         var width = region.Right - region.Left;
         var height = region.Bottom - region.Top;

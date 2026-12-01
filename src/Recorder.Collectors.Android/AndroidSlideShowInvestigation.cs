@@ -1,0 +1,172 @@
+using System.Diagnostics;
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>
+/// The screen investigation's part in following slide shows (android-screen-understanding-plan.md, stage 1 extension):
+/// holding TalkBack's focus on one, checking a pause control, and waiting at the end of testing for the cycle to close.
+/// </summary>
+public sealed partial class AndroidInteractionExploration
+{
+    private static bool PauseLabel(string? label) => label is { Length: > 0 } && PauseWords.Any(word =>
+        label.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(part => part.Trim('.', ',', '"').Equals(word, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// Waits with no input for <paramref name="seconds"/> of phone time, or until <paramref name="done"/>, checking the
+    /// scope as it goes, as the quiet watch does. The number of waits is capped too, so a still screen whose picture
+    /// time does not move on cannot hold it for longer.
+    /// </summary>
+    private async Task QuietAsync(InvestigationViewport viewport, long since, double seconds, Func<bool> done, CancellationToken token)
+    {
+        var from = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
+        var rounds = (int)Math.Ceiling(seconds / 0.25) + 4;
+        for (var round = 0; round < rounds && !done(); round++)
+        {
+            await _watchWait(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            VerifyScope(viewport, since, false, null, null);
+            if (from > 0 && (_preview.Current.Frame?.ShownPhoneNanoseconds ?? 0) - from >= (long)(seconds * 1e9))
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>The followed slide show whose bounds hold the centre of <paramref name="box"/>, with its period, or null.</summary>
+    private (int Index, double? Period)? SlideUnder(InvestigationViewport viewport, AndroidNodeBounds box)
+    {
+        if (viewport.Watch is not { } watch)
+        {
+            return null;
+        }
+        var (x, y) = ((box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2);
+        foreach (var state in _preview.Slides())
+        {
+            var item = watch.Items[state.Item];
+            if (!state.Continuous && x >= item.Bounds.Left && x < item.Bounds.Right && y >= item.Bounds.Top && y < item.Bounds.Bottom)
+            {
+                return (state.Item, AndroidSlideShow.Period(state) ?? AndroidQuietWatch.Period(item.Times));
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// After a direct tap on a control whose label suggests it pauses moving content, waits twice the content's period
+    /// plus 1 second, up to 12 seconds, to see whether the content moves again. When it does not, the control stopped
+    /// it, and the recorder taps the same point again to start it moving again, checking that tap as it checks any other.
+    /// Each followed item is checked once per investigation.
+    /// </summary>
+    private async Task<AndroidInteractionSnapshot> PauseCheckAsync(InvestigationViewport viewport, AndroidQuietWatch watch,
+        HashSet<int> checkedItems, AndroidInteractionSnapshot phase, Finding pauseTarget, long tapped,
+        AndroidInteractionPoint point, AndroidNodeBounds box, IProgress<string>? progress, CancellationToken token)
+    {
+        var moving = _preview.Slides().Where(state => !state.Continuous && !state.Lost && !checkedItems.Contains(state.Item) &&
+            (state.Changes.Count > 0 || AndroidQuietWatch.Period(watch.Items[state.Item].Times) is not null)).ToArray();
+        if (moving.Length == 0)
+        {
+            return phase;
+        }
+        var name = TargetName(pauseTarget);
+        var period = moving.Select(state => AndroidSlideShow.Period(state) ?? AndroidQuietWatch.Period(watch.Items[state.Item].Times) ?? 4).Max();
+        var wait = Math.Min(2 * period + 1, 12);
+        progress?.Report($"Checking whether {name} stopped the moving content ({wait:0.#} seconds). Leave the phone untouched.");
+        var changedAt = new Dictionary<int, long>();
+        bool Note()
+        {
+            foreach (var state in _preview.Slides().Where(state => moving.Any(entry => entry.Item == state.Item) &&
+                state.LastChange > tapped + 300_000_000))
+            {
+                changedAt.TryAdd(state.Item, state.LastChange);
+            }
+            return changedAt.Count == moving.Length;
+        }
+        await QuietAsync(viewport, phase.Cursor, wait, Note, token).ConfigureAwait(false);
+        Note();
+        var stopped = moving.Where(state => !changedAt.ContainsKey(state.Item)).Select(state => state.Item).ToArray();
+        foreach (var state in moving)
+        {
+            checkedItems.Add(state.Item);
+            if (changedAt.TryGetValue(state.Item, out var at))
+            {
+                watch.PauseChecks.Add(new(state.Item, name, tapped, wait, (at - tapped) / 1e9));
+            }
+        }
+        if (stopped.Length == 0)
+        {
+            pauseTarget.Touch.Add("Its label suggests it pauses moving content; the moving content changed again after the tap, " +
+                "so the tap did not stop it (observation from the picture).");
+            return phase;
+        }
+        long? again = null, againClick = null;
+        string? problem = null;
+        var before = phase;
+        var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+        if (reply.Status != "dispatched" || reply.Started <= 0)
+        {
+            problem = InputProblem(reply.Status).TrimEnd('.');
+            if (UnsafeReply(reply))
+            {
+                Record();
+                throw new InvestigationStop(InputProblem(reply.Status));
+            }
+        }
+        else
+        {
+            again = reply.Started;
+            _lastAction = $"the second direct tap at ({point.X}, {point.Y}), to start the moving content again";
+            _activating = true;
+            _taps.Add((reply.Started, name, point.X, point.Y));
+            await _settle(token).ConfigureAwait(false);
+            againClick = Events(before).FirstOrDefault(entry => entry.EventTypeName == "TYPE_VIEW_CLICKED" &&
+                entry.ReceivedPhoneNanoseconds >= reply.Started)?.Index;
+            if (LeftScreen(before, Capture()) is { } left)
+            {
+                Record();
+                throw new InvestigationStop($"The second tap on {name}, sent to start the moving content again, left the screen: {left}.");
+            }
+            phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: againClick,
+                pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
+        }
+        Record();
+        pauseTarget.Touch.Add($"Its label suggests it pauses moving content, and the moving content did not change for " +
+            $"{AndroidWindowAppearance.Seconds(wait)} after the tap (observation from the picture). " +
+            (problem is null ? $"The recorder tapped it again at ({point.X}, {point.Y}) to start the content moving again" +
+                (againClick is { } click ? $"; Android reported a click (event {click})." : "; no Android click was matched.") :
+                $"The recorder did not tap it again: {problem}."));
+        return phase;
+
+        void Record()
+        {
+            foreach (var item in stopped)
+            {
+                watch.PauseChecks.Add(new(item, name, tapped, wait, null) { Again = again, AgainClick = againClick, AgainProblem = problem });
+            }
+        }
+    }
+
+    /// <summary>
+    /// At the end of testing, waits up to 30 seconds with no input while a followed slide show could still close its
+    /// cycle or show that it stopped, keeping well inside the investigation's three-minute limit.
+    /// </summary>
+    private async Task SlidesEndAsync(InvestigationViewport viewport, AndroidQuietWatch watch, AndroidInteractionSnapshot phase,
+        long begunAt, IProgress<string>? progress, CancellationToken token)
+    {
+        bool Pending()
+        {
+            var now = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
+            var input = _taps.Count > 0 ? _taps.Max(tap => tap.Time) : 0;
+            return _preview.Slides().Any(state => !AndroidSlideShow.Finished(state, now, AndroidQuietWatch.Period(watch.Items[state.Item].Times), input));
+        }
+        var left = TimeSpan.FromMinutes(3) - Stopwatch.GetElapsedTime(begunAt) - TimeSpan.FromSeconds(20);
+        var seconds = Math.Min(AndroidSlideShow.EndWaitSeconds, left.TotalSeconds);
+        if (seconds < 1 || !Pending())
+        {
+            return;
+        }
+        progress?.Report($"Watching moving content for up to {seconds:0} more seconds, to count its slides. Leave the phone untouched.");
+        _pass = "the wait for moving content";
+        await QuietAsync(viewport, phase.Cursor, seconds, () => !Pending(), token).ConfigureAwait(false);
+    }
+}

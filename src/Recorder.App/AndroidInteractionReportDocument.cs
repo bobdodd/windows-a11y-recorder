@@ -355,6 +355,10 @@ internal static class AndroidInteractionReportDocument
                 }
                 lines.AddRange(new[] { item.Declaration, item.Speech, item.AnnouncementEvent, item.PauseControl, item.Stopped }
                     .Where(line => !string.IsNullOrWhiteSpace(line))!);
+                if (item.SlideShow is { } show)
+                {
+                    lines.AddRange(show.Lines);
+                }
                 if (item.Review is { } review)
                 {
                     lines.Add("For review: " + review);
@@ -371,6 +375,13 @@ internal static class AndroidInteractionReportDocument
                         blocks.Add(Picture($"{item.Name}: its place in the model input screenshot, which shows it as it was when the screenshot was taken.",
                             $"Screenshot crop around {item.Name}, which changed without input, outlined in solid lines.",
                             bitmap, crop, outline, null, maxHeight: 320));
+                    }
+                }
+                foreach (var slide in item.SlideShow?.Slides ?? [])
+                {
+                    if (slide.Picture is { Width: > 0, Height: > 0 } frame)
+                    {
+                        blocks.Add(SlideCrop(item.Name, slide, frame));
                     }
                 }
             }
@@ -508,6 +519,18 @@ internal static class AndroidInteractionReportDocument
         var name = $"{caption}: recording frame {frame.Sequence}, with the sampled region outlined.";
         return Picture(name, $"{caption} of vision target {target}, with the tapped region outlined.",
             bitmap, entire, outline, null, maxHeight: 240);
+    }
+
+    /// <summary>One slide of a slide show, as the phone showed it once its area had settled.</summary>
+    private static ReportPicture SlideCrop(string item, AndroidSlide slide, AndroidLivePreviewFrame frame)
+    {
+        var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Rgb24, null, frame.Rgb.ToArray(), frame.Width * 3);
+        var text = slide.Text is null ? "" : string.IsNullOrWhiteSpace(slide.Text) ? " Its text in the Android tree was empty." :
+            $" Its text in the Android tree was \"{slide.Text}\".";
+        return Picture($"Slide {slide.Number} of {item}, taken {AndroidWindowAppearance.Seconds(slide.SinceArrival)} after the recorder " +
+            $"arrived, from recording frame {frame.Sequence}.{text}",
+            $"Slide {slide.Number} of the moving content {item}, as the phone showed it.{text}",
+            bitmap, new(0, 0, frame.Width, frame.Height), null, null, maxHeight: 200);
     }
 
     private static string Describe(AndroidProposalTreeCandidate candidate)
