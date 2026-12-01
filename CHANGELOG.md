@@ -518,6 +518,32 @@ Changes on `main` since 1.1.0, not yet released.
   tests. The modal window and moving focus reproductions fail before
   the fix and pass after it; the pager's matching is checked against
   the navigation graph with the separate and the joined areas.
+- Fixed tree snapshots keeping content that moved without telling
+  Android where it was before. The companion read each snapshot through
+  Android's cache of the nodes it had read, which only the app's events
+  update, and a view animation sends none. In the ff7d842 run's
+  recording, the picture showed the pager's See delivery page from
+  about 3.5 s before a tree did, and the trees in between still had See
+  discount on the screen. The companion now clears that cache before
+  each snapshot, or on Android 12 and earlier refreshes each node as it
+  is read. Update the companion app when the recorder offers it.
+- Fixed a proposal being matched by its place to a node with other
+  words when the tree gives the proposal's words only to a node off the
+  screen. The tree and the picture disagree there, as when content moves
+  without telling Android or between the picture and the tree read.
+  Such a proposal is now ambiguous, with a note saying why, and is not
+  credited or tapped as either node. In the ff7d842 run, See delivery
+  was matched to See discount, so Tab was credited for the wrong button.
+- Fixed swipes and Tab ending on a control whose words change by
+  themselves while focus is on it. In the ff7d842 run, the carousel's
+  slide changed from slide 1 to slide 2 between TalkBack's focus event
+  and the tree read 0.6 s later, so the stop was not verified and the
+  swipe pass ended at 5 of 8, before Show notice and See events. Now the
+  stop is the same node when it is the only node with the event's
+  window, package, class, resource name and place, and the evidence
+  says its words changed.
+  The second and third were reproduced as general cases in unit tests
+  that fail before the fix and pass after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

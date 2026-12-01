@@ -28,7 +28,8 @@ public static class AndroidProposalInputPlan
                 item = item with { Boxes = [common] };
             }
             var direct = item.Role == "Inline link" || item.NodeIndex is { } id && AcceptsTouch(nodes[id]);
-            var reason = match.Kind == AndroidProposalTreeMatchKind.Ambiguous ? "the Android tree match is ambiguous" :
+            var reason = match.Kind == AndroidProposalTreeMatchKind.Ambiguous ? match.Note is not null
+                    ? "the Android tree and the picture disagree about what is at this place" : "the Android tree match is ambiguous" :
                 item.Enabled == false ? "Android reports disabled" : null;
             return new Entry(new(item, true, reason is null) { ProposalIndex = index, VisionLabel = proposal.Label,
                 OriginalProposalBox = box, TapSkipReason = reason }, box, direct);

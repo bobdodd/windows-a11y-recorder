@@ -209,4 +209,116 @@ public sealed partial class AndroidInteractionExplorationTests
                 accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
         }
     }
+    /// <summary>
+    /// A carousel's slide changes its words by itself while focus is on it: the focus event has the words before the
+    /// change, the tree read after it the words after, at the same place.
+    /// </summary>
+    [Fact]
+    public async Task AFocusedNodeWhoseWordsChangeBeforeTheTreeIsReadIsStillTheStop()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var title = Node(1, new(20, 100, 280, 140)) with { Text = "Offers" };
+        AndroidTreeNode Button(int index, string label, AndroidNodeBounds box) => Node(index, box) with
+        {
+            Text = label, Clickable = true, Focusable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/button_" + index
+        };
+        var slide = Button(2, "Slide 1 of 4", new(60, 260, 200, 300));
+        var previous = Button(3, "Previous slide", new(20, 330, 140, 370));
+        var next = Button(4, "Next slide", new(160, 330, 280, 370));
+        AndroidTreeNode[] nodes = [root, title, slide, previous, next];
+        AndroidTreeNode[] order = [title, slide, previous, next];
+        AndroidTreeNode[] targets = [slide, previous, next];
+        int tree = 2, explored = 0, at = -1, tabbed = 0, turn = 0;
+        long started = Started;
+        rig.Publish(tree, nodes: nodes);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var proposals = targets.Select(target => Proposal(target.Text, target.Bounds)).ToArray();
+        var matching = new AndroidProposalTreeReport("Fixture tree", targets.Select(Match).ToArray());
+        var plan = AndroidProposalInputPlan.Build(start, proposals, matching);
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabbed < order.Length)
+                {
+                    Focus(order[tabbed], AndroidInteractionExploration.InputFocus, false);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                var target = targets[explored++ % targets.Length];
+                at = Array.IndexOf(order, target);
+                Focus(target, AndroidTalkBackSignals.Focus, true);
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ =>
+        {
+            rig.Publish(++tree, nodes: Changed(), layer: modes.Changes[^1] == "on" ? 2 : 0);
+            rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, started, windowChanges: 0x90);
+            return Task.CompletedTask;
+        }, (right, _, _) =>
+        {
+            started += 2_000_000_000;
+            var to = at + (right ? 1 : -1);
+            if (to >= 0 && to < order.Length)
+            {
+                Focus(order[at = to], AndroidTalkBackSignals.Focus, true);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.All(report.Findings, finding => Assert.Equal(AndroidReachOutcome.Reached, finding.SwipeOutcome));
+        Assert.All(report.Findings, finding => Assert.Equal(AndroidReachOutcome.Reached, finding.TabOutcome));
+        Assert.All(report.Findings, finding => Assert.Equal(AndroidReachOutcome.Reached, finding.ExploreOutcome));
+        var changing = report.Findings.Single(finding => finding.Item.NodeIndex == slide.Index);
+        Assert.Contains(changing.Swipe, line => line.Contains("words changed between the focus event and the tree read", StringComparison.Ordinal));
+        Assert.Contains(changing.Tab, line => line.Contains("words changed between the focus event and the tree read", StringComparison.Ordinal));
+        Assert.Empty(report.HiddenStops);
+
+        AndroidTreeNode Worded(AndroidTreeNode node, int at) => node.Index != slide.Index ? node :
+            node with { Text = $"Slide {at % 4 + 1} of 4" };
+        AndroidTreeNode[] Changed(int? focusedIndex = null, bool accessibility = false) => nodes.Select(node => Worded(node, turn) with
+        {
+            AccessibilityFocused = accessibility && node.Index == focusedIndex,
+            Focused = !accessibility && node.Index == focusedIndex
+        }).ToArray();
+        void Focus(AndroidTreeNode target, string eventName, bool accessibility)
+        {
+            // The slide changes on every read: the event has its words before the change, the tree after.
+            turn++;
+            rig.Event(eventName, Worded(target, turn), started);
+            turn++;
+            rig.Publish(++tree, nodes: Changed(target.Index, accessibility), at: started + 70_000_000,
+                accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
+        }
+    }
+
+    /// <summary>A proposal whose place the tree and the picture disagree about is not tapped as if it were matched.</summary>
+    [Fact]
+    public void AProposalTheTreeAndThePictureDisagreeAboutIsNotTapped()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var shown = Node(1, new(60, 260, 200, 300)) with { Text = "See discount", Clickable = true, ClassName = "android.widget.Button" };
+        rig.Publish(2, nodes: [root, shown]);
+        var start = rig.Service(() => throw new InvalidOperationException()).Capture()!;
+        var disagreeing = Match(shown) with
+        {
+            Kind = AndroidProposalTreeMatchKind.Ambiguous, PlausibleCount = 1, Note = AndroidProposalTreeMatching.Disagreement
+        };
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal("See delivery", shown.Bounds)], new("Fixture tree", [disagreeing]));
+        var candidate = Assert.Single(plan.Candidates);
+        Assert.False(candidate.Tap);
+        Assert.Null(candidate.Item.NodeIndex);
+        Assert.Contains("disagree about what is at this place", candidate.TapSkipReason, StringComparison.Ordinal);
+    }
 }

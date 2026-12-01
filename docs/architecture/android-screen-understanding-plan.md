@@ -494,6 +494,32 @@ run on a phone.
   after it in the unit tests (**Checked**); the pager's matching is
   checked against the navigation graph. That the phone shows the same
   is **inference** until the next phone run.
+- **Causes, from the ff7d842 run's recording.** No dialog appeared, so
+  the modal edge rule was not exercised. The swipe pass went past See
+  delivery this time, and reached 5 of 8. Two causes, each fixed as a
+  general rule:
+  - Stale trees. The picture showed the pager's See delivery page from
+    about 3.5 s before a tree did; the trees in between still had See
+    discount on the screen and See delivery off it (**observed**). The
+    fixture slides its pages with a view animation, which sends no
+    accessibility events, and the companion read each snapshot through
+    Android's node cache, which only events update (**inference** from
+    the recording and Android's documented cache). The model's See
+    delivery was matched by place to See discount, so Tab was credited
+    for the wrong button and Explore by Touch and the tap were skipped.
+    Now the companion reads past the cache, and a proposal whose words
+    the tree gives only to a node off the screen is ambiguous, with a
+    note that the tree and the picture disagree, not matched by place.
+  - Slide words. The carousel changed from slide 1 to slide 2 between
+    TalkBack's focus event and the tree read 0.6 s later
+    (**observed**), so the stop was not verified and the left swipes
+    ended before Show notice and See events. Now a focused node that is
+    the only node with the event's window, package, class, resource name
+    and place is the stop, and the evidence says its words changed.
+  The matching and slide-words cases fail before the fix and pass after
+  it in the unit tests (**Checked**). The companion change has no unit
+  test; that it reads fresh nodes is **inference** until a phone run
+  with the updated companion.
 
 ### Fixture
 

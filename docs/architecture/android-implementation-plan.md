@@ -815,7 +815,15 @@ slice's full test goes into a validation plan,
   again (`AndroidQuietWatchReport.MovingAreas`); and a focused node that
   moved between the focus event and the tree read is the same stop when
   its identity apart from position is unique (`VerifiedFocus`,
-  `StopKey`). The tester's request names home by
+  `StopKey`). The ff7d842 run's recording showed two more: trees read
+  through Android's node cache kept a pager page where it was before a
+  view animation moved it, so the companion now reads each snapshot past
+  that cache, and a proposal whose words the tree gives only to a node
+  off the screen is ambiguous rather than matched by place
+  (`AndroidProposalTreeMatching.Disagreement`); and a focused node whose
+  words changed between the focus event and the tree read is the same
+  stop when its identity apart from its words is unique
+  (`FocusMatch.Reworded`). The tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog
   arrives with no source node, so such a click is tied to a node only by

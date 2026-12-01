@@ -281,7 +281,9 @@ internal static class AndroidInteractionReportDocument
             else if (match is { Kind: AndroidProposalTreeMatchKind.Ambiguous })
             {
                 var shown = match.PlausibleCount > match.Candidates.Count ? $" Showing {match.Candidates.Count}." : "";
-                blocks.Paragraph($"Android tree match ambiguous: {match.PlausibleCount} plausible candidates.{shown}");
+                blocks.Paragraph(match.Note is { } note
+                    ? $"Android tree match ambiguous. {note} Nearest by place:{shown}"
+                    : $"Android tree match ambiguous: {match.PlausibleCount} plausible candidates.{shown}");
                 blocks.List(match.Candidates.Select(Describe).ToArray());
             }
             else if (match is not null)

@@ -193,6 +193,41 @@ public sealed class AndroidProposalTreeMatchingTests
     }
 
     [Fact]
+    public void WordsTheTreeGivesOnlyToANodeOffTheScreenAreNotMatchedToTheNodeAtTheirPlace()
+    {
+        // A pager's tree can lag its picture: the picture shows one page's button where the tree still has another's,
+        // and the tree has the shown button's words only on its page off to the side.
+        var shownInTree = Node(1, "See discount", 50, 200, 150, 300) with { Clickable = true };
+        var offScreen = Node(2, "See delivery", 520, 200, 500, 300) with { Clickable = true, VisibleToUser = false };
+        var report = Compare(Tree([shownInTree, offScreen]), [new("See delivery", new(100, 200, 300, 300))]);
+
+        var match = Assert.Single(report.Matches);
+        Assert.Equal(AndroidProposalTreeMatchKind.Ambiguous, match.Kind);
+        Assert.Equal(AndroidProposalTreeMatching.Disagreement, match.Note);
+        Assert.Equal("See discount", Assert.Single(match.Candidates).Item.Label);
+        Assert.Contains("the tree and the picture disagree", report.Summary);
+    }
+
+    [Fact]
+    public void WordsThatDifferFromTheAccessibleNameStillMatchByPlaceWhenNoHiddenNodeHasThem()
+    {
+        // A visible label that differs from the accessible name is a finding, not a disagreement between tree and picture.
+        var renamed = Node(1, "Launch", 50, 200, 150, 300) with { Clickable = true };
+        var elsewhere = Node(2, "Open", 300, 600, 400, 700) with { Clickable = true };
+        var hiddenToo = Node(3, "Open", 520, 600, 500, 700) with { Clickable = true, VisibleToUser = false };
+        var onlyPlace = Compare(Tree([renamed]), [new("Open", new(100, 200, 300, 300))]);
+        var shownElsewhere = Compare(Tree([renamed, elsewhere, hiddenToo]), [new("Open", new(100, 200, 300, 300))]);
+
+        foreach (var report in new[] { onlyPlace, shownElsewhere })
+        {
+            var match = Assert.Single(report.Matches);
+            Assert.Equal(AndroidProposalTreeMatchKind.Matched, match.Kind);
+            Assert.Null(match.Note);
+            Assert.Equal("Launch", Assert.Single(match.Candidates).Item.Label);
+        }
+    }
+
+    [Fact]
     public void DuplicateNodeIdentifiersLeaveMatchingUnavailable()
     {
         var node = Node(1, "Open", 50, 200, 150, 300);

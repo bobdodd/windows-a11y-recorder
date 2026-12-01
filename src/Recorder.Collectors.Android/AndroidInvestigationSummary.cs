@@ -208,6 +208,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         return match.Kind switch
         {
             AndroidProposalTreeMatchKind.Matched when match.Candidates.Count > 0 => Describe(match.Candidates[0].Item),
+            AndroidProposalTreeMatchKind.Ambiguous when match.Note is not null => "Ambiguous (the tree and the picture disagree)",
             AndroidProposalTreeMatchKind.Ambiguous => $"Ambiguous ({match.PlausibleCount} candidates)",
             _ => "No clear match"
         };

@@ -521,14 +521,14 @@ public sealed partial class AndroidInteractionExploration
                     var events = Events(before);
                     // A list keeps input focus and moves its selection with Tab, so an item selected in the focused
                     // list is a stop of its own, reported as selection rather than input focus.
-                    var stops = new List<(AndroidTreeNode Node, long Event, long Tree, bool Selection, bool Moved)>();
+                    var stops = new List<(AndroidTreeNode Node, long Event, long Tree, bool Selection, FocusMatch Moved)>();
                     if (VerifiedFocus(phase, before, events, reply.Started, explore: false, compareLayer: !modelProposalsOnly) is { } hit)
                     {
                         stops.Add((hit.Node, hit.Event, hit.Tree, false, hit.Moved));
                     }
                     if (VerifiedSelection(phase, before, events, reply.Started, compareLayer: !modelProposalsOnly) is { } chosen)
                     {
-                        stops.Add((chosen.Node, chosen.Event, chosen.Tree, true, false));
+                        stops.Add((chosen.Node, chosen.Event, chosen.Tree, true, FocusMatch.Exact));
                     }
                     if (stops.Count == 0 && HiddenFocus(phase, before, events, reply.Started, explore: false,
                         compareLayer: !modelProposalsOnly) is { } offScreen)
@@ -1337,7 +1337,7 @@ public sealed partial class AndroidInteractionExploration
     /// screen: verified as <see cref="VerifiedFocus"/> verifies a visible stop, by one focused node in a later tree of the
     /// same window and one matching focus event, with the node's key once in the tree.
     /// </summary>
-    internal static (AndroidTreeNode Node, long Event, long Tree, bool Moved)? HiddenFocus(AndroidInteractionSnapshot after,
+    internal static (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? HiddenFocus(AndroidInteractionSnapshot after,
         AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool explore,
         bool compareLayer = true) =>
         VerifiedFocus(after, before, events, started, explore, allowHover: false, compareLayer, hidden: true);
@@ -1358,9 +1358,12 @@ public sealed partial class AndroidInteractionExploration
     /// key once in the tree. Content that moves while focus is on it, as a pager, a carousel or a list still scrolling
     /// does, can move the node between Android's focus event and the tree read; the stop is then the same node when it
     /// is the only node of the tree with the event's window, package, class, resource name and text, and
-    /// <c>Moved</c> says it was matched that way, not by its position.
+    /// <c>Moved</c> says it was matched that way, not by its position. Content that changes by itself, as a carousel's
+    /// slide does, can change the focused node's words in the same interval: the stop is then the same node when it is
+    /// the only node of the tree with the event's window, package, class, resource name and bounds, and <c>Moved</c>
+    /// says its words changed.
     /// </summary>
-    internal static (AndroidTreeNode Node, long Event, long Tree, bool Moved)? VerifiedFocus(AndroidInteractionSnapshot after,
+    internal static (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? VerifiedFocus(AndroidInteractionSnapshot after,
         AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool explore,
         bool allowHover = true, bool compareLayer = true, bool hidden = false)
     {
@@ -1392,10 +1395,26 @@ public sealed partial class AndroidInteractionExploration
         var shown = items.Nodes.Where(node => hidden || node.VisibleToUser).ToArray();
         if (NodeKey.Of(source) == key && shown.Count(node => NodeKey.Of(node) == key) == 1)
         {
-            return (focused[0], candidates[0].Index, items.SnapshotIndex, false);
+            return (focused[0], candidates[0].Index, items.SnapshotIndex, FocusMatch.Exact);
         }
-        return Unplaced(source) == unplaced && shown.Count(node => Unplaced(node) == unplaced) == 1 ?
-            (focused[0], candidates[0].Index, items.SnapshotIndex, true) : null;
+        if (Unplaced(source) == unplaced && shown.Count(node => Unplaced(node) == unplaced) == 1)
+        {
+            return (focused[0], candidates[0].Index, items.SnapshotIndex, FocusMatch.Moved);
+        }
+        var place = AndroidQuietWatch.PlaceOf(focused[0]);
+        return AndroidQuietWatch.PlaceOf(source) == place && shown.Count(node => AndroidQuietWatch.PlaceOf(node) == place) == 1 ?
+            (focused[0], candidates[0].Index, items.SnapshotIndex, FocusMatch.Reworded) : null;
+    }
+
+    /// <summary>How a focus stop's node was matched to the focus event's source.</summary>
+    internal enum FocusMatch
+    {
+        /// <summary>The same window, package, class, ids, bounds and words.</summary>
+        Exact,
+        /// <summary>The same apart from its bounds: it moved.</summary>
+        Moved,
+        /// <summary>The same apart from its text and description: its words changed.</summary>
+        Reworded
     }
 
     private static readonly AndroidNodeBounds Nowhere = new(0, 0, 0, 0);
@@ -1403,10 +1422,16 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>A node's key without its bounds: its window, package, class, ids and text, wherever it is.</summary>
     internal static NodeKey Unplaced(AndroidAccessibilityNode node) => NodeKey.Of(node) with { Bounds = Nowhere };
 
-    /// <summary>The words added to a stop's evidence when its node moved between the focus event and the tree read.</summary>
-    internal static string MovedNote(bool moved) => moved ? " The item moved between the focus event and the tree read, as " +
-        "moving content does, so it was matched by its window, class, resource name and text, the only node with them " +
-        "(inference from the event and the tree)." : "";
+    /// <summary>The words added to a stop's evidence when its node moved or its words changed between the focus event and the tree read.</summary>
+    internal static string MovedNote(FocusMatch match) => match switch
+    {
+        FocusMatch.Moved => " The item moved between the focus event and the tree read, as moving content does, so it was " +
+            "matched by its window, class, resource name and text, the only node with them (inference from the event and the tree).",
+        FocusMatch.Reworded => " The item's words changed between the focus event and the tree read, as content that changes " +
+            "by itself does, so it was matched by its window, class, resource name and place, the only node with them " +
+            "(inference from the event and the tree).",
+        _ => ""
+    };
 
     /// <summary>
     /// An item a Tab key selected inside the node with input focus, as Android's lists do: the list keeps input focus and
@@ -1565,6 +1590,12 @@ public sealed partial class AndroidInteractionExploration
             var unplaced = Unplaced(focused);
             nodes = original.Nodes.Where(node => node.VisibleToUser && Unplaced(node) == unplaced).Take(2).ToArray();
         }
+        if (nodes.Length == 0)
+        {
+            // Content that changes by itself changes its words after the starting tree: one node at the same place.
+            var place = AndroidQuietWatch.PlaceOf(focused);
+            nodes = original.Nodes.Where(node => node.VisibleToUser && AndroidQuietWatch.PlaceOf(node) == place).Take(2).ToArray();
+        }
         return nodes.Length != 1 ? [] : findings.Where(finding => finding.Candidate.Item.NodeIndex == nodes[0].Index &&
             finding.Candidate.Item.Role != "Inline link").ToArray();
     }
@@ -1660,6 +1691,11 @@ public sealed partial class AndroidInteractionExploration
         {
             var unplaced = Unplaced(node);
             matching = original.Nodes.Where(item => Unplaced(item) == unplaced).Take(2).ToArray();
+        }
+        if (matching.Length == 0)
+        {
+            var place = AndroidQuietWatch.PlaceOf(node);
+            matching = original.Nodes.Where(item => AndroidQuietWatch.PlaceOf(item) == place).Take(2).ToArray();
         }
         var index = matching.Length == 1 ? matching[0].Index : (int?)null;
         var label = AndroidTalkBackExploration.ItemLabel(node);

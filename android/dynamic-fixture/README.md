@@ -105,6 +105,16 @@ The run started on the fixture's screen, Screen 1 (**observed** in its report). 
 
   The modal window and moving-focus cases fail at 2935ac9 and pass with the fixes in the unit tests (**Checked**). That the phone shows the same is **inference** until the next run.
 
+### Phone run at ff7d842
+
+The run started on the fixture's screen, Screen 1, and no dialog appeared, so the modal edge rule was not exercised (**observed** in its report). The build being ff7d842 is **inference**: the swipe pass went past See delivery, which the earlier build did not. Swipe reached 5 of 8, Explore by Touch 6, Tab 7 and touch 7. See events is a real button on slide 2 only, so Tab and Explore missing it is expected.
+
+- **Causes, from this run's recording,** each fixed as a general rule:
+  - **See delivery credited to See discount.** The picture showed the pager's See delivery page from about 3.5 s before a tree did (**observed**). The pager slides with a view animation, which sends no accessibility events, and the companion read through Android's node cache, which only events update (**inference**). Now the companion reads past the cache, and a proposal whose words the tree gives only to a node off the screen is ambiguous, with a note that the tree and the picture disagree.
+  - **Swipe 5 of 8.** The last left swipe reached the carousel's slide, which changed from slide 1 to slide 2 before the tree read (**observed**), so the stop was not verified and the pass ended before Show notice and See events. Now a focused node at the same place, with the same class and resource name, is the stop, and the evidence says its words changed.
+
+  Both recorder cases fail at ff7d842 and pass with the fixes in the unit tests (**Checked**). The companion change needs the updated companion on the phone; that it reads fresh nodes is **inference** until the next run.
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

@@ -38,6 +38,9 @@ import java.util.concurrent.RejectedExecutionException;
  * affected window. The latest tree of a window is that of the latest
  * snapshot that holds it.
  *
+ * Every snapshot is read from the app, not from Android's cache of the
+ * nodes the service has read, which only the app's events update.
+ *
  * Snapshots are taken one at a time on their own thread, so the service's
  * events are not held up. A change that arrives while one is being taken
  * is covered by the next, which starts as soon as that one ends; each
@@ -170,9 +173,16 @@ final class AccessibilityTrees {
             JSONArray list = new JSONArray();
             String problem = null;
             try {
+                // Android keeps the nodes a service has read in a cache that it
+                // updates only from the app's events, so content that moves
+                // without an event, as a carousel slid by a view animation
+                // does, stays where it was in the cache. Each snapshot is read
+                // from the app itself: the cache is cleared first, or, before
+                // Android 13, each node is refreshed as it is read.
+                boolean fresh = Build.VERSION.SDK_INT >= 33 && service.clearCache();
                 for (AccessibilityWindowInfo window : service.getWindows()) {
                     boolean withItems = all || wanted.contains(window.getId());
-                    list.put(window(window, withItems));
+                    list.put(window(window, withItems, !fresh));
                 }
             } catch (RuntimeException exception) {
                 // The windows changed under the snapshot, or the service is
@@ -188,7 +198,8 @@ final class AccessibilityTrees {
         }
     }
 
-    private static JSONObject window(AccessibilityWindowInfo window, boolean withItems) throws JSONException {
+    private static JSONObject window(AccessibilityWindowInfo window, boolean withItems, boolean refresh)
+            throws JSONException {
         JSONObject item = new JSONObject();
         item.put("id", window.getId());
         item.put("type", window.getType());
@@ -223,7 +234,7 @@ final class AccessibilityTrees {
         AccessibilityNodeInfo root = Build.VERSION.SDK_INT >= 33
                 ? window.getRoot(AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST)
                 : window.getRoot();
-        items(item, root);
+        items(item, root, refresh);
         return item;
     }
 
@@ -240,7 +251,7 @@ final class AccessibilityTrees {
         }
     }
 
-    private static void items(JSONObject window, AccessibilityNodeInfo root) throws JSONException {
+    private static void items(JSONObject window, AccessibilityNodeInfo root, boolean refresh) throws JSONException {
         List<AccessibilityNodeInfo> nodes = new ArrayList<>();
         List<JSONObject> written = new ArrayList<>();
         Map<AccessibilityNodeInfo, Integer> places = new HashMap<>();
@@ -256,6 +267,10 @@ final class AccessibilityTrees {
                 break;
             }
             Step step = stack.pop();
+            if (refresh) {
+                // From the app, not the cache; a node gone meanwhile keeps what was read.
+                step.node.refresh();
+            }
             int place = nodes.size();
             JSONObject item = AccessibilityEventJson.node(step.node, true);
             item.put("index", place);

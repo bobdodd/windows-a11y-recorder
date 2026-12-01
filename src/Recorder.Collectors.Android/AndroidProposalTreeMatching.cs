@@ -6,8 +6,12 @@ public enum AndroidProposalTreeMatchKind { NoMatch, Matched, Ambiguous }
 
 public sealed record AndroidProposalTreeCandidate(AndroidInteractionCandidate Item, AndroidNodeBounds Bounds);
 
+/// <summary>
+/// A proposal's match. <c>Note</c>, when set, says why a match by place alone was not taken: the tree and the picture
+/// disagree about what is at that place.
+/// </summary>
 public sealed record AndroidProposalTreeMatch(AndroidProposalTreeMatchKind Kind,
-    IReadOnlyList<AndroidProposalTreeCandidate> Candidates, int PlausibleCount = 0);
+    IReadOnlyList<AndroidProposalTreeCandidate> Candidates, int PlausibleCount = 0, string? Note = null);
 
 public sealed record AndroidProposalTreeReport(string Summary, IReadOnlyList<AndroidProposalTreeMatch> Matches);
 
@@ -67,7 +71,7 @@ public static class AndroidProposalTreeMatching
                 return Unavailable("The starting app tree contained duplicate node identifiers.");
             }
         }
-        var entries = AndroidInteractionInventory.Describe(app, includeWithoutActions: true, redactPasswords: false)
+        var described = AndroidInteractionInventory.Describe(app, includeWithoutActions: true, redactPasswords: false)
             .Select(item =>
             {
                 var node = nodes[item.NodeIndex!.Value];
@@ -79,9 +83,17 @@ public static class AndroidProposalTreeMatching
                     .OfType<AndroidNodeBounds>().ToArray();
                 var directTarget = item.Role == "Inline link" || node.Clickable || node.Checkable || node.Editable ||
                     node.LongClickable || node.Actions.Any(action => action.Id is 16 or 32);
-                return (Item: item, Names: names, Boxes: boxes, DirectTarget: directTarget, Checkable: node.Checkable);
-            })
-            .Where(entry => entry.Boxes.Length > 0).ToArray();
+                return (Item: item, Names: names, Boxes: boxes, DirectTarget: directTarget, Checkable: node.Checkable,
+                    Shown: node.VisibleToUser && boxes.Length > 0);
+            }).ToArray();
+        var entries = described.Where(entry => entry.Boxes.Length > 0).ToArray();
+        // Names the tree gives only to nodes it reports as not on the screen, as on a pager's other pages.
+        var shownNames = described.Where(entry => entry.Shown).SelectMany(entry => entry.Names).ToHashSet(StringComparer.Ordinal);
+        var hiddenNames = items.Nodes
+            .Where(node => !node.Password && (!node.VisibleToUser || AndroidInteractionInventory.Intersection(viewport, node.Bounds) is null))
+            .SelectMany(node => new[] { node.Text, node.ContentDescription, node.Hint }).OfType<string>()
+            .Select(AndroidInteractionInventory.Normalized)
+            .Where(name => name.Length > 0 && !shownNames.Contains(name)).ToHashSet(StringComparer.Ordinal);
 
         var matches = new List<AndroidProposalTreeMatch>(proposals.Count);
         foreach (var proposal in proposals)
@@ -95,7 +107,7 @@ public static class AndroidProposalTreeMatching
                     var best = entry.Boxes.Select(part =>
                         (Bounds: part, Score: Score(box, part, entry.Names.Contains(name), entry.DirectTarget, entry.Checkable)))
                         .MaxBy(part => part.Score);
-                    return (entry.Item, best.Bounds, best.Score);
+                    return (entry.Item, entry.Names, best.Bounds, best.Score);
                 })
                 .Where(entry => entry.Score > 0)
                 .OrderByDescending(entry => entry.Score).ThenBy(entry => entry.Item.NodeIndex).ToArray();
@@ -105,6 +117,16 @@ public static class AndroidProposalTreeMatching
                 continue;
             }
             var close = ranked.TakeWhile(entry => ranked[0].Score - entry.Score < AmbiguityMargin).ToArray();
+            if (name.Length > 0 && hiddenNames.Contains(name) && close.All(entry => !entry.Names.Contains(name)))
+            {
+                // The picture shows the model's words where the tree has a node with other words, and the tree has
+                // those words only on a node it reports as off the screen: the two disagree about this place, as
+                // when content moves without telling Android or moves between the picture and the tree read.
+                matches.Add(new(AndroidProposalTreeMatchKind.Ambiguous,
+                    close.Take(ShownAlternatives).Select(entry => new AndroidProposalTreeCandidate(entry.Item, entry.Bounds)).ToArray(),
+                    close.Length, Disagreement));
+                continue;
+            }
             matches.Add(new(close.Length == 1 ? AndroidProposalTreeMatchKind.Matched : AndroidProposalTreeMatchKind.Ambiguous,
                 close.Take(ShownAlternatives).Select(entry => new AndroidProposalTreeCandidate(entry.Item, entry.Bounds)).ToArray(),
                 close.Length));
@@ -114,6 +136,11 @@ public static class AndroidProposalTreeMatching
         var timing = offset == 0 ? "the frame time" : $"{Math.Abs(offset / 1_000_000d):0} ms {(offset < 0 ? "before" : "after")} the frame";
         var summary = $"Android tree: window {app.Window.Id}, node snapshot {items.SnapshotIndex}, started {timing}. " +
             $"{matched} matched; {ambiguous} ambiguous; {matches.Count - matched - ambiguous} without a clear match.";
+        if (matches.Count(match => match.Note == Disagreement) is > 0 and var disagreeing)
+        {
+            summary += $" {disagreeing} of the ambiguous {(disagreeing == 1 ? "has" : "have")} words that the tree gives only " +
+                "to a node it reports as off the screen, so the tree and the picture disagree about what is there (inference).";
+        }
         if (items.SnapshotIndex != tree.Index)
         {
             summary += $" The current window list (snapshot {tree.Index}) carried forward these nodes.";
@@ -171,6 +198,12 @@ public static class AndroidProposalTreeMatching
             $"{(kept == 1 ? "was" : "were")} matched by place alone, to the node of the same kind at the place matched earlier, " +
             "because its words had changed (inference).", matches);
     }
+
+    /// <summary>The note on a proposal whose words the tree gives only to a node off the screen.</summary>
+    public const string Disagreement = "The picture shows these words where the tree has a node with other words, and " +
+        "the tree gives these words only to a node it reports as off the screen, so the tree and the picture disagree about " +
+        "what is here, as when content moves without telling Android or moves between the picture and the tree read " +
+        "(inference from the picture and the tree). It is not matched to either node.";
 
     private static AndroidProposalTreeReport Unavailable(string reason) => new($"Android tree matching unavailable. {reason}", []);
 
