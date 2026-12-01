@@ -808,6 +808,9 @@ slice's full test goes into a validation plan,
   with bounds below the display; it is matched the same way, by window,
   class and text, when the source's other fields agree with the node.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
+  The next work on complete screens, changes without input, modals,
+  screen understanding and form fields is planned in
+  [Live Android investigation: complete screens and screen understanding](android-screen-understanding-plan.md).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
