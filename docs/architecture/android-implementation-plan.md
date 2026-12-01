@@ -833,6 +833,10 @@ slice's full test goes into a validation plan,
   TalkBack's focus is on it, and slides whose words are not in the tree
   are listed for review (`AndroidSlideTracker.cs`,
   `AndroidSlideShow.cs`, `AndroidSlideShowInvestigation.cs`).
+  Stage 2 of that plan makes every slide a child screen of the screen it
+  is on, investigated with the model first, whether or not its part of
+  the tree has nodes, because a slide built as a picture can still show
+  a call to action.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

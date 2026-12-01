@@ -56,7 +56,7 @@ tester to return the app to home.
 |---|---|---|
 | 1 | Content that changes without input | A change from a timer that lands after a tap is credited to the tap today, so every later result depends on this. |
 | 1a | Slide shows | Extends stage 1: a carousel is recognised, its slides counted and compared, and its pause control checked. |
-| 2 | Modal dialogs and the screen hierarchy | Modals drawn inside the app's window are recorded as new screens today. |
+| 2 | Modal dialogs and the screen hierarchy | Modals drawn inside the app's window are recorded as new screens today. Slides become child screens here because they need the parent and child links this stage builds. |
 | 3 | Complete screens: scrolling | Only the visible part of a screen is tested today. Stages 1 and 2 tell scrolling apart from changes without input and set the container to scroll. |
 | 4 | Project description and screen understanding | The description field is small and can land at any point; screen purposes and predictions use the stitched screens of stage 3. |
 | 5 | Form fields and sign-in | Uses the example content and instructions of stage 4, and the questions to the tester. |
@@ -381,6 +381,12 @@ again; and no slide is taken in the middle of a fade.
   the tree and is recorded as a new screen.
 - **Not checked**: whether content behind a modal can be reached by
   TalkBack or Tab. This is tested in this stage.
+- **Checked** (`AndroidSlideTracker.cs`, `AndroidSlideShow.cs`): the
+  stage 1 extension keeps a picture and the tree text of each slide of
+  a slide show, and nothing on a slide is tested. The model proposes
+  targets from the screen's first picture only, so a control on any
+  other slide is never proposed, and a tap inside the slide show lands
+  on whichever slide is shown at the time.
 
 ### Changes
 
@@ -418,6 +424,61 @@ again; and no slide is taken in the middle of a fade.
 
    The navigation section shows the hierarchy as an indented list
    beside the existing graph.
+5. **Slides as child screens.** Every slide of a slide show recognised
+   by the stage 1 extension is a child screen of the screen it is on,
+   whether or not its part of the tree has any nodes: a slide built as
+   a picture can still show a call to action (owner, 2026-12-01: "All
+   slides are child screens").
+   - **Kind and key.** The child is a slide, not an overlay: it
+     replaces one area while the rest of the screen stays live. It is
+     keyed by its parent screen, the slide show's area, the slide's
+     picture signature and the shape of the tree inside the area.
+     Moving between slides is never a new screen and never leaves the
+     parent.
+   - **Investigation.** Each slide is investigated as a screen. The
+     vision model runs first on the slide's picture, using the image
+     model in the settings, and its proposals are then matched to the
+     tree inside the area. Each proposal gets the swipe, Explore by
+     Touch, Tab and direct touch passes. Proposals outside the area
+     belong to the parent and are not tested again. A slide with no
+     proposals is still a child, reported as having no targets found.
+   - **Holding a slide still.** Testing a slide needs it to stay put:
+     1. When the stage 1 pause check showed a control stops it, the
+        recorder pauses it and steps to each slide with the slide
+        show's own next and previous controls, or the scroll action on
+        its node, or a swipe across it as a fallback. Each step is
+        checked by picture to have reached the expected slide.
+     2. When it cannot be paused but can be stepped, the recorder steps
+        to each slide and, before each input and before crediting each
+        result, checks by picture that the slide under test is still
+        shown. A slide that moved on during a test makes that result
+        "the slide moved on", not a response, and the slide is tried
+        again once.
+     3. When it can be neither paused nor stepped, the slide's
+        proposals are reported as found but not testable and are not
+        tapped. The slide is listed for review against WCAG 2.2.2
+        Pause, Stop, Hide.
+   - **Edges.** The edges from the parent to each slide are recorded
+     for each method: the pause tap, the next and previous taps, the
+     scroll action or swipe, and whether TalkBack and Tab reach the
+     controls that step it.
+   - **Findings.** For each slide the report states:
+     - controls drawn in the picture with no node, so not in the tree
+       for TalkBack or Tab, and what a direct tap on them did;
+     - nodes of slides not shown that are still in the tree, and
+       whether swipe, Explore by Touch or Tab reached them;
+     - whether TalkBack and Tab can reach only the slide shown.
+   - **Returning.** After the last slide, the parent is put back as it
+     was found: a paused slide show is started again with the same
+     control and checked to move. A control on a slide that opens
+     another screen is an ordinary edge from the child; the checked
+     Back that returns lands on the parent, and the slide shown then is
+     identified by picture before testing goes on.
+   - **Asking.** The rules for risky controls, typing and forms apply
+     to slides as to any screen.
+   - **Report.** Each slide is a section under its parent screen with
+     its crop and its targets table, and the hierarchy list shows the
+     slides under the parent.
 
 ### Fixture
 
@@ -429,10 +490,27 @@ Add to the Navigation Fixture:
 - a bottom sheet;
 - two tabs.
 
+Add to the Dynamic Fixture:
+
+- Previous slide and Next slide buttons for the carousel (case 1);
+- a slide with a real button that shows a toast;
+- on the picture-only fourth slide, a button that is only drawn, whose
+  area responds to a direct tap with a toast but has no node;
+- a second carousel built as a pager that keeps its neighbouring slides
+  in the tree, with next and previous controls and no pause control
+  (case 2).
+
+Case 3 is covered by unit tests on recorded fixture data.
+
 ### Done when
 
 Both in-window modals are overlay nodes, only the first is reported as
 reachable behind, and the tabs and the list are shown in the hierarchy.
+Every slide of both carousels is a child screen under the Dynamic
+Fixture's screen; the real button is tested by every method, the drawn
+button is reported as not in the tree with its tap's toast, the pager's
+hidden slides are reported where swipe, Explore by Touch or Tab reached
+them, and the first carousel is moving again at the end.
 
 ## Stage 3: complete screens: scrolling
 
@@ -739,6 +817,11 @@ a return to the screen under test.
    extension). The settle time is longer than first proposed: "that may
    be too fast for some slide transitions, we may need a longer
    timeout".
+7. **Slides as child screens** (2026-12-01): "Any slide can contain
+   interactive content, not good practice but they often contain calls
+   to actions even when they are also built without controls" and "All
+   slides are child screens" (stage 2). The slide's tree shape does not
+   decide whether it is a child.
 
 The page limit for mapping (10 pages) and the use of the accessibility
 scroll action for mapping are set in this plan and can be changed by
