@@ -221,13 +221,20 @@ internal sealed class AndroidQuietWatch
     }
 
     /// <summary>The areas left out of picture comparisons, live or not.</summary>
-    public IReadOnlyList<AndroidNodeBounds> Areas => Items.Select(item => item.Bounds).Concat(Behind()).ToArray();
+    public IReadOnlyList<AndroidNodeBounds> Areas => Items.Select(PictureArea).Concat(Behind()).ToArray();
+
+    /// <summary>
+    /// The picture an item changes: its bounds and the picture tiles it changed in. A changing node's tiles are its
+    /// own, so a pager's page text, a strip across rows of tiles, has the page picture round it in those tiles too.
+    /// </summary>
+    private AndroidNodeBounds PictureArea(Item item) => _picture is not { } picture || item.TileTimes.Count == 0 ? item.Bounds :
+        Join(item.TileTimes.Keys.Select(tile => TileBounds(tile, picture.Width, picture.Height)).Append(item.Bounds));
 
     private IEnumerable<AndroidNodeBounds> Behind() => (BehindBounds is { } bounds ? [bounds] : Array.Empty<AndroidNodeBounds>()).Concat(Margins);
 
     /// <summary>The areas of items still changing at the period the watch saw, at phone time <paramref name="now"/>.</summary>
     public IReadOnlyList<AndroidNodeBounds> LiveAreas(long now) => Items
-        .Where(item => now - item.LastChange <= Hold(item)).Select(item => item.Bounds).Concat(Behind()).ToArray();
+        .Where(item => now - item.LastChange <= Hold(item)).Select(PictureArea).Concat(Behind()).ToArray();
 
     public bool[] AllTiles()
     {

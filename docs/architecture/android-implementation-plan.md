@@ -861,7 +861,11 @@ slice's full test goes into a validation plan,
   the latest stop, unverified (`GoneFocus`); and a target matched while
   its pager page slid never matched its settled self, so on moving
   content the only node with its identity apart from position is taken
-  as it (`VisibleTree.Find`, `HitKey`). The
+  as it (`VisibleTree.Find`, `HitKey`).
+  The run at 49d9bf5 stopped on its first input: a pager's page text
+  took the picture tiles round it in the quiet watch, but only its box
+  was left out of the picture check, so each watched item is now left
+  out with the tiles it changed in (`AndroidQuietWatch.PictureArea`). The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog

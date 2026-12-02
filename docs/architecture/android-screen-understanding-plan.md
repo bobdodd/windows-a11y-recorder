@@ -625,6 +625,17 @@ run on a phone.
   Both fail before the fix and pass after it in the unit tests
   (**Checked**). That the phone shows the same is **inference** until
   the next phone run.
+- **Cause, from the run at 49d9bf5.** Testing stopped after the first
+  input with about 7% of the app picture changed outside the areas
+  left out (**observed**). The pager's page text changed in the quiet
+  watch and took the tiles it overlaps, but only its box was left out,
+  so the page colour round it counted as a screen change (**inference**
+  from the code and the screenshots). Each watched item is now left
+  out with the tiles it changed in. TalkBack's speech caption, drawn
+  over the bottom of the screen with no window listed for it, added to
+  the change (**observed** caption; its share is **inference**). It is
+  not handled yet. The fix fails before and passes after it in a unit
+  test (**Checked**).
 
 ### Fixture
 

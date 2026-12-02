@@ -158,6 +158,13 @@ Screen 1 was investigated, then the Session ending dialog, then Screen 1 again f
 
   Both fail at 3fc99ab and pass with the fixes in the unit tests (**Checked**).
 
+### Phone run at 49d9bf5
+
+Testing of Screen 1 stopped after the first input, Explore by Touch on Show notice, with about 7% of the app picture changed outside the areas left out, within (47, 1230) to (1033, 2282) (**observed** in the report). The Session ending dialog came about 5 s later (**observed** in the recording), so it was not the cause.
+
+- **Cause, fixed as a general rule:** the pager's page text changed during the quiet watch and took the picture tiles it overlaps, but only its 59 px box was left out of the picture check; the page colour round it, from y 1202, changed when the page turned (**observed** in the screenshots; the cause is **inference** from the code). Each watched item is now left out with the tiles it changed in. This fails at 49d9bf5 and passes with the fix in the unit tests (**Checked**).
+- **Also seen, not changed:** TalkBack drew its speech as a caption over the bottom of the app and the navigation bar, "TalkBack on" and then the focused button's words (**observed** in the screenshots). Android listed no window for it (**observed**). It added to the changed share here (**inference**).
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

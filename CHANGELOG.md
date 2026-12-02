@@ -656,6 +656,17 @@ Changes on `main` since 1.1.0, not yet released.
   and the other point checks are unchanged.
   Both were reproduced as general cases in unit tests that fail before
   the fix and pass after it.
+- Testing no longer stops when the picture round a pager's page text
+  changes. In the run at 49d9bf5, testing stopped after the first
+  input, Explore by Touch on Show notice, because about 7% of the app
+  picture changed outside the areas left out. The page text changed
+  during the quiet watch, so the watch gave it the picture tiles it
+  overlaps, but only the text's own box was left out of the picture
+  check, not the page colour round it in those tiles. Now each item
+  the watch found is left out with the tiles it changed in, as well
+  as its box.
+  This was reproduced as a general case in a unit test that fails
+  before the fix and passes after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

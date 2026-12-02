@@ -52,6 +52,72 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A pager's page text, a thin strip across two rows of picture tiles, changes in the quiet watch with the page
+    /// picture round it. The watch gives the text the tiles it overlaps, so the picture there is the text's, and the
+    /// area left out of the picture check while the pager goes on changing is those tiles, not only the text's box:
+    /// the page colour round the text changing while input is tested does not stop testing.
+    /// </summary>
+    [Fact]
+    public async Task APagersTextKeepsThePictureTilesRoundItOutOfThePictureCheck()
+    {
+        var rig = new Rig();
+        var pager = new AndroidNodeBounds(0, 172, 300, 406);
+        var text = Node(1, new(0, 202, 300, 205)) with { Text = "Offer 1 of 3", ClassName = "android.widget.TextView" };
+        var next = Node(2, new(100, 430, 200, 470)) with { Text = "Next offer", Clickable = true, ClassName = "android.widget.Button" };
+        byte[][] pages = [[0, 105, 92], [120, 70, 20], [55, 71, 79]];
+        long phone = Started - 50_000_000;
+        ulong frame = 1;
+        long tree = 2;
+        var page = 0;
+        AndroidTreeNode[] Nodes() => [Node(0, Viewport), text with { Text = $"Offer {page + 1} of 3" }, next];
+        void Show()
+        {
+            var picture = Paint();
+            Colour(picture, pager, pages[page][0], pages[page][1], pages[page][2]);
+            Colour(picture, next.Bounds, 214, 214, 214);
+            rig.Preview.Publish(1, ++frame, 300, 500, picture, phone);
+        }
+        void Turn()
+        {
+            page = (page + 1) % 3;
+            phone += 1_000_000_000;
+            Show();
+            rig.Publish(++tree, nodes: Nodes(), at: phone);
+            rig.Event(AndroidTalkBackSignals.ContentChanged, Nodes()[1], phone, contentChanges: 2);
+            phone += 100_000_000;
+            Show();
+        }
+        rig.Publish(tree, nodes: Nodes());
+        Show();
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(next.Text, next.Bounds)], new("Fixture tree", [Match(next)]));
+        var modes = new ModeRig { OnTab = Turn };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            var sent = phone + 10_000_000;
+            Turn();
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", sent));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", phone + 5_000_000)));
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(300), async token =>
+        {
+            if (waits++ < 2)
+            {
+                Turn();
+            }
+            await Task.Delay(30, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.Contains(report.QuietWatch!.Items, item => item.Kind == AndroidSelfChangeKind.Text);
+        Assert.DoesNotContain("changed substantially", report.Status, StringComparison.Ordinal);
+        Assert.Contains("Investigation finished", report.Status);
+    }
+
+    /// <summary>
     /// A modal window whose transparent edge below its content is thinner than half a picture tile, so the tiles there
     /// are centred outside the window: the screen beneath changes there while input is being tested. That strip is the
     /// screen beneath showing through, as wider edges are, so testing goes on and the summary says the edge was left out.
