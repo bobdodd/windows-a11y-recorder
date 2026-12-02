@@ -66,8 +66,15 @@ public sealed partial class AndroidInteractionExplorationTests
         private ulong _frame = 1;
         private long _tree = 2;
 
-        public FixtureRunScreen(bool pagesShareId = false, bool slideButton = false, bool drawnButton = false)
+        /// <summary>
+        /// How far right of its settled place the slide's button is in the tree until phone time first moves, as when a
+        /// read catches its slide still sliding in.
+        /// </summary>
+        public int EventsShift { get; private set; }
+
+        public FixtureRunScreen(bool pagesShareId = false, bool slideButton = false, bool drawnButton = false, int eventsShift = 0)
         {
+            EventsShift = eventsShift;
             PagesShareId = pagesShareId;
             SlideButton = slideButton;
             DrawnButton = drawnButton;
@@ -93,7 +100,10 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 Text = $"Offer {(Page + 1) % 3 + 1} of 3", ClassName = "android.widget.TextView", ViewId = "fixture:id/offer_edge"
             },
-            .. EventsShown ? [Events] : Array.Empty<AndroidTreeNode>()
+            .. EventsShown ? [EventsShift == 0 ? Events : Events with
+            {
+                Bounds = new(SlideButtonBox.Left + EventsShift, SlideButtonBox.Top, SlideButtonBox.Right + EventsShift, SlideButtonBox.Bottom)
+            }] : Array.Empty<AndroidTreeNode>()
         ];
 
         public bool EventsShown => SlideButton && Slide == 1;
@@ -121,7 +131,8 @@ public sealed partial class AndroidInteractionExplorationTests
                 ShowAway();
                 return;
             }
-            var changed = false;
+            var changed = EventsShift != 0;
+            EventsShift = 0;
             if (!Paused && Phone - _lastSlide >= 2_000_000_000)
             {
                 _lastSlide = Phone;

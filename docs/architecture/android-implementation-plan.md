@@ -854,7 +854,14 @@ slice's full test goes into a validation plan,
   when the picture there no longer looks as the model saw it
   (`PictureAway`, `AndroidScreenDiscovery.Frame`); and the swipes went
   by a pager page not shown, so targets on a slide or page not reached
-  are swiped to again once shown (`SwipeToShownAsync`). The
+  are swiped to again once shown (`SwipeToShownAsync`).
+  The run at 3fc99ab showed two more: a Tab stop whose slide took it
+  away before the tree was read could not be verified, so the stop
+  before stayed the latest and the pass ended, and such a node is now
+  the latest stop, unverified (`GoneFocus`); and a target matched while
+  its pager page slid never matched its settled self, so on moving
+  content the only node with its identity apart from position is taken
+  as it (`VisibleTree.Find`, `HitKey`). The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog

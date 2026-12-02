@@ -606,6 +606,25 @@ run on a phone.
   All four fail before the fix and pass after it in the unit tests
   (**Checked**). That the phone shows the same is **inference** until
   the next phone run.
+- **Causes, from the run at 3fc99ab.** Swipe reached 6 of 7, Explore
+  by Touch 6 of 7, the tap 6 of 7 and Tab 1 of 7, and the pager was
+  counted with its 3 pages (**observed**). Two causes, each fixed as a
+  general rule:
+  - Tab ended early again. Tab 2 moved input focus to See events
+    (**observed**), but its slide took the button away before the tree
+    was read, so the stop could not be verified and Tab 3 coming back
+    to Show notice ended the pass. A node the key's only focus event
+    names, gone from the tree read after it, is now the latest stop,
+    not counted as verified.
+  - See discount never matched again. The start tree caught its page
+    sliding in (**inference** from its bounds and the model's box),
+    and the target's identity included its
+    exact place (**inference** from the code). On content the quiet
+    watch saw moving, the only node with its identity apart from
+    position is now taken as it, and must still cover the point.
+  Both fail before the fix and pass after it in the unit tests
+  (**Checked**). That the phone shows the same is **inference** until
+  the next phone run.
 
 ### Fixture
 

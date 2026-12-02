@@ -509,7 +509,7 @@ public sealed partial class AndroidInteractionExploration
                 var tabOrder = new List<NodeKey>();
                 var tabPassing = new HashSet<NodeKey>();
                 var tabRecovered = new List<string>();
-                (NodeKey Key, AndroidTreeNode Node, int Step, bool Shown)? latest = null;
+                (NodeKey Key, AndroidAccessibilityNode Node, int Step, bool Shown)? latest = null;
                 bool TabReached(NodeKey stop)
                 {
                     if (seen.Add(stop))
@@ -609,6 +609,20 @@ public sealed partial class AndroidInteractionExploration
                         continue;
                     }
                     hiddenRun = 0;
+                    if (stops.Count == 0 && GoneFocus(phase, before, events, reply.Started) is { } gone)
+                    {
+                        // Input focus went to an item the tree read after the key no longer shows, as a button on a slide
+                        // that moved on in between: not a verified stop, but the item the next key goes on from.
+                        latest = (viewport.StopKey(gone.Node, phase.App.Items!.Nodes), gone.Node, step, true);
+                        tabRecovered.Add($"Tab {step} moved input focus to {AndroidTalkBackExploration.ItemLabel(gone.Node)} " +
+                            $"(event {gone.Event}), which was no longer shown in the tree read after it (observation from the event " +
+                            $"and tree {phase.App.Items!.SnapshotIndex}), so it is not counted as a verified stop.");
+                        consecutiveUnverified = 0;
+                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" +
+                            (step == TabLimit ? $" Stopped at the {TabLimit}-key limit." : "");
+                        tabCompleted = step == TabLimit;
+                        continue;
+                    }
                     if (stops.Count > 0)
                     {
                         foreach (var stop in stops)
@@ -1440,6 +1454,28 @@ public sealed partial class AndroidInteractionExploration
         bool compareLayer = true) =>
         VerifiedFocus(after, before, events, started, explore, allowHover: false, compareLayer, hidden: true);
 
+    /// <summary>
+    /// The one input-focus event of the app's window after <paramref name="started"/> whose source the tree read after it
+    /// no longer shows, as when the button focused was on a slide that moved on before the read. Null otherwise.
+    /// </summary>
+    internal static (AndroidAccessibilityNode Node, long Event)? GoneFocus(AndroidInteractionSnapshot after,
+        AndroidInteractionSnapshot before, IReadOnlyList<AndroidAccessibilityEvent> events, long started)
+    {
+        if (after.App.Items is not { } items || items.SnapshotIndex <= before.App.Items!.SnapshotIndex)
+        {
+            return null;
+        }
+        var focus = events.Where(entry => Timed(entry, started) && entry.WindowId == before.App.Window.Id &&
+            entry.PackageName == before.PackageName && entry.Source is not null && entry.EventTypeName == InputFocus &&
+            entry.ReceivedPhoneNanoseconds <= items.StartedPhoneNanoseconds).ToArray();
+        if (focus is not [var only])
+        {
+            return null;
+        }
+        var unplaced = Unplaced(only.Source!);
+        return items.Nodes.Any(node => node.VisibleToUser && Unplaced(node) == unplaced) ? null : (only.Source!, only.Index);
+    }
+
     /// <summary>A sentence naming a stop on a node not shown on screen, for the pass summary and the review list.</summary>
     internal static string HiddenStop(string how, AndroidTreeNode node, long focusEvent, long tree)
     {
@@ -2202,7 +2238,12 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>The target's matched node as Android reports it shown now, when it is uniquely there.</summary>
         public AndroidTreeNode? Shown(Finding target) =>
-            target.Candidate.Item.NodeIndex is { } id && _matchedTargets.TryGetValue(id, out var key) ? _live.Unique(key) : null;
+            target.Candidate.Item.NodeIndex is { } id && _matchedTargets.TryGetValue(id, out var key) &&
+            _original.Unique(key) is { } original ? _live.Find(original, Moving) : null;
+
+        /// <summary>True when <paramref name="bounds"/> meet an area the quiet watch saw changing by itself.</summary>
+        private bool Moving(AndroidNodeBounds bounds) =>
+            WatchedAreas.Any(area => AndroidInteractionInventory.Intersection(area, bounds) is not null);
 
         public bool ControlsRelocated(AndroidLivePreviewFrame frame)
         {
@@ -2260,7 +2301,7 @@ public sealed partial class AndroidInteractionExploration
                     continue;
                 }
                 if (!_matchedTargets.TryGetValue(id, out var key) || _original.Unique(key) is not { } original ||
-                    _live.Unique(key) is not { } live || !AndroidInteractionInventory.Contains(live.Bounds, at) ||
+                    _live.Find(original, Moving) is not { } live || !AndroidInteractionInventory.Contains(live.Bounds, at) ||
                     !SamePointState(original, live))
                 {
                     return NotReverified;
@@ -2272,9 +2313,9 @@ public sealed partial class AndroidInteractionExploration
             // over the point. Compare actual touch declarations, not focus flags.
             var originalHits = _original.TouchHits(at).ToArray();
             var liveHits = _live.TouchHits(at).ToArray();
-            if (!SameBag(originalHits.Select(Key), liveHits.Select(Key)) ||
-                liveHits.Any(node => _original.Unique(Key(node)) is not { } original ||
-                    _live.Unique(Key(node)) is null || !SamePointState(original, node)) ||
+            if (!SameBag(originalHits.Select(node => _original.HitKey(node, Moving)), liveHits.Select(node => _live.HitKey(node, Moving))) ||
+                liveHits.Any(node => _original.Find(node, Moving) is not { } original ||
+                    _live.Find(node, Moving) is null || !SamePointState(original, node)) ||
                 !SameBag(_original.LinksAt(at), _live.LinksAt(at)))
             {
                 return "the Android touch targets at this point changed or were not unique";
@@ -2362,7 +2403,27 @@ public sealed partial class AndroidInteractionExploration
                 .GroupBy(node => key(node)).Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
             public AndroidTreeNode[] Nodes { get; } = items.Nodes.Where(node => node.VisibleToUser).ToArray();
 
+            private readonly Dictionary<NodeKey, AndroidTreeNode> _unplacedNodes = items.Nodes.Where(node => node.VisibleToUser)
+                .GroupBy(Unplaced).Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
+
             public AndroidTreeNode? Unique(NodeKey key) => _uniqueNodes.GetValueOrDefault(key);
+
+            /// <summary>
+            /// The node of this tree that is <paramref name="node"/> of another tree: the one with its key, or, when
+            /// <paramref name="moving"/> says it is on content that moves by itself, the only node with its identity apart
+            /// from position, as a button on a pager page that settles a little way from where a read caught it sliding.
+            /// A node known by its place, whose words change there by themselves, keeps that identity.
+            /// </summary>
+            public AndroidTreeNode? Find(AndroidTreeNode node, Func<AndroidNodeBounds, bool> moving) =>
+                Unique(key(node)) ?? (Placed(node, moving) ? _unplacedNodes.GetValueOrDefault(Unplaced(node)) : null);
+
+            /// <summary>A touch target's key for comparing trees: apart from position when it is on moving content and unique.</summary>
+            public NodeKey HitKey(AndroidTreeNode node, Func<AndroidNodeBounds, bool> moving) =>
+                Placed(node, moving) && _unplacedNodes.TryGetValue(Unplaced(node), out var only) && ReferenceEquals(only, node) ?
+                    Unplaced(node) : key(node);
+
+            private bool Placed(AndroidTreeNode node, Func<AndroidNodeBounds, bool> moving) =>
+                moving(node.Bounds) && key(node) == NodeKey.Of(node);
 
             public IEnumerable<AndroidTreeNode> TouchHits(AndroidNodeBounds at) => Nodes.Where(node =>
                 AndroidProposalInputPlan.AcceptsTouch(node) && AndroidInteractionInventory.Contains(node.Bounds, at));

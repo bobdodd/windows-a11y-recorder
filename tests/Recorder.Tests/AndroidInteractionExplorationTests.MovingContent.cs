@@ -540,9 +540,13 @@ public sealed partial class AndroidInteractionExplorationTests
     /// <summary>
     /// Tab reaches a button that only one slide of a carousel holds; the slide moves on, the button goes, and Android puts
     /// input focus back on the first item. That is not the traversal coming round again, so the keys go on.
+    /// When <paramref name="goneBeforeRead"/> is set, the slide moves on between the focus event and the tree read, so
+    /// the button is not in the tree that would verify the stop; the key's focus event still names it, and the keys go on.
     /// </summary>
-    [Fact]
-    public async Task TabGoesOnWhenASlideTakesTheFocusedButtonAway()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TabGoesOnWhenASlideTakesTheFocusedButtonAway(bool goneBeforeRead)
     {
         var rig = new Rig();
         var root = Node(0, Viewport);
@@ -582,7 +586,17 @@ public sealed partial class AndroidInteractionExplorationTests
                 }
                 var order = tabbable.Where(node => !gone || node != events).ToArray();
                 var from = inputFocus is null ? -1 : Array.IndexOf(order, inputFocus);
-                Focus(order[(from + 1) % order.Length], AndroidInteractionExploration.InputFocus, false);
+                var to = order[(from + 1) % order.Length];
+                if (goneBeforeRead && to == events)
+                {
+                    // Android sends the focus event, then the slide moves on before the tree is read: the button is gone.
+                    inputFocus = events;
+                    rig.Event(AndroidInteractionExploration.InputFocus, events, started);
+                    gone = true;
+                    rig.Publish(++tree, nodes: Nodes(), at: started + 70_000_000);
+                    return;
+                }
+                Focus(to, AndroidInteractionExploration.InputFocus, false);
             }
         };
         service.ConfigureInvestigation((_, point, kind, _) =>
@@ -621,6 +635,7 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("After Tab 3, input focus was on", report.Tab);
         Assert.Contains("was no longer shown", report.Tab);
         Assert.Contains("A previous stop was revisited.", report.Tab);
+        Assert.Equal(goneBeforeRead, report.Tab!.Contains("Tab 2 moved input focus to", StringComparison.Ordinal));
 
         AndroidTreeNode[] Nodes(int? focusedIndex = null, bool accessibility = false) => new[] { root }.Concat(Shown())
             .Select(node => node with
@@ -740,17 +755,23 @@ public sealed partial class AndroidInteractionExplorationTests
     /// <summary>
     /// A button that is on one slide of a carousel only, shown in the model's screenshot: when Explore by Touch and the
     /// direct tap come to it while another slide is shown, it is not in the tree, so each waits, with no input, for its
-    /// slide to be shown again and then tests it, instead of skipping it.
+    /// slide to be shown again and then tests it, instead of skipping it. When the start tree caught its slide still
+    /// sliding in, so the button settles a little way from where it was matched, it is still the same button: on moving
+    /// content the only node with its identity apart from position is taken as it.
     /// </summary>
-    [Fact]
-    public async Task ATargetOnOneSlideIsTestedWhenItsSlideIsShownAgain()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(10)]
+    public async Task ATargetOnOneSlideIsTestedWhenItsSlideIsShownAgain(int caughtSliding)
     {
-        var screen = new FixtureRunScreen(slideButton: true);
+        var screen = new FixtureRunScreen(slideButton: true, eventsShift: caughtSliding);
         var service = screen.Rig.Service(() => throw new InvalidOperationException());
         var start = service.Capture()!;
         Assert.True(screen.EventsShown);
+        var caught = screen.Nodes().Single(node => node.Index == screen.Events.Index);
+        Assert.Equal(caughtSliding, caught.Bounds.Left - FixtureRunScreen.SlideButtonBox.Left);
         var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Events.Text, screen.Events.Bounds)],
-            new("Fixture tree", [Match(screen.Events)]));
+            new("Fixture tree", [Match(caught)]));
         var modes = new ModeRig();
         var explored = new List<bool>();
         var tapped = new List<bool>();

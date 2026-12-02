@@ -148,6 +148,16 @@ The first run stopped right after TalkBack was turned on, because physical phone
 
   All four fail at 04e99dc and pass with the fixes in the unit tests (**Checked**).
 
+### Phone run at 3fc99ab
+
+Screen 1 was investigated, then the Session ending dialog, then Screen 1 again from the start after the dialog, as designed. The pager was counted with its 3 pages. Swipe reached 6 of 7, Explore by Touch 6 of 7, the direct tap 6 of 7 and Tab 1 of 7 (**observed** in the report).
+
+- **Causes, from the run's recording,** each fixed as a general rule:
+  - **Tab 1 of 7.** Tab 2 moved input focus to See events (**observed**, focus event), but its slide moved on and the button was gone from the tree read after it (**inference** from the event and the result), so the stop before stayed the latest and Tab 3, back on Show notice, ended the pass. Such a node is now taken as the latest stop, not counted as verified.
+  - **See discount not tested.** The start tree caught its page still sliding in (bounds **observed** in the report, sliding **inference** from the model's box), and the target's identity included its exact place, so it never matched its settled self (**inference** from the code). On moving content, the only node with its identity apart from position is now taken as it.
+
+  Both fail at 3fc99ab and pass with the fixes in the unit tests (**Checked**).
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

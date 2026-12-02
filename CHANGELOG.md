@@ -635,6 +635,27 @@ Changes on `main` since 1.1.0, not yet released.
   was reached.
   All four were reproduced as general cases in unit tests that fail
   before the fix and pass after it.
+- Tab now goes on when a slide takes the focused button away before
+  the tree is read. In the rerun at 3fc99ab, Tab 2 moved input focus
+  to See events on carousel slide 2, but the slide moved on and the
+  button was gone from the tree read after it, so the stop could not
+  be verified, the stop before stayed the latest, and Tab 3 coming back
+  to Show notice ended the pass at 1 of 7. Now, when a key's only input
+  focus event in the app's window names a node the tree read after it
+  no longer shows, that node is taken as the latest stop, not counted
+  as verified, and the pass summary says so.
+- A target on a pager page is now found again when a tree read caught
+  its page still sliding in. In the same run, See discount was matched
+  in a tree read while its page slid, a little way from where it
+  settles. Its identity included its exact place, so it never matched
+  again: Explore by Touch and the tap waited for its page and skipped
+  it, and the swipe recheck said it was not shown again. Inside an
+  area the quiet watch saw changing by itself, a target that is not at
+  its matched place is now taken to be the only node with the same
+  identity apart from position. It must still cover the point tested,
+  and the other point checks are unchanged.
+  Both were reproduced as general cases in unit tests that fail before
+  the fix and pass after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click
