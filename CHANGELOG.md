@@ -598,6 +598,43 @@ Changes on `main` since 1.1.0, not yet released.
   watch, and the watch's summary says so.
   All three were reproduced as general cases in unit tests that fail
   before the fix and pass after it.
+- Tab now goes on when a slide takes the focused button away. In the
+  rerun at 04e99dc, Tab reached Show notice and then See events on
+  carousel slide 2. The slide moved on, See events went, and Android
+  put input focus back on Show notice, so the pass ended as if the
+  traversal had come round again, at 1 of 8. Now, when Tab returns to
+  a stop already reached while the stop the key before reached is no
+  longer shown, the keys go on from there, at most twice a pass, and
+  the pass summary says what happened.
+- Fixed a pager being counted with too many slides. In the same run,
+  the offer pager, which has 3 pages, was reported with 8, and slides 4
+  to 8 all looked like one page. A page that slides in a column of
+  tiles at a time changes little from frame to frame, so each frame was
+  taken into the slide being shown. Now a frame is taken in only while
+  it stays close to the slide as first taken, and each slide's stored
+  picture is a copy.
+- A button only drawn on one slide, with no Android node, is now
+  tested when its slide is shown. In the same run, Join now on carousel
+  slide 4 was tapped while another slide was shown, with no response,
+  and Explore by Touch skipped it. The model's screenshot is now kept
+  with the screen, also for a screen investigated again after an
+  interruption. Before Explore by Touch or a tap on such a target
+  inside a followed slide show, when the picture there no longer looks
+  as the model saw it, the recorder waits, with no input, for its slide
+  to be shown again, as for a button in the tree.
+- Targets on a slide or page the swipes went by are swiped to again
+  once shown. In the same run, See delivery was not reached by swipe
+  because its pager page was not shown when the swipes passed. After a
+  swipe pass that ran to its end, up to 3 matched targets inside a
+  followed slide show or pager that were not reached are checked
+  again. The recorder waits for each one's slide or page, puts
+  TalkBack's focus on it by Explore by Touch, then swipes left once and
+  right once. The target counts as reached only when the right swipe
+  brings the focus back to it from the item before it. The touch and
+  the left swipe are not counted, and the target's result says how it
+  was reached.
+  All four were reproduced as general cases in unit tests that fail
+  before the fix and pass after it.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

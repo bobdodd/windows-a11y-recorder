@@ -136,6 +136,18 @@ The companion's version code was still the c5381e0 build's, so the fixes from th
 
   All three fail at c5381e0 and pass with the fixes in the unit tests (**Checked**).
 
+### Phone runs at 04e99dc
+
+The first run stopped right after TalkBack was turned on, because physical phone input was detected (**observed** in the report). It was not reproduced in the rerun, and its cause is not known; it may have been a real touch. In the rerun, Screen 1 and the Session ending dialog were investigated, and Screen 1 again from the start after the dialog, as designed. Swipe reached 6 of 8 and Tab 1 of 8.
+
+- **Causes, from the rerun's recording,** each fixed as a general rule:
+  - **Tab 1 of 8.** Tab reached Show notice, then See events on carousel slide 2. The slide moved on, and Android put input focus back on Show notice (**observed**), so the pass ended as if the traversal had come round. Now, when the stop the key before reached is no longer shown, the keys go on.
+  - **Pager with 8 slides.** The offer pager has 3 pages. A page sliding in a column of tiles at a time was taken frame by frame into the slide being shown (**inference** from the code and the slide pictures). A frame is now taken in only while it stays close to the slide as first taken.
+  - **Join now tapped on another slide.** It has no node, and the wait for a target's slide applied only to targets in the tree. A target only the picture shows now waits for its slide when the picture there no longer looks as the model saw it.
+  - **See delivery not reached by swipe.** Its page was not shown when the swipes passed (**inference**; Explore by Touch and the tap reached it after waiting for its page). After the pass, such targets are now swiped to again once shown: focus by touch, one swipe left, then one swipe right back to it.
+
+  All four fail at 04e99dc and pass with the fixes in the unit tests (**Checked**).
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

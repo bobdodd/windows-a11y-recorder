@@ -16,6 +16,12 @@ public sealed record AndroidInvestigationCandidate(AndroidInteractionCandidate I
 public sealed record AndroidInvestigationInventory(IReadOnlyList<AndroidInvestigationCandidate> Candidates, string Coverage)
 {
     public bool ProposalsOnly { get; init; }
+
+    /// <summary>
+    /// The picture the model's proposals were read from, when it is not the starting snapshot's, as when a screen is
+    /// investigated again after an interruption with its first proposals.
+    /// </summary>
+    public AndroidLivePreviewFrame? ProposalFrame { get; init; }
 }
 
 public sealed record AndroidInvestigationFinding(AndroidInteractionCandidate Item,
@@ -251,7 +257,11 @@ public sealed partial class AndroidInteractionExploration
                 throw new InvestigationStop("The starting app tree or input evidence feed was incomplete. No input was sent.");
             }
 
-            var viewport = guardedViewport = new InvestigationViewport(start, original, modelProposalsOnly ? rows : null);
+            var viewport = guardedViewport = new InvestigationViewport(start, original, modelProposalsOnly ? rows : null)
+            {
+                ProposalFrame = found.ProposalFrame is { } proposalFrame && (proposalFrame.Width, proposalFrame.Height) == (start.Frame?.Width, start.Frame?.Height) ?
+                    proposalFrame : start.Frame
+            };
             await WatchAsync(viewport, start, progress, token).ConfigureAwait(false);
             var verifiedStart = await VerifyAsync(viewport, start.Cursor, token, beforeInput: true).ConfigureAwait(false);
             var explorePoints = Points(rows.Where(row => row.Candidate.SampleByTouch))
@@ -318,7 +328,7 @@ public sealed partial class AndroidInteractionExploration
                         }
                         var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
                         var problem = ExplorePointProblem(viewport, before, box, targets, out var point);
-                        if (problem == InvestigationViewport.NotReverified &&
+                        if ((problem == InvestigationViewport.NotReverified || PictureAway(viewport, before, box, targets)) &&
                             await SlideBackAsync(viewport, before, box, targets, begunAt, progress, token).ConfigureAwait(false) is
                                 { Seconds: { } exploreWait } exploreBack)
                         {
@@ -333,7 +343,7 @@ public sealed partial class AndroidInteractionExploration
                             }
                             else
                             {
-                                problem = $"{SlideBackNote(exploreWait, false)}, so {problem}";
+                                problem = $"{SlideBackNote(exploreWait, false)}, so {problem ?? OtherSlide}";
                             }
                         }
                         if (problem is not null)
@@ -463,6 +473,12 @@ public sealed partial class AndroidInteractionExploration
                         _pass = SwipePass;
                         phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
                             summary => swipe = summary, () => swipeCompleted = true, hidden, progress, token).ConfigureAwait(false);
+                        if (swipeCompleted && modelProposalsOnly)
+                        {
+                            string? again;
+                            (phase, again) = await SwipeToShownAsync(viewport, phase, rows, begunAt, progress, token).ConfigureAwait(false);
+                            swipe += again is null ? "" : " " + again;
+                        }
                     }
                 }
             }
@@ -487,9 +503,26 @@ public sealed partial class AndroidInteractionExploration
             else
             {
                 var seen = new HashSet<NodeKey>();
-                int sent = 0, consecutiveUnverified = 0, hiddenTabs = 0, hiddenRun = 0;
-                string HiddenTabs() => hiddenTabs == 0 ? "" : $" {hiddenTabs} of them {(hiddenTabs == 1 ? "was" : "were")} on content " +
-                    "Android reported as not visible on screen; see Reached but not shown on screen.";
+                int sent = 0, consecutiveUnverified = 0, hiddenTabs = 0, hiddenRun = 0, tabRecoveries = 0;
+                // The stops in the order first reached, the stop the latest key reached, and the stops Tab may reach
+                // again without ending the pass after content that changes by itself took the focused item away.
+                var tabOrder = new List<NodeKey>();
+                var tabPassing = new HashSet<NodeKey>();
+                var tabRecovered = new List<string>();
+                (NodeKey Key, AndroidTreeNode Node, int Step, bool Shown)? latest = null;
+                bool TabReached(NodeKey stop)
+                {
+                    if (seen.Add(stop))
+                    {
+                        tabOrder.Add(stop);
+                        tabPassing.Clear();
+                        return true;
+                    }
+                    return tabPassing.Remove(stop);
+                }
+                string HiddenTabs() => (hiddenTabs == 0 ? "" : $" {hiddenTabs} of them {(hiddenTabs == 1 ? "was" : "were")} on content " +
+                    "Android reported as not visible on screen; see Reached but not shown on screen.") +
+                    string.Concat(tabRecovered.Select(note => " " + note));
                 keyboard = touchOnly ? "Not run on this visit; see the first visit." : "No Tab key sent.";
                 _pass = TabPass;
                 for (var step = 1; step <= (touchOnly ? 0 : TabLimit); step++)
@@ -553,7 +586,11 @@ public sealed partial class AndroidInteractionExploration
                         compareLayer: !modelProposalsOnly) is { } offScreen)
                     {
                         // Focus moved to content not shown on screen: a stop all the same, so the pass goes on past it.
-                        if (seen.Add(viewport.StopKey(offScreen.Node, phase.App.Items!.Nodes)))
+                        var offKey = viewport.StopKey(offScreen.Node, phase.App.Items!.Nodes);
+                        var fresh = !seen.Contains(offKey);
+                        TabReached(offKey);
+                        latest = (offKey, offScreen.Node, step, false);
+                        if (fresh)
                         {
                             hiddenTabs++;
                             hidden.Add(HiddenStop($"Tab {step}", offScreen.Node, offScreen.Event, offScreen.Tree));
@@ -584,12 +621,35 @@ public sealed partial class AndroidInteractionExploration
                                         : $"input focus (event {stop.Event}, tree {stop.Tree}).{MovedNote(stop.Moved)}"));
                             }
                         }
-                        if (!stops.Select(stop => seen.Add(viewport.StopKey(stop.Node, phase.App.Items!.Nodes))).ToArray().Any(added => added))
+                        var nodes = phase.App.Items!.Nodes;
+                        var keys = stops.Select(stop => viewport.StopKey(stop.Node, nodes)).ToArray();
+                        if (!keys.Select(TabReached).ToArray().Any(added => added))
                         {
+                            if (tabRecoveries < FocusRecoveryLimit && step < TabLimit && latest is { Shown: true } last &&
+                                !keys.Contains(last.Key) &&
+                                !nodes.Any(node => node.VisibleToUser && viewport.StopKey(node, nodes) == last.Key))
+                            {
+                                // The stop the key before reached is no longer shown, as when a slide that holds it moves
+                                // on: Android put input focus back on an earlier item, which is not the end of the
+                                // traversal. The keys go on from there.
+                                tabRecoveries++;
+                                var back = tabOrder.IndexOf(keys[0]);
+                                tabPassing = back < 0 ? [] : tabOrder.Skip(back + 1).ToHashSet();
+                                tabRecovered.Add($"After Tab {step}, input focus was on {AndroidTalkBackExploration.ItemLabel(stops[0].Node)}, " +
+                                    $"a stop already reached, while {AndroidTalkBackExploration.ItemLabel(last.Node)}, reached on Tab {last.Step}, " +
+                                    $"was no longer shown (observation from tree {stops[0].Tree}). Content that changes by itself took the " +
+                                    "focused item away and Android put input focus back on an earlier item, so this was not taken as the " +
+                                    "end of the traversal and the Tab keys went on from there (inference).");
+                                latest = (keys[0], stops[0].Node, step, true);
+                                consecutiveUnverified = 0;
+                                keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}";
+                                continue;
+                            }
                             keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} A previous stop was revisited.";
                             tabCompleted = true;
                             break;
                         }
+                        latest = (keys[^1], stops[^1].Node, step, true);
                         consecutiveUnverified = 0;
                     }
                     else if (++consecutiveUnverified == 2)
@@ -685,7 +745,7 @@ public sealed partial class AndroidInteractionExploration
                     var pointProblem = modelProposalsOnly ? viewport.PointProblem(before, box, targets) :
                         targets.All(row => row.Candidate.Item.NodeIndex is null || row.Candidate.Item.Role == "Inline link") &&
                         PixelsChanged(start.Frame!, before.Frame!, box) ? "the picture at this point changed" : null;
-                    if (pointProblem == InvestigationViewport.NotReverified &&
+                    if ((pointProblem == InvestigationViewport.NotReverified || modelProposalsOnly && PictureAway(viewport, before, box, targets)) &&
                         await SlideBackAsync(viewport, before, box, targets, begunAt, progress, token).ConfigureAwait(false) is
                             { Seconds: { } tapWait } tapBack)
                     {
@@ -701,7 +761,7 @@ public sealed partial class AndroidInteractionExploration
                         }
                         else
                         {
-                            pointProblem = $"{SlideBackNote(tapWait, false)}, so {pointProblem}";
+                            pointProblem = $"{SlideBackNote(tapWait, false)}, so {pointProblem ?? OtherSlide}";
                         }
                     }
                     if (pointProblem is not null)
@@ -1813,6 +1873,8 @@ public sealed partial class AndroidInteractionExploration
         private (AndroidTouchOutcome Outcome, string? Reason) _touch;
         private bool? _touchDeclared;
 
+        public bool SwipeReached => _swipe.Outcome == AndroidReachOutcome.Reached;
+
         public void TapDeclared(bool declared) => _touchDeclared = _touchDeclared == true || declared;
 
         // A target sampled at more than one point keeps its strongest result.
@@ -1929,6 +1991,9 @@ public sealed partial class AndroidInteractionExploration
 
         public AndroidInteractionSnapshot Start { get; }
         public bool ProposalsOnly { get; }
+
+        /// <summary>The picture the model's proposals were read from.</summary>
+        public AndroidLivePreviewFrame? ProposalFrame { get; init; }
 
         /// <summary>The quiet watch, once it has run.</summary>
         public AndroidQuietWatch? Watch { get; private set; }
@@ -2118,7 +2183,7 @@ public sealed partial class AndroidInteractionExploration
                 if (ProposalsOnly)
                 {
                     _live = new(items, Key);
-                    if (_anchors.Length >= 2)
+                            if (_anchors.Length >= 2)
                     {
                         var locations = UniqueLocations(_live.Nodes);
                         _relocated = _anchors.Where(anchor => locations.TryGetValue(anchor.Identity, out var live) &&
@@ -2134,6 +2199,10 @@ public sealed partial class AndroidInteractionExploration
             }
             return _legacyMatches;
         }
+
+        /// <summary>The target's matched node as Android reports it shown now, when it is uniquely there.</summary>
+        public AndroidTreeNode? Shown(Finding target) =>
+            target.Candidate.Item.NodeIndex is { } id && _matchedTargets.TryGetValue(id, out var key) ? _live.Unique(key) : null;
 
         public bool ControlsRelocated(AndroidLivePreviewFrame frame)
         {

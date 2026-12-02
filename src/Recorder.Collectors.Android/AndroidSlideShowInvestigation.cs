@@ -65,7 +65,9 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot current, AndroidNodeBounds box, IReadOnlyList<Finding> targets, long begunAt,
         IProgress<string>? progress, CancellationToken token)
     {
-        if (viewport.PointProblem(current, box, targets) != InvestigationViewport.NotReverified || SlideUnder(viewport, box) is not { } slide ||
+        bool Away(AndroidInteractionSnapshot snapshot) =>
+            viewport.PointProblem(snapshot, box, targets) == InvestigationViewport.NotReverified || PictureAway(viewport, snapshot, box, targets);
+        if (!Away(current) || SlideUnder(viewport, box) is not { } slide ||
             _preview.Slides().FirstOrDefault(state => state.Item == slide.Index) is not { Lost: false, Paused: false } state)
         {
             return (current, null, false);
@@ -94,8 +96,7 @@ public sealed partial class AndroidInteractionExploration
             token.ThrowIfCancellationRequested();
             current = VerifyScope(viewport, current.Cursor, false, null, null);
             var shown = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
-            if (viewport.PointProblem(current, box, targets) != InvestigationViewport.NotReverified &&
-                _preview.Slides().FirstOrDefault(entry => entry.Item == slide.Index) is { InTransition: false })
+            if (!Away(current) && _preview.Slides().FirstOrDefault(entry => entry.Item == slide.Index) is { InTransition: false })
             {
                 return (current, Math.Max(0, shown - from) / 1e9, true);
             }
@@ -106,6 +107,20 @@ public sealed partial class AndroidInteractionExploration
         }
         return (current, seconds, false);
     }
+
+    /// <summary>
+    /// True when no target at <paramref name="box"/> has an Android node, so only the picture shows it, the box is inside a
+    /// followed slide show or pager, and the picture in the box no longer looks as it did in the model's screenshot: the
+    /// slide the model saw the target on is not the one shown, so a test there would be a test of another slide.
+    /// </summary>
+    private bool PictureAway(InvestigationViewport viewport, AndroidInteractionSnapshot current, AndroidNodeBounds box,
+        IReadOnlyList<Finding> targets) =>
+        targets.Count > 0 && targets.All(target => target.Candidate.Item.NodeIndex is null) &&
+        viewport.ProposalFrame is { } seen && current.Frame is { } now && SlideUnder(viewport, box) is not null &&
+        PixelsChanged(seen, now, box);
+
+    /// <summary>The reason a target only the picture shows was not tested, when the slide it is on was not shown again.</summary>
+    private const string OtherSlide = "another slide was shown where the model saw it, and testing it there would say nothing about it";
 
     /// <summary>The sentence for a target's result after <see cref="SlideBackAsync"/> waited.</summary>
     private static string SlideBackNote(double seconds, bool back) => back ?

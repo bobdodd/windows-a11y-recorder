@@ -358,6 +358,57 @@ public sealed class AndroidSlideTrackerTests
         Assert.Equal(2, state.ClosedAt);
     }
 
+    /// <summary>
+    /// The pager with its page <paramref name="from"/> moved out to the left as far as <paramref name="edge"/> and page
+    /// <paramref name="to"/> coming in from the right behind it.
+    /// </summary>
+    private static AndroidLivePreviewFrame SlidingFrame(long time, byte[] from, byte[] to, int edge)
+    {
+        var rgb = PagerFrame(time, from, false).Rgb.ToArray();
+        for (var row = Pager.Top; row < Pager.Bottom; row++)
+        {
+            for (var col = edge; col < Pager.Right; col++)
+            {
+                var at = (row * 300 + col) * 3;
+                (rgb[at], rgb[at + 1], rgb[at + 2]) = (to[0], to[1], to[2]);
+            }
+        }
+        return new(++_sequence, 300, 500, rgb) { PhoneNanoseconds = time };
+    }
+
+    [Fact]
+    public void APageThatSlidesInATileColumnAtATimeIsANewSlideAndItsPageIsKnownAgain()
+    {
+        var tiles = PagerTiles();
+        var tracker = new AndroidSlideTracker(300, 500, PagerFrame(0, Shades[0], false), [(0, tiles, -3 * Second, null)]);
+        var time = 0L;
+        void Hold(int page)
+        {
+            var still = PagerFrame(time, Shades[page], false);
+            for (var until = time + 4 * Second; time < until; time += Second / 4)
+            {
+                tracker.Repeat(still, time);
+            }
+        }
+        Hold(0);
+        // Three pages, each sliding in from the right one tile column a picture, as a pager turning its page looks in
+        // a thin strip of tiles: no one picture repaints more than a tenth of the area, but the slide repaints it all.
+        foreach (var (from, to) in new[] { (0, 1), (1, 2), (2, 0), (0, 1), (1, 2), (2, 0) })
+        {
+            for (var edge = Pager.Right - 15; edge > Pager.Left; edge -= 15)
+            {
+                tracker.Frame(SlidingFrame(time, Shades[from], Shades[to], edge), time);
+                time += Second / 30;
+            }
+            tracker.Frame(PagerFrame(time, Shades[to], false), time);
+            Hold(to);
+        }
+        var state = Assert.Single(tracker.States());
+        Assert.Equal(3, state.Kept);
+        Assert.Equal([0, 1, 2, 0, 1, 2, 0], state.Captures.Select(capture => capture.Slide));
+        Assert.Equal(3, state.ClosedAt);
+    }
+
     [Fact]
     public void ASlideFirstSeenAfterTheCycleClosedIsCountedToo()
     {

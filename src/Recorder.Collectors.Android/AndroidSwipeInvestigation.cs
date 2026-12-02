@@ -276,6 +276,102 @@ public sealed partial class AndroidInteractionExploration
             (landed, target, hit.Node, point, true) : (landed, target, null, point, false);
     }
 
+    /// <summary>The most targets checked again by <see cref="SwipeToShownAsync"/> after one swipe pass.</summary>
+    private const int SwipeAgainLimit = 3;
+
+    /// <summary>
+    /// After a swipe pass that ran to its end, each matched target the swipes did not reach that is inside a followed
+    /// slide show or pager is checked once more, as its slide or page may not have been shown when the swipes went by.
+    /// The recorder waits for its slide or page, with no input, puts TalkBack's focus on it by Explore by Touch, swipes
+    /// left once and then right once: the target is reached by swipe when the right swipe brings the focus back to it
+    /// from the item before it. The touch and the left swipe credit nothing. Returns a sentence for the pass summary.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot Current, string? Summary)> SwipeToShownAsync(InvestigationViewport viewport,
+        AndroidInteractionSnapshot current, IReadOnlyList<Finding> rows, long begunAt, IProgress<string>? progress, CancellationToken token)
+    {
+        var due = rows.Where(row => !row.SwipeReached && row.Candidate.Item.NodeIndex is not null && row.Candidate.Item.Boxes.Count > 0 &&
+            SlideUnder(viewport, row.Candidate.Item.Boxes[0]) is not null).Take(SwipeAgainLimit).ToArray();
+        if (due.Length == 0)
+        {
+            return (current, null);
+        }
+        var reached = 0;
+        foreach (var row in due)
+        {
+            current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+            var (back, seconds, _) = await SlideBackAsync(viewport, current, row.Candidate.Item.Boxes[0], [row], begunAt, progress, token)
+                .ConfigureAwait(false);
+            current = await VerifyAsync(viewport, back.Cursor, token).ConfigureAwait(false);
+            var waited = seconds is { } wait ? $"the recorder waited {wait:0.0} s, with no input, for the slide or page that holds it" : null;
+            if (viewport.Shown(row) is not { } shown)
+            {
+                row.Swipe.Add("Checked again by swipe after the pass: " + (waited is null ? "it was not shown on screen" :
+                    $"{waited}, and it was not shown again") + ", so it was not swiped to (observation from the tree).");
+                continue;
+            }
+            var key = viewport.StopKey(shown, current.App.Items!.Nodes);
+            var touched = await RecoverFocusAsync(viewport, current, [key], true, token).ConfigureAwait(false);
+            var how = "Checked again by swipe after the pass: " + (waited is null ? "" : waited + "; ");
+            if (touched is not { Landed: true, Point: var point } landed)
+            {
+                current = touched?.Current ?? current;
+                row.Swipe.Add(how + "Explore by Touch on it did not verifiably put TalkBack's focus there, so it was not swiped to " +
+                    "(observation from the events and tree).");
+                continue;
+            }
+            how += $"Explore by Touch at ({point.X}, {point.Y}) put TalkBack's focus on it";
+            var left = await SwipeOnceAsync(viewport, landed.Current, false, "to the item before it", token).ConfigureAwait(false);
+            current = left.Current;
+            if (left.Hit is not { } from || viewport.StopKey(from.Node, current.App.Items!.Nodes) == key)
+            {
+                row.Swipe.Add(how + ", and a swipe left moved the focus to no other item, so it was not swiped to (observation " +
+                    "from the events and tree).");
+                continue;
+            }
+            how += $" and a swipe left moved it to {AndroidTalkBackExploration.ItemLabel(from.Node)} (event {from.Event})";
+            var right = await SwipeOnceAsync(viewport, current, true, "back to it", token).ConfigureAwait(false);
+            current = right.Current;
+            if (right.Hit is { } to && viewport.StopKey(to.Node, current.App.Items!.Nodes) == key)
+            {
+                reached++;
+                row.Swiped();
+                row.Swipe.Add($"Matched Android node reached by a swipe right from {AndroidTalkBackExploration.ItemLabel(from.Node)}; " +
+                    $"accessibility focus (event {to.Event}, tree {to.Tree}). {how}; that touch and the left swipe are not counted as " +
+                    "reaching it (observation from the events and trees).");
+                continue;
+            }
+            row.Swipe.Add(how + ", and the swipe right from there moved the focus " + (right.Hit is { } other ?
+                $"to {AndroidTalkBackExploration.ItemLabel(other.Node)} (event {other.Event}), not to it" : "nowhere verifiable") +
+                " (observation from the events and trees).");
+        }
+        return (current, $"After the pass, {due.Length} {(due.Length == 1 ? "target" : "targets")} on a slide or page the swipes did not " +
+            $"reach {(due.Length == 1 ? "was" : "were")} checked again once shown: {reached} reached by swipe; see each target's details.");
+    }
+
+    /// <summary>One TalkBack swipe and the new TalkBack focus it verifiably moved to, if any.</summary>
+    private async Task<(AndroidInteractionSnapshot Current, (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? Hit)>
+        SwipeOnceAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, bool right, string purpose, CancellationToken token)
+    {
+        var before = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+        var reply = await SendSwipeAsync(before, right, token).ConfigureAwait(false);
+        if (reply.Status != "dispatched" || reply.Started <= 0)
+        {
+            if (UnsafeReply(reply))
+            {
+                throw new InvestigationStop(InputProblem(reply.Status) + " Remaining input was not sent.");
+            }
+            return (before, null);
+        }
+        _lastAction = $"TalkBack swipe {(right ? "right" : "left")} {purpose}";
+        await _settle(token).ConfigureAwait(false);
+        var after = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+        var hit = VerifiedFocus(after, before, Events(before), reply.Started, explore: true, allowHover: false, compareLayer: false);
+        var previous = before.App.Items!.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray();
+        return hit is { } same && previous.Length == 1 &&
+            viewport.StopKey(same.Node, after.App.Items!.Nodes) == viewport.StopKey(previous[0], before.App.Items!.Nodes) ?
+            (after, null) : (after, hit);
+    }
+
     private async Task<CompanionNavigationReply> SendSwipeAsync(AndroidInteractionSnapshot start, bool right, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

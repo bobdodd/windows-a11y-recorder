@@ -52,23 +52,34 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             Text = "See events", Clickable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/see_events"
         };
+        /// <summary>
+        /// When set, the fourth slide only shows a button in its picture, with no node, where See events would be, as Join
+        /// now on the Dynamic Fixture's carousel; the screen starts on that slide, as the model's screenshot showed it.
+        /// </summary>
+        public bool DrawnButton { get; }
         public long Phone = Started - 50_000_000;
-        public int Slide, Page, Taps, AwayFrames, EventsTaps;
+        public int Slide, Page, Taps, AwayFrames, EventsTaps, DrawnTaps;
+        /// <summary>The node TalkBack's focus is on, when a test moves it.</summary>
+        public int? Focus;
         public bool Paused, Away;
         private long _lastSlide = Started - 50_000_000, _lastPage = Started - 50_000_000, _pressedUntil = long.MinValue;
         private ulong _frame = 1;
         private long _tree = 2;
 
-        public FixtureRunScreen(bool pagesShareId = false, bool slideButton = false)
+        public FixtureRunScreen(bool pagesShareId = false, bool slideButton = false, bool drawnButton = false)
         {
             PagesShareId = pagesShareId;
             SlideButton = slideButton;
-            Slide = slideButton ? 1 : 0;
+            DrawnButton = drawnButton;
+            Slide = slideButton ? 1 : drawnButton ? 3 : 0;
             Rig.Publish(_tree, nodes: Nodes());
             Show();
         }
 
-        public AndroidTreeNode[] Nodes() =>
+        public AndroidTreeNode[] Nodes() => Focus is null ? Items() :
+            Items().Select(node => node with { AccessibilityFocused = node.Index == Focus }).ToArray();
+
+        private AndroidTreeNode[] Items() =>
         [
             Node(0, Viewport),
             Card with { Text = Texts[Slide] },
@@ -86,6 +97,21 @@ public sealed partial class AndroidInteractionExplorationTests
         ];
 
         public bool EventsShown => SlideButton && Slide == 1;
+
+        public bool DrawnShown => DrawnButton && Slide == 3;
+
+        /// <summary>The items shown, in TalkBack's swipe order: top to bottom, then left to right.</summary>
+        public AndroidTreeNode[] SwipeOrder() => Nodes().Where(node => node.Index > 0 && node.VisibleToUser)
+            .OrderBy(node => node.Bounds.Top).ThenBy(node => node.Bounds.Left).ToArray();
+
+        /// <summary>Moves TalkBack's focus to <paramref name="node"/>, with a focus event, as TalkBack does.</summary>
+        public void FocusOn(AndroidTreeNode node)
+        {
+            Phone += 1_000_000;
+            Focus = node.Index;
+            Rig.Event(AndroidTalkBackSignals.Focus, node, Phone + 20_000_000);
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone + 100_000_000, accessibilityFocused: true);
+        }
 
         public void Advance(long nanoseconds)
         {
@@ -111,7 +137,7 @@ public sealed partial class AndroidInteractionExplorationTests
             if (changed)
             {
                 // The tree has the new words, but Android sends no change event for them, as on the phone.
-                Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
+                Rig.Publish(++_tree, nodes: Nodes(), at: Phone, accessibilityFocused: Focus is not null);
             }
             Show();
         }
@@ -122,6 +148,12 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 EventsTaps++;
                 Rig.Event("TYPE_VIEW_CLICKED", Events, Phone + 20_000_000);
+                return;
+            }
+            if (point is { } on && DrawnButton && AndroidInteractionInventory.Contains(SlideButtonBox, new(on.X, on.Y, on.X + 1, on.Y + 1)))
+            {
+                // The card handles a touch on its drawn button only while that slide is shown; Android sends no click.
+                DrawnTaps += DrawnShown ? 1 : 0;
                 return;
             }
             Taps++;
@@ -141,7 +173,7 @@ public sealed partial class AndroidInteractionExplorationTests
             Paused = !Paused;
             _lastSlide = Phone;
             _pressedUntil = Phone + 800_000_000;
-            Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone, accessibilityFocused: Focus is not null);
             Rig.Event("TYPE_VIEW_CLICKED", Nodes()[2], Phone + 20_000_000);
         }
 
@@ -150,7 +182,7 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             Away = false;
             Phone += 100_000_000;
-            Rig.Publish(++_tree, nodes: Nodes(), at: Phone);
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone, accessibilityFocused: Focus is not null);
             Show();
         }
 
@@ -170,6 +202,10 @@ public sealed partial class AndroidInteractionExplorationTests
             if (EventsShown)
             {
                 Colour(picture, SlideButtonBox, 214, 214, 214);
+            }
+            if (DrawnShown)
+            {
+                Colour(picture, SlideButtonBox, 250, 250, 250);
             }
             Colour(picture, PagerBox, Pages[Page][0], Pages[Page][1], Pages[Page][2]);
             if (Phone < _pressedUntil)

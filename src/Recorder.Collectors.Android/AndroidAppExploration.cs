@@ -39,6 +39,9 @@ public sealed record AndroidScreenDiscovery(IReadOnlyList<AndroidVisionProposal>
     string? Problem)
 {
     public object? Detail { get; init; }
+
+    /// <summary>The picture the model read, kept so a later visit can tell which slide a target was seen on.</summary>
+    public AndroidLivePreviewFrame? Frame { get; init; }
 }
 
 /// <summary>
@@ -279,12 +282,12 @@ public sealed partial class AndroidInteractionExploration
                 visit = visit with { Rematch = tree };
             }
             plan = tree is null ? new([], "The model's proposals could not be matched to the screen again.") :
-                AndroidProposalInputPlan.Build(current, proposals, tree);
+                AndroidProposalInputPlan.Build(current, proposals, tree) with { ProposalFrame = visit.Discovery.Frame };
         }
         else if (!resume)
         {
             var found = await discover(current, token).ConfigureAwait(false);
-            visit = new(screen, found);
+            visit = new(screen, found with { Frame = current.Frame });
             if (found.Proposals is not { Count: > 0 } proposals || found.Tree is null)
             {
                 graph.Finish(screen, partly: found.Problem is not null, note: found.Problem is null ? null : "model discovery did not complete");
@@ -301,7 +304,7 @@ public sealed partial class AndroidInteractionExploration
                 .ConfigureAwait(false);
             var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, proposals, tree);
             plan = full with { Candidates = full.Candidates.Where(candidate => candidate.Tap &&
-                candidate.ProposalIndex is { } index && screen.Pending.Contains(index)).ToArray() };
+                candidate.ProposalIndex is { } index && screen.Pending.Contains(index)).ToArray(), ProposalFrame = visit.Discovery.Frame };
         }
         if (plan.Candidates.Count == 0)
         {

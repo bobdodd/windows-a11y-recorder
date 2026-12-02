@@ -578,6 +578,34 @@ run on a phone.
   All three fail before the fix and pass after it in the unit tests
   (**Checked**). That the phone shows the same is **inference** until
   the next phone run.
+- **Causes, from the rerun at 04e99dc.** The first run at 04e99dc
+  stopped on physical phone input just after TalkBack was turned on
+  (**observed**); the rerun did not show it, and its cause is not
+  known. In the rerun, swipe reached 6 of 8 and Tab 1 of 8. Four
+  causes, each fixed as a general rule:
+  - Tab ended early. See events, on carousel slide 2, was reached on
+    Tab 2; the slide moved on, and Android put input focus back on
+    Show notice (**observed**). Returning to a stop already reached is
+    no longer the end when the stop the key before reached is no
+    longer shown, at most twice a pass.
+  - Pager slides overcounted. The 3-page pager was reported with 8
+    slides. A page sliding in a column of tiles at a time was taken
+    frame by frame into the slide being shown (**inference** from the
+    code and the slide pictures). A frame is now taken in only while it
+    stays close to the slide as first taken.
+  - Drawn button on another slide. Join now, with no node, was tapped
+    while another slide was shown (**observed**). The model's
+    screenshot is kept with the screen, and a target only the picture
+    shows waits for its slide when the picture there no longer looks as
+    the model saw it.
+  - Swipes went by a page not shown. See delivery was not reached by
+    swipe; Explore by Touch and the tap reached it after waiting for
+    its page. After a completed swipe pass, up to 3 such targets are
+    swiped to again once shown: focus by touch, one swipe left, then
+    one swipe right, which must bring the focus back to the target.
+  All four fail before the fix and pass after it in the unit tests
+  (**Checked**). That the phone shows the same is **inference** until
+  the next phone run.
 
 ### Fixture
 

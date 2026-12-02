@@ -159,11 +159,13 @@ internal sealed class AndroidSlideTracker
             {
                 continue;
             }
-            if (track.Settled && Repainted(track.Baseline, signature) * 10 <= track.Comparable)
+            if (track.Settled && Repainted(track.Baseline, signature) * 10 <= track.Comparable &&
+                (track.Captures.Count == 0 || Repainted(track.Signatures[track.Captures[^1].Slide], signature) * 10 <= track.Comparable))
             {
                 // A small change while the area is still, such as a focus outline: not a transition. Only the tiles that
                 // changed are taken in, so a slow fade elsewhere still adds up. A thin outline counts for nothing here,
-                // however wide it is, as it repaints no tile.
+                // however wide it is, as it repaints no tile. Small changes that together take the area away from the
+                // slide taken last, as a page sliding in a column of tiles at a time does, are a transition.
                 Absorb(track.Baseline, signature);
                 continue;
             }
@@ -302,7 +304,8 @@ internal sealed class AndroidSlideTracker
                     continue;
                 }
                 slide = track.Signatures.Count;
-                track.Signatures.Add(baseline);
+                // A copy, as the baseline takes in small changes from then on.
+                track.Signatures.Add(baseline.ToArray());
                 track.Pictures.Add(AndroidInvestigationPictures.Pixels(frame, track.Region));
             }
             if (track.Captures.Count > 0 && track.Captures[^1].Slide == slide)

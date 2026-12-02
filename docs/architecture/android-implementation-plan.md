@@ -842,7 +842,19 @@ slice's full test goes into a validation plan,
   `AndroidProposalTreeMatching.NotShown`); and a dialog's transparent
   edge thinner than half a picture tile was not counted as the screen
   beneath, so the strips round a modal window's content are left out of
-  its picture checks (`AndroidQuietWatch.Margins`). The
+  its picture checks (`AndroidQuietWatch.Margins`).
+  The rerun at 04e99dc showed four more: Tab ended when a slide took
+  the focused button away and Android put input focus back on an
+  earlier item, so the keys now go on when the stop the key before
+  reached is no longer shown; a pager page sliding in a column of
+  tiles at a time was taken into the slide shown, so a frame is now
+  taken in only while it stays close to the slide as first taken
+  (`AndroidSlideTracker.Frame`); a button only drawn on one slide was
+  tapped on another, so a target with no node now waits for its slide
+  when the picture there no longer looks as the model saw it
+  (`PictureAway`, `AndroidScreenDiscovery.Frame`); and the swipes went
+  by a pager page not shown, so targets on a slide or page not reached
+  are swiped to again once shown (`SwipeToShownAsync`). The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog
