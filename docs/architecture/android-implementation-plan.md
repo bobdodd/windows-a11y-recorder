@@ -890,7 +890,15 @@ slice's full test goes into a validation plan,
   (`SweepFromOtherEndAsync`). An item counts as moving only when at
   least half of it lies in a watched area (`MostlyInside`). When the
   swipes still did not cover the screen, a target they did not reach
-  is not tested by swipe (`SwipeGapReason`), not not reached. The
+  is not tested by swipe (`SwipeGapReason`), not not reached. The run
+  at 0d34ea0 showed TalkBack going on to the other end of its order
+  when swiped past an end it has just reported, so the sweep's leg
+  away from the moving content now ends at a stop already reached and
+  starts again from the item touched; the touched item counts as
+  reached when a swipe went to it. The same run matched a waited-for
+  button from a read that caught it sliding in, so the wait for an
+  item shown again ends only when it is at the same place in two reads
+  in a row (`AndroidProposalTreeMatching.ShownPlaces`). The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog

@@ -345,7 +345,8 @@ public sealed partial class AndroidInteractionExplorationTests
     /// A screen investigated again from the start after a window interrupted it, while its pager shows another page
     /// than the one the model saw: the button the model found is now on a page off the screen, and another page's
     /// button of the same kind is at its place. That button is not taken for it; the recorder waits, with no input, for
-    /// a tree in which the model's button is shown again and starts from that tree, and the match's summary says so.
+    /// a tree in which the model's button is shown again and has stopped sliding in, at the same place in two reads in
+    /// a row, and starts from that tree, and the match's summary says so.
     /// </summary>
     [Fact]
     public async Task AProposalOnAPageNotShownWhenMatchedAgainWaitsForItsPage()
@@ -353,20 +354,22 @@ public sealed partial class AndroidInteractionExplorationTests
         var rig = new Rig();
         var place = new AndroidNodeBounds(60, 260, 240, 300);
         var away = new AndroidNodeBounds(-250, 260, -70, 300);
-        AndroidTreeNode PageButton(int index, string label, bool shown) => Node(index, shown ? place : away) with
+        var moving = new AndroidNodeBounds(140, 260, 320, 300);
+        AndroidTreeNode PageButton(int index, string label, bool shown, bool sliding = false) =>
+            Node(index, !shown ? away : sliding ? moving : place) with
         {
             Text = label, Clickable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/page_button",
             VisibleToUser = shown
         };
         var pause = Node(3, new(100, 400, 200, 440)) with { Text = "Pause slides", Clickable = true, ClassName = "android.widget.Button" };
-        AndroidTreeNode[] Page(int shown) =>
-            [Node(0, Viewport), PageButton(1, "See delivery", shown == 1), PageButton(2, "See discount", shown == 3), pause];
+        AndroidTreeNode[] Page(int shown, bool sliding = false) =>
+            [Node(0, Viewport), PageButton(1, "See delivery", shown == 1), PageButton(2, "See discount", shown == 3, sliding), pause];
         long phone = Started;
         ulong frame = 1;
         var tree = 2;
-        void Show(int page)
+        void Show(int page, bool sliding = false)
         {
-            rig.Publish(++tree, nodes: Page(page));
+            rig.Publish(++tree, nodes: Page(page, sliding));
             rig.Preview.Publish(1, ++frame, 300, 500, Paint(), phone);
         }
         Show(3);
@@ -392,12 +395,13 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.NotEqual(AndroidProposalTreeMatchKind.Matched, kept.Matches[0].Kind);
         Assert.Equal([0], AndroidProposalTreeMatching.NotShown(earlier, kept, current));
 
-        // The pager turns to page 3 on the third wait.
+        // The pager turns to page 3 on the third wait: the first tree read then catches its button still sliding in, and
+        // it stops at its place on the fourth, which the fifth confirms.
         var waits = 0;
         service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), token =>
         {
             phone += 1_000_000_000;
-            Show(++waits == 3 ? 3 : 1);
+            Show(++waits >= 3 ? 3 : 1, sliding: waits == 3);
             return Task.CompletedTask;
         });
         var (shown, again) = await service.RematchShownAsync(current, earlier, proposals, Rematch, null, TestContext.Current.CancellationToken);
@@ -405,7 +409,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal("See discount", again.Matches[0].Candidates[0].Item.Label);
         Assert.True(shown.App.Items!.SnapshotIndex > current.App.Items!.SnapshotIndex);
         Assert.Contains("only on items Android reported as not visible on screen", again.Summary);
-        Assert.Contains("The recorder waited 3.0 s, with no input, for it to be shown, and matched the screen again then.", again.Summary);
+        Assert.Equal(place, again.Matches[0].Candidates[0].Item.Boxes[0]);
+        Assert.Contains("The recorder waited 5.0 s, with no input, for it to be shown and to stop moving, and matched the screen " +
+            "again then.", again.Summary);
     }
 
     /// <summary>
@@ -548,6 +554,28 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// As above, but TalkBack goes on from one end of its order to the other, as on the phone: the left swipes last
+    /// moved the focus nowhere when it was off the screen, so the first left swipe of the sweep from the title goes on
+    /// to the last stop, which the left swipes had reached. The sweep does not go round the screen from there: it puts
+    /// the focus back on the title by touch and swipes right, so the items before the pager are still reached by
+    /// swipe, the stop gone on to is not credited to the left swipe, and the title is reached by one swipe back to it.
+    /// </summary>
+    [Fact]
+    public async Task TheSweepFromTheOtherEndTurnsBackWhenTalkBackGoesOnToTheOtherEnd()
+    {
+        var report = await PagerThatTurnsUnderTheFocusAsync(turns: 2, titleAnswersTouch: true, wraps: true);
+        Assert.True(report.Findings.All(finding => finding.SwipeOutcome == AndroidReachOutcome.Reached), report.Status + " | " + report.Swipe);
+        Assert.Contains("as when TalkBack goes on from one end of its order to the other, put the focus back on", report.Swipe);
+        Assert.Contains("covered the screen from both sides", report.Swipe);
+        Assert.DoesNotContain("not tested by swipe", report.Swipe);
+        var notice = report.Findings.Single(finding => finding.Item.Label.Contains("Show notice", StringComparison.Ordinal));
+        Assert.Contains(notice.Swipe, line => line.Contains("swipe right of the sweep from the start of the screen", StringComparison.Ordinal));
+        var next = report.Findings.Single(finding => finding.Item.Label.Contains("Next offer", StringComparison.Ordinal));
+        Assert.DoesNotContain(next.Swipe, line => line.Contains("swipe left of the sweep", StringComparison.Ordinal));
+        Assert.Contains("(7 swipes, 5 focus stops, 3 matched to reported items)", report.Swipe);
+    }
+
+    /// <summary>
     /// As above, but the touch that would start the sweep from the other end gives TalkBack's focus to nothing, so the
     /// swipes never covered the items before the pager: a target there is not tested by swipe, with the reason, rather
     /// than not reached, and the summary says so.
@@ -584,9 +612,12 @@ public sealed partial class AndroidInteractionExplorationTests
     /// order. Each time a swipe is sent while TalkBack's focus is on the shown page's text, up to
     /// <paramref name="turns"/> times, the pager turns: the focused text goes off the screen with no focus event and the
     /// next page's text is shown. When <paramref name="titleAnswersTouch"/> is false, Explore by Touch on the title gives
-    /// the focus to nothing.
+    /// the focus to nothing. When <paramref name="wraps"/> is true, a swipe that moves the focus nowhere, at an end of
+    /// the order or with the focus off the screen, is followed by one in the same direction that goes on to the other
+    /// end of the order, as TalkBack on the phone does after reporting an end.
     /// </summary>
-    private static async Task<AndroidInvestigationReport> PagerThatTurnsUnderTheFocusAsync(int turns, bool titleAnswersTouch)
+    private static async Task<AndroidInvestigationReport> PagerThatTurnsUnderTheFocusAsync(int turns, bool titleAnswersTouch,
+        bool wraps = false)
     {
         var rig = new Rig();
         var root = Node(0, Viewport);
@@ -607,6 +638,7 @@ public sealed partial class AndroidInteractionExplorationTests
         AndroidTreeNode[] targets = [notice, previous, next];
         var page = 0;
         int tree = 2, at = -1, tabbed = 0;
+        bool? edge = null;
         long started = Started;
         rig.Publish(tree, nodes: Nodes());
         var service = rig.Service(() => throw new InvalidOperationException());
@@ -654,18 +686,32 @@ public sealed partial class AndroidInteractionExplorationTests
                 var focused = pages[page].Index;
                 page++;
                 rig.Publish(++tree, nodes: Nodes(focused, true), at: started + 70_000_000, accessibilityFocused: true, layer: 2);
-                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
-            }
-            if (at >= 0 && !Shown(sequence[at]))
-            {
+                // TalkBack finds nowhere to go on to and reports an end, as its log on the phone shows.
+                edge = right;
                 return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
             }
             var order = shownOrder();
+            if (at >= 0 && !Shown(sequence[at]))
+            {
+                // TalkBack reports an end here too; a touch does not clear it.
+                edge = right;
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+            }
             var from = Array.IndexOf(order, sequence[at]);
             var to = from + (right ? 1 : -1);
             if (to >= 0 && to < order.Length)
             {
                 Focus(order[to], AndroidTalkBackSignals.Focus, true);
+                edge = null;
+            }
+            else if (wraps && edge == right)
+            {
+                Focus(order[right ? 0 : ^1], AndroidTalkBackSignals.Focus, true);
+                edge = null;
+            }
+            else
+            {
+                edge = right;
             }
             return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
         });

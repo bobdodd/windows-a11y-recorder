@@ -323,7 +323,9 @@ public sealed partial class AndroidInteractionExploration
     /// <paramref name="blockedRight"/>, sweeps toward it from the other end of the screen: puts TalkBack's focus by
     /// Explore by Touch on the first item of the tree (the last, for a sweep left) that the pass did not reach, that is
     /// not mostly inside an area the quiet watch saw changing by itself and that holds no other such item; swipes away
-    /// from the moving content until the focus moves no further, to start at the end of TalkBack's order; then swipes
+    /// from the moving content until the focus moves no further, to start at the end of TalkBack's order, or until it
+    /// reaches a stop already reached, as when TalkBack goes on from one end of its order to the other, and then puts the
+    /// focus back on the item touched the same way; then swipes
     /// toward it until the focus reaches a stop of <paramref name="met"/>, when the swipes have covered the screen from
     /// both sides, and then on until it reaches <paramref name="origin"/>, the starting TalkBack focus, when no swipe
     /// has reached it yet. The touch credits nothing; when the focus it gave was already at the end, one swipe back to
@@ -400,8 +402,11 @@ public sealed partial class AndroidInteractionExploration
             }
         }
 
-        // Away from the moving content first, to the end of TalkBack's order.
+        // Away from the moving content first, to the end of TalkBack's order. A swipe that reaches a stop the swipes had
+        // already reached ends this: TalkBack goes on from one end of its order to the other when swiped on past an end
+        // it has just reported, and otherwise the items beyond are covered already.
         var last = origin;
+        string? covered = null;
         for (var count = 0; count < SwipeLimit / 2; count++)
         {
             var step = await SwipeStepAsync(viewport, current, blockedRight, !proposalsOnly, $"to the {end} of the screen", token)
@@ -415,6 +420,11 @@ public sealed partial class AndroidInteractionExploration
             if (step.Hit is { } focus)
             {
                 var key = viewport.StopKey(focus.Node, current.App.Items!.Nodes);
+                if (excluded.Contains(key))
+                {
+                    covered = AndroidTalkBackExploration.ItemLabel(focus.Node);
+                    break;
+                }
                 if (!swept.Add(key))
                 {
                     break;
@@ -424,8 +434,13 @@ public sealed partial class AndroidInteractionExploration
                 Credit(focus, $"a swipe {Way(blockedRight)} of the sweep from the {end} of the screen");
                 continue;
             }
-            if (step.Hidden is not null)
+            if (step.Hidden is { } away)
             {
+                if (excluded.Contains(viewport.StopKey(away.Node, current.App.Items!.Nodes)))
+                {
+                    covered = AndroidTalkBackExploration.ItemLabel(away.Node);
+                    break;
+                }
                 stops++;
                 NoteHidden(step);
                 continue;
@@ -439,7 +454,27 @@ public sealed partial class AndroidInteractionExploration
             break;
         }
 
-        var reachedOrigin = last != origin;
+        if (covered is not null)
+        {
+            // The focus is now among stops already reached, perhaps at the other end of the screen, so the swipes toward
+            // the moving content start again from the item touched.
+            var again = await TouchFocusAsync(viewport, current, point, proposalsOnly,
+                $"to start the {Way(toward)} swipes of the sweep again", token).ConfigureAwait(false);
+            current = again.Current;
+            var turned = $"{opening}, swiped {Way(blockedRight)} until the focus reached {covered}, a stop the earlier swipes had " +
+                "reached, as when TalkBack goes on from one end of its order to the other";
+            if (again.Hit is not { } back || viewport.StopKey(back.Node, current.App.Items!.Nodes) != origin)
+            {
+                return (current, false, false, $"{turned}, and Explore by Touch at ({point.X}, {point.Y}) again did not verifiably put " +
+                    $"TalkBack's focus back on {AndroidTalkBackExploration.ItemLabel(first.Node)} ({Totals()}; observation from the " +
+                    "events and tree), so the swipes did not cover the whole screen.");
+            }
+            opening = $"{turned}, put the focus back on {AndroidTalkBackExploration.ItemLabel(first.Node)} the same way";
+            last = origin;
+        }
+        // The item touched is reached by swipe when a swipe went to it, or when the swipes toward the moving content will
+        // pass over it from beyond it.
+        var reachedOrigin = swept.Contains(origin) || last != origin;
         // The swipes toward the moving content pass back over the stops just reached on the way to the end; only a
         // stop they reach a second time themselves ends them as a loop.
         var forward = new HashSet<NodeKey>();

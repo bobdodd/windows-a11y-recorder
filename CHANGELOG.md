@@ -726,6 +726,27 @@ Changes on `main` since 1.1.0, not yet released.
     not reach is listed as not tested by swipe, with the reason, not
     as not reached, and the pass summary says so.
   These were reproduced as general cases in unit tests.
+- The sweep from the other end no longer goes round the whole screen
+  when TalkBack wraps. In the run at 0d34ea0 every matched target was
+  reached by swipe, but TalkBack's log showed that a swipe past an end
+  it has just reported goes on to the other end. A page that turned
+  under the focus had made TalkBack report an end, so the sweep's
+  first swipe away from the moving content went from the heading to
+  the app bar's title, and on round through the pager. Three general
+  changes:
+  - A swipe away from the moving content that reaches a stop already
+    reached ends that leg. The recorder puts the focus back on the
+    item it touched and swipes toward the moving content from there.
+    The stop reached that way is not credited to the sweep.
+  - The touched item is counted as reached by swipe when a swipe went
+    to it. The extra swipe back to it is sent only when none did.
+  - When a target from the first visit was off the screen and the
+    recorder waited for it to be shown again, it now also waits until
+    the target is at the same place in two tree reads in a row. The
+    run's read caught See discount still sliding in, 80 px from its
+    place, so it had no clear match and was not tested.
+  These were reproduced as general cases in unit tests, with a test
+  pager that wraps as TalkBack does.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

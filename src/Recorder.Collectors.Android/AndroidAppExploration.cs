@@ -687,8 +687,9 @@ public sealed partial class AndroidInteractionExploration
     /// Matches the model's proposals from the first visit to the screen again, as <see cref="AndroidProposalTreeMatching.KeepPlaces"/>
     /// does. When some that matched one node then are now only on items Android reports as not visible, as on a slide
     /// or page of moving content not shown now, waits with no input for up to 30 seconds of phone time for a tree of the
-    /// same window in which they match again, and starts from that tree, so they are tested where the model saw them.
-    /// The match's summary says what was waited for and whether it was shown.
+    /// same window in which they are shown again and have stopped moving, at the same place in two reads in a row, and
+    /// starts from that tree, so they are tested where the model saw them, not where a read caught them sliding in.
+    /// The match's summary says what was waited for and whether it was shown and stopped.
     /// </summary>
     internal async Task<(AndroidInteractionSnapshot Current, AndroidProposalTreeReport? Tree)> RematchShownAsync(
         AndroidInteractionSnapshot current, AndroidProposalTreeReport? earlier, IReadOnlyList<AndroidVisionProposal> proposals,
@@ -707,12 +708,15 @@ public sealed partial class AndroidInteractionExploration
         var seconds = AndroidSlideShow.EndWaitSeconds;
         var what = missing == 1 ? "1 item the model found" : $"{missing} items the model found";
         progress?.Report($"Waiting up to {seconds:0} seconds for {what} to be shown again. Leave the phone untouched.");
+        var waiting = AndroidProposalTreeMatching.NotShown(earlier, tree, current);
         var from = current.Frame?.PhoneNanoseconds ?? 0;
-        var shown = current.App.Items?.SnapshotIndex;
         var waited = 0d;
-        var left = missing;
+        // An item shown again may still be sliding in: it counts as shown once it is at the same place in two tree reads
+        // in a row, so the proposals are matched where it stops, not where a read caught it moving.
+        IReadOnlyList<string?> places = waiting.Select(_ => (string?)null).ToArray();
+        (int Settled, int Shown) best = (0, 0);
         var rounds = (int)Math.Ceiling(seconds / 0.25) + 4;
-        for (var round = 0; round < rounds && left > 0; round++)
+        for (var round = 0; round < rounds && best.Settled < missing; round++)
         {
             await _watchWait(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -722,11 +726,15 @@ public sealed partial class AndroidInteractionExploration
             }
             var now = next.Frame?.PhoneNanoseconds ?? 0;
             waited = from > 0 && now > from ? (now - from) / 1e9 : waited;
-            if (next.App.Items?.SnapshotIndex != shown && await Match(next).ConfigureAwait(false) is { } again &&
-                AndroidProposalTreeMatching.NotShown(earlier, again, next).Count is var count && count < left)
+            // A read of the same tree as the round before is a second read at the same place: Android reported no change.
+            var at = AndroidProposalTreeMatching.ShownPlaces(earlier, waiting, next);
+            (int Settled, int Shown) score = (at.Where((place, index) => place is not null && place == places[index]).Count(),
+                at.Count(place => place is not null));
+            places = at;
+            if ((score.Settled > best.Settled || score.Settled == best.Settled && score.Shown > best.Shown) &&
+                await Match(next).ConfigureAwait(false) is { } again)
             {
-                (current, tree, left) = (next, again, count);
-                shown = next.App.Items?.SnapshotIndex;
+                (current, tree, best) = (next, again, score);
             }
             if (from > 0 && now - from >= (long)(seconds * 1e9))
             {
@@ -734,13 +742,19 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         var those = missing == 1 ? "it" : "them";
+        var left = missing - best.Shown;
+        var moving = best.Shown - best.Settled;
         var note = $" {(missing == 1 ? "1 proposal" : $"{missing} proposals")} matched on the first visit {(missing == 1 ? "was" : "were")} " +
             "then only on items Android reported as not visible on screen, as on a slide or page of moving content not shown " +
-            "then (observation from the tree). " + (left == 0 ?
-                $"The recorder waited {AndroidWindowAppearance.Seconds(waited)}, with no input, for {those} to be shown, and matched " +
-                    "the screen again then." :
-                $"The recorder waited {AndroidWindowAppearance.Seconds(waited)} with no input; {(left == missing ? those : $"{left} of {those}")} " +
-                    $"{(left == 1 ? "was" : "were")} not shown again, so {(left == 1 ? "it is" : "they are")} listed without a match.");
+            "then (observation from the tree). " + (best.Settled == missing ?
+                $"The recorder waited {AndroidWindowAppearance.Seconds(waited)}, with no input, for {those} to be shown and to stop " +
+                    "moving, and matched the screen again then." :
+                $"The recorder waited {AndroidWindowAppearance.Seconds(waited)} with no input" +
+                    (left > 0 ? $"; {(left == missing ? those : $"{left} of {those}")} {(left == 1 ? "was" : "were")} not shown again" : "") +
+                    (moving > 0 ? $"; {(moving == missing ? those : $"{moving} of {those}")} {(moving == 1 ? "was" : "were")} shown but " +
+                        "still moving in every tree read, so the screen was matched again while " +
+                        (moving == 1 ? "it was" : "they were") + " moving" : "") +
+                    (left > 0 ? $", so {(left == 1 ? "it is" : "they are")} listed without a match" : "") + ".");
         return (current, tree with { Summary = tree.Summary + note });
     }
 

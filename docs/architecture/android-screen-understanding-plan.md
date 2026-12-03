@@ -684,6 +684,28 @@ run on a phone.
     tested by swipe, with the reason, not not reached.
   All three are **Checked** in unit tests. That the phone shows the
   same is **inference** until the next phone run.
+- **Cause, from the run at 0d34ea0.** Every matched target was reached
+  by swipe (**observed** in the report). TalkBack's log shows that a
+  swipe past an end it has just reported goes on to the other end
+  (**observed**: "Reach edge" at 90.1 s, then the next left swipe from
+  the heading went to the app bar's title). The sweep's leg away from
+  the moving content therefore went round the whole screen, through
+  the pager, and only got past it because the page did not turn under
+  the focus (**observed**). Two general rules:
+  - The leg away from the moving content ends at a stop already
+    reached; the focus is put back on the item touched, and the sweep
+    toward the moving content starts from there.
+  - The touched item counts as reached by swipe when a swipe went to
+    it; the swipe back to it is sent only when none did.
+- **Cause, from the same run.** On the second investigation See
+  discount had no clear match. The recorder waited for its page and
+  matched the tree read when the button was first reported visible,
+  at x 475 while sliding in; the next read, 0.1 s later, had it at
+  395 (**observed** in the recording's trees). The wait now ends only
+  when each item waited for is at the same place in two reads in a
+  row, or an unchanged tree is read again. All three rules are
+  **Checked** in unit tests; on the phone they are **inference** until
+  the next run.
 
 ### Fixture
 

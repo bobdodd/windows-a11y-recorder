@@ -219,6 +219,19 @@ public static class AndroidProposalTreeMatching
             !app.Items!.Nodes.Any(node => node.VisibleToUser && SameWords(node, before.Item))).ToArray();
     }
 
+    /// <summary>
+    /// For each proposal of <paramref name="indices"/> that matched one item in <paramref name="earlier"/>, where the
+    /// nodes of <paramref name="current"/> that Android reports as visible on screen with that item's role and words
+    /// are now, as one key; null when none is shown. Two reads with the same key show it shown and no longer moving.
+    /// </summary>
+    public static IReadOnlyList<string?> ShownPlaces(AndroidProposalTreeReport? earlier, IReadOnlyList<int> indices,
+        AndroidInteractionSnapshot current) => indices.Select(index =>
+            earlier is not null && index < earlier.Matches.Count && current.App is { Items: not null } app &&
+            earlier.Matches[index] is { Kind: AndroidProposalTreeMatchKind.Matched, Candidates: [var before, ..] } &&
+            app.Items!.Nodes.Where(node => node.VisibleToUser && SameWords(node, before.Item))
+                .Select(node => $"{node.Bounds.Left},{node.Bounds.Top},{node.Bounds.Right},{node.Bounds.Bottom}")
+                .Order(StringComparer.Ordinal).ToArray() is { Length: > 0 } places ? string.Join(";", places) : null).ToArray();
+
     /// <summary>The nodes Android reports as not visible on screen with <paramref name="item"/>'s role and words.</summary>
     private static IEnumerable<AndroidTreeNode> OffScreen(AndroidLiveWindowSnapshot app, AndroidInteractionCandidate item) =>
         app.Items?.Nodes.Where(node => !node.VisibleToUser && SameWords(node, item)) ?? [];
