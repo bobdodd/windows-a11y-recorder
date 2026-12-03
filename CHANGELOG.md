@@ -667,19 +667,41 @@ Changes on `main` since 1.1.0, not yet released.
   as its box.
   This was reproduced as a general case in a unit test that fails
   before the fix and passes after it.
-- A screen interrupted by a window that came without input is now known
-  again when it comes back showing another slide. In the run at
-  ccdc63b, the Session ending dialog came while the model was still
-  looking at Screen 1, after the 5 s quiet watch had passed. The
-  watch stopped at its first check and kept nothing, so Screen 1 had
-  no moving areas. When CONTINUE closed the dialog, the carousel showed
-  another slide with a different button, the screen's shape no longer
-  matched, and the recorder asked the tester to return to Screen 1
-  from what it took for a screen not found before. The watch now
-  keeps what it saw up to the moment the other window came, and
-  leaves the picture after that out, as it is the window in front.
-  This was reproduced as a general case in a unit test that fails
-  before the fix and passes after it.
+- A window of the app that comes without input is now its own node
+  whichever scope check sees it first. While a window opens, Android
+  can list no app window as active for a moment, or two at once, and
+  each of those stopped a different check before the one that looks
+  for a new window ran. In the run at e37fbe7 the Session ending
+  dialog came during Explore by Touch, the tree listed the app's
+  window as inactive and the dialog's window not yet, and testing
+  stopped with "No active app window" and asked the tester. Now any
+  scope check that stops for a cause inside the app, with no tap,
+  return or route in flight, looks for a window of the app that came
+  by itself: Android's window event from the app for another window,
+  or a window of the app in the tree that was not listed when the
+  screen was read. With none yet, it reads the tree again for about
+  2 s, with no input. Stops for the evidence feeds, the tester's own
+  touch, the video stream and the display stand as they were.
+- A dialog that closes onto the Android window the screen below it was
+  last read from is now taken as closing onto that screen, even when
+  the screen's tree has changed, as a slide show's does. Android's
+  window is the evidence; the trees are not compared, and the report
+  gives their difference as inference. In the run at ccdc63b the
+  dialog closed onto Screen 1 showing another slide, which was taken
+  for a new screen, and the tester was asked to return. A dialog that
+  closes onto another window is a new screen, as before. A change
+  inside the same window just as a dialog closes, such as a fragment
+  replacing the screen, is now also taken as the screen below.
+- Removed the change of e37fbe7, which kept what the quiet watch saw
+  when a window came before its first check. A matrix test with the
+  dialog arriving in each phase (the model call, the quiet watch, the
+  switch to TalkBack, Explore by Touch, swipes, Tab and direct touch),
+  each way Android lists it while it opens, and closing onto the same
+  or other content, failed in the same 30 of 42 cases at 3fc99ab,
+  49d9bf5, ccdc63b and e37fbe7. Both weaknesses were older than the
+  last four changes; the earlier phone runs passed because of when the
+  dialog came. e37fbe7 changed no case. With the two rules above all
+  42 pass, and e37fbe7's change is not needed.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

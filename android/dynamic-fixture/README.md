@@ -169,8 +169,15 @@ Testing of Screen 1 stopped after the first input, Explore by Touch on Show noti
 
 The Session ending dialog came about 7 s after exploration started on Screen 1, while the model was still looking at Screen 1 and before any input (**observed** in the recording). The recorder investigated the dialog and tapped CONTINUE, which closed it, and the app's window came back (**observed**). The recorder then asked the tester to return the app to Screen 1, naming the screen it was on as one not found before (**observed** on screen).
 
-- **Cause, fixed as a general rule:** the quiet watch counts the model's time, so its 5 s had passed when the dialog came, but its first check found the dialog in front and stopped without keeping what it had seen. Screen 1 had no moving areas, and the carousel's other slide, with See events shown, changed the screen's shape (**inference** from the code and the recording). The watch now keeps what it saw up to the moment another window came. This fails at ccdc63b and passes with the fix in the unit tests (**Checked**).
+- **Cause, fixed as a general rule:** the dialog closed onto Screen 1's own Android window showing another slide of the carousel, and the screen was matched by its tree's shape only, so it was taken for a new screen (**inference** from the code and the recording). A dialog that closes onto the window the screen below it was last read from is now that screen. e37fbe7 first tried keeping the quiet watch's moving areas instead; a matrix test showed that changed nothing, and it was removed (**Checked**).
 - **Not a cause:** moving the phone by hand at the start changes neither the picture nor the tree unless the screen rotates (**inference**).
+
+### Phone run at e37fbe7
+
+The Session ending dialog came about 19 s after exploration started, during Explore by Touch on Screen 1 (**observed** in the recording's markers). The tree read just then listed the app's window as inactive with no nodes and did not list the dialog's window yet (**observed** in the recorded tree). Testing stopped with "No active app window with a live Android tree was available" and the tester was asked to return the app to Screen 1 (**observed**).
+
+- **Cause, fixed as a general rule:** the check for no active app window ran before the check for a new window, and stopped first. Any scope check that stops for a cause inside the app with no input in flight now looks for a window of the app that came by itself, by Android's window events and the tree, and reads the tree again for about 2 s when there is none yet (**Checked** in the matrix test).
+- **Older than the last four changes:** the same matrix test fails in the same cases at 3fc99ab, where the phone run passed (**Checked**). That run passed because of when the dialog came (**inference**).
 
 ### Slide child screens, stage 2 (planned, not built)
 

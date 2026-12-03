@@ -637,15 +637,28 @@ run on a phone.
   not handled yet. The fix fails before and passes after it in a unit
   test (**Checked**).
 - **Cause, from the run at ccdc63b.** The Session ending dialog came
-  while the model looked at Screen 1, after the quiet watch's length,
-  and before any input (**observed** in the recording). The watch's
-  first check found the dialog and stopped without keeping what it
-  saw, so Screen 1 had no moving areas. When the dialog closed, the
-  carousel showed another slide with a different button and the
-  screen was taken for one not found before (**inference** from the
-  code). The watch now keeps what it saw up to the moment the other
-  window came, and leaves the picture after that out. The fix fails
-  before and passes after it in a unit test (**Checked**).
+  before any input and closed onto Screen 1's own Android window
+  showing another slide (**observed** in the recording). Screen 1 was
+  matched by its tree's shape only, so it was taken for a screen not
+  found before (**inference** from the code). A dialog that closes
+  onto the window the screen below was last read from is now that
+  screen; the window is the evidence and the tree difference is
+  reported as inference. A change inside the same window just as a
+  dialog closes, such as a fragment replacing the screen, is also
+  taken as the screen below; that is the rule's cost.
+- **Cause, from the run at e37fbe7.** The dialog came during Explore
+  by Touch while Android listed the app's window as inactive and the
+  dialog's window not yet (**observed** in the recorded tree). The
+  no-active-window check stopped before the new-window check ran. Any
+  scope check that stops for a cause inside the app with no input in
+  flight now looks for a window of the app that came by itself, and
+  reads the tree again for about 2 s when there is no evidence yet.
+- **Matrix test.** The dialog arrives in each phase, listed in front,
+  with no app window active, or with two, and closes onto the same or
+  other content: 42 cases. They failed alike in 30 cases at 3fc99ab,
+  49d9bf5, ccdc63b and e37fbe7, and all pass with the two rules
+  (**Checked**). e37fbe7's change to the quiet watch changed no case
+  and was removed.
 
 ### Fixture
 

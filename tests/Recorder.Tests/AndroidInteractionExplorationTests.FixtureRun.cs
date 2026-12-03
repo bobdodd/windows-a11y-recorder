@@ -83,11 +83,8 @@ public sealed partial class AndroidInteractionExplorationTests
             Show();
         }
 
-        /// <summary>The screen's nodes, each below the root as on the phone.</summary>
-        public AndroidTreeNode[] Nodes() => Items().Select(node => node with
-        {
-            Parent = node.Index == 0 ? null : 0, AccessibilityFocused = Focus is not null && node.Index == Focus
-        }).ToArray();
+        public AndroidTreeNode[] Nodes() => Focus is null ? Items() :
+            Items().Select(node => node with { AccessibilityFocused = node.Index == Focus }).ToArray();
 
         private AndroidTreeNode[] Items() =>
         [
@@ -189,13 +186,6 @@ public sealed partial class AndroidInteractionExplorationTests
             _pressedUntil = Phone + 800_000_000;
             Rig.Publish(++_tree, nodes: Nodes(), at: Phone, accessibilityFocused: Focus is not null);
             Rig.Event("TYPE_VIEW_CLICKED", Nodes()[2], Phone + 20_000_000);
-        }
-
-        /// <summary>A window of the app in front of the screen with no input, as the fixture's timed dialog comes.</summary>
-        public void InFront(int windowId)
-        {
-            Rig.PublishInFront(++_tree, windowId, PackageName, at: Phone + 100_000_000);
-            Rig.Event(AndroidAccessibilityRecords.WindowStateChangedName, null, Phone, windowId: windowId);
         }
 
         /// <summary>The app's own screen again, as the launcher entry brings it back.</summary>

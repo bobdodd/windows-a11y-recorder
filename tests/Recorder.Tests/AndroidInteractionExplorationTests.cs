@@ -2793,7 +2793,8 @@ public sealed partial class AndroidInteractionExplorationTests
     /// As in the phone run at 3a8445f: the Session ending dialog appeared by itself over the fixture's only screen, its
     /// Continue closed it, and the screen it closed onto, in the same Android window, was not matched to the screen below.
     /// Back was sent there and ended the app. A dialog that appeared without input cannot be brought back, so once its
-    /// window is gone Back is never sent; the report says how the screen differed from the one the dialog appeared over.
+    /// window is gone Back is never sent. The screen it closed onto is listed in the Android window the screen below was
+    /// last read from, so it is that screen with other content, and the report says how its tree differed, as inference.
     /// </summary>
     [Fact]
     public async Task ADialogThatAppearedWithoutInputAndClosedIsNeverFollowedByBack()
@@ -2819,19 +2820,19 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(0, app.BackOnHome);
         Assert.Empty(modes.Reopened);
         var graph = report.Graph!;
-        Assert.Equal(["Screen 1", "Dialog 2", "Screen 3"], graph.Screens.Select(screen => screen.Name));
+        Assert.Equal(["Screen 1", "Dialog 2"], graph.Screens.Select(screen => screen.Name));
         var dialog = Assert.Single(report.Screens, visit => visit.Screen == graph.Screens[1]);
         Assert.Contains("This tap closed the dialog that appeared without input and was the last planned tap, so testing of the " +
             "dialog ended there with nothing left to send.", dialog.Input!.Findings[0].DirectTouch);
         Assert.Equal(AndroidScreenProgress.Investigated, graph.Screens[1].Progress);
-        Assert.Equal(AndroidScreenProgress.NotExplored, graph.Screens[2].Progress);
-        Assert.Equal("it was reached only from Dialog 2, which closed and cannot be brought back on request", graph.Screens[2].Note);
-        Assert.Contains("Dialog 2 closed onto Screen 3, not Screen 1, the screen it appeared over. Back was not sent there, because " +
-            "a dialog cannot be brought back on request. Screen 3 was not matched to Screen 1: it was read from Android window 11, " +
-            "the same window as Screen 1; nodes only in Screen 3: 1 Button#extra.", graph.Describe());
+        Assert.Contains("Dialog 2 closed onto Screen 1, the screen it appeared over. Back was not sent there, because " +
+            "a dialog cannot be brought back on request.", graph.Describe());
+        Assert.Contains("When Dialog 2 closed, the screen below it was matched to Screen 1 by Android window 11, the window Screen 1 " +
+            "was last read from; its tree differed, so its content changed in that window: nodes only in the tree read when the " +
+            "dialog closed: 1 Button#extra. This is inferred from the window; the trees did not match.", graph.Describe());
         Assert.DoesNotContain(graph.Describe(), line => line.Contains("as expected", StringComparison.Ordinal));
-        // The tester put the app back on home, which was then investigated again from the start.
-        Assert.Equal(1, app.Asked);
+        // The phone was already on home, which was then investigated again from the start; the tester was not asked.
+        Assert.Equal(0, app.Asked);
         Assert.Equal(AndroidScreenProgress.Investigated, graph.Home.Progress);
     }
 
@@ -3026,7 +3027,7 @@ public sealed partial class AndroidInteractionExplorationTests
 
         public Task<AndroidAppExplorationReport> ExploreAsync(AndroidInteractionExploration service, CancellationToken token) =>
             service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(Discover(snapshot)),
-                (snapshot, _, _) => Task.FromResult<AndroidProposalTreeReport?>(Discover(snapshot).Tree),
+                (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
                 (message, _) =>
                 {
                     Asked++;
@@ -3063,6 +3064,17 @@ public sealed partial class AndroidInteractionExplorationTests
             [new(new(node.Text!, "Activate", [node.Bounds], node.Enabled, node.Index), node.Bounds)]);
 
     private static AndroidProposalTreeMatch NoMatch { get; } = new(AndroidProposalTreeMatchKind.NoMatch, []);
+
+    /// <summary>
+    /// Earlier proposals matched again to the screen now shown, one match for each proposal in order, as the model's
+    /// matching gives: the clickable node with the proposal's text, or no match.
+    /// </summary>
+    private static AndroidProposalTreeReport Rematch(AndroidInteractionSnapshot snapshot, IReadOnlyList<AndroidVisionProposal> proposals)
+    {
+        var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable).ToArray();
+        return new("Fixture tree", proposals.Select(proposal => buttons.FirstOrDefault(node => node.Text == proposal.Label) is { } node ?
+            Match(node) : NoMatch).ToArray());
+    }
 
     private static byte[] Paint(AndroidNodeBounds? box = null, byte r = 255, byte g = 255, byte b = 255)
     {
@@ -3176,8 +3188,12 @@ public sealed partial class AndroidInteractionExplorationTests
         public Action? OnTab { get; init; }
         public List<string> Changes { get; } = [];
 
+        /// <summary>Called as TalkBack is turned on or off, before the change is reported.</summary>
+        public Action<bool>? Switched { get; set; }
+
         public Task<string?> SetTalkBackAsync(bool on, CancellationToken cancellation)
         {
+            Switched?.Invoke(on);
             Changes.Add(on ? "on" : "off");
             return Task.FromResult<string?>(null);
         }

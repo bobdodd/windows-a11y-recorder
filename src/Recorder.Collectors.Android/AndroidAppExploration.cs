@@ -594,7 +594,11 @@ public sealed partial class AndroidInteractionExploration
                 await _settle(token).ConfigureAwait(false);
             }
             snapshot = await SettledAsync(token).ConfigureAwait(false);
-            var arrived = snapshot is null ? null : graph.Arrive(Sign(snapshot, package), Label(snapshot, package)).Screen;
+            var arrived = snapshot is null ? null :
+                step.Method == AndroidNavigationMethod.Back && top.Kind == AndroidScreenKind.Dialog &&
+                !snapshot.Tree.Windows.Any(entry => entry.Window.Id == top.LastWindow) ?
+                    graph.ArriveAfterDialog(top, step.Expected, Sign(snapshot, package), Label(snapshot, package)).Screen :
+                    graph.Arrive(Sign(snapshot, package), Label(snapshot, package)).Screen;
             if (arrived is not null)
             {
                 graph.Record(top, step.Action, step.Method, arrived, expected: step.Expected, control: step.Control);
@@ -759,6 +763,13 @@ public sealed partial class AndroidInteractionExploration
         return last;
     }
 
+    /// <summary>
+    /// The screen below a dialog: the one it appeared over, else the one below it in the stack, else the one it was
+    /// first reached from.
+    /// </summary>
+    private static AndroidScreenNode? Below(List<AndroidScreenNode> stack, AndroidScreenNode dialog) =>
+        dialog.AppearedOver ?? (stack.IndexOf(dialog) is var at and > 0 ? stack[at - 1] : null) ?? dialog.FoundBy?.From;
+
     internal static AndroidScreenSignature Sign(AndroidInteractionSnapshot snapshot, string package) =>
         snapshot.PackageName == package ? AndroidScreenSignature.Of(snapshot.App, package, snapshot.Tree.Windows) :
             AndroidScreenSignature.Outside(snapshot.PackageName);
@@ -791,7 +802,10 @@ public sealed partial class AndroidInteractionExploration
             {
                 return new("The screen it opened could not be read, so the recorder did not return.", "");
             }
-            var (to, found) = graph.Arrive(Sign(after, package), Label(after, package));
+            var dialogGone = screen.Kind == AndroidScreenKind.Dialog &&
+                !after.Tree.Windows.Any(entry => entry.Window.Id == before.App.Window.Id);
+            var (to, found) = dialogGone ? graph.ArriveAfterDialog(screen, Below(stack, screen), Sign(after, package),
+                Label(after, package)) : graph.Arrive(Sign(after, package), Label(after, package));
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
             marker($"Recorder app exploration {tag}: a tap on {screen.Name} led to {to.Name}" + (found ? ", found now." : "."));
             if (to.Kind == AndroidScreenKind.OutsideApp)
@@ -817,8 +831,7 @@ public sealed partial class AndroidInteractionExploration
                 return new($"It closed {screen.Name}, the dialog open when exploration started, onto {to.Name}. A dialog cannot " +
                     $"be brought back on request, so {to.Name} was taken as home and Back was not sent there.", "");
             }
-            if (screen.Kind == AndroidScreenKind.Dialog && screen.Appeared is not null && screen.FoundBy is null &&
-                !after.Tree.Windows.Any(entry => entry.Window.Id == before.App.Window.Id))
+            if (dialogGone && screen.Appeared is not null && screen.FoundBy is null)
             {
                 // A dialog that appeared by itself has closed: Android no longer lists its window. Nothing brings it back,
                 // so Back has nothing to return to, and on the screen below it, Back can end the app.

@@ -78,6 +78,9 @@ public sealed class AndroidScreenNode
     /// <summary>Whether an arrival was matched to this screen only with its moving areas left out.</summary>
     public bool MatchedWithoutMoving { get; internal set; }
 
+    /// <summary>The Android window the screen was last read from, when Android gave one.</summary>
+    internal int? LastWindow { get; set; }
+
     internal string? SteadyShape { get; private set; }
 
     internal void Moving(IReadOnlyList<AndroidNodeBounds> areas)
@@ -223,7 +226,7 @@ public sealed class AndroidNavigationGraph
     {
         if (_byKey.TryGetValue(signature.Key, out var known))
         {
-            return known;
+            return Seen(known, signature);
         }
         var steady = _screens.FirstOrDefault(screen => screen.SteadyShape is { } shape && screen.Signature.SameWindow(signature) &&
             signature.ShapeWithout(screen.MovingAreas) == shape);
@@ -231,7 +234,40 @@ public sealed class AndroidNavigationGraph
         {
             steady.MatchedWithoutMoving = true;
         }
-        return steady;
+        return steady is null ? null : Seen(steady, signature);
+    }
+
+    private static AndroidScreenNode Seen(AndroidScreenNode screen, AndroidScreenSignature signature)
+    {
+        screen.LastWindow = signature.WindowId ?? screen.LastWindow;
+        return screen;
+    }
+
+    /// <summary>
+    /// The node for the screen the phone is on after a dialog closed, when Android no longer lists the dialog's window.
+    /// A screen with the same signature is that screen, as for any arrival. Otherwise, when Android lists the screen in
+    /// the same window the screen below the dialog was last read from, with the same package, kind, type and title, it is
+    /// that screen: the dialog closed onto it, and its content changed in the same window, as a slide show's does. The
+    /// window is Android's own evidence; the tree is not compared. This tree is then known as that screen, and the report
+    /// says how it differed, as inference. Anything else is a new screen.
+    /// </summary>
+    public (AndroidScreenNode Screen, bool Found) ArriveAfterDialog(AndroidScreenNode dialog, AndroidScreenNode? below,
+        AndroidScreenSignature signature, string label)
+    {
+        if (Find(signature) is { } known)
+        {
+            return (known, false);
+        }
+        if (below is not null && below.Kind != AndroidScreenKind.OutsideApp && !ReferenceEquals(below, dialog) &&
+            signature.WindowId is { } window && below.LastWindow == window && below.Signature.SameWindow(signature) &&
+            !signature.Partial)
+        {
+            _held.Add((dialog, below, window, Difference(below, signature, "the tree read when the dialog closed",
+                $"{below.Name} as first read", window: false)));
+            _byKey[signature.Key] = below;
+            return (below, false);
+        }
+        return (Add(signature, label), true);
     }
 
     /// <summary>Notes the areas of a screen's moving content, from its quiet watch, for matching later arrivals.</summary>
@@ -336,37 +372,41 @@ public sealed class AndroidNavigationGraph
     /// How an arrival's signature differs from a known screen's, for the report: the window parts, an incomplete tree,
     /// and the kinds of node outside the known screen's moving areas that only one of them has. Observation from the trees.
     /// </summary>
-    internal static string Difference(AndroidScreenNode known, AndroidScreenSignature arrived, AndroidScreenNode named)
+    internal static string Difference(AndroidScreenNode known, AndroidScreenSignature arrived, AndroidScreenNode named) =>
+        Difference(known, arrived, named.Name, known.Name, window: true);
+
+    private static string Difference(AndroidScreenNode known, AndroidScreenSignature arrived, string nowName, string wasName, bool window)
     {
-        var was = known.Signature;
-        var parts = new List<string>
+        var first = known.Signature;
+        var parts = new List<string>();
+        if (window)
         {
-            was.WindowId is { } id && id == arrived.WindowId ?
+            parts.Add(first.WindowId is { } id && id == arrived.WindowId ?
                 $"it was read from Android window {id}, the same window as {known.Name}" :
                 $"it was read from Android window {arrived.WindowId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}, " +
-                $"not {known.Name}'s window {was.WindowId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}"
-        };
-        if (was.Kind != arrived.Kind)
-        {
-            parts.Add($"Android's other windows made it a {arrived.Kind.ToString().ToLowerInvariant()}, where {known.Name} is a " +
-                $"{was.Kind.ToString().ToLowerInvariant()}");
+                $"not {known.Name}'s window {first.WindowId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}");
         }
-        if (was.WindowType != arrived.WindowType)
+        if (first.Kind != arrived.Kind)
         {
-            parts.Add($"its window type is {arrived.WindowType}, not {was.WindowType}");
+            parts.Add($"Android's other windows made it a {arrived.Kind.ToString().ToLowerInvariant()}, where {wasName} is a " +
+                $"{first.Kind.ToString().ToLowerInvariant()}");
         }
-        if (was.WindowTitle != arrived.WindowTitle)
+        if (first.WindowType != arrived.WindowType)
         {
-            parts.Add($"its window title is {Quoted(arrived.WindowTitle)}, not {Quoted(was.WindowTitle)}");
+            parts.Add($"its window type is {arrived.WindowType}, not {first.WindowType}");
         }
-        if (arrived.Partial != was.Partial)
+        if (first.WindowTitle != arrived.WindowTitle)
+        {
+            parts.Add($"its window title is {Quoted(arrived.WindowTitle)}, not {Quoted(first.WindowTitle)}");
+        }
+        if (arrived.Partial != first.Partial)
         {
             parts.Add(arrived.Partial ? "Android reported its tree as incomplete when it was read" :
-                $"Android had reported {known.Name}'s tree as incomplete when it was first read");
+                $"Android had reported {wasName}'s tree as incomplete when it was first read");
         }
         static Dictionary<string, int> Census(IEnumerable<AndroidTreeNode> nodes) => nodes.GroupBy(AndroidScreenSignature.Part)
             .ToDictionary(group => group.Key, group => group.Count());
-        var before = Census(was.Kept(known.MovingAreas));
+        var before = Census(first.Kept(known.MovingAreas));
         var now = Census(arrived.Kept(known.MovingAreas));
         static string List(Dictionary<string, int> from, Dictionary<string, int> to)
         {
@@ -379,13 +419,13 @@ public sealed class AndroidNavigationGraph
         var outside = known.MovingAreas.Count > 0 ? $" outside {known.Name}'s moving areas" : "";
         if (added.Length > 0)
         {
-            parts.Add($"nodes{outside} only in {named.Name}: {added}");
+            parts.Add($"nodes{outside} only in {nowName}: {added}");
         }
         if (gone.Length > 0)
         {
-            parts.Add($"nodes{outside} only in {known.Name}: {gone}");
+            parts.Add($"nodes{outside} only in {wasName}: {gone}");
         }
-        if (added.Length == 0 && gone.Length == 0 && was.SameWindow(arrived) && !arrived.Partial)
+        if (added.Length == 0 && gone.Length == 0 && first.SameWindow(arrived) && !arrived.Partial)
         {
             parts.Add($"the same kinds of node{outside}, nested or ordered differently");
         }
@@ -578,6 +618,12 @@ public sealed class AndroidNavigationGraph
                 ". Back was not sent there, because a dialog cannot be brought back on request." +
                 (difference is null ? "" : $" {onto.Name} was not matched to {over!.Name}: {difference}."));
         }
+        foreach (var (dialog, below, window, difference) in _held)
+        {
+            lines.Add($"When {dialog.Name} closed, the screen below it was matched to {below.Name} by Android window {window}, the " +
+                $"window {below.Name} was last read from; its tree differed, so its content changed in that window: {difference}. " +
+                "This is inferred from the window; the trees did not match.");
+        }
         foreach (var from in _testerReturns)
         {
             lines.Add($"The recorder asked the tester to return the app to {Home.Name}" +
@@ -595,10 +641,11 @@ public sealed class AndroidNavigationGraph
     private readonly List<AndroidScreenNode?> _testerReturns = [];
     private readonly List<(AndroidScreenNode From, string Problem)> _reopenFailures = [];
     private readonly List<(AndroidScreenNode Dialog, AndroidScreenNode Onto, string? Difference)> _closed = [];
+    private readonly List<(AndroidScreenNode Dialog, AndroidScreenNode Below, int Window, string Difference)> _held = [];
 
     private AndroidScreenNode Add(AndroidScreenSignature signature, string label)
     {
-        var screen = new AndroidScreenNode(_screens.Count + 1, signature, label);
+        var screen = new AndroidScreenNode(_screens.Count + 1, signature, label) { LastWindow = signature.WindowId };
         _screens.Add(screen);
         _byKey[signature.Key] = screen;
         return screen;

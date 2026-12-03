@@ -928,29 +928,19 @@ public sealed partial class AndroidInteractionExploration
         }
         catch (WindowAppearedStop exception)
         {
-            appeared = exception.Appearance;
-            status = $"Testing was interrupted by a window that appeared without input: {appeared.Sentence} " +
-                $"It came during {appeared.Pass}. No further input was sent on this screen.";
-            const string interrupted = " Interrupted by a window that appeared without input; see the run status.";
-            switch (appeared.Pass)
-            {
-                case ExplorePass:
-                    talkBack += interrupted;
-                    break;
-                case SwipePass:
-                    swipe += interrupted;
-                    break;
-                case TabPass:
-                    keyboard += interrupted;
-                    break;
-                case TouchPass:
-                    direct += interrupted;
-                    break;
-            }
+            Interrupted(exception.Appearance);
         }
         catch (InvestigationStop exception)
         {
-            status = exception.Message + (_lastAction is { } last ? $" The last action before this stop was {last}." : "");
+            if (exception is ScopeStop scope && guardedViewport is { } stopped &&
+                await WindowWithoutInputAsync(stopped, scope, token).ConfigureAwait(false) is { } found)
+            {
+                Interrupted(found.Appearance);
+            }
+            else
+            {
+                status = exception.Message + (_lastAction is { } last ? $" The last action before this stop was {last}." : "");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -980,6 +970,28 @@ public sealed partial class AndroidInteractionExploration
             finally
             {
                 Volatile.Write(ref _investigating, 0);
+            }
+        }
+        void Interrupted(AndroidWindowAppearance window)
+        {
+            appeared = window;
+            status = $"Testing was interrupted by a window that appeared without input: {window.Sentence} " +
+                $"It came during {window.Pass}. No further input was sent on this screen.";
+            const string interrupted = " Interrupted by a window that appeared without input; see the run status.";
+            switch (window.Pass)
+            {
+                case ExplorePass:
+                    talkBack += interrupted;
+                    break;
+                case SwipePass:
+                    swipe += interrupted;
+                    break;
+                case TabPass:
+                    keyboard += interrupted;
+                    break;
+                case TouchPass:
+                    direct += interrupted;
+                    break;
             }
         }
         var picture = !modelProposalsOnly && start is not null && AndroidInvestigationPictures.CanUse(start) ? start : null;
@@ -1160,18 +1172,19 @@ public sealed partial class AndroidInteractionExploration
             }
             if (controlsRelocated)
             {
-                throw new InvestigationStop("Most tracked controls changed position in the Android tree, with matching picture changes at their original locations. Remaining input was not sent.");
+                throw new ScopeStop("Most tracked controls changed position in the Android tree, with matching picture changes at their original locations. Remaining input was not sent.",
+                    false, _activating, since);
             }
             var where = viewport.Picture?.LastChange is { } change ?
                 $" About {change.Percent}% of sampled app points changed outside detected motion, within ({change.Area.Left}, {change.Area.Top}) to " +
                 $"({change.Area.Right}, {change.Area.Bottom}) in picture pixels." : "";
             if (beforeInput)
             {
-                throw new InvestigationStop("The app picture changed substantially during discovery." + where + " No input was sent.");
+                throw new ScopeStop("The app picture changed substantially during discovery." + where + " No input was sent.", false, _activating, since);
             }
             var reason = beforeMode is not null ? "The app picture changed substantially while switching TalkBack modes." :
                 afterTap ? "The picture changed beyond the tapped target." : "The app picture changed substantially during input testing.";
-            throw new InvestigationStop(reason + where + " Remaining input was not sent.");
+            throw new ScopeStop(reason + where + " Remaining input was not sent.", false, _activating, since);
         }
     }
 
@@ -1181,7 +1194,7 @@ public sealed partial class AndroidInteractionExploration
         var current = Capture();
         if (!_ready())
         {
-            throw Stop("The accessibility event feed or physical input monitor was unavailable.");
+            throw Stop("The accessibility event feed or physical input monitor was unavailable.", external: true);
         }
         if (current is null)
         {
@@ -1196,12 +1209,12 @@ public sealed partial class AndroidInteractionExploration
         if (input.Version != viewport.Start.Input.Version || input.TouchDown ||
             (input.LastAt > 0 && Stopwatch.GetElapsedTime(input.LastAt) < TimeSpan.FromMilliseconds(400)))
         {
-            throw Stop("Physical phone input was detected.");
+            throw Stop("Physical phone input was detected.", external: true);
         }
         if (current.Preview.State != AndroidLivePreviewState.ShowingFrames ||
             current.Preview.StreamSession != viewport.Start.Preview.StreamSession)
         {
-            throw Stop("The live phone video stream stopped or changed.");
+            throw Stop("The live phone video stream stopped or changed.", external: true);
         }
         if (current.Display is null || viewport.Start.Display is null)
         {
@@ -1210,7 +1223,7 @@ public sealed partial class AndroidInteractionExploration
         if (current.Display.Rotation != viewport.Start.Display.Rotation ||
             current.Frame?.Width != viewport.Start.Frame?.Width || current.Frame?.Height != viewport.Start.Frame?.Height)
         {
-            throw Stop("The phone display rotated or the picture dimensions changed.");
+            throw Stop("The phone display rotated or the picture dimensions changed.", external: true);
         }
         var startingWindow = viewport.Start.App.Window;
         var activeWindow = current.App.Window;
@@ -1281,7 +1294,7 @@ public sealed partial class AndroidInteractionExploration
         return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor,
             current.FeedsReady, current.EventIndex, current.CapturedAt);
 
-        static InvestigationStop Stop(string reason) => new(reason + " Remaining input was not sent.");
+        InvestigationStop Stop(string reason, bool external = false) => new ScopeStop(reason + " Remaining input was not sent.", external, _activating, since);
     }
 
     /// <summary>
@@ -2452,6 +2465,19 @@ public sealed partial class AndroidInteractionExploration
     }
 
     private class InvestigationStop(string message) : Exception(message);
+
+    /// <summary>
+    /// A stop from a check of the screen's scope. External is true for causes outside the app: the evidence feeds, the
+    /// tester's own touch, the video stream and the display. InFlight is true while a tap, return or route was in flight,
+    /// so that its result is what the stop reports. Since is the event cursor the check read from; At is when it fired.
+    /// </summary>
+    private sealed class ScopeStop(string message, bool external, bool inFlight, long since) : InvestigationStop(message)
+    {
+        public bool External { get; } = external;
+        public bool InFlight { get; } = inFlight;
+        public long Since { get; } = since;
+        public long At { get; } = Stopwatch.GetTimestamp();
+    }
 
     private sealed class WindowAppearedStop(AndroidWindowAppearance appearance) : InvestigationStop(appearance.Sentence)
     {

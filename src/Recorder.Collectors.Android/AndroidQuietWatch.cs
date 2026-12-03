@@ -266,15 +266,10 @@ internal sealed class AndroidQuietWatch
     /// after the start and the picture tiles' change times.
     /// </summary>
     internal static AndroidQuietWatch Build(TimeSpan length, AndroidInteractionSnapshot start, AndroidInteractionSnapshot end,
-        (AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles,
-        long? until = null)
+        (AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles)
     {
         var startPhone = start.Frame?.PhoneNanoseconds ?? 0;
-        var endPhone = Math.Max(startPhone, until ?? end.Frame?.PhoneNanoseconds ?? startPhone);
-        if (until is not null)
-        {
-            changes = (changes.Events.Where(entry => entry.ReceivedPhoneNanoseconds <= endPhone).ToArray(), changes.Complete);
-        }
+        var endPhone = Math.Max(startPhone, end.Frame?.PhoneNanoseconds ?? startPhone);
         var watch = new AndroidQuietWatch(length, start, startPhone, endPhone)
         {
             _eventSeen = start.EventIndex,
@@ -992,23 +987,12 @@ public sealed partial class AndroidInteractionExploration
         {
             progress?.Report($"Watching the screen for changes without input ({_quietWatch.TotalSeconds:0} seconds). Leave the phone untouched.");
         }
-        AndroidInteractionSnapshot current;
-        var last = start;
-        try
+        var current = VerifyScope(viewport, start.Cursor, false, null, null);
+        while (Stopwatch.GetElapsedTime(start.CapturedAt) < _quietWatch)
         {
+            await _watchWait(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             current = VerifyScope(viewport, start.Cursor, false, null, null);
-            while (Stopwatch.GetElapsedTime(start.CapturedAt) < _quietWatch)
-            {
-                await _watchWait(token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                last = current;
-                current = VerifyScope(viewport, start.Cursor, false, null, null);
-            }
-        }
-        catch (WindowAppearedStop)
-        {
-            WatchUntilAppeared(viewport, start, last);
-            throw;
         }
         var watch = AndroidQuietWatch.Build(_quietWatch, start, current, _signals.ChangesAfter(start.EventIndex),
             _preview.TileChanges(current.Preview));
@@ -1018,37 +1002,6 @@ public sealed partial class AndroidInteractionExploration
             _preview.TrackSlides(watch.SlideItems(frame.Width, frame.Height,
                 current.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)));
         }
-    }
-
-    /// <summary>
-    /// Keeps what the watch saw before a window came to the front without input: it still says what changes by itself
-    /// on the screen, so the screen is known again when it comes back showing another slide. The watch ends when the
-    /// first other window came, which can be after the watch's length when the model took longer than that; with no
-    /// window event, at the last picture of the screen itself. Nothing is kept when no time was watched.
-    /// </summary>
-    private void WatchUntilAppeared(InvestigationViewport viewport, AndroidInteractionSnapshot start, AndroidInteractionSnapshot last)
-    {
-        var startPhone = start.Frame?.PhoneNanoseconds ?? 0;
-        if (startPhone == 0)
-        {
-            return;
-        }
-        var changes = _signals.ChangesAfter(start.EventIndex);
-        var toasts = ToastTimes(start);
-        var until = _signals.After(start.Cursor).Events.OfType<AndroidAccessibilityEvent>()
-            .Where(entry => entry.WindowId != start.App.Window.Id && entry.ReceivedPhoneNanoseconds > startPhone &&
-                entry.EventTypeName is AndroidAccessibilityRecords.WindowStateChangedName or AndroidAccessibilityRecords.WindowsChangedName &&
-                !ToastWindow(entry, start, toasts))
-            .Select(entry => entry.ReceivedPhoneNanoseconds - 1).DefaultIfEmpty(last.Frame?.PhoneNanoseconds ?? startPhone).Min();
-        if (until <= startPhone)
-        {
-            return;
-        }
-        var watch = AndroidQuietWatch.Build(TimeSpan.FromMilliseconds((until - startPhone) / 1_000_000.0), start, last, changes,
-            _preview.TileChanges(_preview.Current), until);
-        // The picture from then on is the window in front, not this screen.
-        watch.Left(until + 1);
-        viewport.SetWatch(watch);
     }
 
     /// <summary>Brings the watch up to date and returns the areas still changing at its period, for the picture check.</summary>
@@ -1067,16 +1020,78 @@ public sealed partial class AndroidInteractionExploration
     /// A stop for a window that came to the front, or began to, with no tap, return or route in flight, as a timer's
     /// dialog does. Null while such an input is in flight: the existing checks then say what the input did.
     /// </summary>
-    private WindowAppearedStop? Appeared(InvestigationViewport viewport, string what)
+    private WindowAppearedStop? Appeared(InvestigationViewport viewport, string what, long? at = null)
     {
         if (_activating)
         {
             return null;
         }
-        var arrival = Stopwatch.GetElapsedTime(viewport.Start.CapturedAt).TotalSeconds;
-        double? input = _lastInputAt == 0 ? null : Stopwatch.GetElapsedTime(_lastInputAt).TotalSeconds;
+        var now = at ?? Stopwatch.GetTimestamp();
+        var arrival = Stopwatch.GetElapsedTime(viewport.Start.CapturedAt, now).TotalSeconds;
+        double? input = _lastInputAt == 0 ? null : Stopwatch.GetElapsedTime(_lastInputAt, now).TotalSeconds;
         return new(new(arrival, input, input is null ? null : _lastAction, _pass, what));
     }
+
+    /// <summary>
+    /// After a scope check stopped with no tap, return or route in flight and for a cause inside the app, looks for a
+    /// window of the app that came by itself, whichever check fired first. While a window opens Android can list no app
+    /// window as active for a moment, or two at once, or redraw the picture before the tree says why; each stops a
+    /// different check. The evidence is Android's own: a window event from the app for a window other than the one under
+    /// test since the check's cursor, or a window of the app listed in the tree that was not listed when the screen was
+    /// read. With none yet, the tree is read again for a short time, with no input, until a window of the app other than
+    /// the one under test is active, or the window under test is active and complete again. Null when no such window was
+    /// found: the stop then stands as it was.
+    /// </summary>
+    private async Task<WindowAppearedStop?> WindowWithoutInputAsync(InvestigationViewport viewport, ScopeStop stop,
+        CancellationToken token)
+    {
+        if (stop.External || stop.InFlight)
+        {
+            return null;
+        }
+        var start = viewport.Start;
+        var known = start.Tree.Windows.Select(entry => entry.Window.Id).ToHashSet();
+        bool Evidence(AndroidInteractionSnapshot? current)
+        {
+            var toasts = ToastTimes(start);
+            var batch = _signals.After(stop.Since);
+            if (batch.Events.OfType<AndroidAccessibilityEvent>().Any(entry => entry.PackageName == start.PackageName &&
+                entry.WindowId != start.App.Window.Id && entry.EventTypeName is
+                    AndroidAccessibilityRecords.WindowStateChangedName or AndroidAccessibilityRecords.WindowsChangedName &&
+                !ToastWindow(entry, start, toasts)))
+            {
+                return true;
+            }
+            return _tree.Current.Windows.Any(entry => entry.Window is { Type: 1 } window && !known.Contains(window.Id) &&
+                window.DisplayId == start.App.Window.DisplayId &&
+                entry.Items?.Nodes.FirstOrDefault()?.PackageName == start.PackageName);
+        }
+        try
+        {
+            for (var round = 0; ; round++)
+            {
+                var current = Capture();
+                var other = current is not null && current.PackageName == start.PackageName &&
+                    current.App.Window.Id != start.App.Window.Id;
+                var evidence = other || Evidence(current);
+                var settled = current is not null && current.Tree.Problem is null && !current.Tree.EarlierUpdateMissing &&
+                    current.App.Items is { Truncated: false, MissingChildren: 0 };
+                if (other && settled || !evidence && settled && current!.App.Window.Id == start.App.Window.Id && round > 0 ||
+                    round >= WindowLookRounds)
+                {
+                    return evidence ? Appeared(viewport, "Another window of this app", stop.At) : null;
+                }
+                await _watchWait(token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>How many quiet-watch waits a stop looks for a window of the app that came by itself, about 2 seconds.</summary>
+    private const int WindowLookRounds = 8;
 
     private void Sent() => _lastInputAt = Stopwatch.GetTimestamp();
 

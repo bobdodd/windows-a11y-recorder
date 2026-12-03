@@ -866,12 +866,20 @@ slice's full test goes into a validation plan,
   took the picture tiles round it in the quiet watch, but only its box
   was left out of the picture check, so each watched item is now left
   out with the tiles it changed in (`AndroidQuietWatch.PictureArea`).
-  The run at ccdc63b lost its home screen: a dialog came while the
-  model looked at it, after the watch's length, and the watch's first
-  check stopped without keeping what it saw, so the home screen had no
-  moving areas and its other slide did not match. The watch now keeps
-  what it saw up to the other window's arrival
-  (`WatchUntilAppeared`). The
+  The runs at ccdc63b and e37fbe7 lost the home screen in two ways. A
+  dialog that came while Android listed no app window as active, or
+  two, stopped a check other than the new-window check; any scope
+  check that stops for a cause inside the app with no input in flight
+  now looks for a window of the app that came by itself
+  (`WindowWithoutInputAsync`, from a `ScopeStop`). A dialog that closed
+  onto home's own window showing another slide was taken for a new
+  screen; a dialog that closes onto the window the screen below was
+  last read from is now that screen
+  (`AndroidNavigationGraph.ArriveAfterDialog`). A matrix test over the
+  phases, Android's listings and the content closed onto failed alike
+  at 3fc99ab and each later commit and passes with both rules
+  (`AWindowThatAppearsWithoutInputIsItsOwnNode...`); e37fbe7's
+  `WatchUntilAppeared` changed no case and was removed. The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog
