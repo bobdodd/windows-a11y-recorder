@@ -702,6 +702,30 @@ Changes on `main` since 1.1.0, not yet released.
   last four changes; the earlier phone runs passed because of when the
   dialog came. e37fbe7 changed no case. With the two rules above all
   42 pass, and e37fbe7's change is not needed.
+- The swipe pass now covers the part of a screen that content moving by
+  itself kept it from. In the run at d8beb2a a pager turned its page
+  each time the left swipes reached its text, so TalkBack's focus went
+  off the screen. Putting it back by touch twice chose the app bar's
+  title both times, where that run began, and the heading, status
+  lines, notice button and carousel above the pager were never swiped
+  to. Three general changes:
+  - When putting the focus back would only start the swipes again from
+    where their run began, or from where an earlier touch put it, they
+    end there. Then, and whenever moving content stopped them, the
+    recorder puts TalkBack's focus by Explore by Touch on the first
+    item of the tree the pass did not reach outside the moving content
+    (the last, for the other direction), swipes away from the moving
+    content to the end of TalkBack's order, and swipes back toward it
+    until it reaches a stop the pass already reached. That touch
+    credits nothing. When the right swipes are the ones stopped, the
+    left swipes still run, from the starting focus put back by touch.
+  - An item counts as inside a moving area only when at least half of
+    it is. The page buttons the watched area overlapped by 5 px are
+    now used to put the focus back.
+  - When the swipes still did not cover the screen, a target they did
+    not reach is listed as not tested by swipe, with the reason, not
+    as not reached, and the pass summary says so.
+  These were reproduced as general cases in unit tests.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

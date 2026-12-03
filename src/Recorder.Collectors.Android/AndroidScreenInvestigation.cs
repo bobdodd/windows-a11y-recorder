@@ -1921,6 +1921,7 @@ public sealed partial class AndroidInteractionExploration
         private (AndroidReachOutcome Outcome, string? Reason) _explore, _swipe, _tab;
         private (AndroidTouchOutcome Outcome, string? Reason) _touch;
         private bool? _touchDeclared;
+        private string? _swipeGap;
 
         public bool SwipeReached => _swipe.Outcome == AndroidReachOutcome.Reached;
 
@@ -1929,6 +1930,12 @@ public sealed partial class AndroidInteractionExploration
         // A target sampled at more than one point keeps its strongest result.
         public void Explored(AndroidReachOutcome outcome, string? reason = null) => Raise(ref _explore, outcome, reason);
         public void Swiped() => Raise(ref _swipe, AndroidReachOutcome.Reached, null);
+
+        /// <summary>
+        /// The swipe pass ran to its end without covering the whole screen, so a target it did not reach is reported as
+        /// not tested by swipe for <paramref name="reason"/>, not as not reached.
+        /// </summary>
+        public void SwipeUntested(string reason) => _swipeGap ??= reason;
         public void Tabbed() => Raise(ref _tab, AndroidReachOutcome.Reached, null);
 
         public void Touched(AndroidTouchOutcome outcome, string? reason = null)
@@ -1950,7 +1957,7 @@ public sealed partial class AndroidInteractionExploration
         // Swipe and Tab stops are attributed only to a unique matched Android node,
         // so absence means "not reached" only when that pass ran to its own end.
         private (AndroidReachOutcome, string?) Traversal((AndroidReachOutcome Outcome, string? Reason) reached,
-            bool completed, string pass)
+            bool completed, string pass, string? gap = null)
         {
             if (reached.Outcome == AndroidReachOutcome.Reached)
             {
@@ -1965,12 +1972,16 @@ public sealed partial class AndroidInteractionExploration
                 return (AndroidReachOutcome.Unclear,
                     $"an inline link shares its Android node with surrounding text, so a {pass} stop could not be tied to it");
             }
+            if (completed && gap is not null)
+            {
+                return (AndroidReachOutcome.NotRun, gap);
+            }
             return (completed ? AndroidReachOutcome.NotReached : AndroidReachOutcome.NotRun, null);
         }
 
         public AndroidInvestigationFinding Result(AndroidInteractionSnapshot? picture, bool swipeCompleted, bool tabCompleted)
         {
-            var swipe = Traversal(_swipe, swipeCompleted, "swipe");
+            var swipe = Traversal(_swipe, swipeCompleted, "swipe", _swipeGap);
             var tab = Traversal(_tab, tabCompleted, "Tab");
             (AndroidTouchOutcome Outcome, string? Reason) touch = _touch.Outcome != AndroidTouchOutcome.NotRun || _touch.Reason is not null ? _touch :
                 Candidate.TapSkipReason is { } skip ? (AndroidTouchOutcome.Skipped, skip) :
@@ -2000,6 +2011,14 @@ public sealed partial class AndroidInteractionExploration
                 TouchDeclaredAtTap = _touchDeclared
             };
         }
+    }
+
+    /// <summary>True when at least half of <paramref name="bounds"/> lies inside one of <paramref name="areas"/>.</summary>
+    internal static bool MostlyInside(IReadOnlyList<AndroidNodeBounds> areas, AndroidNodeBounds bounds)
+    {
+        var size = (long)Math.Max(0, bounds.Right - bounds.Left) * Math.Max(0, bounds.Bottom - bounds.Top);
+        return size > 0 && areas.Any(area => AndroidInteractionInventory.Intersection(area, bounds) is { } shared &&
+            2L * (shared.Right - shared.Left) * (shared.Bottom - shared.Top) >= size);
     }
 
     private sealed class InvestigationViewport
@@ -2257,6 +2276,12 @@ public sealed partial class AndroidInteractionExploration
         /// <summary>True when <paramref name="bounds"/> meet an area the quiet watch saw changing by itself.</summary>
         private bool Moving(AndroidNodeBounds bounds) =>
             WatchedAreas.Any(area => AndroidInteractionInventory.Intersection(area, bounds) is not null);
+
+        /// <summary>
+        /// True when at least half of <paramref name="bounds"/> lies inside one area the quiet watch saw changing by
+        /// itself, so an item that only touches such an area by a few pixels is not counted as moving.
+        /// </summary>
+        public bool MostlyMoving(AndroidNodeBounds bounds) => MostlyInside(WatchedAreas, bounds);
 
         public bool ControlsRelocated(AndroidLivePreviewFrame frame)
         {

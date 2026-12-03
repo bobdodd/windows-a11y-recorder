@@ -879,7 +879,18 @@ slice's full test goes into a validation plan,
   phases, Android's listings and the content closed onto failed alike
   at 3fc99ab and each later commit and passes with both rules
   (`AWindowThatAppearsWithoutInputIsItsOwnNode...`); e37fbe7's
-  `WatchUntilAppeared` changed no case and was removed. The
+  `WatchUntilAppeared` changed no case and was removed. The run at
+  d8beb2a showed the swipe pass putting TalkBack's focus back twice on
+  the stop its left run began from, after a pager took it off the
+  screen, so the items above the pager were never swiped to. Putting
+  the focus back now ends the run instead when it would gain nothing
+  new, and the pass then sweeps toward the moving content from the
+  other end of the screen, from the first item of the tree it did not
+  reach, until it meets a stop already reached
+  (`SweepFromOtherEndAsync`). An item counts as moving only when at
+  least half of it lies in a watched area (`MostlyInside`). When the
+  swipes still did not cover the screen, a target they did not reach
+  is not tested by swipe (`SwipeGapReason`), not not reached. The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog

@@ -527,6 +527,171 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A pager turns its page each time a swipe leaves TalkBack's focus on the page's text, twice, so the left swipes
+    /// lose the focus twice and putting it back a second time would only start them again from the same stop. They
+    /// end there, and the recorder swipes right from the start of the screen instead: the items before the pager are
+    /// reached by swipe, the sweep meets a stop the left swipes reached, and the touch that started it credits nothing.
+    /// </summary>
+    [Fact]
+    public async Task SwipesSweepFromTheOtherEndWhenMovingContentBlocksThemTwiceAtTheSameStop()
+    {
+        var report = await PagerThatTurnsUnderTheFocusAsync(turns: 2, titleAnswersTouch: true);
+        Assert.True(report.Findings.All(finding => finding.SwipeOutcome == AndroidReachOutcome.Reached), report.Status + " | " + report.Swipe);
+        Assert.Contains("would only have started the left swipes again", report.Swipe);
+        Assert.Contains("a stop the earlier swipes had reached", report.Swipe);
+        Assert.Contains("covered the screen from both sides", report.Swipe);
+        Assert.Contains("went on from there to the starting TalkBack focus", report.Swipe);
+        Assert.DoesNotContain("not tested by swipe", report.Swipe);
+        var notice = report.Findings.Single(finding => finding.Item.Label.Contains("Show notice", StringComparison.Ordinal));
+        Assert.Contains(notice.Swipe, line => line.Contains("sweep from the start of the screen", StringComparison.Ordinal));
+        Assert.DoesNotContain(notice.Swipe, line => line.Contains("Explore", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// As above, but the touch that would start the sweep from the other end gives TalkBack's focus to nothing, so the
+    /// swipes never covered the items before the pager: a target there is not tested by swipe, with the reason, rather
+    /// than not reached, and the summary says so.
+    /// </summary>
+    [Fact]
+    public async Task ATargetTheSwipesCouldNotGetToPastMovingContentIsNotTestedBySwipe()
+    {
+        var report = await PagerThatTurnsUnderTheFocusAsync(turns: 2, titleAnswersTouch: false);
+        var notice = report.Findings.Single(finding => finding.Item.Label.Contains("Show notice", StringComparison.Ordinal));
+        Assert.Equal(AndroidReachOutcome.NotRun, notice.SwipeOutcome);
+        Assert.Equal(AndroidInteractionExploration.SwipeGapReason, notice.SwipeReason);
+        Assert.Contains("did not verifiably put TalkBack's focus there", report.Swipe);
+        Assert.Contains("listed as not tested by swipe, not as not reached", report.Swipe);
+        var previous = report.Findings.Single(finding => finding.Item.Label.Contains("Previous offer", StringComparison.Ordinal));
+        Assert.Equal(AndroidReachOutcome.Reached, previous.SwipeOutcome);
+    }
+
+    /// <summary>
+    /// An item counts as moving only when most of it lies inside an area that changes by itself, so a button that the
+    /// area overlaps by a few pixels can still be used to put TalkBack's focus back on screen.
+    /// </summary>
+    [Fact]
+    public void AnItemTouchingAMovingAreaByAFewPixelsIsNotMoving()
+    {
+        AndroidNodeBounds[] areas = [new(0, 1352, 1080, 1502)];
+        Assert.False(AndroidInteractionExploration.MostlyInside(areas, new(40, 1497, 520, 1640)));
+        Assert.True(AndroidInteractionExploration.MostlyInside(areas, new(40, 1380, 1040, 1470)));
+        Assert.True(AndroidInteractionExploration.MostlyInside(areas, new(40, 1400, 520, 1550)));
+        Assert.False(AndroidInteractionExploration.MostlyInside([], new(40, 1400, 520, 1550)));
+    }
+
+    /// <summary>
+    /// A title, a notice button, a pager whose page text TalkBack reads, and previous and next buttons, in TalkBack's
+    /// order. Each time a swipe is sent while TalkBack's focus is on the shown page's text, up to
+    /// <paramref name="turns"/> times, the pager turns: the focused text goes off the screen with no focus event and the
+    /// next page's text is shown. When <paramref name="titleAnswersTouch"/> is false, Explore by Touch on the title gives
+    /// the focus to nothing.
+    /// </summary>
+    private static async Task<AndroidInvestigationReport> PagerThatTurnsUnderTheFocusAsync(int turns, bool titleAnswersTouch)
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        AndroidTreeNode Button(int index, string label, AndroidNodeBounds box) => Node(index, box) with
+        {
+            Text = label, Clickable = true, Focusable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/button_" + index
+        };
+        AndroidTreeNode Page(int index, string label) => Node(index, new(20, 200, 280, 230)) with
+        {
+            Text = label, ClassName = "android.widget.TextView", ViewId = "fixture:id/page_text"
+        };
+        var title = Node(1, new(20, 60, 280, 90)) with { Text = "Offers", ClassName = "android.widget.TextView" };
+        var notice = Button(2, "Show notice", new(20, 120, 280, 160));
+        AndroidTreeNode[] pages = [Page(3, "Offer 1 of 3"), Page(4, "Offer 2 of 3"), Page(5, "Offer 3 of 3")];
+        var previous = Button(6, "Previous offer", new(20, 330, 140, 370));
+        var next = Button(7, "Next offer", new(160, 330, 280, 370));
+        AndroidTreeNode[] sequence = [title, notice, .. pages, previous, next];
+        AndroidTreeNode[] targets = [notice, previous, next];
+        var page = 0;
+        int tree = 2, at = -1, tabbed = 0;
+        long started = Started;
+        rig.Publish(tree, nodes: Nodes());
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var proposals = targets.Select(target => Proposal(target.Text, target.Bounds)).ToArray();
+        var matching = new AndroidProposalTreeReport("Fixture tree", targets.Select(Match).ToArray());
+        var plan = AndroidProposalInputPlan.Build(start, proposals, matching);
+        var shownOrder = () => sequence.Where(Shown).ToArray();
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                var order = shownOrder();
+                if (++tabbed < order.Length)
+                {
+                    Focus(order[tabbed], AndroidInteractionExploration.InputFocus, false);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                if (shownOrder().FirstOrDefault(node => AndroidInteractionInventory.Contains(node.Bounds,
+                    new(point.X, point.Y, point.X + 1, point.Y + 1))) is { } touched && (titleAnswersTouch || touched != title))
+                {
+                    Focus(touched, AndroidTalkBackSignals.Focus, true);
+                }
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ =>
+        {
+            rig.Publish(++tree, nodes: Nodes(), layer: modes.Changes[^1] == "on" ? 2 : 0);
+            rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, started, windowChanges: 0x90);
+            return Task.CompletedTask;
+        }, (right, _, _) =>
+        {
+            started += 2_000_000_000;
+            if (at >= 0 && sequence[at] == pages[page] && page < turns)
+            {
+                // The pager turns while focus is on the shown page's text: no focus event follows, as on the phone.
+                var focused = pages[page].Index;
+                page++;
+                rig.Publish(++tree, nodes: Nodes(focused, true), at: started + 70_000_000, accessibilityFocused: true, layer: 2);
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+            }
+            if (at >= 0 && !Shown(sequence[at]))
+            {
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+            }
+            var order = shownOrder();
+            var from = Array.IndexOf(order, sequence[at]);
+            var to = from + (right ? 1 : -1);
+            if (to >= 0 && to < order.Length)
+            {
+                Focus(order[to], AndroidTalkBackSignals.Focus, true);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+
+        return await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        bool Shown(AndroidTreeNode node) => !pages.Contains(node) || node == pages[page];
+        AndroidTreeNode[] Nodes(int? focusedIndex = null, bool accessibility = false) => new[] { root }.Concat(sequence)
+            .Select(node => (Shown(node) ? node : node with { VisibleToUser = false, Bounds = new(-260, 200, 0, 230) }) with
+            {
+                AccessibilityFocused = accessibility && node.Index == focusedIndex,
+                Focused = !accessibility && node.Index == focusedIndex
+            }).ToArray();
+        void Focus(AndroidTreeNode target, string eventName, bool accessibility)
+        {
+            if (accessibility)
+            {
+                at = Array.IndexOf(sequence, target);
+            }
+            rig.Event(eventName, target, started);
+            rig.Publish(++tree, nodes: Nodes(target.Index, accessibility), at: started + 70_000_000,
+                accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
+        }
+    }
+
+    /// <summary>
     /// A button that is on one slide of a carousel only: Explore by Touch tests it once its slide is shown again, and
     /// the slide then moves on, so the swipe pass goes by while another slide is shown and does not reach it. After the
     /// pass, the recorder waits for its slide, puts TalkBack's focus on it by touch, swipes left once and right once, and

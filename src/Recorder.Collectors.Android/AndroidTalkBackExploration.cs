@@ -546,7 +546,7 @@ public sealed class AndroidTalkBackExploration
             .Where(node => node.VisibleToUser).Select(NodeKey.Of).ToArray();
     }
 
-    private static bool IsCandidate(AndroidTreeNode node) => node.VisibleToUser &&
+    internal static bool IsCandidate(AndroidTreeNode node) => node.VisibleToUser &&
         (node.ScreenReaderFocusable || node.Focusable || node.Clickable || node.LongClickable || node.Checkable ||
          node.Editable || node.Heading || !string.IsNullOrWhiteSpace(node.Text) ||
          !string.IsNullOrWhiteSpace(node.ContentDescription) || !string.IsNullOrWhiteSpace(node.Hint));

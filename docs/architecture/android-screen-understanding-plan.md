@@ -659,6 +659,31 @@ run on a phone.
   49d9bf5, ccdc63b and e37fbe7, and all pass with the two rules
   (**Checked**). e37fbe7's change to the quiet watch changed no case
   and was removed.
+- **Cause, from the run at d8beb2a.** The run finished, with the
+  dialog handled, but the swipes never reached the heading, the two
+  status lines, Show notice, the carousel or its three buttons
+  (**observed** in the recording's markers). Each left run reached
+  the pager's text, the page turned, and the next swipe moved nowhere
+  (**observed**). Putting the focus back by touch chose the app bar's
+  title both times, because the watched area overlapped the page
+  buttons by 5 px and the title was where the left run began
+  (**observed** and **inference** from the code). TalkBack reads that
+  title last (**observed**). Three general rules:
+  - Putting the focus back ends the run when it would only start it
+    again from its first stop or an earlier touch's stop. The pass
+    then touches the first item of the tree it did not reach outside
+    the moving content, swipes away from the moving content to the end
+    of TalkBack's order, and swipes back toward it until it meets a
+    stop already reached. The touch credits nothing. The item is
+    chosen by tree order, which can differ from TalkBack's order; the
+    swipe away from the moving content corrects that when TalkBack has
+    items before it.
+  - An item is moving only when at least half of it lies in a watched
+    area.
+  - A target the swipes could not get to past moving content is not
+    tested by swipe, with the reason, not not reached.
+  All three are **Checked** in unit tests. That the phone shows the
+  same is **inference** until the next phone run.
 
 ### Fixture
 
