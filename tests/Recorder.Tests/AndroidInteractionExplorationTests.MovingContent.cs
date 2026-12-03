@@ -969,4 +969,51 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Null(candidate.Item.NodeIndex);
         Assert.Contains("disagree about what is at this place", candidate.TapSkipReason, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// A window that comes without input while the model is still looking at the screen, after the quiet watch's
+    /// length has passed, stops testing at the watch's first check. What the watch saw up to that window is kept: the
+    /// screen's moving areas are known, so when the screen comes back showing another slide, without the button that
+    /// slide had, it is the same screen and not one not found before.
+    /// </summary>
+    [Fact]
+    public async Task AWindowThatComesBeforeTheWatchsFirstCheckKeepsWhatTheWatchSawForTheScreensIdentity()
+    {
+        var screen = new FixtureRunScreen(slideButton: true);
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        Assert.True(screen.EventsShown);
+        var graph = new AndroidNavigationGraph(AndroidInteractionExploration.Sign(start, PackageName), "Dynamic fixture");
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Pause.Text, screen.Pause.Bounds)],
+            new("Fixture tree", [Match(screen.Pause)]));
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, _, _) => throw new InvalidOperationException("No input before the window"),
+            () => modes, _ => Task.CompletedTask);
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(200), _ => throw new InvalidOperationException("No wait is needed"));
+
+        // While the model looks, 3.5 s of phone time pass: the slide and the page change once each. Then the dialog comes.
+        for (var step = 0; step < 7; step++)
+        {
+            screen.Advance(500_000_000);
+        }
+        Assert.False(screen.EventsShown);
+        await Task.Delay(250, TestContext.Current.CancellationToken);
+        screen.InFront(31);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.True(report.Appeared is not null, report.Status);
+        Assert.Equal("the quiet watch", report.Appeared!.Pass);
+        Assert.Empty(modes.Changes);
+        var areas = report.QuietWatch!.MovingAreas;
+        Assert.Contains(areas, area => AndroidInteractionInventory.Contains(area, FixtureRunScreen.SlideButtonBox));
+
+        // The dialog closes; the screen is back on the slide without the button.
+        screen.Return();
+        var back = service.Capture()!;
+        var signature = AndroidInteractionExploration.Sign(back, PackageName);
+        Assert.NotEqual(graph.Home.Signature.Key, signature.Key);
+        Assert.Null(graph.Find(signature));
+        graph.Moving(graph.Home, areas);
+        Assert.Same(graph.Home, graph.Find(signature));
+    }
 }

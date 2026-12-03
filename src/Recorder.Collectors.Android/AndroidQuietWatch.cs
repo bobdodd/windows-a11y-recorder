@@ -266,10 +266,15 @@ internal sealed class AndroidQuietWatch
     /// after the start and the picture tiles' change times.
     /// </summary>
     internal static AndroidQuietWatch Build(TimeSpan length, AndroidInteractionSnapshot start, AndroidInteractionSnapshot end,
-        (AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles)
+        (AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles,
+        long? until = null)
     {
         var startPhone = start.Frame?.PhoneNanoseconds ?? 0;
-        var endPhone = Math.Max(startPhone, end.Frame?.PhoneNanoseconds ?? startPhone);
+        var endPhone = Math.Max(startPhone, until ?? end.Frame?.PhoneNanoseconds ?? startPhone);
+        if (until is not null)
+        {
+            changes = (changes.Events.Where(entry => entry.ReceivedPhoneNanoseconds <= endPhone).ToArray(), changes.Complete);
+        }
         var watch = new AndroidQuietWatch(length, start, startPhone, endPhone)
         {
             _eventSeen = start.EventIndex,
@@ -987,12 +992,23 @@ public sealed partial class AndroidInteractionExploration
         {
             progress?.Report($"Watching the screen for changes without input ({_quietWatch.TotalSeconds:0} seconds). Leave the phone untouched.");
         }
-        var current = VerifyScope(viewport, start.Cursor, false, null, null);
-        while (Stopwatch.GetElapsedTime(start.CapturedAt) < _quietWatch)
+        AndroidInteractionSnapshot current;
+        var last = start;
+        try
         {
-            await _watchWait(token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
             current = VerifyScope(viewport, start.Cursor, false, null, null);
+            while (Stopwatch.GetElapsedTime(start.CapturedAt) < _quietWatch)
+            {
+                await _watchWait(token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                last = current;
+                current = VerifyScope(viewport, start.Cursor, false, null, null);
+            }
+        }
+        catch (WindowAppearedStop)
+        {
+            WatchUntilAppeared(viewport, start, last);
+            throw;
         }
         var watch = AndroidQuietWatch.Build(_quietWatch, start, current, _signals.ChangesAfter(start.EventIndex),
             _preview.TileChanges(current.Preview));
@@ -1002,6 +1018,37 @@ public sealed partial class AndroidInteractionExploration
             _preview.TrackSlides(watch.SlideItems(frame.Width, frame.Height,
                 current.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)));
         }
+    }
+
+    /// <summary>
+    /// Keeps what the watch saw before a window came to the front without input: it still says what changes by itself
+    /// on the screen, so the screen is known again when it comes back showing another slide. The watch ends when the
+    /// first other window came, which can be after the watch's length when the model took longer than that; with no
+    /// window event, at the last picture of the screen itself. Nothing is kept when no time was watched.
+    /// </summary>
+    private void WatchUntilAppeared(InvestigationViewport viewport, AndroidInteractionSnapshot start, AndroidInteractionSnapshot last)
+    {
+        var startPhone = start.Frame?.PhoneNanoseconds ?? 0;
+        if (startPhone == 0)
+        {
+            return;
+        }
+        var changes = _signals.ChangesAfter(start.EventIndex);
+        var toasts = ToastTimes(start);
+        var until = _signals.After(start.Cursor).Events.OfType<AndroidAccessibilityEvent>()
+            .Where(entry => entry.WindowId != start.App.Window.Id && entry.ReceivedPhoneNanoseconds > startPhone &&
+                entry.EventTypeName is AndroidAccessibilityRecords.WindowStateChangedName or AndroidAccessibilityRecords.WindowsChangedName &&
+                !ToastWindow(entry, start, toasts))
+            .Select(entry => entry.ReceivedPhoneNanoseconds - 1).DefaultIfEmpty(last.Frame?.PhoneNanoseconds ?? startPhone).Min();
+        if (until <= startPhone)
+        {
+            return;
+        }
+        var watch = AndroidQuietWatch.Build(TimeSpan.FromMilliseconds((until - startPhone) / 1_000_000.0), start, last, changes,
+            _preview.TileChanges(_preview.Current), until);
+        // The picture from then on is the window in front, not this screen.
+        watch.Left(until + 1);
+        viewport.SetWatch(watch);
     }
 
     /// <summary>Brings the watch up to date and returns the areas still changing at its period, for the picture check.</summary>

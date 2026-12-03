@@ -865,7 +865,13 @@ slice's full test goes into a validation plan,
   The run at 49d9bf5 stopped on its first input: a pager's page text
   took the picture tiles round it in the quiet watch, but only its box
   was left out of the picture check, so each watched item is now left
-  out with the tiles it changed in (`AndroidQuietWatch.PictureArea`). The
+  out with the tiles it changed in (`AndroidQuietWatch.PictureArea`).
+  The run at ccdc63b lost its home screen: a dialog came while the
+  model looked at it, after the watch's length, and the watch's first
+  check stopped without keeping what it saw, so the home screen had no
+  moving areas and its other slide did not match. The watch now keeps
+  what it saw up to the other window's arrival
+  (`WatchUntilAppeared`). The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog

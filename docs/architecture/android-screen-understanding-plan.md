@@ -636,6 +636,16 @@ run on a phone.
   the change (**observed** caption; its share is **inference**). It is
   not handled yet. The fix fails before and passes after it in a unit
   test (**Checked**).
+- **Cause, from the run at ccdc63b.** The Session ending dialog came
+  while the model looked at Screen 1, after the quiet watch's length,
+  and before any input (**observed** in the recording). The watch's
+  first check found the dialog and stopped without keeping what it
+  saw, so Screen 1 had no moving areas. When the dialog closed, the
+  carousel showed another slide with a different button and the
+  screen was taken for one not found before (**inference** from the
+  code). The watch now keeps what it saw up to the moment the other
+  window came, and leaves the picture after that out. The fix fails
+  before and passes after it in a unit test (**Checked**).
 
 ### Fixture
 
