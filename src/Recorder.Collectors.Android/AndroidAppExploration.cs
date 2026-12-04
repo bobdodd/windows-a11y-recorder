@@ -140,35 +140,51 @@ public sealed partial class AndroidInteractionExploration
                         "the navigation section lists the screens not yet investigated.";
                     break;
                 }
-                investigated++;
                 var navigator = new Navigator(this, graph, stack, screen, package, tag, marker);
-                var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token)
-                    .ConfigureAwait(false);
-                if (!visits.ContainsKey(screen))
+                if (screen.OutsidePending)
                 {
-                    order.Add(screen);
+                    // Only the tap outside the panel is left, because a tap inside it closed the panel during its
+                    // investigation; the investigation is not run again.
+                    await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: true,
+                        token).ConfigureAwait(false);
                 }
-                visits[screen] = visit;
-                graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
-                    report?.QuietWatch?.MovingAreas ?? []));
-
-                // A window that appeared without input is a node of its own, investigated next when it is the app's.
-                if (visit.Input?.Appeared is { } appeared && navigator.Unconfirmed is null)
+                else
                 {
-                    var (there, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
-                    var window = there is null ? null : graph.Arrive(Sign(there, package), Label(there, package)).Screen;
-                    if (window is not null && !ReferenceEquals(window, screen))
+                    investigated++;
+                    var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token)
+                        .ConfigureAwait(false);
+                    if (!visits.ContainsKey(screen))
                     {
-                        graph.AppearedOver(screen, window, appeared);
-                        marker($"Recorder app exploration {tag}: {window.Name} appeared over {screen.Name} without input.");
-                        if (window.Kind != AndroidScreenKind.OutsideApp && window.Progress == AndroidScreenProgress.NotInvestigated &&
-                            stack.IndexOf(screen) is var below and >= 0 && !stack.Contains(window))
+                        order.Add(screen);
+                    }
+                    visits[screen] = visit;
+                    graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
+                        report?.QuietWatch?.MovingAreas ?? []));
+                    if (screen.Relation == AndroidScreenRelation.Overlay && screen.OutsideTap is null && visit.Input?.Appeared is null &&
+                        navigator.Unconfirmed is null)
+                    {
+                        await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: false,
+                            token).ConfigureAwait(false);
+                    }
+
+                    // A window that appeared without input is a node of its own, investigated next when it is the app's.
+                    if (visit.Input?.Appeared is { } appeared && navigator.Unconfirmed is null)
+                    {
+                        var (there, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                        var window = there is null ? null : graph.Arrive(Sign(there, package), Label(there, package)).Screen;
+                        if (window is not null && !ReferenceEquals(window, screen))
                         {
-                            stack.RemoveRange(below + 1, stack.Count - below - 1);
-                            stack.Add(window);
-                            screen = window;
-                            current = there!;
-                            continue;
+                            graph.AppearedOver(screen, window, appeared);
+                            marker($"Recorder app exploration {tag}: {window.Name} appeared over {screen.Name} without input.");
+                            if (window.Kind != AndroidScreenKind.OutsideApp && window.Progress == AndroidScreenProgress.NotInvestigated &&
+                                stack.IndexOf(screen) is var below and >= 0 && !stack.Contains(window))
+                            {
+                                stack.RemoveRange(below + 1, stack.Count - below - 1);
+                                stack.Add(window);
+                                screen = window;
+                                current = there!;
+                                continue;
+                            }
                         }
                     }
                 }
@@ -179,8 +195,8 @@ public sealed partial class AndroidInteractionExploration
                 {
                     // A return that went elsewhere is an edge of its own, even to a screen not seen before.
                     at = graph.Arrive(Sign(here, package), Label(here, package)).Screen;
-                    graph.Record(unconfirmed.From, unconfirmed.Method == AndroidNavigationMethod.Back ? "Back" : "Launcher entry",
-                        unconfirmed.Method, at, expected: screen);
+                    graph.Record(unconfirmed.From, unconfirmed.Action, unconfirmed.Method, at, expected: screen,
+                        control: unconfirmed.Control);
                     if (at.Kind == AndroidScreenKind.OutsideApp && unconfirmed.Method == AndroidNavigationMethod.Back)
                     {
                         (here, at) = await ReopenAfterBackAsync(graph, unconfirmed.From, at, here!, modes, package, marker, progress, tag, token)
@@ -306,6 +322,10 @@ public sealed partial class AndroidInteractionExploration
             plan = full with { Candidates = full.Candidates.Where(candidate => candidate.Tap &&
                 candidate.ProposalIndex is { } index && screen.Pending.Contains(index)).ToArray(), ProposalFrame = visit.Discovery.Frame };
         }
+        if (screen.Relation == AndroidScreenRelation.Overlay && screen.Panel is { } panel && screen.Parent is { } under)
+        {
+            plan = OnPanel(plan, panel, under);
+        }
         if (plan.Candidates.Count == 0)
         {
             var reason = resume ? "the remaining taps could not be matched to the screen again" :
@@ -329,6 +349,10 @@ public sealed partial class AndroidInteractionExploration
             graph.Finish(screen, partly: true, note: "a window that appeared without input interrupted its testing again");
             return visit with { Input = report };
         }
+        if (report.BehindMethods.Count > 0)
+        {
+            screen.ReachedBehind = screen.ReachedBehind.Union(report.BehindMethods).ToArray();
+        }
         var planned = plan.Candidates.Where(candidate => candidate.Tap && candidate.Item.Enabled != false)
             .Select(candidate => candidate.ProposalIndex).OfType<int>().ToHashSet();
         var sent = report.Findings.Where(finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun)
@@ -348,6 +372,97 @@ public sealed partial class AndroidInteractionExploration
                 navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" : null);
         return visit with { Input = resume && visit.Input is { } first ? Merge(first, report) : report };
     }
+
+    /// <summary>
+    /// After a panel drawn over another screen was investigated, and while it is still open, taps once outside it, at a
+    /// point inside the window that no control of the screen behind declares a touch action at, as a person tries to
+    /// close a panel. Whether it closed is read from the tree, recorded as an edge and said in the report.
+    /// </summary>
+    private async Task OutsideTapAsync(AndroidNavigationGraph graph, AndroidScreenNode screen, IAndroidInvestigationModes modes,
+        string package, Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, bool last,
+        CancellationToken token)
+    {
+        // Straight after the investigation the phone can be elsewhere, as when a tap inside the panel closed it; the walk
+        // then comes back for this tap. When it has come back and still is not on the panel, the report says so.
+        var missed = $"A tap outside the panel was not tried, because the phone was not showing {screen.Name} when the " +
+            "recorder came back to try it.";
+        var (snapshot, at) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+        if (screen.Panel is not { } panel)
+        {
+            return;
+        }
+        if (snapshot is null || !ReferenceEquals(at, screen))
+        {
+            screen.OutsideTap = last ? missed : null;
+            return;
+        }
+        if (AndroidInWindow.OutsidePoint(snapshot, panel) is not { } box)
+        {
+            screen.OutsideTap = "No point outside the panel was clear of the controls behind it, so a tap outside it was not tried.";
+            return;
+        }
+        progress?.Report($"Tapping outside the panel on {screen.Name}. Leave the phone untouched.");
+        touched();
+        if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+        {
+            screen.OutsideTap = $"A tap outside the panel was not tried, because TalkBack could not be turned off: {off}";
+            return;
+        }
+        await _modeSettle(token).ConfigureAwait(false);
+        (snapshot, at) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+        if (snapshot is null || !ReferenceEquals(at, screen))
+        {
+            screen.OutsideTap = last ? missed : null;
+            return;
+        }
+        if (!TryPoint(snapshot, box, out var point))
+        {
+            screen.OutsideTap = "A tap outside the panel was not tried, because the point chosen outside it could not be placed on " +
+                "the phone's screen.";
+            return;
+        }
+        _lastAction = $"the tap outside the panel on {screen.Name}";
+        var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+        if (reply.Status != "dispatched" || reply.Started <= 0)
+        {
+            screen.OutsideTap = $"A tap outside the panel was not completed: {InputProblem(reply.Status)}";
+            return;
+        }
+        await _settle(token).ConfigureAwait(false);
+        var after = await SettledAsync(token).ConfigureAwait(false);
+        var arrived = after is null ? null : graph.Arrive(Sign(after, package), Label(after, package)).Screen;
+        const string action = "Tap outside the panel";
+        if (arrived is not null)
+        {
+            graph.Record(screen, action, AndroidNavigationMethod.Touch, arrived, control: new(action, box));
+        }
+        var where = $"at ({point.X}, {point.Y}), where no control behind it declared a touch action";
+        screen.OutsideTap = arrived is null ? $"After a tap outside the panel, {where}, the screen could not be read." :
+            ReferenceEquals(arrived, screen) ? $"A tap outside the panel, {where}, left it open (observation from the tree)." :
+            ReferenceEquals(arrived, screen.Parent) ? $"A tap outside the panel, {where}, closed it onto {arrived.Name} " +
+                "(observation from the tree)." :
+            $"A tap outside the panel, {where}, went to {arrived.Name} (observation from the tree).";
+        marker($"Recorder app exploration {tag}: a tap outside the panel on {screen.Name} led to {arrived?.Name ?? "a screen that could not be read"}.");
+    }
+
+    /// <summary>
+    /// The plan for a panel drawn over another screen: every pass runs, so focus stops outside the panel show whether the
+    /// screen behind can be reached, but targets outside the panel are not tapped. They are on the screen behind, where
+    /// their taps were tested, and a tap there could act on that screen while the panel is open.
+    /// </summary>
+    internal static AndroidInvestigationInventory OnPanel(AndroidInvestigationInventory plan, AndroidNodeBounds panel,
+        AndroidScreenNode under) => plan with
+    {
+        Panel = panel,
+        Candidates = plan.Candidates.Select(candidate => candidate.Tap && candidate.Item.Boxes.Count > 0 &&
+            !candidate.Item.Boxes.Any(box => AndroidInWindow.Inside(box, panel)) ?
+            candidate with
+            {
+                Tap = false,
+                TapSkipReason = $"it lies outside the panel, on {under.Name} behind it, where its taps were tested; a tap here " +
+                    "could act on that screen while the panel is open"
+            } : candidate).ToArray()
+    };
 
     /// <summary>
     /// Adds a later visit's taps to the first visit's results. Only the targets tapped on the later visit change;
@@ -605,7 +720,8 @@ public sealed partial class AndroidInteractionExploration
             }
             if (arrived is not null && ReferenceEquals(arrived, step.Expected))
             {
-                if (step.Method == AndroidNavigationMethod.Back)
+                // A tap on the tab selected before goes back down the stack, as Back does.
+                if (step.Method == AndroidNavigationMethod.Back || stack.Count > 1 && ReferenceEquals(arrived, stack[^2]))
                 {
                     stack.RemoveAt(stack.Count - 1);
                 }
@@ -802,8 +918,14 @@ public sealed partial class AndroidInteractionExploration
         /// <summary>The screen a closed dialog left the phone on, for the exploration to place itself from.</summary>
         public AndroidScreenNode? ClosedOnto { get; private set; }
 
-        /// <summary>A return the investigation has not confirmed yet: the screen it was sent from and how.</summary>
-        public (AndroidScreenNode From, AndroidNavigationMethod Method)? Unconfirmed { get; private set; }
+        /// <summary>
+        /// A return the investigation has not confirmed yet: the screen it was sent from, how, the action's name for the
+        /// graph, and for a tap on a tab, the tab tapped.
+        /// </summary>
+        public (AndroidScreenNode From, AndroidNavigationMethod Method, string Action, AndroidNavigationControl? Control)? Unconfirmed
+        {
+            get; private set;
+        }
 
         public void Stayed(AndroidNavigationControl control) =>
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, screen, control: control);
@@ -820,14 +942,53 @@ public sealed partial class AndroidInteractionExploration
                 !after.Tree.Windows.Any(entry => entry.Window.Id == before.App.Window.Id);
             var (to, found) = dialogGone ? graph.ArriveAfterDialog(screen, Below(stack, screen), Sign(after, package),
                 Label(after, package)) : graph.Arrive(Sign(after, package), Label(after, package));
+            // The same window with other content: a panel over the screen, another tab beside it, or a screen of its own.
+            var inWindow = after.PackageName == package && after.App.Window.Id == before.App.Window.Id &&
+                after.App.Window.DisplayId == before.App.Window.DisplayId;
+            var arrival = inWindow ? AndroidInWindow.Classify(before, after, control) : null;
+            if (found && arrival is not null)
+            {
+                graph.InWindow(to, screen, arrival);
+            }
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
             marker($"Recorder app exploration {tag}: a tap on {screen.Name} led to {to.Name}" + (found ? ", found now." : "."));
+            if (inWindow && ReferenceEquals(to, screen))
+            {
+                return new(null, $"Its content changed in the same window, but the tree matched {screen.Name} again by its " +
+                    "signature, so no return input was needed.")
+                {
+                    Way = "sent no return input",
+                    Then = "No return input was needed"
+                };
+            }
+            if (arrival is { Relation: AndroidScreenRelation.Tab } && to.Relation == AndroidScreenRelation.Tab &&
+                ReferenceEquals(to.Parent, screen) && to.ReturnControl is { } tab)
+            {
+                // Back on a tab leaves the screen the tabs are on; a person taps the tab that was selected instead.
+                if (Locate(after, tab) is not { } box || !TryPoint(after, box, out var point))
+                {
+                    return new($"It showed another tab, {to.Name}, and the tab selected before, \"{tab.Label}\", was not found " +
+                        "again, so the recorder did not return.", "");
+                }
+                var reply = await owner.SendAsync(after, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+                if (reply.Status != "dispatched" || reply.Started <= 0)
+                {
+                    return new(InputProblem(reply.Status), "");
+                }
+                await owner._settle(token).ConfigureAwait(false);
+                Unconfirmed = (to, AndroidNavigationMethod.Touch, tab.Label, tab);
+                return new(null, "Android accepted the tap.")
+                {
+                    Way = $"tapped \"{tab.Label}\", the tab selected before",
+                    Then = $"\"{tab.Label}\", the tab selected before, was then tapped"
+                };
+            }
             if (to.Kind == AndroidScreenKind.OutsideApp)
             {
                 var reopened = await modes.ReopenAsync(package, token).ConfigureAwait(false);
                 if (reopened.Problem is null)
                 {
-                    Unconfirmed = (to, AndroidNavigationMethod.Launcher);
+                    Unconfirmed = (to, AndroidNavigationMethod.Launcher, "Launcher entry", null);
                 }
                 return reopened;
             }
@@ -870,7 +1031,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 return new(problem, "");
             }
-            Unconfirmed = (to, AndroidNavigationMethod.Back);
+            Unconfirmed = (to, AndroidNavigationMethod.Back, "Back", null);
             return new(null, "Android accepted the Back key.")
             {
                 Way = "sent Back on the screen the tap opened",
@@ -883,8 +1044,7 @@ public sealed partial class AndroidInteractionExploration
         {
             if (Unconfirmed is { } sent)
             {
-                graph.Record(sent.From, sent.Method == AndroidNavigationMethod.Back ? "Back" : "Launcher entry", sent.Method, screen,
-                    expected: screen);
+                graph.Record(sent.From, sent.Action, sent.Method, screen, expected: screen, control: sent.Control);
                 Unconfirmed = null;
             }
         }

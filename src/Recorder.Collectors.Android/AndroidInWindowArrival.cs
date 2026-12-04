@@ -1,0 +1,373 @@
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>How a screen found in the same Android window as the screen it was reached from relates to that screen.</summary>
+public enum AndroidScreenRelation
+{
+    /// <summary>A screen of its own, or a change in the same window that is neither a panel nor a tab.</summary>
+    None,
+
+    /// <summary>A panel drawn inside the window over the screen it opened from, such as a modal or a bottom sheet.</summary>
+    Overlay,
+
+    /// <summary>The content of another tab, beside the screen whose tab was selected before.</summary>
+    Tab
+}
+
+/// <summary>
+/// What a tap that kept the app in the same Android window changed there. Relation says whether it looks like a
+/// panel over the screen or another tab beside it; Signals are the reasons, each marked as observation, measurement
+/// or declaration. All of it is inference from the trees and the pictures before and after the tap.
+/// </summary>
+public sealed record AndroidInWindowArrival(AndroidScreenRelation Relation, IReadOnlyList<string> Signals)
+{
+    /// <summary>For an overlay, the panel's area on the screen, in phone pixels.</summary>
+    public AndroidNodeBounds? Panel { get; init; }
+
+    /// <summary>For a tab, the tab that was selected before, which a person taps to go back.</summary>
+    public AndroidNavigationControl? ReturnControl { get; init; }
+
+    /// <summary>For an overlay over a darkened background, the median darkening outside the panel, as a percentage.</summary>
+    public int? Darkened { get; init; }
+
+    /// <summary>For an overlay, how many nodes of the screen behind it Android still reported as important for accessibility.</summary>
+    public int BehindInTree { get; init; }
+}
+
+/// <summary>
+/// General rules for a tap that kept the app in the same Android window but changed what the window shows, as
+/// single-activity, Compose and Flutter apps do for every screen, and as in-window modals, bottom sheets and tabs do.
+/// None of the rules name an app, a fixture or a toolkit; class names are used only as declarations.
+/// </summary>
+internal static class AndroidInWindow
+{
+    private const int CoverPercent = 90;
+    private const int PanelPercent = 80;
+
+    /// <summary>
+    /// Whether the tree's shape changed between two reads of the same window, with nodes inside the moving areas left
+    /// out. False for a partial tree, a different window or another app; the caller handles those.
+    /// </summary>
+    internal static bool Changed(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,
+        IReadOnlyList<AndroidNodeBounds> moving)
+    {
+        if (after.PackageName != before.PackageName || after.App.Window.Id != before.App.Window.Id ||
+            Partial(before) || Partial(after))
+        {
+            return false;
+        }
+        var was = AndroidScreenSignature.Of(before.App, before.PackageName, before.Tree.Windows);
+        var now = AndroidScreenSignature.Of(after.App, after.PackageName, after.Tree.Windows);
+        return was.ShapeWithout(moving) != now.ShapeWithout(moving);
+    }
+
+    /// <summary>Whether the node declares that it expands or collapses content in place, by its state or its actions.</summary>
+    internal static bool Discloses(AndroidTreeNode node) =>
+        node.ExpandedState is > 0 || node.Actions.Any(action => action.Id is 262144 or 524288);
+
+    /// <summary>The one visible node in the snapshot that matches the control's class, view id, text and description.</summary>
+    internal static AndroidTreeNode? NodeOf(AndroidInteractionSnapshot snapshot, AndroidNavigationControl control) =>
+        !control.HasNode ? null : (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser &&
+            node.ClassName == control.ClassName && node.ViewId == control.ViewId && node.Text == control.Text &&
+            node.ContentDescription == control.Description).Take(2).ToArray() is [var only] ? only : null;
+
+    /// <summary>
+    /// Says whether an in-window change is another tab, a panel over the screen, or neither. A tab: the tapped node
+    /// became selected and the one sibling of the same class under the same parent that was selected stopped being so,
+    /// with the parent in place. A panel: a new pane title, a new dismissable node, a new layer over at least 90% of the
+    /// window holding a smaller new container, or the picture outside a new container darkened evenly.
+    /// </summary>
+    internal static AndroidInWindowArrival Classify(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,
+        AndroidNavigationControl? tapped)
+    {
+        var was = before.App.Items?.Nodes ?? [];
+        var now = after.App.Items?.Nodes ?? [];
+        if (tapped is not null && Tab(before, after, tapped, was, now) is { } tab)
+        {
+            return tab;
+        }
+        var window = after.App.Window.Bounds;
+        // The app's own content may not fill its window, as under a status bar it leaves alone, so sizes are measured
+        // against the largest node the screen showed before the tap, inside the window.
+        var content = was.Where(node => node.VisibleToUser).Select(node => Clip(node.Bounds, window))
+            .OrderByDescending(Area).FirstOrDefault() is { } largest && Area(largest) > 0 ? largest : window;
+        var added = Added(was, now);
+        var signals = new List<string>();
+        AndroidNodeBounds? panel = null;
+        var titles = was.Select(node => node.PaneTitle).Where(title => !string.IsNullOrWhiteSpace(title)).ToHashSet();
+        if (now.FirstOrDefault(node => node.VisibleToUser && !string.IsNullOrWhiteSpace(node.PaneTitle) &&
+            !titles.Contains(node.PaneTitle)) is { } titled)
+        {
+            panel = Clip(titled.Bounds, window);
+            signals.Add($"a node with the pane title \"{Clean(titled.PaneTitle)}\" appeared (observation from the tree)");
+        }
+        var dismissable = was.Where(node => node.Dismissable).Select(Identity).ToHashSet();
+        if (now.FirstOrDefault(node => node.VisibleToUser && node.Dismissable && !dismissable.Contains(Identity(node))) is { } dismiss)
+        {
+            panel ??= Clip(dismiss.Bounds, window);
+            signals.Add($"a node Android reports as dismissable appeared, {Kind(dismiss)} (observation from the tree)");
+        }
+        var children = now.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
+        var addedIds = added.Select(node => node.Index).ToHashSet();
+        foreach (var layer in added.Where(node => Percent(node.Bounds, content) >= CoverPercent).OrderBy(node => node.Index))
+        {
+            var inner = Below(layer, children).Where(node => addedIds.Contains(node.Index) && node.VisibleToUser &&
+                Percent(node.Bounds, content) is > 0 and < PanelPercent).OrderByDescending(node => Area(node.Bounds)).FirstOrDefault();
+            if (inner is not null)
+            {
+                panel ??= Clip(inner.Bounds, window);
+                signals.Add($"a new {Kind(layer)} covering {Percent(layer.Bounds, content)}% of the screen appeared, holding a new " +
+                    $"{Kind(inner)} over {Percent(inner.Bounds, content)}% of it (observation from the tree)");
+                break;
+            }
+        }
+        if (panel is null && added.Count > 0)
+        {
+            var union = added.Select(node => node.Bounds).Aggregate((a, b) =>
+                new AndroidNodeBounds(Math.Min(a.Left, b.Left), Math.Min(a.Top, b.Top), Math.Max(a.Right, b.Right), Math.Max(a.Bottom, b.Bottom)));
+            if (Percent(union, content) is > 0 and < PanelPercent)
+            {
+                panel = Clip(union, window);
+            }
+        }
+        int? darkened = null;
+        if (panel is { } area && before.HasScreenCoordinates && after.HasScreenCoordinates &&
+            before.Frame is { } old && after.Frame is { } next && Darker(old, next, window, area) is { } percent)
+        {
+            darkened = percent;
+            signals.Add($"the picture outside it was evenly about {percent}% darker than before the tap (measurement from the pictures)");
+        }
+        if (signals.Count == 0 || panel is null)
+        {
+            return new(AndroidScreenRelation.None, []);
+        }
+        foreach (var named in added.Where(node => node.ClassName is { } name &&
+            (name.Contains("Dialog", StringComparison.Ordinal) || name.Contains("BottomSheet", StringComparison.Ordinal))).Take(1))
+        {
+            signals.Add($"its class name, {named.ClassName}, names a dialog or bottom sheet (declaration)");
+        }
+        var behind = now.Count(node => node.VisibleToUser && node.ImportantForAccessibility && !addedIds.Contains(node.Index) &&
+            !Inside(node.Bounds, panel) && !AndroidInteractionInventory.Contains(node.Bounds, panel));
+        return new(AndroidScreenRelation.Overlay, signals) { Panel = panel, Darkened = darkened, BehindInTree = behind };
+    }
+
+    private static AndroidInWindowArrival? Tab(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,
+        AndroidNavigationControl tapped, IReadOnlyList<AndroidTreeNode> was, IReadOnlyList<AndroidTreeNode> now)
+    {
+        if (NodeOf(before, tapped) is not { Selected: false, Parent: { } parent } node)
+        {
+            return null;
+        }
+        var holder = was.FirstOrDefault(entry => entry.Index == parent);
+        var selected = was.Where(entry => entry.Parent == parent && entry.Index != node.Index && entry.ClassName == node.ClassName &&
+            entry.Selected).Take(2).ToArray();
+        if (holder is null || selected is not [var previous])
+        {
+            return null;
+        }
+        AndroidTreeNode? Again(AndroidTreeNode of) => now.Where(entry => entry.VisibleToUser && entry.ClassName == of.ClassName &&
+            entry.ViewId == of.ViewId && entry.Text == of.Text && entry.ContentDescription == of.ContentDescription).Take(2).ToArray()
+            is [var only] ? only : null;
+        var holderNow = now.FirstOrDefault(entry => entry.ClassName == holder.ClassName && entry.ViewId == holder.ViewId &&
+            entry.Bounds == holder.Bounds);
+        if (Again(node) is not { Selected: true } nowSelected || Again(previous) is not { Selected: false } nowPrevious ||
+            holderNow is null || nowSelected.Parent != holderNow.Index || nowPrevious.Parent != holderNow.Index)
+        {
+            return null;
+        }
+        var back = new AndroidNavigationControl(Words(previous) ?? Kind(previous), previous.Bounds)
+        {
+            ClassName = previous.ClassName,
+            ViewId = previous.ViewId,
+            Text = previous.Text,
+            Description = previous.ContentDescription
+        };
+        return new(AndroidScreenRelation.Tab,
+        [
+            $"{Quoted(Words(node)) ?? "the tapped item"} became selected and {Quoted(back.Label)}, selected before it, did not stay selected " +
+                "(observation from the trees)",
+            $"both are {Kind(node)} items of one {Kind(holder)}, which stayed in place (observation from the trees)"
+        ]) { ReturnControl = back };
+    }
+
+    /// <summary>
+    /// The median darkening outside the panel, as a percentage, when the picture there is uniformly darker after the
+    /// tap than before: most sampled points darker by a similar ratio, as a darkening layer drawn over the screen makes them.
+    /// Null when too few points can be compared or the change is not even. Pixels are phone pixels.
+    /// </summary>
+    internal static int? Darker(AndroidLivePreviewFrame before, AndroidLivePreviewFrame after, AndroidNodeBounds window,
+        AndroidNodeBounds panel)
+    {
+        if (before.Width != after.Width || before.Height != after.Height || before.Rgb.Length != after.Rgb.Length ||
+            before.Rgb.Length != (long)before.Width * before.Height * 3)
+        {
+            return null;
+        }
+        var old = before.Rgb.Span;
+        var next = after.Rgb.Span;
+        var ratios = new List<double>();
+        var samples = 0;
+        for (var y = Math.Max(0, window.Top) + 8; y < Math.Min(before.Height, window.Bottom) - 8; y += 16)
+        {
+            for (var x = Math.Max(0, window.Left) + 8; x < Math.Min(before.Width, window.Right) - 8; x += 16)
+            {
+                if (x >= panel.Left - 16 && x < panel.Right + 16 && y >= panel.Top - 16 && y < panel.Bottom + 16)
+                {
+                    continue;
+                }
+                var i = (y * before.Width + x) * 3;
+                var was = Luma(old[i], old[i + 1], old[i + 2]);
+                if (was < 24)
+                {
+                    continue;
+                }
+                samples++;
+                ratios.Add(Luma(next[i], next[i + 1], next[i + 2]) / was);
+            }
+        }
+        if (samples < 40)
+        {
+            return null;
+        }
+        var darker = ratios.Where(ratio => ratio is >= 0.2 and <= 0.85).OrderBy(ratio => ratio).ToArray();
+        if (darker.Length < samples * 0.8)
+        {
+            return null;
+        }
+        var low = darker[darker.Length / 10];
+        var high = darker[darker.Length * 9 / 10];
+        if (high - low > 0.25)
+        {
+            return null;
+        }
+        return (int)Math.Round((1 - darker[darker.Length / 2]) * 100);
+
+        static double Luma(byte r, byte g, byte b) => 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+
+    /// <summary>
+    /// A point inside the window and outside the panel, for a tap that tests whether tapping outside closes it, as a
+    /// person would try. The point is not on any node that declares a touch action, except nodes that hold the whole
+    /// panel, such as a darkening layer, and is as far as possible from the panel's controls and the screen's. Null when none.
+    /// </summary>
+    internal static AndroidNodeBounds? OutsidePoint(AndroidInteractionSnapshot snapshot, AndroidNodeBounds panel)
+    {
+        var window = snapshot.App.Window.Bounds;
+        var actionable = (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser &&
+            (node.Clickable || node.LongClickable || node.Checkable || node.Editable || node.ContextClickable ||
+                node.Actions.Any(action => action.Id is 16 or 32)) &&
+            !AndroidInteractionInventory.Contains(node.Bounds, panel)).Select(node => node.Bounds).ToArray();
+        var covered = snapshot.Occluders;
+        (int X, int Y, double Gap)? best = null;
+        for (var y = window.Top + 48; y < window.Bottom - 48; y += 24)
+        {
+            for (var x = window.Left + 32; x < window.Right - 32; x += 24)
+            {
+                if (x >= panel.Left - 48 && x < panel.Right + 48 && y >= panel.Top - 48 && y < panel.Bottom + 48 ||
+                    actionable.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom) ||
+                    covered.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom))
+                {
+                    continue;
+                }
+                var gap = actionable.Append(panel).Min(box => Distance(x, y, box));
+                if (best is null || gap > best.Value.Gap)
+                {
+                    best = (x, y, gap);
+                }
+            }
+        }
+        return best is { } point ? new(point.X - 1, point.Y - 1, point.X + 2, point.Y + 2) : null;
+
+        static double Distance(int x, int y, AndroidNodeBounds box)
+        {
+            var dx = Math.Max(0, Math.Max(box.Left - x, x - box.Right));
+            var dy = Math.Max(0, Math.Max(box.Top - y, y - box.Bottom));
+            return Math.Sqrt((double)dx * dx + (double)dy * dy);
+        }
+    }
+
+    /// <summary>
+    /// Whether the later tree kept every node of the earlier one, by class and view id, and only added nodes, as content
+    /// that grows in place does; navigation replaces content. Nodes inside the moving areas are left out.
+    /// </summary>
+    internal static bool Grew(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, IReadOnlyList<AndroidNodeBounds> moving)
+    {
+        var was = AndroidScreenSignature.Of(before.App, before.PackageName, before.Tree.Windows).Kept(moving);
+        var now = AndroidScreenSignature.Of(after.App, after.PackageName, after.Tree.Windows).Kept(moving);
+        var left = now.GroupBy(node => (node.ClassName, node.ViewId)).ToDictionary(group => group.Key, group => group.Count());
+        foreach (var node in was)
+        {
+            if (!left.TryGetValue((node.ClassName, node.ViewId), out var count) || count == 0)
+            {
+                return false;
+            }
+            left[(node.ClassName, node.ViewId)] = count - 1;
+        }
+        return now.Count > was.Count;
+    }
+
+    /// <summary>Whether a box's centre lies inside the panel.</summary>
+    internal static bool Inside(AndroidNodeBounds box, AndroidNodeBounds panel)
+    {
+        var (x, y) = ((box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2);
+        return x >= panel.Left && x < panel.Right && y >= panel.Top && y < panel.Bottom;
+    }
+
+    /// <summary>The nodes of the later tree with no match in the earlier one, by class, view id, text, description and bounds.</summary>
+    internal static IReadOnlyList<AndroidTreeNode> Added(IReadOnlyList<AndroidTreeNode> was, IReadOnlyList<AndroidTreeNode> now)
+    {
+        var left = was.GroupBy(Identity).ToDictionary(group => group.Key, group => group.Count());
+        var added = new List<AndroidTreeNode>();
+        foreach (var node in now)
+        {
+            var key = Identity(node);
+            if (left.TryGetValue(key, out var count) && count > 0)
+            {
+                left[key] = count - 1;
+            }
+            else
+            {
+                added.Add(node);
+            }
+        }
+        return added;
+    }
+
+    private static (string?, string?, string?, string?, AndroidNodeBounds) Identity(AndroidTreeNode node) =>
+        (node.ClassName, node.ViewId, node.Text, node.ContentDescription, node.Bounds);
+
+    private static IEnumerable<AndroidTreeNode> Below(AndroidTreeNode node, ILookup<int, AndroidTreeNode> children)
+    {
+        foreach (var child in children[node.Index])
+        {
+            yield return child;
+            foreach (var deeper in Below(child, children))
+            {
+                yield return deeper;
+            }
+        }
+    }
+
+    private static bool Partial(AndroidInteractionSnapshot snapshot) =>
+        snapshot.App.Items is not { } items || items.Truncated || items.MissingChildren > 0 || snapshot.Tree.EarlierUpdateMissing;
+
+    private static long Area(AndroidNodeBounds box) => Math.Max(0L, box.Right - box.Left) * Math.Max(0L, box.Bottom - box.Top);
+
+    private static int Percent(AndroidNodeBounds box, AndroidNodeBounds window) =>
+        Area(window) == 0 || AndroidInteractionInventory.Intersection(box, window) is not { } shown ? 0 :
+            (int)(Area(shown) * 100 / Area(window));
+
+    private static AndroidNodeBounds Clip(AndroidNodeBounds box, AndroidNodeBounds window) =>
+        AndroidInteractionInventory.Intersection(box, window) ?? box;
+
+    private static string Kind(AndroidTreeNode node) =>
+        node.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "node";
+
+    private static string? Words(AndroidTreeNode node) => Clean(node.Text) ?? Clean(node.ContentDescription);
+
+    private static string? Quoted(string? text) => text is null ? null : $"\"{text}\"";
+
+    private static string? Clean(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null : string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+}

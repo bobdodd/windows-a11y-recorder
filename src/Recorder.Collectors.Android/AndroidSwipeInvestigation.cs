@@ -100,6 +100,7 @@ public sealed partial class AndroidInteractionExploration
             if (hit is { } focus)
             {
                 observed++;
+                viewport.NoteBehind("TalkBack swipe", $"Swipe {step} ({(useRight ? "right" : "left")})", focus.Node, focus.Event, focus.Tree);
                 var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport);
                 if (targets.Count > 0)
                 {
@@ -381,6 +382,7 @@ public sealed partial class AndroidInteractionExploration
         int swipes = 0, stops = 0, matched = 0;
         void Credit((AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved) focus, string how)
         {
+            viewport.NoteBehind("TalkBack swipe", char.ToUpperInvariant(how[0]) + how[1..], focus.Node, focus.Event, focus.Tree);
             var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport);
             matched += targets.Count > 0 ? 1 : 0;
             foreach (var target in targets)

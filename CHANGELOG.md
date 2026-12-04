@@ -799,6 +799,39 @@ Changes on `main` since 1.1.0, not yet released.
     selected state, with content of a different shape on each.
   The README gives the graph expected today, with each panel and tab
   a screen of its own, and what changes with stage 2.
+- Screens drawn inside the app's own window, as in-window panels,
+  bottom sheets and tabs are, are now found and tested. The run on the
+  fixture's Overlays and Tabs screens showed that the recorder checked
+  only the window and the app to decide whether a tap had left the
+  screen, so these changes were recorded as staying on it. Testing of
+  the reachable panel stopped at the picture check, and after the
+  Details tab the tester was asked for home. The README's earlier
+  expectation that each panel and tab would be a screen of its own was
+  wrong for the same reason.
+  - After a tap that keeps the same window, the tree's shape is
+    compared with the one before, leaving out areas that move by
+    themselves and controls that only expand or collapse. Content that
+    only grew in place stays on the screen.
+  - A panel is found by a new pane title, a new node that can be
+    dismissed, a new layer over the screen holding a smaller container,
+    or new nodes covering a small part of it. The picture outside the
+    panel is measured against the one before to say whether it was
+    evenly darkened. Class names such as dialog are declarations only.
+  - A panel is an overlay, "Overlay N", under the screen it opened
+    over. Its targets outside the panel are not tapped. Every pass
+    runs, and a swipe, Explore by Touch or Tab stop on the screen
+    behind is reported as "Reached behind the panel"; a darkened
+    background that was reached is listed for review. One tap is then
+    tried outside the panel, and the report says whether it closed it.
+  - A tapped item that becomes selected while the one selected before
+    it, in the same parent, stops being selected makes a tab beside
+    the screen it came from. The walk goes back by tapping the tab
+    selected before, because Back would leave the screen the tabs are
+    on.
+  - The report's navigation section has a "Screen hierarchy" list:
+    each screen's path from home, with panels, tabs, children
+    confirmed by Back, item screens of a list and dialogs, marked as
+    inference.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

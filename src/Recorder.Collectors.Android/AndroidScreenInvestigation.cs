@@ -22,6 +22,12 @@ public sealed record AndroidInvestigationInventory(IReadOnlyList<AndroidInvestig
     /// investigated again after an interruption with its first proposals.
     /// </summary>
     public AndroidLivePreviewFrame? ProposalFrame { get; init; }
+
+    /// <summary>
+    /// On a panel drawn over another screen in the same window, the panel's area. Focus stops outside it are on the
+    /// screen behind, and are listed for review; targets outside it are not tapped, as they belong to that screen.
+    /// </summary>
+    public AndroidNodeBounds? Panel { get; init; }
 }
 
 public sealed record AndroidInvestigationFinding(AndroidInteractionCandidate Item,
@@ -99,6 +105,13 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// reachable but not shown, for manual review.
     /// </summary>
     public IReadOnlyList<string> HiddenStops { get; init; } = [];
+    /// <summary>
+    /// On a panel drawn over another screen, swipe, Explore by Touch and Tab stops on nodes outside the panel: the screen
+    /// behind could still be reached while the panel was open, for manual review.
+    /// </summary>
+    public IReadOnlyList<string> BehindPanel { get; init; } = [];
+    /// <summary>The methods that reached the screen behind the panel, in words, for the navigation section.</summary>
+    public IReadOnlyList<string> BehindMethods { get; init; } = [];
 }
 
 public sealed partial class AndroidInteractionExploration
@@ -265,7 +278,8 @@ public sealed partial class AndroidInteractionExploration
             var viewport = guardedViewport = new InvestigationViewport(start, original, modelProposalsOnly ? rows : null)
             {
                 ProposalFrame = found.ProposalFrame is { } proposalFrame && (proposalFrame.Width, proposalFrame.Height) == (start.Frame?.Width, start.Frame?.Height) ?
-                    proposalFrame : start.Frame
+                    proposalFrame : start.Frame,
+                Panel = found.Panel
             };
             await WatchAsync(viewport, start, progress, token).ConfigureAwait(false);
             var verifiedStart = await VerifyAsync(viewport, start.Cursor, token, beforeInput: true).ConfigureAwait(false);
@@ -402,6 +416,7 @@ public sealed partial class AndroidInteractionExploration
                         if (focus is { } hit && AndroidInteractionInventory.Contains(hit.Node.Bounds,
                             new(point.X, point.Y, point.X + 1, point.Y + 1)))
                         {
+                            viewport.NoteBehind("Explore by Touch", $"Explore by Touch at ({point.X}, {point.Y})", hit.Node, hit.Event, hit.Tree);
                             var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly, viewport);
                             if (modelProposalsOnly)
                             {
@@ -633,6 +648,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         foreach (var stop in stops)
                         {
+                            viewport.NoteBehind("Tab", $"Tab {step}", stop.Node, stop.Event, stop.Tree);
                             foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly, viewport))
                             {
                                 matched.Tabbed();
@@ -820,6 +836,15 @@ public sealed partial class AndroidInteractionExploration
                         await _motionSettle(token).ConfigureAwait(false);
                         left = LeftScreen(before, Capture());
                     }
+                    var inWindow = false;
+                    if (left is null && host is not null && after is not null &&
+                        await InWindowChangeAsync(viewport, before, after, box, targets, original, token).ConfigureAwait(false))
+                    {
+                        // The app stayed in its window but now shows other content there, as single-activity apps,
+                        // in-window panels and tabs do: the screen under test has gone, so the return is checked as for another window.
+                        left = InWindowLeft;
+                        inWindow = true;
+                    }
                     var afterMotion = modelProposalsOnly && after is not null ? viewport.MotionAt(_preview, after) : null;
                     var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly,
                         beforeMotion, afterMotion, viewport.WatchedAreas);
@@ -858,7 +883,7 @@ public sealed partial class AndroidInteractionExploration
                         try
                         {
                             (phase, way) = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token,
-                                host, control).ConfigureAwait(false);
+                                host, control, inWindow).ConfigureAwait(false);
                             var back = phase.Frame?.PhoneNanoseconds ?? PhoneNow();
                             viewport.Watch?.Returned(back);
                             _preview.ResumeSlides(back);
@@ -1015,8 +1040,42 @@ public sealed partial class AndroidInteractionExploration
             StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null,
             QuietWatch = guardedViewport?.Watch is { } watch ? WatchReport(watch, rows) : null,
             Appeared = appeared,
-            HiddenStops = hidden.ToArray()
+            HiddenStops = hidden.ToArray(),
+            BehindPanel = guardedViewport?.Behind.ToArray() ?? [],
+            BehindMethods = guardedViewport?.BehindMethods.ToArray() ?? []
         };
+    }
+
+    internal const string InWindowLeft = "the app's window changed to show other content, another screen or a panel, in the same window";
+
+    /// <summary>
+    /// Whether a tap that kept the app in its window changed the window's content enough to be another screen, a panel or
+    /// a tab: the tree's shape changed outside the moving areas. Not when a tapped node declares that it expands or
+    /// collapses content in place, nor when the tree only grew, keeping every node it had and adding more, as content
+    /// that grows in place does unless the new nodes form a panel. When the shape is unchanged but the picture changed
+    /// beyond the target, the tree is read again once the picture has had time to settle.
+    /// </summary>
+    private async Task<bool> InWindowChangeAsync(InvestigationViewport viewport, AndroidInteractionSnapshot before,
+        AndroidInteractionSnapshot after, AndroidNodeBounds box, IReadOnlyList<Finding> targets, AndroidLiveTreeItems original,
+        CancellationToken token)
+    {
+        var controls = targets.Select(target => ControlOf(target, original, box)).ToArray();
+        if (controls.Any(control => AndroidInWindow.NodeOf(before, control) is { } node && AndroidInWindow.Discloses(node)))
+        {
+            return false;
+        }
+        var changed = AndroidInWindow.Changed(before, after, viewport.WatchedAreas);
+        if (!changed && before.Frame is { } was && after.Frame is { } now &&
+            FrameChangedOutside(was, now, before.App.Window.Bounds, box, null, viewport.WatchedAreas))
+        {
+            await _motionSettle(token).ConfigureAwait(false);
+            if (Capture() is { } later)
+            {
+                (after, changed) = (later, AndroidInWindow.Changed(before, later, viewport.WatchedAreas));
+            }
+        }
+        return changed && (AndroidInWindow.Classify(before, after, controls[0]).Relation != AndroidScreenRelation.None ||
+            !AndroidInWindow.Grew(before, after, viewport.WatchedAreas));
     }
 
     /// <summary>
@@ -1037,7 +1096,7 @@ public sealed partial class AndroidInteractionExploration
     private async ValueTask<(AndroidInteractionSnapshot Verified, AndroidReopenResult Way)> ReturnAsync(InvestigationViewport viewport,
         IAndroidInvestigationModes? modes, AndroidInteractionSnapshot before, AndroidInteractionPoint point, AndroidNodeBounds box,
         long? click, string tag, Func<string, bool> marker, IProgress<string>? progress, CancellationToken token,
-        IAndroidNavigationHost? host = null, AndroidNavigationControl? control = null)
+        IAndroidNavigationHost? host = null, AndroidNavigationControl? control = null, bool inWindow = false)
     {
         // The stop reason is also written to the ending marker, so it never names the app that came to the front.
         var tap = $"The direct tap at ({point.X}, {point.Y}) left the screen under test; the target's touch result says what came to the front.";
@@ -1081,7 +1140,7 @@ public sealed partial class AndroidInteractionExploration
         for (var attempt = 0; attempt < 3; attempt++)
         {
             current = Capture();
-            mismatch = ReturnMismatch(viewport, current, reopened.ByBack) ??
+            mismatch = ReturnMismatch(viewport, current, reopened.ByBack, inWindow) ??
                 (current!.HasScreenCoordinates ? null : "no phone picture from after the app window's last change was received");
             if (mismatch is null)
             {
@@ -1112,7 +1171,8 @@ public sealed partial class AndroidInteractionExploration
         }
     }
 
-    private static string? ReturnMismatch(InvestigationViewport viewport, AndroidInteractionSnapshot? current, bool byBack = false)
+    private static string? ReturnMismatch(InvestigationViewport viewport, AndroidInteractionSnapshot? current, bool byBack = false,
+        bool inWindow = false)
     {
         var start = viewport.Start;
         if (current is null)
@@ -1138,8 +1198,14 @@ public sealed partial class AndroidInteractionExploration
         {
             return "the app window had moved or resized";
         }
-        return viewport.ProposalsOnly && (window.ParentId != start.App.Window.ParentId || window.Title != start.App.Window.Title) ?
-            "the app window's title or parent had changed" : null;
+        if (viewport.ProposalsOnly && (window.ParentId != start.App.Window.ParentId || window.Title != start.App.Window.Title))
+        {
+            return "the app window's title or parent had changed";
+        }
+        // The tap changed the content of the same window, so the window alone does not show the return.
+        return inWindow && AndroidInWindow.Changed(start, current, viewport.WatchedAreas) ?
+            "the app's window still showed content whose Android tree differs in shape from the starting screen's, outside its " +
+                "moving areas" : null;
     }
 
     private async ValueTask<AndroidInteractionSnapshot> VerifyAsync(InvestigationViewport viewport, long since, CancellationToken token,
@@ -2116,6 +2182,38 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>The picture the model's proposals were read from.</summary>
         public AndroidLivePreviewFrame? ProposalFrame { get; init; }
+
+        /// <summary>On a panel drawn over another screen in the same window, the panel's area; null otherwise.</summary>
+        public AndroidNodeBounds? Panel { get; init; }
+
+        /// <summary>Focus stops outside the panel, on the screen behind it, in words for the review list.</summary>
+        public List<string> Behind { get; } = [];
+
+        /// <summary>The methods that reached the screen behind the panel, in the order first seen.</summary>
+        public List<string> BehindMethods { get; } = [];
+
+        private readonly HashSet<(string, string?, string?, string?, string?, AndroidNodeBounds)> _behind = [];
+
+        /// <summary>
+        /// Notes a focus stop outside the panel, on the screen behind it: a node whose centre is outside the panel and
+        /// that does not hold the whole panel, as the window's own containers do. Each node is listed once per method.
+        /// </summary>
+        public void NoteBehind(string method, string how, AndroidTreeNode node, long focusEvent, long tree)
+        {
+            if (Panel is not { } panel || !node.VisibleToUser || AndroidInWindow.Inside(node.Bounds, panel) ||
+                AndroidInteractionInventory.Contains(node.Bounds, panel) ||
+                !_behind.Add((method, node.ClassName, node.ViewId, node.Text, node.ContentDescription, node.Bounds)))
+            {
+                return;
+            }
+            if (!BehindMethods.Contains(method))
+            {
+                BehindMethods.Add(method);
+            }
+            var kind = node.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "node";
+            Behind.Add($"{how} reached {AndroidTalkBackExploration.ItemLabel(node)} ({kind}), outside the panel, on the screen " +
+                $"behind it (observation from the focus event {focusEvent} and tree {tree}).");
+        }
 
         /// <summary>The quiet watch, once it has run.</summary>
         public AndroidQuietWatch? Watch { get; private set; }

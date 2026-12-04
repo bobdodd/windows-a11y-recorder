@@ -930,6 +930,21 @@ slice's full test goes into a validation plan,
   showed a click whose source Android read while the screen slid away,
   with bounds below the display; it is matched the same way, by window,
   class and text, when the source's other fields agree with the node.
+  The run at cdb5136 on the fixture's Overlays and Tabs screens showed
+  that leaving a screen was checked only by window and package, so a
+  panel or tab drawn in the same window was recorded as staying: the
+  reachable panel stopped testing at the picture check, and the Details
+  tab's change left the walk on a screen it could not name, so the
+  tester was asked for home. A tap that keeps the window now compares
+  the tree's shape, outside areas that move by themselves and controls
+  that only expand in place, and treats the change as a new screen when
+  it is an overlay or a tab, or did not just grow in place
+  (`AndroidInWindow.Changed`, `Classify`). An overlay is a node named
+  "Overlay N" under the screen it opened over; targets outside its panel
+  are not tapped there, its passes record stops that reach the screen
+  behind, and one tap is tried outside the panel. A tab is a node beside
+  the tab selected before it, and the walk returns to that by tapping
+  it, not by Back. The report adds a "Screen hierarchy" list.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

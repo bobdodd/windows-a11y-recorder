@@ -123,8 +123,16 @@ internal static class AndroidInteractionReportDocument
                 "can hold different nodes, so the screen is the same whichever slide it shows. Back was sent only on app screens " +
                 "other than home, and every arrival was checked. Returns by the launcher entry or the tester are the " +
                 "recorder's, not the app's. A screen reached with Back counts as reached by each method that reached the " +
-                "screen Back was sent from, because Back is open to every user.");
+                "screen Back was sent from, because Back is open to every user. A tap that keeps the app in the same Android " +
+                "window but changes its tree's shape reaches another screen there, as in single-activity apps: a new panel " +
+                "over the screen is an overlay, and a newly selected tab is a tab beside the one selected before, which is " +
+                "tapped to return, since Back would leave the screen the tabs are on. Tabs whose content has the same shape " +
+                "stay one screen. This is inference, and each screen's line gives its reasons.");
             blocks.List(graph.Describe());
+            blocks.Heading(3, "Screen hierarchy");
+            blocks.Paragraph("Each screen with the path to it from home, and how it relates to the screen above it, inferred " +
+                "from the actions that reached it.");
+            blocks.List(graph.Hierarchy());
         }
         foreach (var visit in exploration.Screens)
         {

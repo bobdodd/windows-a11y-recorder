@@ -95,10 +95,48 @@ public sealed class AndroidScreenNode
     /// <summary>True while the screen waits to be investigated again from the start.</summary>
     public bool Restarting { get; internal set; }
 
+    /// <summary>
+    /// For a screen first found in the same Android window as the screen it was reached from, whether it looks like a
+    /// panel over that screen or another tab beside it. Inference, stated in the report; not part of the signature.
+    /// </summary>
+    public AndroidScreenRelation Relation { get; internal set; }
+
+    /// <summary>For an overlay or a tab, the screen it was found from: the screen under the panel, or the tab beside it.</summary>
+    public AndroidScreenNode? Parent { get; internal set; }
+
+    /// <summary>For an overlay, the panel's area on the screen, in phone pixels.</summary>
+    public AndroidNodeBounds? Panel { get; internal set; }
+
+    /// <summary>For a tab, the tab that was selected on its parent, which is tapped to go back.</summary>
+    public AndroidNavigationControl? ReturnControl { get; internal set; }
+
+    /// <summary>The reasons the relation was inferred, each marked as observation, measurement or declaration.</summary>
+    public IReadOnlyList<string> RelationSignals { get; internal set; } = [];
+
+    /// <summary>For an overlay over a darkened background, the median darkening outside the panel, as a percentage.</summary>
+    public int? Darkened { get; internal set; }
+
+    /// <summary>For an overlay, how many nodes of the screen behind it Android still reported as important for accessibility.</summary>
+    public int BehindInTree { get; internal set; }
+
+    /// <summary>For an overlay, the input methods that reached the screen behind the panel while it was open.</summary>
+    public IReadOnlyList<string> ReachedBehind { get; internal set; } = [];
+
+    /// <summary>For an overlay, what a tap outside the panel did, for the report; null when it was not tried.</summary>
+    public string? OutsideTap { get; internal set; }
+
+    /// <summary>
+    /// An investigated overlay whose tap outside the panel is still to be tried, as when a tap inside it closed the
+    /// panel during its investigation. The walk comes back to it for that one tap.
+    /// </summary>
+    public bool OutsidePending => Relation == AndroidScreenRelation.Overlay && Panel is not null && OutsideTap is null &&
+        Progress == AndroidScreenProgress.Investigated;
+
     public string Name => Kind switch
     {
         AndroidScreenKind.Dialog => $"Dialog {Number}",
         AndroidScreenKind.OutsideApp => $"Other app {Number}",
+        _ when Relation == AndroidScreenRelation.Overlay => $"Overlay {Number}",
         _ => $"Screen {Number}"
     };
 }
@@ -268,6 +306,27 @@ public sealed class AndroidNavigationGraph
             return (below, false);
         }
         return (Add(signature, label), true);
+    }
+
+    /// <summary>
+    /// Notes how a screen first found in the same window as <paramref name="from"/> relates to it: a panel over it or
+    /// another tab beside it. Only a screen just found takes a relation, and never home or the starting window.
+    /// </summary>
+    public void InWindow(AndroidScreenNode screen, AndroidScreenNode from, AndroidInWindowArrival arrival)
+    {
+        if (arrival.Relation == AndroidScreenRelation.None || screen.Relation != AndroidScreenRelation.None ||
+            screen.Kind != AndroidScreenKind.Screen || ReferenceEquals(screen, Home) || ReferenceEquals(screen, Start) ||
+            ReferenceEquals(screen, from))
+        {
+            return;
+        }
+        screen.Relation = arrival.Relation;
+        screen.Parent = from;
+        screen.Panel = arrival.Panel;
+        screen.ReturnControl = arrival.ReturnControl;
+        screen.RelationSignals = arrival.Signals;
+        screen.Darkened = arrival.Darkened;
+        screen.BehindInTree = arrival.BehindInTree;
     }
 
     /// <summary>Notes the areas of a screen's moving content, from its quiet watch, for matching later arrivals.</summary>
@@ -472,7 +531,7 @@ public sealed class AndroidNavigationGraph
         }
         AndroidNavigationRoute? best = null;
         foreach (var target in _screens.Where(screen => screen.Progress == AndroidScreenProgress.NotInvestigated ||
-            screen.Progress == AndroidScreenProgress.PartlyInvestigated && screen.Pending.Count > 0))
+            screen.Progress == AndroidScreenProgress.PartlyInvestigated && screen.Pending.Count > 0 || screen.OutsidePending))
         {
             var path = PathTo(target);
             if (!ReferenceEquals(path[0], Home))
@@ -487,7 +546,11 @@ public sealed class AndroidNavigationGraph
             var steps = new List<AndroidNavigationStep>();
             for (var at = stack.Count - 1; at >= shared; at--)
             {
-                steps.Add(new(AndroidNavigationMethod.Back, "Back", stack[at - 1]));
+                // Back on a tab would leave the screen the tabs are on; a person taps the tab selected before instead.
+                steps.Add(stack[at] is { Relation: AndroidScreenRelation.Tab, ReturnControl: { } tab } sibling &&
+                    ReferenceEquals(sibling.Parent, stack[at - 1]) ?
+                    new(AndroidNavigationMethod.Touch, tab.Label, stack[at - 1]) { Control = tab } :
+                    new(AndroidNavigationMethod.Back, "Back", stack[at - 1]));
             }
             for (var at = shared; at < path.Count; at++)
             {
@@ -560,6 +623,43 @@ public sealed class AndroidNavigationGraph
                 .Select(edge => edge.To).Distinct().ToArray();
             var appearedOver = _edges.Where(edge => ReferenceEquals(edge.From, screen) && !edge.StaysOnScreen &&
                 edge.Method == AndroidNavigationMethod.WithoutInput).Select(edge => edge.To).Distinct().ToArray();
+            if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } under)
+            {
+                line += $" It looks like a panel drawn inside {under.Name}'s window, over it, not a screen of its own: " +
+                    $"{string.Join("; ", screen.RelationSignals)}. This is inferred.";
+                line += screen.BehindInTree > 0 ?
+                    $" While it was open, Android still reported {Count(screen.BehindInTree, "node")} of {under.Name} behind the panel as " +
+                        "important for accessibility (observation from the tree)." :
+                    $" While it was open, Android reported none of {under.Name}'s nodes behind the panel as important for accessibility " +
+                        "(observation from the tree).";
+                if (screen.ReachedBehind.Count > 0)
+                {
+                    line += $" {Sentence(string.Join(" and ", screen.ReachedBehind))} reached {under.Name} behind the panel; its section lists " +
+                        "each stop.";
+                    if (screen.Darkened is not null)
+                    {
+                        line += " The background is darkened, which suggests it cannot be used, yet it could still be reached: review " +
+                            "whether the panel should hide it from accessibility services and the keyboard (inference from the " +
+                            "measurement and the stops).";
+                    }
+                }
+                if (screen.OutsideTap is { } outsideTap)
+                {
+                    line += " " + outsideTap;
+                }
+            }
+            else if (screen.Relation == AndroidScreenRelation.Tab && screen.Parent is { } beside)
+            {
+                line += $" It looks like another tab beside {beside.Name}, shown in the same window: " +
+                    $"{string.Join("; ", screen.RelationSignals)}. This is inferred." +
+                    (screen.ReturnControl is not { } tab ? "" :
+                        _edges.Any(edge => ReferenceEquals(edge.From, screen) && ReferenceEquals(edge.To, beside) &&
+                            edge.Method == AndroidNavigationMethod.Touch && edge.Action == tab.Label) ?
+                        $" Tapping \"{tab.Label}\", the tab selected before, showed {beside.Name} again (observation from the trees). " +
+                            "The recorder returns this way, as a person would, not with Back, which would leave the screen the tabs are on." :
+                        $" The recorder would return to {beside.Name} by tapping \"{tab.Label}\", the tab selected before, not with Back, " +
+                            "which would leave the screen the tabs are on; that tap was not observed.");
+            }
             if (screen.MatchedWithoutMoving)
             {
                 line += $" It was found again showing other content in {(screen.MovingAreas.Count == 1 ? "its slide show or moving area" : "its slide shows or moving areas")}, " +
@@ -632,6 +732,66 @@ public sealed class AndroidNavigationGraph
         return lines;
     }
 
+    /// <summary>
+    /// The app's screens as a hierarchy, for the report: each in-app screen with the path to it from home and how it
+    /// relates to the screen above it. Overlays sit under the screen they open over and tabs beside the tab selected
+    /// before; a screen reached by an action is a child of the screen it was reached from, and a Back that returned
+    /// there as expected confirms the link; several items of one screen that open the same screen make it an item
+    /// screen of a list there. All of it is inferred from the actions, as each line says.
+    /// </summary>
+    public IReadOnlyList<string> Hierarchy()
+    {
+        AndroidScreenNode? Above(AndroidScreenNode screen) => screen.Parent ?? screen.FoundBy?.From ?? screen.AppearedOver;
+        string Path(AndroidScreenNode screen)
+        {
+            var path = new List<string> { screen.Name };
+            var seen = new HashSet<AndroidScreenNode> { screen };
+            for (var at = Above(screen); at is not null && seen.Add(at); at = Above(at))
+            {
+                path.Insert(0, at.Name);
+            }
+            return string.Join(" > ", path);
+        }
+        var lines = new List<string>();
+        foreach (var screen in _screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp))
+        {
+            string relation;
+            if (ReferenceEquals(screen, Home))
+            {
+                relation = "home, where exploration started";
+            }
+            else if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } under)
+            {
+                relation = $"a panel over {under.Name}, in its window";
+            }
+            else if (screen.Relation == AndroidScreenRelation.Tab && screen.Parent is { } beside)
+            {
+                relation = $"a tab beside {beside.Name}, in its window";
+            }
+            else if (screen.FoundBy is { } by)
+            {
+                var from = by.From;
+                var items = _edges.Where(edge => ReferenceEquals(edge.From, from) && ReferenceEquals(edge.To, screen) &&
+                    Activations.Contains(edge.Method)).Select(edge => edge.Action).Distinct().Count();
+                var back = _edges.Any(edge => ReferenceEquals(edge.From, screen) && edge.Method == AndroidNavigationMethod.Back &&
+                    ReferenceEquals(edge.To, from) && ReferenceEquals(edge.Expected, from));
+                relation = (screen.Kind == AndroidScreenKind.Dialog ? $"a dialog opened from {from.Name}" : $"a child of {from.Name}") +
+                    (items > 1 ? $"; {items} different items there open it, so it is an item screen of a list on {from.Name}" : "") +
+                    (back ? $"; Back on it returned to {from.Name}, as expected" : "");
+            }
+            else if (screen.AppearedOver is { } over)
+            {
+                relation = $"appeared without input over {over.Name}";
+            }
+            else
+            {
+                relation = "reached only by the launcher entry, Back or the tester, so its place is not known";
+            }
+            lines.Add($"{Path(screen)}: {relation}.");
+        }
+        return lines;
+    }
+
     /// <summary>Notes that the tester put the app back on home when asked, from a screen when one is known.</summary>
     public void TesterReturned(AndroidScreenNode? from) => _testerReturns.Add(from);
 
@@ -665,6 +825,8 @@ public sealed class AndroidNavigationGraph
         }
         return reached;
     }
+
+    private static string Sentence(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     private static string Count(int count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
 

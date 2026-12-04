@@ -762,9 +762,17 @@ again; and no slide is taken in the middle of a fade.
   window of the same app is below it, or when it is narrower than the
   widest app window. Screens are identified by window and the shape of
   the tree.
-- **Inference**: a modal drawn inside the app's own window, as Compose
-  and Flutter dialogs and many bottom sheets are, changes the shape of
-  the tree and is recorded as a new screen.
+- **Inference, corrected by run 085604 (2026-12-04)**: a modal drawn
+  inside the app's own window, as Compose and Flutter dialogs and many
+  bottom sheets are, was expected to change the shape of the tree and
+  be recorded as a new screen. **Observed** instead: the check for
+  leaving the screen compared only the window and the package, so an
+  in-window change was recorded as staying on the screen. The
+  reachable panel grew the tree in window 720 from 17 to 22 nodes, and
+  testing stopped at the picture check ("The picture changed beyond
+  the tapped target"). The Details tab was also recorded as staying,
+  so its Count visits was skipped, the walk ended on a screen it could
+  not name, and the tester was asked for home.
 - **Not checked**: whether content behind a modal can be reached by
   TalkBack or Tab. This is tested in this stage.
 - **Checked** (`AndroidSlideTracker.cs`, `AndroidSlideShow.cs`): the
@@ -866,6 +874,64 @@ again; and no slide is taken in the middle of a fade.
      its crop and its targets table, and the hierarchy list shows the
      slides under the parent.
 
+### As built: in-window overlays and tabs (2026-12-04)
+
+Changes 1 to 4 are built for screens drawn inside the app's own
+window (`AndroidInWindowArrival.cs`). Change 5, slides as child
+screens, is not built yet.
+
+- **Leaving the screen inside its window.** After a tap that keeps
+  the app in the same Android window, the tree is compared with the
+  one before by its shape, leaving out areas that move by themselves
+  and controls that only expand or collapse in place. A changed frame
+  outside the tapped target is read again after the motion settle
+  time, so a slide show does not count. A change is a new screen when
+  it is an overlay or a tab, or when the tree did not just grow in
+  place; content that only grew stays on the screen.
+- **Overlay signals, without AI.** In this order: a new pane title; a
+  new node marked dismissable; a new layer covering at least 90% of
+  the content that holds a smaller container; or, failing those, the
+  added nodes together covering less than 80% of the content. The
+  picture outside the panel is then measured against the frame before
+  the tap on a 16 pixel grid: it is darkened only when at least 80% of
+  at least 40 samples are 15% to 80% darker, with an even spread. Class
+  names such as dialog or bottom sheet are added as declarations only.
+  The vision model is not asked about the boundary; when no tree
+  signal holds, the change is not called an overlay.
+- **Overlay nodes.** An overlay is a node named "Overlay N" under the
+  screen it opened over, with its panel, its signals and how many
+  nodes of the screen behind Android still reported as important.
+  Targets outside the panel are not tapped there: they belong to the
+  screen behind, where their taps were tested.
+- **Background reachability.** Every pass runs on an overlay. A
+  TalkBack swipe, Explore by Touch or Tab stop on a node outside the
+  panel is recorded as reaching the screen behind, and the report
+  groups these as "Reached behind the panel". A darkened background
+  that was reached is listed for review. After the overlay's
+  investigation, TalkBack is turned off and one tap is sent at the
+  point outside the panel furthest from any control behind it; the
+  report says whether it closed the panel. When a tap inside the panel
+  closed it during the investigation, the walk comes back to the panel
+  for this one tap.
+- **Tabs.** A tapped node that becomes selected while the item selected
+  before it, in the same parent that stays in place, stops being
+  selected, makes the new content a tab beside the screen it came
+  from. The walk returns by tapping the tab selected before, as a
+  person would, because Back would leave the screen the tabs are on.
+  Tabs whose content has the same shape stay one screen.
+- **Hierarchy.** The report's navigation section has a "Screen
+  hierarchy" list after the graph. Each line is a path from home with
+  the relation, marked as inference: a panel over a screen, a tab
+  beside one, a child confirmed by Back, an item screen opened by
+  several items of a list, a dialog opened from a screen, or a window
+  that appeared without input.
+- **Tests.** `AndroidInWindowArrivalTests` covers the signals, the
+  darkening measurement, tabs, growth in place, moving areas, the
+  outside point and the hierarchy on synthetic trees and pictures.
+  Two exploration tests walk a same-window app with a panel and with
+  two tabs, end to end, without asking the tester and without Back on
+  home.
+
 ### Fixture
 
 Add to the Navigation Fixture:
@@ -899,11 +965,9 @@ The Navigation Fixture's part is built (2026-12-03). Next screen opens
 **Overlays**, with the reachable panel, the modal panel and the bottom
 sheet, each drawn inside the screen's own window over a darkening
 layer, and **Tabs**, with two tabs that report a tab class name, a
-one-row collection and their selected state. With the recorder as
-built, each panel and each tab is a screen of its own, and Back from
-the Details tab arrives at Next screen, so the tester is asked for
-home (**inference** from `AndroidScreenSignature.cs`). The fixture's
-README gives the graph expected now and with this stage.
+one-row collection and their selected state. Run 085604 showed how the
+recorder before the in-window work handled them (see Today above). The
+fixture's README gives the graph expected with this stage.
 
 ### Done when
 

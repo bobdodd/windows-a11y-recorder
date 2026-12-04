@@ -19,6 +19,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     public const string LookAlikeGroup = "Looks like a control, but isn't";
     public const string ChangesGroup = "Changes without input";
     public const string HiddenGroup = "Reached but not shown on screen";
+    public const string BehindGroup = "Reached behind the panel";
     public const string LookAlikeNote = "Android declares no touch action where these were tapped, and nothing " +
         "responded to the tap. Each may be a control that does not work, or something that should not look like a control.";
 
@@ -120,8 +121,16 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             groups.Add(new(HiddenGroup, hidden));
         }
-        var hiddenNote = hidden.Count == 0 ? "" : $" {(hidden.Count == 1 ? "1 swipe or Tab stop" : $"{hidden.Count} swipe or Tab stops")} " +
-            $"landed on content Android reported as not visible on screen, listed under {HiddenGroup}.";
+        var behind = input?.BehindPanel ?? [];
+        if (behind.Count > 0)
+        {
+            groups.Add(new(BehindGroup, behind));
+        }
+        var behindNote = behind.Count == 0 ? "" : $" {(behind.Count == 1 ? "1 swipe, Explore by Touch or Tab stop" :
+            $"{behind.Count} swipe, Explore by Touch or Tab stops")} landed outside the panel, on the screen behind it, listed " +
+            $"under {BehindGroup}.";
+        var hiddenNote = behindNote + (hidden.Count == 0 ? "" : $" {(hidden.Count == 1 ? "1 swipe or Tab stop" : $"{hidden.Count} swipe or Tab stops")} " +
+            $"landed on content Android reported as not visible on screen, listed under {HiddenGroup}.");
 
         var total = proposals.Count;
         string headline;
