@@ -14,6 +14,8 @@ import android.widget.LinearLayout;
  * 2. Open list: a list whose items all open the same item screen.
  * 3. Show dialog: a dialog of this app, which Back or either button closes.
  * 4. Open caught Back screen: a screen that catches Back and asks first.
+ * 5. Open overlays screen: panels drawn inside that screen's own window.
+ * 6. Open tabs screen: two tabs under a bar that stays in place.
  */
 public final class NavigationDetailActivity extends FixtureScreen {
     @Override
@@ -29,6 +31,8 @@ public final class NavigationDetailActivity extends FixtureScreen {
             .setNegativeButton("Cancel", null)
             .show());
         button(screen, "Open caught Back screen", view -> startActivity(new Intent(this, NavigationCaughtBackActivity.class)));
+        button(screen, "Open overlays screen", view -> startActivity(new Intent(this, NavigationOverlaysActivity.class)));
+        button(screen, "Open tabs screen", view -> startActivity(new Intent(this, NavigationTabsActivity.class)));
         setContentView(screen);
     }
 }

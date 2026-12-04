@@ -13,11 +13,14 @@ import android.widget.TextView;
  * full-width buttons in one column, clear of the system bars.
  */
 abstract class FixtureScreen extends Activity {
+    /** The system bars and display cutout, for content drawn over the column such as a bottom sheet. */
+    Insets safe = Insets.NONE;
+
     LinearLayout column(String heading, String note) {
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
         screen.setOnApplyWindowInsetsListener((view, insets) -> {
-            Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int side = dp(16);
             view.setPadding(safe.left + side, safe.top + dp(12), safe.right + side, safe.bottom + dp(12));
             return WindowInsets.CONSUMED;
@@ -37,7 +40,7 @@ abstract class FixtureScreen extends Activity {
         return screen;
     }
 
-    void button(LinearLayout screen, String label, View.OnClickListener action) {
+    Button button(LinearLayout screen, String label, View.OnClickListener action) {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
@@ -45,6 +48,7 @@ abstract class FixtureScreen extends Activity {
         LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, dp(56));
         place.topMargin = dp(16);
         screen.addView(button, place);
+        return button;
     }
 
     int dp(int value) {

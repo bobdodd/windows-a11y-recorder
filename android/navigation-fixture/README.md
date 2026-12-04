@@ -1,6 +1,6 @@
 # Android navigation fixture
 
-A small installable **Navigation Fixture** app for testing what screen investigation does when a tap takes the phone away from the screen under test. Its first screen has controls that open Android Settings in its own task, with and without an Android click, a control that stays on the screen, and a control that opens a second screen of the app. The screens after the first give app exploration a small, known navigation graph: a list whose items open one screen, a dialog, a cycle, and a screen that catches Back. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs are unchanged.
+A small installable **Navigation Fixture** app for testing what screen investigation does when a tap takes the phone away from the screen under test. Its first screen has controls that open Android Settings in its own task, with and without an Android click, a control that stays on the screen, and a control that opens a second screen of the app. The screens after the first give app exploration a small, known navigation graph: a list whose items open one screen, a dialog, a cycle, a screen that catches Back, panels drawn inside a screen's own window, and two tabs. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs are unchanged.
 
 ## Build
 
@@ -59,25 +59,38 @@ Every screen after the first is a native Views screen in the app's own task, por
 
 | Screen | Controls, top to bottom | What each does |
 | --- | --- | --- |
-| **Next screen** | Return to start; Open list; Show dialog; Open caught Back screen | Return to start closes the screen. Open list opens **List**. Show dialog shows **Fixture dialog**. Open caught Back screen opens **Caught Back**. |
+| **Next screen** | Return to start; Open list; Show dialog; Open caught Back screen; Open overlays screen; Open tabs screen | Return to start closes the screen. Open list opens **List**. Show dialog shows **Fixture dialog**. Open caught Back screen opens **Caught Back**. Open overlays screen opens **Overlays**. Open tabs screen opens **Tabs**. |
 | **List** | A `ListView` of Item 1, Item 2 and Item 3 | Each item opens the item screen with its own number. |
 | **Item 1**, **Item 2** or **Item 3** | Return to list; Open next screen again | Return to list closes the screen. Open next screen again goes back to the existing **Next screen** and closes the screens above it, a cycle. |
 | **Fixture dialog** | OK; Cancel | A dialog of this app over **Next screen**. Back, OK or Cancel closes it. |
 | **Caught Back** | Return to next screen | Return to next screen closes the screen. Back does not: it shows a **Leave this screen?** dialog with Stay, which closes the dialog, and Leave, which closes the screen. |
+| **Overlays** | Show reachable panel; Show modal panel; Show bottom sheet; Count taps, then the status line | Each Show button opens a panel drawn inside this screen's own window, over a layer that darkens the whole window. Count taps counts in the status line. Back closes an open panel, or the screen when none is open. |
+| **Reachable panel** | Close panel | The fault: the screen behind stays in the tree and in the keyboard order, and the layer lets taps through to it. The panel has no pane title and takes no focus. Close panel or Back closes it. |
+| **Modal panel** | Close panel | Done correctly: while it is open the screen behind is hidden from accessibility services (`importantForAccessibility` no-hide-descendants) and from the keyboard (descendant focus blocked). It has the pane title Modal panel, TalkBack's focus moves to its heading and input focus to Close panel, and a tap on the darkened layer outside it closes it. Close panel or Back closes it, and the focus goes back to Show modal panel. |
+| **Bottom sheet** | Small; Large; Close sheet | A sheet along the bottom with the heading Choose a size, done as the modal panel is, with the pane title Bottom sheet. Its node is dismissable and has the Dismiss action, which closes it. Small and Large write the size to the status line and close it. |
+| **Tabs** | Summary and Details tabs, then the tab's content | A bar of two tabs that stays in place. Each tab reports the class name `android.app.ActionBar$Tab`, its place in a one-row collection and its selected state, as the platform's tab bars do, and the selected one is bold on a blue background. Summary shows a line and Count visits; Details shows a line, Show tip and Show second tip, each a toast. Summary is selected when the screen opens. Back closes the screen from either tab. |
 
 ## Expected navigation graph
 
 **Explore app** in the live preview should find these nodes and edges from the first screen as home, read from the recorder's screen-matching rule (window kind, type and title plus the shape of the Android tree). Node numbers follow the order found, so they can differ.
 
 - **Home**: Open Android settings and Date and time each lead to one other-app node for Android Settings, which is never explored. Count taps stays on home. Open next screen leads to **Next screen**.
-- **Next screen**: Return to start leads to home. Open list, Show dialog and Open caught Back screen lead to **List**, **Fixture dialog** and **Caught Back**. Back leads to home, as expected.
+- **Next screen**: Return to start leads to home. Open list, Show dialog, Open caught Back screen, Open overlays screen and Open tabs screen lead to **List**, **Fixture dialog**, **Caught Back**, **Overlays** and **Tabs**. Back leads to home, as expected.
 - **List**: all three items lead to one **Item** node, because the item screens differ only in their words. Back leads to **Next screen**.
 - **Item**: Return to list and Back lead to **List**. Open next screen again leads to **Next screen**, a cycle.
 - **Fixture dialog**: a dialog node, because it is over **Next screen** and narrower than the display. OK, Cancel and Back lead to **Next screen**.
 - **Caught Back**: Return to next screen leads to **Next screen**. Back leads to a **Leave this screen?** dialog node, not to **Next screen** as expected, so the report lists it as a Back that arrived elsewhere, and exploration asks the tester to put the app back on home.
 - **Leave this screen?**: Stay leads to **Caught Back** and Leave to **Next screen**.
+- **Overlays**: Show reachable panel, Show modal panel and Show bottom sheet lead to **Reachable panel**, **Modal panel** and **Bottom sheet**. Count taps stays on it. Back leads to **Next screen**, as expected.
+- **Reachable panel**, **Modal panel** and **Bottom sheet**: each control and Back lead to **Overlays**. On **Reachable panel** the controls of **Overlays** stay in the tree behind it, so its passes can reach them, and a tap on one goes through the layer to it.
+- **Tabs**: the Details tab leads to the screen with the Details tab selected, and Summary leads back. Count visits, Show tip and Show second tip stay. Back leads to **Next screen** from either tab.
 
-That is 5 screens and 2 dialogs inside the app, plus the other-app node. Every node but **Leave this screen?** is first reached by a direct tap; that dialog is reached only by Back.
+The panels are drawn inside the window of **Overlays**, so with the recorder as built today each changes the shape of the tree and is a screen of its own, not a dialog (**inference** from `AndroidScreenSignature.cs`). The two tabs are two screens for the same reason. That is 11 screens and 2 dialogs inside the app, plus the other-app node. Every node but **Leave this screen?** is first reached by a direct tap; that dialog is reached only by Back.
+
+Two results are expected today and change with stage 2 of the screen-understanding plan (**inference** from the plan and the code):
+
+- **Back from the Details tab** closes **Tabs** and arrives at **Next screen**, not at the Summary tab it came from, so the report lists it as a Back that arrived elsewhere and exploration asks the tester to put the app back on home. With stage 2 the two tabs are siblings, chosen by a selected item in a bar that stays in place, so Back from either is expected to leave **Tabs**.
+- **The panels are screens.** With stage 2 each is an overlay node under **Overlays**, and the report says for each whether swipe, Explore by Touch or Tab reached the screen behind it and whether a tap outside it closed it. Only **Reachable panel** is expected to be reported as reachable behind; **Modal panel** and **Bottom sheet** are expected to close on a tap outside.
 
 ## Expected exploration walk
 
@@ -85,8 +98,8 @@ First run on a phone at 9f317b9: steps 1 to 3 went as below, and the tester was 
 
 1. **Home** gets every pass. Both Settings controls reopen the app from its launcher entry, Count taps stays, and Open next screen adds **Next screen**, which Back returns from.
 2. **Next screen** gets every pass. Return to start goes to home, which is on the way there, so the taps after it wait for a later visit.
-3. The recorder taps Open next screen and sends the remaining taps, touch only. Open list and Show dialog add **List** and **Fixture dialog**, each left with Back. Open caught Back screen adds **Caught Back**, but its Back arrives at **Leave this screen?**, so the window asks the tester to put the app back on home and select Continue. That Back is not sent again.
-4. **List**, **Item**, **Fixture dialog** and **Caught Back** are investigated, nearest first. A control that goes to a screen on the way, such as Return to list or OK, leaves the rest for a short touch-only visit.
+3. The recorder taps Open next screen and sends the remaining taps, touch only. Open list and Show dialog add **List** and **Fixture dialog**, each left with Back. Open caught Back screen adds **Caught Back**, but its Back arrives at **Leave this screen?**, so the window asks the tester to put the app back on home and select Continue. That Back is not sent again. Open overlays screen and Open tabs screen add **Overlays** and **Tabs**, each left with Back.
+4. **List**, **Item**, **Fixture dialog**, **Caught Back**, **Overlays**, its three panels, **Tabs** and its Details tab are investigated, nearest first. Back from the Details tab arrives at **Next screen**, so the tester is asked for home a second time (see above). A control that goes to a screen on the way, such as Return to list or OK, leaves the rest for a short touch-only visit.
 5. The run ends with every app screen investigated except **Leave this screen?**, which is never routed to and is listed as not investigated.
 
 The order in step 4 can differ with the model's proposal order. The report's App navigation section should match the graph above.

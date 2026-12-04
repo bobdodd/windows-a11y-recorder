@@ -895,6 +895,16 @@ a slide already seen closes the cycle early, so the slide count can be
 too low (**inference** from `AndroidSlideShow.Describe`); stepping
 slides by input is this stage's work.
 
+The Navigation Fixture's part is built (2026-12-03). Next screen opens
+**Overlays**, with the reachable panel, the modal panel and the bottom
+sheet, each drawn inside the screen's own window over a darkening
+layer, and **Tabs**, with two tabs that report a tab class name, a
+one-row collection and their selected state. With the recorder as
+built, each panel and each tab is a screen of its own, and Back from
+the Details tab arrives at Next screen, so the tester is asked for
+home (**inference** from `AndroidScreenSignature.cs`). The fixture's
+README gives the graph expected now and with this stage.
+
 ### Done when
 
 Both in-window modals are overlay nodes, only the first is reported as

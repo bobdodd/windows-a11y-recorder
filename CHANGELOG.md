@@ -782,6 +782,23 @@ Changes on `main` since 1.1.0, not yet released.
     reported them. When their right edge is left of their left edge,
     or their bottom above their top, the report says they have no
     area, so they mark no place on the screen.
+- The navigation fixture has the four cases stage 2 of the
+  screen-understanding plan needs. Next screen gains Open overlays
+  screen and Open tabs screen:
+  - **Overlays** has three panels drawn inside its own window, each
+    over a layer that darkens the whole window. Show reachable panel
+    is the fault: the screen behind stays in the tree and the keyboard
+    order, and taps go through the layer to it. Show modal panel is
+    done correctly: the screen behind is hidden from accessibility
+    services and the keyboard, the panel has a pane title and takes
+    the focus, and a tap outside closes it. Show bottom sheet is a
+    sheet along the bottom, done the same way, whose node can be
+    dismissed. Count taps shows when a tap reaches the screen behind.
+  - **Tabs** has a bar of two tabs that stays in place, each reporting
+    a tab class name, its place in a one-row collection and its
+    selected state, with content of a different shape on each.
+  The README gives the graph expected today, with each panel and tab
+  a screen of its own, and what changes with stage 2.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

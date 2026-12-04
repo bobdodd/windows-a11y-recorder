@@ -757,7 +757,9 @@ slice's full test goes into a validation plan,
   screen was reached from home, not reached although every action on the
   way was tried, or not tested. Stage 1 is the graph model, the
   screen-matching rule and a larger navigation fixture, whose README
-  gives the expected graph. Stage 2 is the exploration loop, started by
+  gives the expected graph. The fixture's Overlays and Tabs screens
+  (2026-12-03) hold stage 2 of the screen-understanding plan's in-window
+  modals and tabs. Stage 2 is the exploration loop, started by
   **Explore app** in the live preview with no further input. Each screen
   gets one model read and every investigation pass on its first visit. A
   tap that opens a new app screen adds a node and the recorder returns
