@@ -321,7 +321,7 @@ public sealed partial class AndroidInteractionExploration
         }
         if (screen.Relation == AndroidScreenRelation.Overlay && screen.Panel is { } panel && screen.Parent is { } under)
         {
-            plan = OnPanel(plan, panel, under);
+            plan = OnPanel(plan, panel, under, current);
         }
         if (plan.Candidates.Count == 0)
         {
@@ -451,14 +451,17 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>
     /// The plan for a panel drawn over another screen: every pass runs, so focus stops outside the panel show whether the
     /// screen behind can be reached, but targets outside the panel are not tapped. They are on the screen behind, where
-    /// their taps were tested, and a tap there could act on that screen while the panel is open.
+    /// their taps were tested, and a tap there could act on that screen while the panel is open. A target whose node holds
+    /// the panel in the tree, such as the darkening layer it is drawn on, is the panel's own, not the screen behind's.
     /// </summary>
     internal static AndroidInvestigationInventory OnPanel(AndroidInvestigationInventory plan, AndroidNodeBounds panel,
-        AndroidScreenNode under) => plan with
+        AndroidScreenNode under, AndroidInteractionSnapshot? current = null) => plan with
     {
         Panel = panel,
         Candidates = plan.Candidates.Select(candidate => candidate.Tap && candidate.Item.Boxes.Count > 0 &&
-            !candidate.Item.Boxes.Any(box => AndroidInWindow.Inside(box, panel)) ?
+            !candidate.Item.Boxes.Any(box => AndroidInWindow.Inside(box, panel)) &&
+            !(current?.App.Items?.Nodes is { } nodes && candidate.Item.NodeIndex is { } index &&
+                AndroidInWindow.Holds(nodes, current.App.Window.Bounds, panel, index)) ?
             candidate with
             {
                 Tap = false,

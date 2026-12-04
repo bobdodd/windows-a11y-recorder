@@ -128,6 +128,43 @@ public sealed class AndroidInWindowArrivalTests
     }
 
     [Fact]
+    public void TheTapOutsideAPanelIsNotOnABarDrawnAboveTheLayerThatHoldsThePanel()
+    {
+        // A bar drawn after the layer's branch, as an app bar or bottom bar can be, takes a tap at its place first, so a
+        // tap there would not reach the layer. It declares no touch action, and it is the farthest place from the controls.
+        AndroidNodeBounds bar = new(0, 640, 360, 800);
+        var nodes = Screen().Concat(Panel(layerClickable: true).Select(node => node.Index == 10 ? node with { DrawingOrder = 1 } : node))
+            .Append(Node(20, 0, "android.widget.FrameLayout") with { Bounds = bar, DrawingOrder = 2, ImportantForAccessibility = false })
+            .ToArray();
+        var point = AndroidInWindow.OutsidePoint(Snapshot(nodes, Dimmed(200, 0.4)), Card)!;
+        var (x, y) = ((point.Left + point.Right) / 2, (point.Top + point.Bottom) / 2);
+        Assert.False(x >= bar.Left && x < bar.Right && y >= bar.Top && y < bar.Bottom, $"({x}, {y}) is on the bar");
+        Assert.False(x >= Card.Left - 48 && x < Card.Right + 48 && y >= Card.Top - 48 && y < Card.Bottom + 48);
+        Assert.Equal([bar], AndroidInWindow.DrawnAbove(nodes, Window, Card));
+    }
+
+    [Fact]
+    public void OnAPanelATargetOnTheLayerThatHoldsThePanelIsThePanelsOwnAndIsTapped()
+    {
+        // The model can propose the darkened background as a way to close the panel. Its node is the layer the panel is
+        // drawn on, which appeared with the panel, so it is not on the screen behind and its tap is the panel's to test.
+        var graph = new AndroidNavigationGraph(Sig("home"), "Home");
+        var open = Snapshot([.. Screen(), .. Panel(layerClickable: true)], Dimmed(200, 0.4));
+        var plan = new AndroidInvestigationInventory(
+        [
+            new(new AndroidInteractionCandidate("Show panel", "", [new(20, 100, 340, 160)], true, 2), true, true),
+            new(new AndroidInteractionCandidate("Dimmed background", "", [new(0, 520, 360, 800)], true, 10), true, true)
+        ], "");
+        var panel = AndroidInteractionExploration.OnPanel(plan, Card, graph.Home, open);
+        Assert.False(panel.Candidates[0].Tap);
+        Assert.Equal("Screen 1", panel.Candidates[0].Behind);
+        Assert.True(panel.Candidates[1].Tap);
+        Assert.Null(panel.Candidates[1].Behind);
+        Assert.True(AndroidInWindow.Holds(open.App.Items!.Nodes, Window, Card, 10));
+        Assert.False(AndroidInWindow.Holds(open.App.Items!.Nodes, Window, Card, 1));
+    }
+
+    [Fact]
     public void OnAPanelTargetsBehindItAreNotTappedButItsOwnAre()
     {
         var graph = new AndroidNavigationGraph(Sig("home"), "Home");

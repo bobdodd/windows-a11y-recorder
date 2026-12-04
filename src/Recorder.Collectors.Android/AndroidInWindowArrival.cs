@@ -254,10 +254,13 @@ internal static class AndroidInWindow
     /// A point inside the window and outside the panel, for a tap that tests whether tapping outside closes it, as a
     /// person would try. The point is not on any node that declares a touch action, except nodes that hold the whole
     /// panel, such as a darkening layer, and is as far as possible from the panel's controls and the screen's. Null when none.
+    /// When the tree holds the panel's own node, the point is not on anything drawn above the panel's branch of the tree,
+    /// such as an app bar drawn over a darkening layer, because a tap there reaches that instead of what holds the panel.
     /// </summary>
     internal static AndroidNodeBounds? OutsidePoint(AndroidInteractionSnapshot snapshot, AndroidNodeBounds panel)
     {
         var window = snapshot.App.Window.Bounds;
+        var above = DrawnAbove(snapshot.App.Items?.Nodes ?? [], window, panel);
         var actionable = (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser &&
             (node.Clickable || node.LongClickable || node.Checkable || node.Editable || node.ContextClickable ||
                 node.Actions.Any(action => action.Id is 16 or 32)) &&
@@ -270,7 +273,8 @@ internal static class AndroidInWindow
             {
                 if (x >= panel.Left - 48 && x < panel.Right + 48 && y >= panel.Top - 48 && y < panel.Bottom + 48 ||
                     actionable.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom) ||
-                    covered.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom))
+                    covered.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom) ||
+                    above.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom))
                 {
                     continue;
                 }
@@ -290,6 +294,61 @@ internal static class AndroidInWindow
             return Math.Sqrt((double)dx * dx + (double)dy * dy);
         }
     }
+
+    /// <summary>
+    /// The areas of the nodes drawn above the branch of the tree that holds the panel: at each node from the panel up to the
+    /// root, its later-drawn siblings. Android sends a touch to the child drawn last that holds the point first, so a tap in
+    /// one of these areas reaches it, not the panel's layer. Empty when no node has the panel's bounds.
+    /// </summary>
+    internal static IReadOnlyList<AndroidNodeBounds> DrawnAbove(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds window,
+        AndroidNodeBounds panel)
+    {
+        if (Own(nodes, window, panel) is not { } own)
+        {
+            return [];
+        }
+        var byIndex = nodes.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        var areas = new List<AndroidNodeBounds>();
+        var seen = new HashSet<int>();
+        for (var child = own; child.Parent is { } up && seen.Add(child.Index) && byIndex.TryGetValue(up, out var parent); child = parent)
+        {
+            foreach (var sibling in nodes.Where(node => node.Parent == up && node.Index != child.Index && node.VisibleToUser &&
+                (node.DrawingOrder > child.DrawingOrder || node.DrawingOrder == child.DrawingOrder && node.Index > child.Index)))
+            {
+                if (AndroidInteractionInventory.Intersection(sibling.Bounds, window) is { } area)
+                {
+                    areas.Add(area);
+                }
+            }
+        }
+        return areas;
+    }
+
+    /// <summary>
+    /// Whether the node holds the panel in the tree: it is the panel's own node, the first with the panel's bounds, or
+    /// one of its ancestors, such as the darkening layer the panel is drawn on. False when no node has the panel's bounds.
+    /// </summary>
+    internal static bool Holds(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds window, AndroidNodeBounds panel, int index)
+    {
+        if (Own(nodes, window, panel) is not { } own)
+        {
+            return false;
+        }
+        var byIndex = nodes.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        var seen = new HashSet<int>();
+        for (int? at = own.Index; at is { } here && seen.Add(here); at = byIndex.TryGetValue(here, out var node) ? node.Parent : null)
+        {
+            if (here == index)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static AndroidTreeNode? Own(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds window, AndroidNodeBounds panel) =>
+        nodes.FirstOrDefault(node => node.VisibleToUser &&
+            (AndroidInteractionInventory.Intersection(node.Bounds, window) ?? node.Bounds) == panel);
 
     /// <summary>
     /// Whether the later tree kept every node of the earlier one, by class and view id, and only added nodes, as content

@@ -927,6 +927,17 @@ Changes on `main` since 1.1.0, not yet released.
     under the panel, stayed after the panel closed and was taken for
     one of the panel's items. When the tree holds a node with the
     panel's bounds, the panel's items are now the nodes below it.
+- The run after that credited every panel's Close control and Date and
+  time, and showed two faults with panels, now fixed:
+  - The tap outside the bottom sheet landed on the app bar, which is
+    drawn above the darkening layer, so the sheet stayed open. The
+    point for that tap is no longer on anything drawn above the
+    branch of the tree that holds the panel.
+  - A vision target on the darkening layer, such as a dimmed
+    background that closes the sheet, was listed as on the screen
+    behind, where its taps were tested, and not tapped. A target whose
+    node holds the panel in the tree is now the panel's own and is
+    tapped.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

@@ -1001,6 +1001,15 @@ slice's full test goes into a validation plan,
   whose middle lies under the panel stayed after closing and was taken
   for a panel item. When the tree holds a node with the panel's
   bounds, the panel's items are the nodes below it (`PanelClosed`).
+  The run at adb5190 (2026-12-04) credited Date and time and every
+  panel's Close control and showed two faults with panels, now fixed.
+  The tap outside the bottom sheet landed on the app bar, drawn above
+  the darkening layer, and left the sheet open; the point is no longer
+  on a later-drawn sibling of any node from the panel up to the root
+  (`AndroidInWindow.DrawnAbove`). A vision target matched to the
+  darkening layer was listed as on the screen behind and not tapped; a
+  target whose node is the panel's own node or one of its ancestors is
+  the panel's own (`AndroidInWindow.Holds`, `OnPanel`).
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

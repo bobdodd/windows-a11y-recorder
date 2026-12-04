@@ -1026,6 +1026,29 @@ remained.
   the tree holds a node with the panel's bounds, the panel's items
   are the nodes below it; otherwise the middle rule is kept.
 
+### Run 153800 at adb5190 (2026-12-04)
+
+Every screen and dialog was investigated without the tester, Date
+and time gave its expected result, and Close panel was credited on
+all three panels. Two faults with panels remained.
+
+- **Observed** (tree 561, Overlay 13): the darkening layer and the
+  content view are the whole window, but the action bar container
+  (0 to 298 px) is a later-drawn sibling of the content view. The tap
+  outside the sheet, at (32, 168), was on the action bar, and the
+  sheet stayed open. **Declared** (fixture): a tap on the layer
+  closes the sheet. **Changed** (`OutsidePoint`, `DrawnAbove`): the
+  point is not on any later-drawn sibling of the nodes from the
+  panel's own node up to the root, as Android sends a touch to the
+  child drawn last that holds it.
+- **Observed** (Overlay 13): the model proposed the dimmed background
+  as a way to close the sheet, matched to the layer (node 12). Its
+  middle lies outside the sheet, so it was listed as on Overlays,
+  where its taps were tested, and not tapped, though Overlays has no
+  such node. **Changed** (`Holds`, `OnPanel`): a target whose node is
+  the panel's own node or one of its ancestors is the panel's own and
+  is tapped.
+
 ### Fixture
 
 Add to the Navigation Fixture:
