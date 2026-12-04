@@ -343,7 +343,7 @@ run on a phone.
   like any other: its Android click, whether it left the screen, and
   the scope after it.
 - **The end wait** is skipped when the last tap left the screen. It is
-  kept 20 seconds inside the investigation's 3 minute limit. An item's
+  kept at 20 seconds. The investigation has no time limit. An item's
   quiet time counts from the later of its last change and the last
   input, so the tap that starts it moving again does not end the wait
   at once.
@@ -932,6 +932,34 @@ screens, is not built yet.
   two tabs, end to end, without asking the tester and without Back on
   home.
 
+### Run 114745 on the Overlays screen (2026-12-04)
+
+- **Observed**: the run ended after 12 investigations, a count that
+  included return visits to the same screens, so the Tabs screen and
+  the bottom sheet were not investigated. **Changed**: no limit on
+  screens, visits, time or inputs; a screen's return visits end when
+  one sends none of its remaining taps. Stop exploration ends the run
+  with a report marked as stopped manually.
+- **Observed** (tree 388): with the modal panel open, every node of
+  the screen behind was reported as not important for accessibility,
+  but the shape ignored importance, so the modal matched the reachable
+  panel's overlay. **Changed** (`AndroidScreenSignature.Part`): the
+  shape marks such nodes "n".
+- **Observed** (frames 8317 and 8419): the screen behind the reachable
+  panel was evenly about 60% darker, but only 79.3% of samples counted
+  as darker; the rest were under the status bar and navigation bar
+  windows, above the app's. **Changed** (`AndroidInWindow.Darker`):
+  points under windows above the app's are left out, giving 91.7%.
+- **Observed**: Close panel's tap brought no click event; the trees
+  show the panel removed and focus back on Show reachable panel.
+  **Inference**: Android sends the click event after the control's own
+  action, and the control was then detached. **Changed**: when none of
+  the panel's items are in the tree after a tap, the touch result is
+  "Closed its panel" and is not listed for review.
+- **Changed** (report): targets on the screen behind a panel are listed
+  under "Reached behind the panel" with each pass's result, not counted
+  as needing review; a stop behind the panel names its class once.
+
 ### Fixture
 
 Add to the Navigation Fixture:
@@ -987,8 +1015,9 @@ them, and the first carousel is moving again at the end.
   the visible viewport only. A scroll event with movement stops the
   pass; a scroll with no distance while the list's items have not moved
   is let through.
-- **Checked** (`AndroidScreenInvestigation.cs`): the bounded passes are
-  44 Explore by Touch samples, 40 Tab keys and 36 taps.
+- **Checked** (`AndroidScreenInvestigation.cs`): the passes have no
+  count limits (removed 2026-12-04); every planned point and tap is sent,
+  and swipes and Tabs run until they wrap or end.
 - **Checked** (`AndroidScreenSignature.cs`): runs of list items with the
   same shape count once, so a longer list is the same screen.
 - **Checked** (phone app): the tree records each node's scroll

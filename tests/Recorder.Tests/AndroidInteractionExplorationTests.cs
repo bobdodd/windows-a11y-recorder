@@ -2857,7 +2857,7 @@ public sealed partial class AndroidInteractionExplorationTests
             "a dialog cannot be brought back on request.", graph.Describe());
         Assert.Contains("When Dialog 2 closed, the screen below it was matched to Screen 1 by Android window 11, the window Screen 1 " +
             "was last read from; its tree differed, so its content changed in that window: nodes only in the tree read when the " +
-            "dialog closed: 1 Button#extra. This is inferred from the window; the trees did not match.", graph.Describe());
+            "dialog closed: 1 Button#extra!n. This is inferred from the window; the trees did not match.", graph.Describe());
         Assert.DoesNotContain(graph.Describe(), line => line.Contains("as expected", StringComparison.Ordinal));
         // The phone was already on home, which was then investigated again from the start; the tester was not asked.
         Assert.Equal(0, app.Asked);

@@ -45,7 +45,9 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         var tab = new List<string>();
         var touch = new List<string>();
         var lookAlikes = new List<string>();
-        int swipeReached = 0, exploreReached = 0, tabReached = 0, clicked = 0, review = 0, swipeHidden = 0, tabHidden = 0;
+        var behindTargets = new List<string>();
+        int swipeReached = 0, exploreReached = 0, tabReached = 0, clicked = 0, closedPanel = 0, review = 0, swipeHidden = 0,
+            tabHidden = 0;
         for (var index = 0; index < proposals.Count; index++)
         {
             var number = index + 1;
@@ -55,16 +57,26 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             var explore = finding?.ExploreOutcome ?? AndroidReachOutcome.NotRun;
             var keyboard = finding?.TabOutcome ?? AndroidReachOutcome.NotRun;
             var tap = finding?.TouchOutcome ?? AndroidTouchOutcome.NotRun;
+            rows.Add(new(number, proposals[index].Label, Match(tree, index),
+                Word(swipe), Word(explore), Word(keyboard), Word(tap)));
+            if (finding?.Behind is { } under)
+            {
+                // A target on the screen behind a panel is that screen's, where its taps were tested: whether focus
+                // reaches it while the panel is open is a finding about the panel, not a gap in the target's testing.
+                behindTargets.Add($"{target}: on {under}, behind the panel, where its taps were tested. While the panel was " +
+                    $"open: swipe {Word(swipe).ToLowerInvariant()}; Explore by Touch {Word(explore).ToLowerInvariant()}; " +
+                    $"Tab {Word(keyboard).ToLowerInvariant()}.");
+                continue;
+            }
             swipeReached += swipe == AndroidReachOutcome.Reached ? 1 : 0;
             exploreReached += explore == AndroidReachOutcome.Reached ? 1 : 0;
             tabReached += keyboard == AndroidReachOutcome.Reached ? 1 : 0;
             swipeHidden += swipe == AndroidReachOutcome.ReachedHidden ? 1 : 0;
             tabHidden += keyboard == AndroidReachOutcome.ReachedHidden ? 1 : 0;
             clicked += tap == AndroidTouchOutcome.Click ? 1 : 0;
-            rows.Add(new(number, proposals[index].Label, Match(tree, index),
-                Word(swipe), Word(explore), Word(keyboard), Word(tap)));
+            closedPanel += tap == AndroidTouchOutcome.ClosedPanel ? 1 : 0;
             review += swipe != AndroidReachOutcome.Reached || explore != AndroidReachOutcome.Reached ||
-                keyboard != AndroidReachOutcome.Reached || tap != AndroidTouchOutcome.Click ? 1 : 0;
+                keyboard != AndroidReachOutcome.Reached || !Verified(tap) ? 1 : 0;
 
             if (swipe != AndroidReachOutcome.Reached || explore != AndroidReachOutcome.Reached)
             {
@@ -75,7 +87,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             {
                 tab.Add($"{target}: {Phrase(keyboard, finding?.TabReason)}.");
             }
-            if (tap != AndroidTouchOutcome.Click)
+            if (!Verified(tap))
             {
                 touch.Add($"{target}: {Phrase(tap, finding?.TouchReason)}.");
             }
@@ -122,9 +134,9 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             groups.Add(new(HiddenGroup, hidden));
         }
         var behind = input?.BehindPanel ?? [];
-        if (behind.Count > 0)
+        if (behind.Count > 0 || behindTargets.Count > 0)
         {
-            groups.Add(new(BehindGroup, behind));
+            groups.Add(new(BehindGroup, [.. behindTargets, .. behind]));
         }
         var behindNote = behind.Count == 0 ? "" : $" {(behind.Count == 1 ? "1 swipe, Explore by Touch or Tab stop" :
             $"{behind.Count} swipe, Explore by Touch or Tab stops")} landed outside the panel, on the screen behind it, listed " +
@@ -132,9 +144,14 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         var hiddenNote = behindNote + (hidden.Count == 0 ? "" : $" {(hidden.Count == 1 ? "1 swipe or Tab stop" : $"{hidden.Count} swipe or Tab stops")} " +
             $"landed on content Android reported as not visible on screen, listed under {HiddenGroup}.");
 
-        var total = proposals.Count;
+        var targetsNote = behindTargets.Count == 0 ? "" : $" {(behindTargets.Count == 1 ? "1 vision target lies" :
+            $"{behindTargets.Count} vision targets lie")} on the screen behind the panel, where {(behindTargets.Count == 1 ? "its" :
+            "their")} taps were tested, so {(behindTargets.Count == 1 ? "it is" : "they are")} listed under {BehindGroup} " +
+            "and not counted here.";
+        hiddenNote = targetsNote + hiddenNote;
+        var total = proposals.Count - behindTargets.Count;
         string headline;
-        if (total == 0)
+        if (proposals.Count == 0)
         {
             headline = "The model proposed no vision targets, so nothing was tested.";
         }
@@ -142,11 +159,17 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             headline = $"No input was tested on the {Targets(total)}. " + (inputUnavailable ?? "");
         }
+        else if (total == 0)
+        {
+            headline = "No vision target lies on the panel itself." + hiddenNote;
+        }
         else if (review == 0)
         {
             headline = (total == 1 ? "The 1 vision target was reached by TalkBack swipe, Explore by Touch and Tab, and its tap " :
                     $"All {total} vision targets were reached by TalkBack swipe, Explore by Touch and Tab, and each tap ") +
-                "produced an Android click on the matched control." +
+                (closedPanel == 0 ? "produced an Android click on the matched control." : closedPanel == total ?
+                    $"closed the panel it was on, which Android reports without a click event." :
+                    $"produced an Android click on the matched control or closed the panel it was on.") +
                 (changes.Count > 0 ? $" {Changes(changes.Count)} without input {(changes.Count == 1 ? "needs" : "need")} manual review, " +
                     $"listed under {ChangesGroup}." : "") + hiddenNote;
         }
@@ -161,7 +184,8 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             $"{SwipeMethod}: {swipeReached} of {total} reached{HiddenCount(swipeHidden)}.",
             $"{ExploreMethod}: {exploreReached} of {total} reached.",
             $"{TabMethod}: {tabReached} of {total} reached{HiddenCount(tabHidden)}.",
-            $"{TouchMethod}: {clicked} of {total} produced an Android click on the matched control.",
+            $"{TouchMethod}: {clicked} of {total} produced an Android click on the matched control" +
+                (closedPanel == 0 ? "." : $", and {closedPanel} closed the panel {(closedPanel == 1 ? "it was" : "they were")} on."),
             $"{LookAlikeGroup}: {lookAlikes.Count} of {total} had no Android touch action and no response to a tap."
         };
         if (input?.QuietWatch is { } watch && counts.Length > 0)
@@ -182,6 +206,13 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             $", and {count} more reached only while Android reported {(count == 1 ? "it" : "them")} as not visible on screen";
     }
 
+    /// <summary>
+    /// Whether a tap is verified: an Android click on the matched control, or the panel under test closing, which Android
+    /// reports without a click event because the tapped control is gone when it would be sent.
+    /// </summary>
+    private static bool Verified(AndroidTouchOutcome outcome) =>
+        outcome is AndroidTouchOutcome.Click or AndroidTouchOutcome.ClosedPanel;
+
     public static string Word(AndroidReachOutcome outcome) => outcome switch
     {
         AndroidReachOutcome.Reached => "Reached",
@@ -199,6 +230,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         AndroidTouchOutcome.ClickElsewhere => "Click on another control",
         AndroidTouchOutcome.PictureOnly => "Picture change only",
         AndroidTouchOutcome.LeftScreen => "Opened another screen or app",
+        AndroidTouchOutcome.ClosedPanel => "Closed its panel",
         AndroidTouchOutcome.Unclear => "Unclear",
         AndroidTouchOutcome.NoResponse => "No response",
         AndroidTouchOutcome.Skipped => "Skipped",
@@ -209,7 +241,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         Word(outcome).ToLowerInvariant() + (outcome != AndroidReachOutcome.Reached && reason is { Length: > 0 } ? $" ({Trim(reason)})" : "");
 
     private static string Phrase(AndroidTouchOutcome outcome, string? reason) =>
-        Word(outcome).ToLowerInvariant() + (outcome != AndroidTouchOutcome.Click && reason is { Length: > 0 } ? $" ({Trim(reason)})" : "");
+        Word(outcome).ToLowerInvariant() + (!Verified(outcome) && reason is { Length: > 0 } ? $" ({Trim(reason)})" : "");
 
     private static string Trim(string reason) => reason.Trim().TrimEnd('.');
 

@@ -23,8 +23,10 @@ public enum AndroidScreenKind
 /// <summary>
 /// Identifies a screen of the app across visits, so that arriving at it again finds the same node. It is
 /// the window's kind, type and title plus the shape of its Android tree: each item's role (its class), its
-/// resource name and whether it is a heading, an editable field or a scrolling container, and how the items
-/// nest. Text, descriptions, states and bounds are left out, so a counter or a list item's words do not make
+/// resource name, whether it is a heading, an editable field or a scrolling container, whether Android reports it
+/// as important for accessibility, and how the items nest. Importance is part of it because an app that hides the
+/// screen behind a panel drawn in the same window marks that screen's items not important while the panel is open,
+/// so two panels with the same items, one that hides the screen behind and one that does not, are two screens. Text, descriptions, states and bounds are left out, so a counter or a list item's words do not make
 /// a new screen, and runs of items with the same shape inside a list count once, so a longer list is the same
 /// screen. Android's window number is left out too, because Android gives a new number each time a screen
 /// opens. Two screens with the same window and the same shape are taken to be one screen; the rule is
@@ -153,12 +155,17 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
             .OrderBy(node => node.Index).Select(Of));
     }
 
-    /// <summary>One node's part of the shape, without the nodes below it: its role, resource name and marks.</summary>
+    /// <summary>
+    /// One node's part of the shape, without the nodes below it: its role, resource name and marks: h for a heading,
+    /// e for an editable field, l for a scrolling container and n for an item Android reports as not important for
+    /// accessibility.
+    /// </summary>
     internal static string Part(AndroidTreeNode node)
     {
         var role = node.ClassName?.Split('.').LastOrDefault() is { Length: > 0 } name ? name : "item";
         var id = node.ViewId?.Split(":id/").LastOrDefault() is { Length: > 0 } resource ? "#" + resource : "";
-        var marks = (node.Heading ? "h" : "") + (node.Editable ? "e" : "") + (IsList(node) ? "l" : "");
+        var marks = (node.Heading ? "h" : "") + (node.Editable ? "e" : "") + (IsList(node) ? "l" : "") +
+            (node.ImportantForAccessibility ? "" : "n");
         return role + id + (marks.Length > 0 ? "!" + marks : "");
     }
 

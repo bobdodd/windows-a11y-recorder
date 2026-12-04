@@ -679,9 +679,9 @@ slice's full test goes into a validation plan,
   the whole app window. Only Android events are used for this, not
   TalkBack's internal log. The Explore by Touch summary is recomputed after
   skipped points, so trailing skips are counted as skipped.
-  The input phase has a three-minute limit, excluding bounded restoration.
-  It samples up to 44 exploration points, sends up to 24 TalkBack swipes
-  and 40 Tabs, and tries up to 36 direct-tap points. Direct taps can activate
+  The input phase has no time limit. It samples every planned exploration
+  point, sends TalkBack swipes and Tabs until they wrap or end, and tries
+  every direct-tap point. Direct taps can activate
   the app. The planner keeps the original proposals visible while avoiding
   ambiguous or duplicate tap locations and checking overlapping proposal
   labels and actionable Android nodes for disabled or consequential actions.
@@ -774,7 +774,8 @@ slice's full test goes into a validation plan,
   elsewhere is recorded as its own edge, that screen's Back is never sent
   again, and the tester is asked, in the window, to return the app to
   home and select Continue; home is checked, with at most 3 requests. The
-  run stops after 12 screen investigations or 60 minutes. The report has
+  run has no limit on screens, visits or time; Stop exploration ends it
+  with a report marked as stopped manually. The report has
   a per-screen summary, the navigation from the graph, and one section per
   screen with headings a level lower than a single investigation. The
   first phone run walked the navigation fixture as its README expects and
@@ -945,6 +946,18 @@ slice's full test goes into a validation plan,
   behind, and one tap is tried outside the panel. A tab is a node beside
   the tab selected before it, and the walk returns to that by tapping
   it, not by Back. The report adds a "Screen hierarchy" list.
+  The run at 6adbd9b (2026-12-04) ended after 12 investigations that
+  counted return visits, before the tabs and the bottom sheet. All
+  content and time limits are removed; only guards against a run making
+  no progress remain, and a screen's return visits end when one sends
+  none of its remaining taps. Stop exploration reports what was tested,
+  marked as stopped manually. The same run showed three faults, now
+  fixed: the modal and reachable panels had one shape, so a screen's
+  shape now marks nodes Android reports as not important for
+  accessibility; the darkening measurement counted points under the
+  status and navigation bars, which are now left out; and Close panel,
+  whose tap removed it before Android could send its click, is now
+  credited as closing its panel, observed from the tree.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

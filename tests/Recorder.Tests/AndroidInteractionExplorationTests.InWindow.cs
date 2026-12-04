@@ -45,6 +45,124 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(overlay.OutsideTap?.Contains("closed it onto Screen 1", StringComparison.Ordinal) == true,
             status + " | " + string.Join(" | ", rig.Markers));
         Assert.Contains(graph.Hierarchy(), line => line.StartsWith("Screen 1 > Overlay 2", StringComparison.Ordinal));
+
+        // The tap on the panel's own close control removed that control, so Android sent no click for it: the panel
+        // closing, read from the tree, is its result, and it is not listed for review.
+        var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, overlay));
+        var findings = visit.Input!.Findings;
+        var closing = findings.Single(finding => finding.Item.Label.Contains("Fixture close", StringComparison.Ordinal));
+        Assert.True(closing.TouchOutcome == AndroidTouchOutcome.ClosedPanel, string.Join(" | ", closing.DirectTouch));
+        Assert.Contains(closing.DirectTouch, line => line.Contains("closed the panel it was on", StringComparison.Ordinal) &&
+            line.Contains("(inference)", StringComparison.Ordinal));
+        var summary = AndroidInvestigationSummary.Build(visit.Discovery.Proposals!, visit.Rematch ?? visit.Discovery.Tree, visit.Input, null);
+        Assert.DoesNotContain(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.TouchMethod &&
+            group.Targets.Any(target => target.Contains("Fixture close", StringComparison.Ordinal)));
+
+        // The two targets on Screen 1 behind the panel are listed as behind it, and not counted as needing review.
+        var behind = summary.NeedsReview.Single(group => group.Method == AndroidInvestigationSummary.BehindGroup);
+        Assert.Equal(2, behind.Targets.Count(target => target.Contains("on Screen 1, behind the panel", StringComparison.Ordinal)));
+        Assert.All(summary.NeedsReview.Where(group => group.Method != AndroidInvestigationSummary.BehindGroup),
+            group => Assert.DoesNotContain(group.Targets, target => target.Contains("Fixture stay", StringComparison.Ordinal) ||
+                target.Contains("Fixture open panel", StringComparison.Ordinal)));
+        Assert.Contains("2 vision targets lie on the screen behind the panel", summary.Headline, StringComparison.Ordinal);
+        // A line behind the panel names an item's class once.
+        Assert.DoesNotContain(behind.Targets, line => line.Contains("(Button) (Button)", StringComparison.Ordinal));
+        Assert.Contains("1 closed the panel it was on", summary.Counts.Single(line =>
+            line.StartsWith(AndroidInvestigationSummary.TouchMethod, StringComparison.Ordinal)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExplorationHasNoLimitOnTheNumberOfScreensItInvestigates()
+    {
+        // A chain of screens in one window, each opening the next: every screen is investigated, however many there are.
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        const int count = 14;
+        for (var step = 1; step <= count; step++)
+        {
+            app.Add($"s{step}", step == 1 ? null : $"s{step - 1}", Chain(app, step, count));
+            if (step < count)
+            {
+                app.Opens($"s{step}", "next", $"s{step + 1}");
+            }
+        }
+        app.Show("s1");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var asked = 0;
+        var report = await app.ExploreAsync(modes, () => asked++);
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe());
+        Assert.True(graph.Screens.Count == count, status);
+        Assert.True(graph.Screens.All(screen => screen.Progress == AndroidScreenProgress.Investigated), status);
+        Assert.True(asked == 0, status);
+        Assert.DoesNotContain(AndroidInteractionExploration.ManuallyStopped, report.Status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task StoppingManuallyStillReportsWhatWasTestedAndSaysItWasStoppedManually()
+    {
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        const int count = 5;
+        for (var step = 1; step <= count; step++)
+        {
+            app.Add($"s{step}", step == 1 ? null : $"s{step - 1}", Chain(app, step, count));
+            if (step < count)
+            {
+                app.Opens($"s{step}", "next", $"s{step + 1}");
+            }
+        }
+        app.Show("s1");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        // The tester stops the run once the third screen has been reached.
+        app.Shown = name =>
+        {
+            if (name == "s3")
+            {
+                stop.Cancel();
+            }
+        };
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var report = await app.ExploreAsync(modes, () => { }, stop.Token);
+
+        Assert.StartsWith(AndroidInteractionExploration.ManuallyStopped, report.Status, StringComparison.Ordinal);
+        var graph = report.Graph!;
+        Assert.Equal(AndroidScreenProgress.Investigated, graph.Screens[0].Progress);
+        Assert.True(graph.Screens.Count < count, string.Join(" | ", graph.Describe()));
+        Assert.Contains(rig.Markers, marker => marker.Contains("stopped manually", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task StoppingWhileTheTesterIsAskedForHelpStillSaysTheRunWasStoppedManually()
+    {
+        // Back on the second screen does nothing, so the recorder asks the tester; the tester stops the run instead.
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        app.Add("s1", null, Chain(app, 1, 2));
+        app.Add("s2", null, Chain(app, 2, 2));
+        app.Opens("s1", "next", "s2");
+        app.Show("s1");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var report = await app.ExploreAsync(modes, () => stop.Cancel(), stop.Token, answer: false);
+
+        Assert.StartsWith(AndroidInteractionExploration.ManuallyStopped, report.Status, StringComparison.Ordinal);
+        Assert.NotNull(report.Graph);
+    }
+
+    /// <summary>
+    /// One screen of a chain: a button to the next screen, except on the last, and a line of text with a resource name
+    /// of its own, so each screen replaces the one before it with content of its own shape.
+    /// </summary>
+    private static AndroidTreeNode[] Chain(InWindowApp app, int step, int count)
+    {
+        AndroidTreeNode[] lines = [Node(20, new(10, 160, 290, 178)) with
+        {
+            WindowId = 11, Text = $"Fixture line {step}", ViewId = $"fixture:id/line{step}", ClassName = "android.widget.TextView",
+            ImportantForAccessibility = true
+        }];
+        return step < count ? [app.Button(1, "next", $"Fixture next {step}", new(10, 20, 290, 70)), .. lines] : [.. lines];
     }
 
     [Fact]
@@ -97,6 +215,7 @@ public sealed partial class AndroidInteractionExplorationTests
         private readonly Dictionary<string, AndroidNodeBounds> _outside = [];
         private long _index = 1;
         public string Current { get; private set; } = "";
+        public Action<string>? Shown { get; set; }
         public int BackOnHome { get; private set; }
 
         public AndroidTreeNode Button(int index, string id, string label, AndroidNodeBounds bounds) => Node(index, bounds) with
@@ -120,6 +239,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 TransitionTimeMilliseconds = 1,
                 Items = [Node(0, Viewport) with { WindowId = 11 }, .. _states[name].Nodes]
             }]);
+            Shown?.Invoke(name);
         }
 
         public void Reshow() => Show(Current);
@@ -150,7 +270,8 @@ public sealed partial class AndroidInteractionExplorationTests
             BackOnHome++;
         }
 
-        public Task<AndroidAppExplorationReport> ExploreAsync(ModeRig modes, Action asked)
+        public Task<AndroidAppExplorationReport> ExploreAsync(ModeRig modes, Action asked, CancellationToken? token = null,
+            bool answer = true)
         {
             var service = rig.Service(() => throw new InvalidOperationException());
             service.ConfigureInvestigation((_, point, kind, _) =>
@@ -169,9 +290,12 @@ public sealed partial class AndroidInteractionExplorationTests
                 (_, _) =>
                 {
                     asked();
-                    Show(_states.Keys.First());
-                    return Task.FromResult(true);
-                }, rig.Marker, null, TestContext.Current.CancellationToken);
+                    if (answer)
+                    {
+                        Show(_states.Keys.First());
+                    }
+                    return Task.FromResult(answer);
+                }, rig.Marker, null, token ?? TestContext.Current.CancellationToken);
         }
     }
 }

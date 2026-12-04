@@ -51,6 +51,18 @@ public sealed class AndroidInWindowArrivalTests
     }
 
     [Fact]
+    public void SystemBarsAboveTheAppAreLeftOutOfTheDarkeningMeasurement()
+    {
+        // The status bar and navigation bar are windows above the app's, so a layer drawn in the app's window does not
+        // darken them. Counted, they keep an evenly darkened screen under the share of darker points needed.
+        AndroidNodeBounds status = new(0, 0, 360, 96), navigation = new(0, 704, 360, 800);
+        var before = Plain(200);
+        var after = Frame((x, y) => y < status.Bottom || y >= navigation.Top ? (byte)200 : (byte)80);
+        Assert.Null(AndroidInWindow.Darker(before, after, Window, Card));
+        Assert.Equal(60, AndroidInWindow.Darker(before, after, Window, Card, [status, navigation]));
+    }
+
+    [Fact]
     public void ATabThatBecomesSelectedIsATabBesideTheOneSelectedBeforeWhichIsTheWayBack()
     {
         var before = Snapshot(Tabs(first: true, Button(7, "Count visits", 6)), Plain(200));

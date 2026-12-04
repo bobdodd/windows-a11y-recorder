@@ -269,8 +269,9 @@ Changes on `main` since 1.1.0, not yet released.
   tell how to return safely, a prompt in the window asks the tester to put
   the app back on home without restarting it and select **Continue**; the
   recorder checks home before going on and never sends that Back again.
-  Exploration stops after 12 screen investigations, 60 minutes, 3 tester
-  requests for one return or **Stop exploration**. The report gives each
+  Exploration runs until every screen found is investigated, 3 tester
+  requests for one return fail, or **Stop exploration** is selected; there
+  is no limit on screens, visits or time. The report gives each
   screen's headline and review count, the app navigation as found, then a
   section per screen in the screen investigation layout, and saves as
   `app-exploration-<date>-<time>.docx`. Activation by TalkBack and keyboard
@@ -832,6 +833,53 @@ Changes on `main` since 1.1.0, not yet released.
     each screen's path from home, with panels, tabs, children
     confirmed by Back, item screens of a list and dialogs, marked as
     inference.
+- Exploration and screen investigation have no limits on content or
+  time. The run on the fixture's Overlays screen ended after 12
+  investigations, which counted return visits, so the tabs and the
+  bottom sheet were never investigated. Screens such as a cart, search
+  results or a catalogue may need many visits and many inputs, so no
+  count can be right for every app.
+  - Removed: the 12 investigations, 6 return visits per screen and 60
+    minutes of an exploration; the 3 minutes of an investigation and
+    its slide show waits; the 44 Explore by Touch points, 40 Tabs, 24
+    swipes, 3 extra sweeps and 36 taps of the passes; and the 500
+    report lines.
+  - Kept, because they end a run that is making no progress rather
+    than one with a lot of content: 6 hidden stops in a row, 2 focus
+    recoveries, 2 failed routes, 3 tester requests for one return and
+    the one restart of an interrupted screen.
+  - A screen's return visits end when a visit sends none of the taps
+    left for it; the screen is then finished with a note that those
+    taps were not tried. The Tab pass also ends when input focus goes
+    back to an item not shown on screen with no new stop since.
+- **Stop exploration** now ends the run with a report of what was
+  tested. Its run status says the exploration was stopped manually, and
+  the screen being tested is noted "testing was stopped manually"; the
+  status says so even when the stop came during a request to the
+  tester. Closing the window still discards the run.
+- Fixed three findings from the run on the fixture's Overlays screen.
+  - The modal panel was matched to the reachable panel's overlay,
+    because their layouts are the same. With the modal open Android
+    reports every node of the screen behind as not important for
+    accessibility. A screen's shape now marks such nodes, so the two
+    are different screens.
+  - The reachable panel's background was not called darkened: 79.3% of
+    points were darker against the 80% needed. The points not darker
+    were under the status bar and navigation bar, which are windows
+    above the app's and are not darkened by a layer in it. Points under
+    windows above the app's are now left out of the measurement; with
+    them left out, 91.7% were darker.
+  - The panel's Close panel tap was listed for review as opening
+    another screen. Android sent no click event for it; the trees show
+    the panel gone and focus back on the button that opened it. When
+    none of the panel's items are in the tree after a tap, the result
+    is "Closed its panel", which is not listed for review. That Android
+    sends the click after the control's action, so a control its tap
+    removes sends none, is stated as inference.
+- On a panel, targets on the screen behind it are listed under
+  "Reached behind the panel" with what each pass did while the panel
+  was open, and are no longer counted as needing review. A stop behind
+  the panel names the item's class once, not twice.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

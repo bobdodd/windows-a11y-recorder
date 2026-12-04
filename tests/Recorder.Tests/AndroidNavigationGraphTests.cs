@@ -30,6 +30,18 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void TheSameLayoutWithItemsAndroidHidesFromAccessibilityIsAnotherScreen()
+    {
+        // A modal panel hides the screen behind it from accessibility services, a reachable one does not: the same
+        // nodes in the same places are another screen when Android reports their importance differently.
+        var open = Button(2, "Open");
+        var shown = Signature(Window(1, "Fixture app", Display, Root(), Heading(1, "Start"), open));
+        var hidden = Signature(Window(1, "Fixture app", Display, Root(), Heading(1, "Start"),
+            open with { ImportantForAccessibility = !open.ImportantForAccessibility }));
+        Assert.NotEqual(shown.Key, hidden.Key);
+    }
+
+    [Fact]
     public void AListWithMoreItemsOfTheSameShapeIsTheSameScreen()
     {
         AndroidTreeNode[] Rows(int count) => [Root(), List(1), .. Enumerable.Range(0, count).Select(at => Button(2 + at, $"Row {at}", parent: 1))];

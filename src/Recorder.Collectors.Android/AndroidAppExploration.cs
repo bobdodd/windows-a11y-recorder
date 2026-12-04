@@ -71,11 +71,12 @@ public sealed record AndroidAppExplorationReport(string Status, AndroidNavigatio
 
 public sealed partial class AndroidInteractionExploration
 {
-    internal const int ExplorationScreenLimit = 12;
-    internal const int ResumeLimit = 6;
     private const int RouteFailureLimit = 2;
+
+    /// <summary>The run status when the tester stopped the exploration; the report still covers what was tested.</summary>
+    internal const string ManuallyStopped = "Exploration was stopped manually before it finished. This report covers what was " +
+        "tested until then; the navigation section lists the screens not yet investigated or only partly investigated.";
     private const int TesterAttempts = 3;
-    internal static readonly TimeSpan ExplorationLimit = TimeSpan.FromMinutes(60);
     private int _exploring;
 
     /// <summary>
@@ -101,9 +102,7 @@ public sealed partial class AndroidInteractionExploration
         {
             return new("An app exploration is already running.", null, [], null);
         }
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        limit.CancelAfter(ExplorationLimit);
-        var token = limit.Token;
+        var token = cancellation;
         var package = home.PackageName;
         var graph = new AndroidNavigationGraph(Sign(home, package), AndroidScreenSignature.LabelOf(home.App));
         var visits = new Dictionary<AndroidScreenNode, AndroidScreenVisit>();
@@ -130,16 +129,9 @@ public sealed partial class AndroidInteractionExploration
             }
             var current = home;
             var screen = graph.Home;
-            var investigated = 0;
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                if (investigated >= ExplorationScreenLimit)
-                {
-                    status = $"Exploration stopped at its limit of {ExplorationScreenLimit} screen investigations; " +
-                        "the navigation section lists the screens not yet investigated.";
-                    break;
-                }
                 var navigator = new Navigator(this, graph, stack, screen, package, tag, marker);
                 if (screen.OutsidePending)
                 {
@@ -150,7 +142,6 @@ public sealed partial class AndroidInteractionExploration
                 }
                 else
                 {
-                    investigated++;
                     var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token)
                         .ConfigureAwait(false);
                     if (!visits.ContainsKey(screen))
@@ -239,8 +230,7 @@ public sealed partial class AndroidInteractionExploration
         }
         catch (OperationCanceledException)
         {
-            status = cancellation.IsCancellationRequested ? "Exploration stopped." :
-                $"Exploration reached its {ExplorationLimit.TotalMinutes:0}-minute limit.";
+            status = ManuallyStopped;
         }
         catch (Exception ex) when (ex is IOException or CompanionUnavailableException or ObjectDisposedException)
         {
@@ -248,6 +238,12 @@ public sealed partial class AndroidInteractionExploration
         }
         finally
         {
+            // A stop asked for by the tester is said as such whichever step it ended, including a request to the tester
+            // that it answered and the screen investigation it interrupted, which still reports what it tested.
+            if (cancellation.IsCancellationRequested)
+            {
+                status = ManuallyStopped;
+            }
             try
             {
                 if (modes is not null && modesTouched)
@@ -256,8 +252,9 @@ public sealed partial class AndroidInteractionExploration
                     restoration = await modes.RestoreAsync().ConfigureAwait(false);
                 }
                 var counts = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp);
-                marker($"Recorder app exploration {tag}: ended. {counts} app screens and dialogs found, " +
-                    $"{order.Count} investigated." + (restoration is null ? "" : " " + restoration));
+                marker($"Recorder app exploration {tag}: ended" + (cancellation.IsCancellationRequested ? ", stopped manually" : "") +
+                    $". {counts} app screens and dialogs found, {order.Count} investigated." +
+                    (restoration is null ? "" : " " + restoration));
             }
             finally
             {
@@ -358,18 +355,24 @@ public sealed partial class AndroidInteractionExploration
         var sent = report.Findings.Where(finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun)
             .Select(finding => finding.ProposalIndex).OfType<int>();
         var navigated = navigator.ResumesLater || navigator.Unconfirmed is not null;
-        var pending = navigated && screen.Visits + 1 < ResumeLimit ? planned.Except(sent).ToArray() : [];
+        // There is no limit on visits: a screen is visited again for as long as each visit sends at least one of the taps
+        // planned for it. A visit that sent none of them made no progress, so the screen is finished with them untried
+        // rather than visited again without end.
+        var stalled = !planned.Intersect(sent).Any();
+        var pending = navigated && !stalled ? planned.Except(sent).ToArray() : [];
         var finished = report.Status == "Investigation finished on the selected viewport.";
         var closed = ReferenceEquals(screen, graph.Start) && graph.Rehomed;
         var unroutable = screen.FoundBy is null && (screen.Appeared is not null || closed);
         graph.Finish(screen, partly: !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
-            note: !finished && !navigated ? "testing stopped early; see its section" :
+            note: !finished && !navigated ? token.IsCancellationRequested ? "testing was stopped manually; see its section" :
+                    "testing stopped early; see its section" :
                 closed && planned.Except(sent).Any() ? "it was open when exploration started and has closed; a dialog cannot be " +
                     "brought back on request, so its remaining taps were not sent" :
                 navigator.Closed is not null && planned.Except(sent).Any() ? "it appeared without input and has closed; a dialog " +
                     "cannot be brought back on request, so its remaining taps were not sent" :
                 unroutable && planned.Except(sent).Any() ? "it appeared without input, so no route leads back to it for the remaining taps" :
-                navigated && pending.Length == 0 && planned.Except(sent).Any() ? $"stopped after {ResumeLimit} visits" : null);
+                navigated && stalled && planned.Except(sent).Any() ? "a visit sent none of the taps left for it, so they were not tried" :
+                    null);
         return visit with { Input = resume && visit.Input is { } first ? Merge(first, report) : report };
     }
 
@@ -459,6 +462,7 @@ public sealed partial class AndroidInteractionExploration
             candidate with
             {
                 Tap = false,
+                Behind = under.Name,
                 TapSkipReason = $"it lies outside the panel, on {under.Name} behind it, where its taps were tested; a tap here " +
                     "could act on that screen while the panel is open"
             } : candidate).ToArray()

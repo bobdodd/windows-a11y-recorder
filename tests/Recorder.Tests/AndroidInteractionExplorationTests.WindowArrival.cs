@@ -188,7 +188,7 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(["Screen 1", "Dialog 2", "Screen 3"], graph.Screens.Select(screen => screen.Name));
         Assert.Contains("Dialog 2 closed onto Screen 3, not Screen 1, the screen it appeared over. Back was not sent there, because " +
             "a dialog cannot be brought back on request. Screen 3 was not matched to Screen 1: it was read from Android window 12, " +
-            "not Screen 1's window 11; nodes only in Screen 3: 1 Button#join.", graph.Describe());
+            "not Screen 1's window 11; nodes only in Screen 3: 1 Button#join!n.", graph.Describe());
         Assert.DoesNotContain(graph.Describe(), line => line.Contains("was last read from", StringComparison.Ordinal));
         Assert.Equal(0, modes.Backs);
         Assert.Equal(0, app.BackOnHome);

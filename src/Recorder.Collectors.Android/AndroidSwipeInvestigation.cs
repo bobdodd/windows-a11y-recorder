@@ -5,7 +5,6 @@ namespace Recorder.Collectors.Android;
 
 public sealed partial class AndroidInteractionExploration
 {
-    private const int SwipeLimit = 24;
     /// <summary>The most times one swipe pass puts TalkBack's focus back on screen after moving content took it off.</summary>
     private const int FocusRecoveryLimit = 2;
     /// <summary>Why a target the swipes did not reach was not tested by swipe, when moving content kept them from covering the screen.</summary>
@@ -63,7 +62,7 @@ public sealed partial class AndroidInteractionExploration
             }
             return passing.Remove(stop);
         }
-        for (var step = 1; step <= SwipeLimit; step++)
+        for (var step = 1; ; step++)
         {
             before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
             var useRight = right;
@@ -148,7 +147,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 blocked.Add(useRight);
             }
-            if (lostNow is { } lost && recoveries < FocusRecoveryLimit && step < SwipeLimit)
+            if (lostNow is { } lost && recoveries < FocusRecoveryLimit)
             {
                 // Moving content, such as a pager turning its page, carried TalkBack's focus off the screen and the swipe
                 // found nothing to move to from there. Focus is put back on the latest stop still shown, by touch, and
@@ -207,8 +206,7 @@ public sealed partial class AndroidInteractionExploration
                 return await FinishAsync(back?.Current ?? after).ConfigureAwait(false);
             }
 
-            Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()}" +
-                (step == SwipeLimit ? $" Stopped at the {SwipeLimit}-swipe limit." : ""));
+            Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()}");
             if (returning && (startReached || !moved))
             {
                 Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
@@ -256,7 +254,6 @@ public sealed partial class AndroidInteractionExploration
             }
             before = after;
         }
-        return await FinishAsync(before).ConfigureAwait(false);
 
         // Moving content ended the right swipes: the left swipes begin from the starting TalkBack focus, put back on it by
         // touch, so the part of the screen before it is still swiped. Null when the touch did not verifiably land there.
@@ -411,7 +408,7 @@ public sealed partial class AndroidInteractionExploration
         // it has just reported, and otherwise the items beyond are covered already.
         var last = origin;
         string? covered = null;
-        for (var count = 0; count < SwipeLimit / 2; count++)
+        while (true)
         {
             var step = await SwipeStepAsync(viewport, current, blockedRight, !proposalsOnly, $"to the {end} of the screen", token)
                 .ConfigureAwait(false);
@@ -440,9 +437,15 @@ public sealed partial class AndroidInteractionExploration
             }
             if (step.Hidden is { } away)
             {
-                if (excluded.Contains(viewport.StopKey(away.Node, current.App.Items!.Nodes)))
+                var key = viewport.StopKey(away.Node, current.App.Items!.Nodes);
+                if (excluded.Contains(key))
                 {
                     covered = AndroidTalkBackExploration.ItemLabel(away.Node);
+                    break;
+                }
+                if (swept.Contains(key))
+                {
+                    // Back on content not shown that these swipes had reached: they are going round, so they end here.
                     break;
                 }
                 stops++;
@@ -485,7 +488,7 @@ public sealed partial class AndroidInteractionExploration
         string? ended = null;
         (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? meeting = null;
         var atStart = beginning is null;
-        for (var count = 0; count < SwipeLimit && ended is null && (meeting is null || !atStart); count++)
+        while (ended is null && (meeting is null || !atStart))
         {
             var step = await SwipeStepAsync(viewport, current, toward, !proposalsOnly, "past the moving content", token).ConfigureAwait(false);
             current = step.Current;
@@ -563,13 +566,13 @@ public sealed partial class AndroidInteractionExploration
         if (meeting is { } joined)
         {
             var further = beginning is null ? "" : reachedStart ? " The swipes went on from there to the starting TalkBack focus." :
-                $" The swipes went on from there toward the starting TalkBack focus, but {ended ?? $"the sweep stopped at the {SwipeLimit}-swipe limit"}.";
+                $" The swipes went on from there toward the starting TalkBack focus, but {ended}.";
             return (current, true, reachedStart, $"{opening} and swiped {Way(toward)} from there until the focus reached " +
                 $"{AndroidTalkBackExploration.ItemLabel(joined.Node)}, a stop the earlier swipes had reached ({Totals()}). Between them " +
                 "the swipes covered the screen from both sides (observation from the events and trees); the touch is not counted as " +
                 "reaching any item by swipe." + further);
         }
-        return (current, false, reachedStart, $"{opening} and swiped {Way(toward)} from there, but {ended ?? $"the sweep stopped at the {SwipeLimit}-swipe limit"} " +
+        return (current, false, reachedStart, $"{opening} and swiped {Way(toward)} from there, but {ended} " +
             $"({Totals()}; observation from the events and trees), so the swipes did not cover the whole screen.");
     }
 
@@ -649,8 +652,6 @@ public sealed partial class AndroidInteractionExploration
         return (landed, focus);
     }
 
-    /// <summary>The most targets checked again by <see cref="SwipeToShownAsync"/> after one swipe pass.</summary>
-    private const int SwipeAgainLimit = 3;
 
     /// <summary>
     /// The seconds one input of the check after the swipe pass is taken to need, until the check has measured its own:
@@ -744,10 +745,10 @@ public sealed partial class AndroidInteractionExploration
     /// than not reached. Returns a sentence for the pass summary.
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, string? Summary)> SwipeToShownAsync(InvestigationViewport viewport,
-        AndroidInteractionSnapshot current, IReadOnlyList<Finding> rows, long begunAt, IProgress<string>? progress, CancellationToken token)
+        AndroidInteractionSnapshot current, IReadOnlyList<Finding> rows, IProgress<string>? progress, CancellationToken token)
     {
         var due = rows.Where(row => !row.SwipeReached && row.Candidate.Item.NodeIndex is not null && row.Candidate.Item.Boxes.Count > 0 &&
-            SlideUnder(viewport, row.Candidate.Item.Boxes[0]) is not null).Take(SwipeAgainLimit).ToArray();
+            SlideUnder(viewport, row.Candidate.Item.Boxes[0]) is not null).ToArray();
         if (due.Length == 0)
         {
             return (current, null);
@@ -762,7 +763,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 var opening = attempt == 0 ? "Checked again by swipe after the pass: " : earlier + " Tried once more: ";
                 current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
-                var (back, seconds, _) = await SlideBackAsync(viewport, current, box, [row], begunAt, progress, token).ConfigureAwait(false);
+                var (back, seconds, _) = await SlideBackAsync(viewport, current, box, [row], progress, token).ConfigureAwait(false);
                 current = await VerifyAsync(viewport, back.Cursor, token).ConfigureAwait(false);
                 var need = 3 * (perInput ?? QuickStepSeconds);
                 if (viewport.Shown(row) is not null && PageTime(viewport, box) is { } time && time.Left < need)
@@ -782,7 +783,7 @@ public sealed partial class AndroidInteractionExploration
                         await QuietAsync(viewport, current.Cursor, time.Left + 1, () => SlideMoved(viewport, box, change), token)
                             .ConfigureAwait(false);
                         current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
-                        var (again, more, _) = await SlideBackAsync(viewport, current, box, [row], begunAt, progress, token).ConfigureAwait(false);
+                        var (again, more, _) = await SlideBackAsync(viewport, current, box, [row], progress, token).ConfigureAwait(false);
                         current = await VerifyAsync(viewport, again.Cursor, token).ConfigureAwait(false);
                         seconds = (seconds ?? 0) + time.Left + (more ?? 0);
                     }

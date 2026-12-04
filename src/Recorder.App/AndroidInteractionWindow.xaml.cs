@@ -38,6 +38,8 @@ public partial class AndroidInteractionWindow : Window
             Report.SetValue(System.Windows.Automation.AutomationProperties.HelpTextProperty,
                 "Select text and use Ctrl+C to copy. The summary lists each screen found, the app navigation, then one section per screen with its vision targets and separate swipe, Explore by Touch, Tab, and direct-touch findings.");
             CloseReport.Content = "_Stop exploration";
+            CloseReport.SetValue(System.Windows.Automation.AutomationProperties.HelpTextProperty,
+                "Stops exploring and shows a report of what was tested so far, marked as stopped manually. Closing the window instead discards the report.");
         }
         Closed += (_, _) =>
         {
@@ -298,7 +300,8 @@ public partial class AndroidInteractionWindow : Window
         {
             Stop();
             CloseReport.IsEnabled = false;
-            ShowStatus(_exploreApp ? "Stopping app exploration." : "Stopping screen investigation.");
+            ShowStatus(_exploreApp ? "Stopping app exploration. The report will cover what was tested so far." :
+                "Stopping screen investigation. The report will cover what was tested so far.");
         }
         else
         {

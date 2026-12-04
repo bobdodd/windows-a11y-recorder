@@ -11,6 +11,8 @@ public sealed record AndroidInvestigationCandidate(AndroidInteractionCandidate I
     public int? ProposalIndex { get; init; }
     public AndroidNodeBounds? OriginalProposalBox { get; init; }
     public string? TapSkipReason { get; init; }
+    /// <summary>On a panel drawn over another screen, the name of that screen when this target lies on it, behind the panel.</summary>
+    public string? Behind { get; init; }
 }
 
 public sealed record AndroidInvestigationInventory(IReadOnlyList<AndroidInvestigationCandidate> Candidates, string Coverage)
@@ -52,6 +54,8 @@ public sealed record AndroidInvestigationFinding(AndroidInteractionCandidate Ite
     /// Null when no tap was sent.
     /// </summary>
     public bool? TouchDeclaredAtTap { get; init; }
+    /// <summary>On a panel drawn over another screen, the name of that screen when this target lies on it, behind the panel.</summary>
+    public string? Behind { get; init; }
 }
 
 /// <summary>What one focus method established for one target. Later values outrank earlier ones.</summary>
@@ -80,6 +84,12 @@ public enum AndroidTouchOutcome
     PictureOnly,
     /// <summary>No Android click was matched, and the tap took the phone away from the screen under test.</summary>
     LeftScreen,
+    /// <summary>
+    /// No Android click was matched, and the tap closed the in-window panel under test: none of the panel's items were
+    /// in the tree read after the tap. Android sends the click event after the control's own action, so a control that
+    /// its tap removes sends none.
+    /// </summary>
+    ClosedPanel,
     ClickElsewhere,
     Click
 }
@@ -120,12 +130,8 @@ public sealed partial class AndroidInteractionExploration
     internal const string ExploreEnd = "TYPE_TOUCH_EXPLORATION_GESTURE_END";
     internal const string HoverEnter = "TYPE_VIEW_HOVER_ENTER";
     internal const string InputFocus = "TYPE_VIEW_FOCUSED";
-    internal const int ExploreLimit = 44;
-    internal const int TabLimit = 40;
-    internal const int TapLimit = 36;
     /// <summary>The most successive swipe or Tab stops on content not shown on screen before the pass ends.</summary>
     internal const int HiddenRunLimit = 6;
-    private const int ReportLimit = 500;
     private int _investigating;
     private Func<AndroidTalkBackScope, AndroidInteractionPoint, AndroidInvestigationInput, CancellationToken,
         Task<CompanionNavigationReply>>? _investigationDispatch;
@@ -196,9 +202,7 @@ public sealed partial class AndroidInteractionExploration
         {
             return new("An investigation is already running.", "", "", "", "", [], null, null, null);
         }
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        limit.CancelAfter(TimeSpan.FromMinutes(3));
-        var token = limit.Token;
+        var token = cancellation;
         var modes = _investigationModes?.Invoke();
         var tag = Guid.NewGuid().ToString("N")[..8];
         var began = false;
@@ -216,7 +220,6 @@ public sealed partial class AndroidInteractionExploration
         _talkBackOn.Clear();
         _taps.Clear();
         _preview.StopSlides();
-        var begunAt = Stopwatch.GetTimestamp();
         var held = new HashSet<int>();
         var pauseChecked = new HashSet<int>();
         var away = false;
@@ -253,9 +256,8 @@ public sealed partial class AndroidInteractionExploration
             }
             var found = await inventory(start, token).ConfigureAwait(false);
             modelProposalsOnly = found.ProposalsOnly;
-            rows.AddRange(found.Candidates.Take(ReportLimit).Select(candidate => new Finding(candidate)));
-            coverage = found.Coverage + (found.Candidates.Count > ReportLimit ?
-                $" Report capped at {ReportLimit} candidates; {found.Candidates.Count - ReportLimit} additional candidates were not listed or tested." : "");
+            rows.AddRange(found.Candidates.Select(candidate => new Finding(candidate)));
+            coverage = found.Coverage;
             token.ThrowIfCancellationRequested();
             if (rows.Count == 0)
             {
@@ -305,7 +307,7 @@ public sealed partial class AndroidInteractionExploration
             }
             else
             {
-                progress?.Report($"Testing TalkBack Explore by Touch ({Math.Min(ExploreLimit, explorePoints.Length)} point limit). Leave the phone untouched.");
+                progress?.Report($"Testing TalkBack Explore by Touch at {explorePoints.Length} points. Leave the phone untouched.");
                 _lastAction = "the switch to TalkBack on";
                 _pass = "the switch to TalkBack on";
                 mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
@@ -337,10 +339,6 @@ public sealed partial class AndroidInteractionExploration
                         (sent + skipped < explorePoints.Length ? $" {explorePoints.Length - sent - skipped} planned points not yet sampled." : "");
                     foreach (var (box, targets) in explorePoints)
                     {
-                        if (sent >= ExploreLimit)
-                        {
-                            break;
-                        }
                         if (CountDue())
                         {
                             progress?.Report($"TalkBack Explore by Touch: {sent} sampled, {skipped} skipped, {explorePoints.Length} planned.");
@@ -348,7 +346,7 @@ public sealed partial class AndroidInteractionExploration
                         var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
                         var problem = ExplorePointProblem(viewport, before, box, targets, out var point);
                         if ((problem == InvestigationViewport.NotReverified || PictureAway(viewport, before, box, targets)) &&
-                            await SlideBackAsync(viewport, before, box, targets, begunAt, progress, token).ConfigureAwait(false) is
+                            await SlideBackAsync(viewport, before, box, targets, progress, token).ConfigureAwait(false) is
                                 { Seconds: { } exploreWait } exploreBack)
                         {
                             if (exploreBack.Back)
@@ -496,7 +494,7 @@ public sealed partial class AndroidInteractionExploration
                         if (swipeCompleted && modelProposalsOnly)
                         {
                             string? again;
-                            (phase, again) = await SwipeToShownAsync(viewport, phase, rows, begunAt, progress, token).ConfigureAwait(false);
+                            (phase, again) = await SwipeToShownAsync(viewport, phase, rows, progress, token).ConfigureAwait(false);
                             swipe += again is null ? "" : " " + again;
                         }
                     }
@@ -524,6 +522,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 var seen = new HashSet<NodeKey>();
                 int sent = 0, consecutiveUnverified = 0, hiddenTabs = 0, hiddenRun = 0, tabRecoveries = 0;
+                var goneSince = new HashSet<NodeKey>();
                 // The stops in the order first reached, the stop the latest key reached, and the stops Tab may reach
                 // again without ending the pass after content that changes by itself took the focused item away.
                 var tabOrder = new List<NodeKey>();
@@ -545,7 +544,7 @@ public sealed partial class AndroidInteractionExploration
                     string.Concat(tabRecovered.Select(note => " " + note));
                 keyboard = touchOnly ? "Not run on this visit; see the first visit." : "No Tab key sent.";
                 _pass = TabPass;
-                for (var step = 1; step <= (touchOnly ? 0 : TabLimit); step++)
+                for (var step = 1; !touchOnly; step++)
                 {
                     if (CountDue())
                     {
@@ -624,24 +623,30 @@ public sealed partial class AndroidInteractionExploration
                             tabCompleted = true;
                             break;
                         }
-                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" +
-                            (step == TabLimit ? $" Stopped at the {TabLimit}-key limit." : "");
-                        tabCompleted = step == TabLimit;
+                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}";
                         continue;
                     }
                     hiddenRun = 0;
                     if (stops.Count == 0 && GoneFocus(phase, before, events, reply.Started) is { } gone)
                     {
                         // Input focus went to an item the tree read after the key no longer shows, as a button on a slide
-                        // that moved on in between: not a verified stop, but the item the next key goes on from.
-                        latest = (viewport.StopKey(gone.Node, phase.App.Items!.Nodes), gone.Node, step, true);
+                        // that moved on in between: not a verified stop, but the item the next key goes on from. Going to
+                        // the same such item again with no new stop in between is no progress, so the pass ends there.
+                        var goneKey = viewport.StopKey(gone.Node, phase.App.Items!.Nodes);
+                        if (!goneSince.Add(goneKey))
+                        {
+                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} Tab {step} moved input focus " +
+                                $"to {AndroidTalkBackExploration.ItemLabel(gone.Node)} again, which was not shown, with no new stop " +
+                                "since the last time, so the pass ended there.";
+                            tabCompleted = true;
+                            break;
+                        }
+                        latest = (goneKey, gone.Node, step, true);
                         tabRecovered.Add($"Tab {step} moved input focus to {AndroidTalkBackExploration.ItemLabel(gone.Node)} " +
                             $"(event {gone.Event}), which was no longer shown in the tree read after it (observation from the event " +
                             $"and tree {phase.App.Items!.SnapshotIndex}), so it is not counted as a verified stop.");
                         consecutiveUnverified = 0;
-                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" +
-                            (step == TabLimit ? $" Stopped at the {TabLimit}-key limit." : "");
-                        tabCompleted = step == TabLimit;
+                        keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}";
                         continue;
                     }
                     if (stops.Count > 0)
@@ -659,9 +664,14 @@ public sealed partial class AndroidInteractionExploration
                         }
                         var nodes = phase.App.Items!.Nodes;
                         var keys = stops.Select(stop => viewport.StopKey(stop.Node, nodes)).ToArray();
-                        if (!keys.Select(TabReached).ToArray().Any(added => added))
+                        var added = keys.Select(TabReached).ToArray();
+                        if (added.Any(fresh => fresh))
                         {
-                            if (tabRecoveries < FocusRecoveryLimit && step < TabLimit && latest is { Shown: true } last &&
+                            goneSince.Clear();
+                        }
+                        if (!added.Any(fresh => fresh))
+                        {
+                            if (tabRecoveries < FocusRecoveryLimit && latest is { Shown: true } last &&
                                 !keys.Contains(last.Key) &&
                                 !nodes.Any(node => node.VisibleToUser && viewport.StopKey(node, nodes) == last.Key))
                             {
@@ -695,12 +705,10 @@ public sealed partial class AndroidInteractionExploration
                         tabCompleted = true;
                         break;
                     }
-                    keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" +
-                        (step == TabLimit ? $" Stopped at the {TabLimit}-key limit." : "");
-                    tabCompleted = step == TabLimit;
+                    keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" ;
                 }
 
-                progress?.Report($"Testing apparent controls with direct taps ({Math.Min(TapLimit, tapPoints.Length)} tap limit). The app can react.");
+                progress?.Report($"Testing apparent controls with direct taps at {tapPoints.Length} points. The app can react.");
                 int tapped = 0, clicks = 0, visual = 0, skipped = 0, returns = 0, backReturns = 0;
                 var resumesLater = false;
                 string Returns(bool stopped)
@@ -732,10 +740,6 @@ public sealed partial class AndroidInteractionExploration
                 _pass = TouchPass;
                 foreach (var (box, targets) in tapPoints)
                 {
-                    if (tapped >= TapLimit)
-                    {
-                        break;
-                    }
                     if (CountDue())
                     {
                         progress?.Report($"Direct touch: {tapped} completed, {skipped} skipped, {tapPoints.Length} planned.");
@@ -782,7 +786,7 @@ public sealed partial class AndroidInteractionExploration
                         targets.All(row => row.Candidate.Item.NodeIndex is null || row.Candidate.Item.Role == "Inline link") &&
                         PixelsChanged(start.Frame!, before.Frame!, box) ? "the picture at this point changed" : null;
                     if ((pointProblem == InvestigationViewport.NotReverified || modelProposalsOnly && PictureAway(viewport, before, box, targets)) &&
-                        await SlideBackAsync(viewport, before, box, targets, begunAt, progress, token).ConfigureAwait(false) is
+                        await SlideBackAsync(viewport, before, box, targets, progress, token).ConfigureAwait(false) is
                             { Seconds: { } tapWait } tapBack)
                     {
                         if (tapBack.Back)
@@ -845,6 +849,7 @@ public sealed partial class AndroidInteractionExploration
                         left = InWindowLeft;
                         inWindow = true;
                     }
+                    var panelClosed = inWindow && viewport.Panel is { } shown && Capture() is { } now ? PanelClosed(before, now, shown) : null;
                     var afterMotion = modelProposalsOnly && after is not null ? viewport.MotionAt(_preview, after) : null;
                     var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly,
                         beforeMotion, afterMotion, viewport.WatchedAreas);
@@ -859,7 +864,12 @@ public sealed partial class AndroidInteractionExploration
                         var (evidence, outcome) = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) :
                             (result.Evidence, result.Outcome);
                         string? reason = null;
-                        if (left is not null && outcome is not (AndroidTouchOutcome.Click or AndroidTouchOutcome.ClickElsewhere))
+                        if (panelClosed is not null && outcome is not (AndroidTouchOutcome.Click or AndroidTouchOutcome.ClickElsewhere))
+                        {
+                            (evidence, outcome, reason) = ($"No Android click event followed; {panelClosed}.", AndroidTouchOutcome.ClosedPanel,
+                                panelClosed);
+                        }
+                        else if (left is not null && outcome is not (AndroidTouchOutcome.Click or AndroidTouchOutcome.ClickElsewhere))
                         {
                             // A click that was seen but not tied to this target keeps its evidence.
                             (evidence, outcome, reason) = (outcome == AndroidTouchOutcome.Unclear ? $"{evidence} After the tap {left}." :
@@ -953,7 +963,7 @@ public sealed partial class AndroidInteractionExploration
                 }
                 if (!away && viewport.Watch is { } endWatch)
                 {
-                    await SlidesEndAsync(viewport, endWatch, phase, begunAt, progress, token).ConfigureAwait(false);
+                    await SlidesEndAsync(viewport, endWatch, phase, progress, token).ConfigureAwait(false);
                 }
             }
         }
@@ -975,7 +985,7 @@ public sealed partial class AndroidInteractionExploration
         }
         catch (OperationCanceledException)
         {
-            status = cancellation.IsCancellationRequested ? "Investigation stopped." : "Investigation reached its three-minute limit.";
+            status = "Investigation stopped manually. The results below cover what was tested until then.";
         }
         catch (Exception ex) when (ex is IOException or CompanionUnavailableException or ObjectDisposedException)
         {
@@ -1076,6 +1086,27 @@ public sealed partial class AndroidInteractionExploration
         }
         return changed && (AndroidInWindow.Classify(before, after, controls[0]).Relation != AndroidScreenRelation.None ||
             !AndroidInWindow.Grew(before, after, viewport.WatchedAreas));
+    }
+
+    /// <summary>
+    /// On a panel drawn in the app's window, states that a tap closed it: every item Android showed inside the panel
+    /// before the tap, matched by class, view id, text and description, is missing from the tree read after it. Null when
+    /// any of them is still there. The sentence gives the tree as the observation and the missing click as inference.
+    /// </summary>
+    internal static string? PanelClosed(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidNodeBounds panel)
+    {
+        static (string?, string?, string?, string?) Key(AndroidTreeNode node) =>
+            (node.ClassName, node.ViewId, node.Text, node.ContentDescription);
+        var inside = (before.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser && AndroidInWindow.Inside(node.Bounds, panel) &&
+            !AndroidInteractionInventory.Contains(node.Bounds, panel) && (node.Text is { Length: > 0 } ||
+            node.ContentDescription is { Length: > 0 } || node.Clickable)).Select(Key).ToHashSet();
+        if (inside.Count == 0 || after.App.Items is not { } read || read.Nodes.Any(node => node.VisibleToUser && inside.Contains(Key(node))))
+        {
+            return null;
+        }
+        return $"the tap closed the panel it was on: none of the panel's {inside.Count} items were in the tree read after it " +
+            $"(observation from tree {read.SnapshotIndex}). Android sends its click event after a control's own " +
+            "action has run, so a control that its tap removes sends none (inference)";
     }
 
     /// <summary>
@@ -2115,6 +2146,7 @@ public sealed partial class AndroidInteractionExploration
                     Candidate.Tap ? "Not tested in this run." : "Not a direct-tap candidate."])
             {
                 ProposalIndex = Candidate.ProposalIndex,
+                Behind = Candidate.Behind,
                 Swipe = Swipe.Count > 0 ? Swipe : [swipe.Item2 is { } swipeReason ? $"Not verified by TalkBack swipe: {swipeReason}." :
                     "Not verified by TalkBack swipe in this run."],
                 StartingLocation = HasStartingLocation && picture is not null ?
@@ -2210,8 +2242,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 BehindMethods.Add(method);
             }
-            var kind = node.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "node";
-            Behind.Add($"{how} reached {AndroidTalkBackExploration.ItemLabel(node)} ({kind}), outside the panel, on the screen " +
+            // The item's label already names its class.
+            Behind.Add($"{how} reached {AndroidTalkBackExploration.ItemLabel(node)}, outside the panel, on the screen " +
                 $"behind it (observation from the focus event {focusEvent} and tree {tree}).");
         }
 

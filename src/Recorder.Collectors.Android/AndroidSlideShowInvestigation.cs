@@ -57,12 +57,11 @@ public sealed partial class AndroidInteractionExploration
     /// because it is inside a followed slide show or pager that has moved on to another slide or page: waits, with no
     /// input, for the slide or page that holds it to be shown again and to stay still, for up to one cycle of the moving
     /// content once its cycle has closed, or up to 30 seconds before then. A target found on one slide of the model's screenshot is on the screen only while that slide is shown, so
-    /// testing it when another slide is shown says nothing about it. Content that has stopped is not waited for, and the
-    /// wait keeps a minute of the investigation's three-minute limit for the passes after it. Returns the screen as last
+    /// testing it when another slide is shown says nothing about it. Content that has stopped is not waited for. Returns the screen as last
     /// checked, the seconds waited and whether the target is back; seconds is null when there was nothing to wait for.
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, double? Seconds, bool Back)> SlideBackAsync(InvestigationViewport viewport,
-        AndroidInteractionSnapshot current, AndroidNodeBounds box, IReadOnlyList<Finding> targets, long begunAt,
+        AndroidInteractionSnapshot current, AndroidNodeBounds box, IReadOnlyList<Finding> targets,
         IProgress<string>? progress, CancellationToken token)
     {
         bool Away(AndroidInteractionSnapshot snapshot) =>
@@ -80,8 +79,7 @@ public sealed partial class AndroidInteractionExploration
         // The slides seen so far make a whole cycle only once a slide was shown again; until then more may follow.
         var cycle = slide.Period is { } period && state.ClosedAt is not null ?
             period * Math.Max(state.Kept, 2) + AndroidSlideTracker.MaximumSettle / 1e9 : AndroidSlideShow.EndWaitSeconds;
-        var left = TimeSpan.FromMinutes(3) - Stopwatch.GetElapsedTime(begunAt) - TimeSpan.FromMinutes(1);
-        var seconds = Math.Min(Math.Min(cycle, AndroidSlideShow.EndWaitSeconds), left.TotalSeconds);
+        var seconds = Math.Min(cycle, AndroidSlideShow.EndWaitSeconds);
         if (seconds < 1)
         {
             return (current, null, false);
@@ -232,10 +230,10 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// At the end of testing, waits up to 30 seconds with no input while a followed slide show could still close its
-    /// cycle or show that it stopped, keeping well inside the investigation's three-minute limit.
+    /// cycle or show that it stopped.
     /// </summary>
     private async Task SlidesEndAsync(InvestigationViewport viewport, AndroidQuietWatch watch, AndroidInteractionSnapshot phase,
-        long begunAt, IProgress<string>? progress, CancellationToken token)
+        IProgress<string>? progress, CancellationToken token)
     {
         bool Pending()
         {
@@ -243,8 +241,7 @@ public sealed partial class AndroidInteractionExploration
             var input = _taps.Count > 0 ? _taps.Max(tap => tap.Time) : 0;
             return _preview.Slides().Any(state => !AndroidSlideShow.Finished(state, now, AndroidQuietWatch.Period(watch.Items[state.Item].Times), input));
         }
-        var left = TimeSpan.FromMinutes(3) - Stopwatch.GetElapsedTime(begunAt) - TimeSpan.FromSeconds(20);
-        var seconds = Math.Min(AndroidSlideShow.EndWaitSeconds, left.TotalSeconds);
+        var seconds = AndroidSlideShow.EndWaitSeconds;
         if (seconds < 1 || !Pending())
         {
             return;

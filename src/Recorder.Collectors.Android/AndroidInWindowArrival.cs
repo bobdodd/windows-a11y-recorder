@@ -133,7 +133,7 @@ internal static class AndroidInWindow
         }
         int? darkened = null;
         if (panel is { } area && before.HasScreenCoordinates && after.HasScreenCoordinates &&
-            before.Frame is { } old && after.Frame is { } next && Darker(old, next, window, area) is { } percent)
+            before.Frame is { } old && after.Frame is { } next && Darker(old, next, window, area, before.Occluders.Concat(after.Occluders).ToArray()) is { } percent)
         {
             darkened = percent;
             signals.Add($"the picture outside it was evenly about {percent}% darker than before the tap (measurement from the pictures)");
@@ -194,11 +194,14 @@ internal static class AndroidInWindow
     /// <summary>
     /// The median darkening outside the panel, as a percentage, when the picture there is uniformly darker after the
     /// tap than before: most sampled points darker by a similar ratio, as a darkening layer drawn over the screen makes them.
-    /// Null when too few points can be compared or the change is not even. Pixels are phone pixels.
+    /// Points under <paramref name="above"/>, the windows above the app's, such as the status bar and navigation bar, are
+    /// left out, because a layer drawn in the app's window does not darken them. Null when too few points can be compared
+    /// or the change is not even. Pixels are phone pixels.
     /// </summary>
     internal static int? Darker(AndroidLivePreviewFrame before, AndroidLivePreviewFrame after, AndroidNodeBounds window,
-        AndroidNodeBounds panel)
+        AndroidNodeBounds panel, IReadOnlyList<AndroidNodeBounds>? above = null)
     {
+        above ??= [];
         if (before.Width != after.Width || before.Height != after.Height || before.Rgb.Length != after.Rgb.Length ||
             before.Rgb.Length != (long)before.Width * before.Height * 3)
         {
@@ -212,7 +215,8 @@ internal static class AndroidInWindow
         {
             for (var x = Math.Max(0, window.Left) + 8; x < Math.Min(before.Width, window.Right) - 8; x += 16)
             {
-                if (x >= panel.Left - 16 && x < panel.Right + 16 && y >= panel.Top - 16 && y < panel.Bottom + 16)
+                if (x >= panel.Left - 16 && x < panel.Right + 16 && y >= panel.Top - 16 && y < panel.Bottom + 16 ||
+                    above.Any(other => x >= other.Left && x < other.Right && y >= other.Top && y < other.Bottom))
                 {
                     continue;
                 }
