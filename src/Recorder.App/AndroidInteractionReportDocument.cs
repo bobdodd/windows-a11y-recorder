@@ -225,6 +225,10 @@ internal static class AndroidInteractionReportDocument
             {
                 blocks.Paragraph(motion);
             }
+            if (tested.SpeechOutputNotice is { } speech)
+            {
+                blocks.Paragraph(speech);
+            }
             if (tested.StillScrollNotice is { } still)
             {
                 blocks.Paragraph(still);

@@ -53,12 +53,27 @@ internal sealed class AndroidPreviewSample
     }
 }
 
-internal sealed class AndroidPreviewMotion(AndroidPreviewSample sample, bool[] tiles)
+internal sealed class AndroidPreviewMotion(AndroidPreviewSample sample, bool[] tiles, long[]?[]? changes = null)
 {
     public AndroidPreviewSample Sample { get; } = sample;
 
-    public AndroidPreviewMotion With(bool[]? ongoing) =>
-        ongoing is null ? this : new(Sample, tiles.Zip(ongoing, (recurrent, lasting) => recurrent || lasting).ToArray());
+    /// <summary>
+    /// Tiles that changed over a longer time are added as motion. <paramref name="ongoingChanges"/> gives each tile's change
+    /// times over that time, for <see cref="ChangesAtSample"/> on tiles not in recurrent motion; a tile without any, such as
+    /// one only filled in around a changing area, is never taken as changing in step with anything.
+    /// </summary>
+    public AndroidPreviewMotion With(bool[]? ongoing, IReadOnlyList<long[]>? ongoingChanges = null) =>
+        ongoing is null ? this : new(Sample, tiles.Zip(ongoing, (recurrent, lasting) => recurrent || lasting).ToArray(),
+            Enumerable.Range(0, tiles.Length).Select(tile => tiles[tile] ? changes?[tile] :
+                ongoing[tile] && ongoingChanges?[tile] is { Length: > 0 } times ? times : null).ToArray());
+
+    /// <summary>
+    /// The phone times of the pictures in which a motion tile changed, over the short history <see cref="Detect"/> used for
+    /// recurrent motion or over the longer time for ongoing change (<see cref="With"/>), for the tile that holds sample
+    /// (<paramref name="col"/>, <paramref name="row"/>). Null for a tile not in motion or without its change times.
+    /// </summary>
+    public IReadOnlyList<long>? ChangesAtSample(int col, int row) =>
+        changes?[row / AndroidPreviewSample.Side * AndroidPreviewSample.Columns + col / AndroidPreviewSample.Side];
 
     public bool AtPixel(int x, int y) =>
         x >= 0 && y >= 0 && x < Sample.Width && y < Sample.Height &&
@@ -102,6 +117,7 @@ internal sealed class AndroidPreviewMotion(AndroidPreviewSample sample, bool[] t
         const int columns = AndroidPreviewSample.Columns, rows = AndroidPreviewSample.Rows;
         const int side = AndroidPreviewSample.Side, across = AndroidPreviewSample.Across;
         var tiles = new bool[columns * rows];
+        var changes = new long[]?[columns * rows];
         var frames = earlier.Where(frame => frame.Width == current.Width && frame.Height == current.Height &&
             frame.Time > 0 && current.Time - frame.Time is >= AndroidPreviewSample.Interval and <= AndroidPreviewSample.History &&
             frame.Sequence < current.Sequence).Append(current).ToArray();
@@ -110,6 +126,7 @@ internal sealed class AndroidPreviewMotion(AndroidPreviewSample sample, bool[] t
             return new(current, tiles);
         }
         Span<byte> directions = stackalloc byte[side * side];
+        Span<long> times = stackalloc long[frames.Length];
         for (int row = 0; row < rows; row++)
         {
             for (int col = 0; col < columns; col++)
@@ -143,7 +160,7 @@ internal sealed class AndroidPreviewMotion(AndroidPreviewSample sample, bool[] t
                     }
                     if (changed >= 4)
                     {
-                        transitions++;
+                        times[transitions++] = frames[i].Time;
                         lastMotion = frames[i].Time;
                     }
                 }
@@ -157,13 +174,14 @@ internal sealed class AndroidPreviewMotion(AndroidPreviewSample sample, bool[] t
                             // Multiple meaningful changes and a reversal distinguish
                             // recurrent motion from a cut or a monotonic fade.
                             tiles[row * columns + col] = true;
+                            changes[row * columns + col] = times[..transitions].ToArray();
                             break;
                         }
                     }
                 }
             }
         }
-        return new(current, tiles);
+        return new(current, tiles, changes);
 
         static int Direction(int delta) => delta >= 18 ? 1 : delta <= -18 ? 2 : 0;
     }
@@ -179,6 +197,54 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
     /// <summary>Largest share of sampled app points excluded as motion when motion changed the picture.</summary>
     public int MotionPercent { get; private set; }
 
+    /// <summary>
+    /// True once the picture changed in motion tiles that change in step with TalkBack's speech: each of their changes came
+    /// within <see cref="SpeechLead"/> after TalkBack began speaking, as TalkBack's own speech output shown on screen does.
+    /// Left out of the check like other motion, but not counted as <see cref="MotionAllowed"/>.
+    /// </summary>
+    public bool SpeechChangeAllowed { get; private set; }
+
+    /// <summary>Largest share of sampled app points in tiles that change in step with TalkBack's speech, when they changed the picture.</summary>
+    public int SpeechPercent { get; private set; }
+
+    /// <summary>
+    /// How soon after TalkBack began speaking a change counts as in step with it: TalkBack's speech output box changes about
+    /// 0.3 s after its speech line at most, and pictures are sampled about 0.15 s apart.
+    /// </summary>
+    internal const long SpeechLead = 600_000_000;
+
+    /// <summary>
+    /// True when <paramref name="time"/> (phone time) came within <see cref="SpeechLead"/> after one of
+    /// <paramref name="spoken"/>, the phone times at which TalkBack began speaking, oldest first.
+    /// </summary>
+    private static bool AllAfterSpeech(IReadOnlyList<long> spoken, IReadOnlyList<long>? changes)
+    {
+        if (changes is not { Count: > 0 })
+        {
+            return false;
+        }
+        foreach (var time in changes)
+        {
+            if (!AfterSpeech(spoken, time))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    internal static bool AfterSpeech(IReadOnlyList<long> spoken, long time)
+    {
+        for (int i = spoken.Count - 1; i >= 0; i--)
+        {
+            if (spoken[i] <= time)
+            {
+                return time - spoken[i] <= SpeechLead;
+            }
+        }
+        return false;
+    }
+
     /// <summary>Changed share and area outside motion from the latest failed check.</summary>
     public (int Percent, AndroidNodeBounds Area)? LastChange { get; private set; }
 
@@ -190,17 +256,23 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
     /// changing by themselves, are left out like the excluded areas, and on success their reference is brought up to
     /// date, so an area whose exclusion lapses is compared with how it last looked.
     /// </summary>
+    /// <remarks>
+    /// <paramref name="spoken"/>, the phone times at which TalkBack began speaking, oldest first, separates motion tiles whose
+    /// every change came just after TalkBack began speaking (<see cref="SpeechChangeAllowed"/>) from other motion. Null when
+    /// TalkBack's speech is not collected: all motion is then other motion.
+    /// </remarks>
     public bool Check(AndroidPreviewMotion? motion, AndroidNodeBounds window, AndroidNodeBounds? tapped,
-        IReadOnlyList<AndroidPictureExclusion>? excluded = null, IReadOnlyList<AndroidNodeBounds>? watched = null)
+        IReadOnlyList<AndroidPictureExclusion>? excluded = null, IReadOnlyList<AndroidNodeBounds>? watched = null,
+        IReadOnlyList<long>? spoken = null)
     {
         if (_reference is null || motion is null)
         {
             return false;
         }
         var frame = motion.Sample;
-        int samples = 0, changed = 0, moving = 0;
+        int samples = 0, changed = 0, moving = 0, paced = 0;
         int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
-        bool ignoredChange = false, watchedChange = false;
+        bool ignoredChange = false, ignoredSpeech = false, watchedChange = false;
         for (int row = 0; row < AndroidPreviewSample.Down; row++)
         {
             var y = frame.Y(row);
@@ -225,12 +297,18 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
                 }
                 samples++;
                 var inMotion = motion.AtSample(col, row);
-                moving += inMotion ? 1 : 0;
+                var withSpeech = inMotion && spoken is { Count: > 0 } && AllAfterSpeech(spoken, motion.ChangesAtSample(col, row));
+                moving += inMotion && !withSpeech ? 1 : 0;
+                paced += withSpeech ? 1 : 0;
                 var i = (row * AndroidPreviewSample.Across + col) * 3;
                 if (Math.Abs(_reference[i] - frame.Rgb[i]) + Math.Abs(_reference[i + 1] - frame.Rgb[i + 1]) +
                     Math.Abs(_reference[i + 2] - frame.Rgb[i + 2]) >= 60)
                 {
-                    if (inMotion)
+                    if (withSpeech)
+                    {
+                        ignoredSpeech = true;
+                    }
+                    else if (inMotion)
                     {
                         ignoredChange = true;
                     }
@@ -253,6 +331,11 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         {
             MotionAllowed = true;
             MotionPercent = Math.Max(MotionPercent, Math.Max(1, (moving * 100 + samples / 2) / samples));
+        }
+        if (ignoredSpeech && samples > 0)
+        {
+            SpeechChangeAllowed = true;
+            SpeechPercent = Math.Max(SpeechPercent, Math.Max(1, (paced * 100 + samples / 2) / samples));
         }
         for (int row = 0; row < AndroidPreviewSample.Down; row++)
         {

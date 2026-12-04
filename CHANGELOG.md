@@ -945,6 +945,14 @@ Changes on `main` since 1.1.0, not yet released.
   visible, placed below the screen. Such a read contradicts the focus
   event, so the stop is now the event's, shown, at the event's place,
   and is not listed as reached while not shown.
+- Picture changes from TalkBack's speech output shown on screen are no
+  longer reported as repeated visual motion such as video. The box,
+  drawn over the bottom of the screen with no window or event of its
+  own, changes within about 0.3 s after each line TalkBack begins to
+  speak. Motion whose every change came within 0.6 s after TalkBack
+  began speaking is reported apart, as in step with TalkBack's speech,
+  and is still left out of the screen-change check. Other motion keeps
+  the motion notice.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

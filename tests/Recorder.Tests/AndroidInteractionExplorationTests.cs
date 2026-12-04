@@ -1300,6 +1300,67 @@ public sealed partial class AndroidInteractionExplorationTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PictureChangesJustAfterEachSpeechLineAreReportedApartFromVideo(bool afterSpeech)
+    {
+        var rig = new Rig();
+        // A box at the bottom of the window whose content changes just after
+        // TalkBack begins each speech line, as its speech output shown on
+        // screen does; or, without speech, as a video would.
+        var box = new AndroidNodeBounds(40, 440, 260, 480);
+        var first = Node(1, new(15, 35, 104, 75)) with { Text = "First fixture switch", Clickable = true };
+        var second = Node(2, Canvas) with { Text = "Second fixture switch", Clickable = true };
+        rig.Publish(2, nodes: [Node(0, Viewport), first, second]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var spoken = new List<AndroidTalkBackFragment>();
+        service.ConfigureQuietWatch(TimeSpan.Zero, speech: () => afterSpeech ? spoken.ToArray() : []);
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(first.Text, first.Bounds), Proposal(second.Text, second.Bounds)],
+            new("Fixture tree", [Match(first), Match(second)]));
+        ulong frame = 1;
+        for (int i = 0; i < 6; i++)
+        {
+            PublishBox();
+        }
+        long actionTime = Started;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            actionTime += 2_000_000_000;
+            PublishBox();
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event("TYPE_VIEW_CLICKED", point.Y == 55 ? first : second, actionTime);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", actionTime));
+        }, () => modes, _ => Task.CompletedTask, (_, _, _) => throw new InvalidOperationException("No starting TalkBack focus"));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.All(report.Findings, finding => Assert.Contains("click on the matched node", Assert.Single(finding.DirectTouch)));
+        if (afterSpeech)
+        {
+            Assert.Null(report.MotionNotice);
+            Assert.Contains("within 0.6 s after TalkBack began speaking, as TalkBack's own speech output shown on screen does",
+                report.SpeechOutputNotice);
+        }
+        else
+        {
+            Assert.Contains("Repeated visual motion", report.MotionNotice);
+            Assert.Null(report.SpeechOutputNotice);
+        }
+
+        void PublishBox()
+        {
+            var level = frame % 2 == 1 ? (byte)220 : (byte)60;
+            var time = Started + (long)(frame + 1) * 180_000_000;
+            spoken.Add(new($"fixture-{frame}", "Fixture speech", null, null, null, "event", (time - 100_000_000) / 1000, time, 1));
+            rig.Preview.Publish(1, ++frame, 300, 500, Paint(box, level, level, level), time);
+        }
+    }
+
     [Fact]
     public async Task VideoStartingDuringASwipeDoesNotPreventTabOrDirectTouch()
     {

@@ -367,6 +367,52 @@ public sealed class AndroidLivePreviewTests
         }
     }
 
+    [Theory]
+    [InlineData("each change after speech", true)]
+    [InlineData("one change long after speech", false)]
+    [InlineData("speech not collected", false)]
+    public void MotionThatChangesJustAfterTalkBackSpeaksIsToldFromOtherMotion(string pattern, bool withSpeech)
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        preview.Publish(1, 1, 80, 128, Solid(0), 1_000_000_000);
+        var guard = new AndroidInvestigationPicture(preview.Current.Frame!);
+        var band = new AndroidNodeBounds(8, 108, 72, 120);
+        var times = new List<long>();
+        for (ulong i = 2; i <= 6; i++)
+        {
+            var rgb = Solid(0);
+            Paint(rgb, 80, band, i % 2 == 0 ? (byte)200 : (byte)50);
+            var time = 1_000_000_000 + (long)i * 160_000_000;
+            preview.Publish(1, i, 80, 128, rgb, time);
+            times.Add(time);
+        }
+        long[]? spoken = pattern switch
+        {
+            "each change after speech" => times.Select(time => time - 100_000_000).ToArray(),
+            "one change long after speech" => times.Select((time, i) => time - (i == 2 ? 1_000_000_000 : 100_000_000)).ToArray(),
+            _ => null
+        };
+
+        Assert.True(guard.Check(preview.MotionAt(preview.Current), new AndroidNodeBounds(0, 0, 80, 128), null, spoken: spoken));
+        Assert.Equal(withSpeech, guard.SpeechChangeAllowed);
+        Assert.Equal(!withSpeech, guard.MotionAllowed);
+        Assert.Equal(withSpeech, guard.SpeechPercent > 0);
+        Assert.Equal(!withSpeech, guard.MotionPercent > 0);
+    }
+
+    [Fact]
+    public void AChangeCountsAsAfterSpeechOnlyWithinTheLeadAfterTheLatestEarlierSpeech()
+    {
+        long[] spoken = [1_000_000_000, 3_000_000_000];
+        Assert.False(AndroidInvestigationPicture.AfterSpeech(spoken, 900_000_000));
+        Assert.True(AndroidInvestigationPicture.AfterSpeech(spoken, 1_000_000_000));
+        Assert.True(AndroidInvestigationPicture.AfterSpeech(spoken, 1_000_000_000 + AndroidInvestigationPicture.SpeechLead));
+        Assert.False(AndroidInvestigationPicture.AfterSpeech(spoken, 1_000_000_001 + AndroidInvestigationPicture.SpeechLead));
+        Assert.True(AndroidInvestigationPicture.AfterSpeech(spoken, 3_200_000_000));
+        Assert.False(AndroidInvestigationPicture.AfterSpeech([], 3_200_000_000));
+    }
+
     private static byte[] Solid(int width, int height, byte level)
     {
         var rgb = new byte[width * height * 3];

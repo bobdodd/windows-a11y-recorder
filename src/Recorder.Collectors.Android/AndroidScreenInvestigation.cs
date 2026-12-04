@@ -99,6 +99,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
 {
     public string Swipe { get; init; } = "Not run.";
     public string? MotionNotice { get; init; }
+    /// <summary>
+    /// Set when picture changes were left out of the screen-change check because each came just after TalkBack began
+    /// speaking, as TalkBack's own speech output shown on screen does; null otherwise.
+    /// </summary>
+    public string? SpeechOutputNotice { get; init; }
     public string? StillScrollNotice { get; init; }
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
     /// <summary>What the quiet watch saw change by itself before any input, followed through testing; null when not run.</summary>
@@ -150,6 +155,13 @@ public sealed partial class AndroidInteractionExploration
     private string _pass = "the quiet watch";
     private readonly List<(long From, long? Until)> _talkBackOn = [];
     private readonly List<(long Time, string Target, int X, int Y)> _taps = [];
+
+    /// <summary>
+    /// Phone times (ns), oldest first, at which TalkBack began speaking, from its recent speech log; null when TalkBack's
+    /// speech is not collected. Used to tell TalkBack's own speech output shown on screen from other motion.
+    /// </summary>
+    private IReadOnlyList<long>? SpeechStarts() =>
+        _speech?.Invoke().Select(fragment => fragment.PhoneMicroseconds * 1000).Order().ToArray();
 
     internal void ConfigureQuietWatch(TimeSpan length, Func<CancellationToken, Task>? wait = null,
         Func<IReadOnlyList<AndroidTalkBackFragment>>? speech = null)
@@ -1047,6 +1059,11 @@ public sealed partial class AndroidInteractionExploration
             MotionNotice = guardedViewport?.Picture is { MotionAllowed: true } moving ?
                 $"Repeated visual motion, such as video or animation, was detected over about {moving.MotionPercent}% of the app window " +
                 "and excluded from the screen-change check. It does not establish a response to input." : null,
+            SpeechOutputNotice = guardedViewport?.Picture is { SpeechChangeAllowed: true } speaking ?
+                $"Picture changes over about {speaking.SpeechPercent}% of the app window came each time within " +
+                "0.6 s after TalkBack began speaking, as TalkBack's own " +
+                "speech output shown on screen does, and were left out of the screen-change check. This is inferred from the times " +
+                "of the picture changes and of TalkBack's speech log. They do not establish a response to input." : null,
             StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null,
             QuietWatch = guardedViewport?.Watch is { } watch ? WatchReport(watch, rows) : null,
             Appeared = appeared,
@@ -1274,7 +1291,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 var excluded = viewport.PictureExclusions(current, tappedBox);
                 viewport.ObserveMotion(_preview, current);
-                valid = reference.Check(viewport.Motion, bounds, tappedBox, excluded, RefreshWatch(viewport, current));
+                valid = reference.Check(viewport.Motion, bounds, tappedBox, excluded, RefreshWatch(viewport, current), SpeechStarts());
             }
             else
             {

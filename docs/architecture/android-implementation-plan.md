@@ -1018,6 +1018,17 @@ slice's full test goes into a validation plan,
   stop off the screen when the focus event's source was visible inside
   the window; the stop is the event's, at its place
   (`FocusMatch.ReadUnshown`), for swipe and Tab alike.
+  The same run reported repeated visual motion over 1 to 5% of every
+  screen. It was TalkBack's speech output box, shown over the bottom
+  of the screen with no window or event, changing within 0.3 s after
+  each speech line began. Motion tiles now keep their change times
+  (`AndroidPreviewMotion.ChangesAtSample`, from the short history or,
+  for ongoing change, the activity record), and the picture check
+  (`AndroidInvestigationPicture.Check`) takes TalkBack's speech start
+  times: a tile whose every change came within 0.6 s
+  (`SpeechLead`) after one is in step with the speech. It is left out
+  of the check as before but reported in `SpeechOutputNotice`, not
+  `MotionNotice`.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

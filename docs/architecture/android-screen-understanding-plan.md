@@ -638,9 +638,9 @@ run on a phone.
   from the code and the screenshots). Each watched item is now left
   out with the tiles it changed in. TalkBack's speech caption, drawn
   over the bottom of the screen with no window listed for it, added to
-  the change (**observed** caption; its share is **inference**). It is
-  not handled yet. The fix fails before and passes after it in a unit
-  test (**Checked**).
+  the change (**observed** caption; its share is **inference**). It was
+  handled later, after run 162208 (below). The fix fails before and
+  passes after it in a unit test (**Checked**).
 - **Cause, from the run at ccdc63b.** The Session ending dialog came
   before any input and closed onto Screen 1's own Android window
   showing another slide (**observed** in the recording). Screen 1 was
@@ -1069,10 +1069,26 @@ listed as reached only while not shown.
   place, with a note that the tree read disagreed. A stop on an
   off-screen page, where the pager and other content stay shown, is
   still reported as reached while not shown.
-- **Still open**: every screen reported repeated visual motion over
-  about 1 to 5% of the window, as in earlier runs, though the fixture
-  declares nothing moves. It caused no failures and is not yet
-  diagnosed.
+- **Observed** (motion notices): every screen reported repeated
+  visual motion over about 1 to 5% of the window, as in earlier runs,
+  though the fixture declares nothing moves. The flagged area at the
+  bottom of the screen is TalkBack's speech output box, white text on
+  dark grey showing what it speaks, over the navigation bar. No
+  window is listed for it and no event is sent. Its share matches the
+  notices: about 1% for a short line, about 5% for a full-width one.
+- **Observed** (offline, the motion rule over the decoded video and
+  the speech log): the box changes 44 to 335 ms after a speech line
+  begins (10th to 99th percentile). Of the flagged tiles in the box,
+  91% changed each time within 0.6 s after a speech line began; of
+  the other flagged tiles, none. Those were screen slides around taps
+  and returns and a list's selection highlight, which come and go.
+- **Changed** (`AndroidInvestigationPicture.Check`, `SpeechLead`):
+  motion tiles keep their change times, and a tile whose every change
+  came within 0.6 s after TalkBack began speaking is in step with its
+  speech. It is left out of the screen-change check as before and
+  reported in its own note, as inferred from the times, not as video
+  or animation. A tile with any other change, or without change times,
+  stays motion. Without TalkBack's speech log, nothing changes.
 
 ### Fixture
 

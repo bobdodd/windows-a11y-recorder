@@ -159,6 +159,7 @@ public sealed class AndroidLivePreview
         }
         AndroidPreviewSample[] earlier;
         bool[]? ongoing = null;
+        long[][]? ongoingChanges = null;
         lock (_gate)
         {
             var same = preview.StreamSession == _current.StreamSession;
@@ -169,11 +170,13 @@ public sealed class AndroidLivePreview
                 var until = activityUntil ?? long.MaxValue;
                 ongoing = (activityUntil is not null && laterExcluded is not null ?
                     activity.Active(since, until, long.MaxValue, laterExcluded) : null) ?? activity.Active(since, until);
+                ongoingChanges = ongoing is null ? null :
+                    activity.ChangeTimes().Select(times => times.Where(time => time > since).ToArray()).ToArray();
             }
         }
         var current = earlier.FirstOrDefault(sample => sample.Sequence == frame.Sequence) ?? AndroidPreviewSample.Read(frame);
         var history = historySince is { } since0 ? earlier.Where(sample => sample.Time >= since0).ToArray() : earlier;
-        return current is null ? null : AndroidPreviewMotion.Detect(current, history, frame.ShownPhoneNanoseconds).With(ongoing);
+        return current is null ? null : AndroidPreviewMotion.Detect(current, history, frame.ShownPhoneNanoseconds).With(ongoing, ongoingChanges);
     }
 
     /// <summary>
