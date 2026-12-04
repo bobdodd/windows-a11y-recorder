@@ -413,6 +413,89 @@ public sealed class AndroidLivePreviewTests
         Assert.False(AndroidInvestigationPicture.AfterSpeech([], 3_200_000_000));
     }
 
+    [Theory]
+    [InlineData("each change after input", true)]
+    [InlineData("one change long after input", false)]
+    [InlineData("input not given", false)]
+    [InlineData("changes run on though input is frequent", false)]
+    public void MotionThatChangesJustAfterTheRecordersInputIsToldFromOtherMotion(string pattern, bool inResponse)
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        preview.Publish(1, 1, 80, 128, Solid(0), 1_000_000_000);
+        var guard = new AndroidInvestigationPicture(preview.Current.Frame!);
+        var band = new AndroidNodeBounds(8, 40, 72, 60);
+        var times = new List<long>();
+        var last = pattern == "changes run on though input is frequent" ? 10UL : 6UL;
+        for (ulong i = 2; i <= last; i++)
+        {
+            var rgb = Solid(0);
+            Paint(rgb, 80, band, i % 2 == 0 ? (byte)200 : (byte)50);
+            var time = 1_000_000_000 + (long)i * 160_000_000;
+            preview.Publish(1, i, 80, 128, rgb, time);
+            times.Add(time);
+        }
+        long[]? inputs = pattern switch
+        {
+            "each change after input" => [times[0] - 100_000_000],
+            "one change long after input" => [times[0] - 400_000_000],
+            "changes run on though input is frequent" => times.Where((_, i) => i % 3 == 0).Select(time => time - 50_000_000).ToArray(),
+            _ => null
+        };
+
+        Assert.True(guard.Check(preview.MotionAt(preview.Current), new AndroidNodeBounds(0, 0, 80, 128), null, inputs: inputs));
+        Assert.Equal(inResponse, guard.InputChangeAllowed);
+        Assert.Equal(!inResponse, guard.MotionAllowed);
+        Assert.Equal(inResponse, guard.InputPercent > 0);
+        Assert.False(guard.SpeechChangeAllowed);
+    }
+
+    [Fact]
+    public void MotionThatChangesJustAfterBothSpeechAndInputIsTakenAsSpeech()
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        preview.Publish(1, 1, 80, 128, Solid(0), 1_000_000_000);
+        var guard = new AndroidInvestigationPicture(preview.Current.Frame!);
+        var band = new AndroidNodeBounds(8, 108, 72, 120);
+        var times = new List<long>();
+        for (ulong i = 2; i <= 6; i++)
+        {
+            var rgb = Solid(0);
+            Paint(rgb, 80, band, i % 2 == 0 ? (byte)200 : (byte)50);
+            var time = 1_000_000_000 + (long)i * 160_000_000;
+            preview.Publish(1, i, 80, 128, rgb, time);
+            times.Add(time);
+        }
+
+        Assert.True(guard.Check(preview.MotionAt(preview.Current), new AndroidNodeBounds(0, 0, 80, 128), null,
+            spoken: times.Select(time => time - 100_000_000).ToArray(), inputs: [times[0] - 200_000_000]));
+        Assert.True(guard.SpeechChangeAllowed);
+        Assert.False(guard.InputChangeAllowed);
+        Assert.False(guard.MotionAllowed);
+    }
+
+    [Fact]
+    public void ChangesCountAsInResponseOnlyWithinTheLeadAfterAnInputAndWithoutRunningOnPastIt()
+    {
+        const long lead = AndroidInvestigationPicture.InputLead, step = AndroidPreviewSample.Interval;
+        long[] inputs = [1_000_000_000, 4_000_000_000];
+        Assert.True(AndroidInvestigationPicture.InResponse(inputs, [1_000_000_000, 1_000_000_000 + lead]));
+        Assert.False(AndroidInvestigationPicture.InResponse(inputs, [1_000_000_000 + lead + 1]));
+        Assert.False(AndroidInvestigationPicture.InResponse(inputs, [900_000_000]));
+        Assert.True(AndroidInvestigationPicture.InResponse(inputs, [1_100_000_000, 4_100_000_000]));
+        Assert.False(AndroidInvestigationPicture.InResponse([], [1_100_000_000]));
+        Assert.False(AndroidInvestigationPicture.InResponse(inputs, []));
+        Assert.False(AndroidInvestigationPicture.InResponse(inputs, null));
+        // Input every 0.9 s: each change is within the lead of one, but changes that never pause are not a response.
+        long[] often = Enumerable.Range(0, 4).Select(i => 1_000_000_000 + i * 900_000_000L).ToArray();
+        var steady = Enumerable.Range(0, 18).Select(i => 1_000_000_000 + i * step).ToArray();
+        Assert.False(AndroidInvestigationPicture.InResponse(often, steady));
+        // The same changes with a pause after each input are a response to each.
+        var paused = steady.Where(time => (time - 1_000_000_000) % 900_000_000 < 500_000_000).ToArray();
+        Assert.True(AndroidInvestigationPicture.InResponse(often, paused));
+    }
+
     private static byte[] Solid(int width, int height, byte level)
     {
         var rgb = new byte[width * height * 3];

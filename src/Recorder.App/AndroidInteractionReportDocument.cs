@@ -229,6 +229,10 @@ internal static class AndroidInteractionReportDocument
             {
                 blocks.Paragraph(speech);
             }
+            if (tested.InputResponseNotice is { } response)
+            {
+                blocks.Paragraph(response);
+            }
             if (tested.StillScrollNotice is { } still)
             {
                 blocks.Paragraph(still);

@@ -1089,6 +1089,35 @@ listed as reached only while not shown.
   reported in its own note, as inferred from the times, not as video
   or animation. A tile with any other change, or without change times,
   stays motion. Without TalkBack's speech log, nothing changes.
+- **Observed** (the next run, motion notices): the speech note
+  appeared on three screens, but the motion notice stayed on 10 of
+  13, at 1 to 5%. On this phone the speech output box sits in the
+  navigation bar, which the check already leaves out, so it explained
+  few of the notices; the conclusion above that it explained most was
+  wrong.
+- **Observed** (offline, the motion rule over that run's video and
+  its accessibility events): every flagged tile not in step with
+  speech changed each time within 0.5 s after an event caused by input
+  or a window change, such as a click, a selection, a focus move, a
+  touch or a window state change. The frames show press feedback, list
+  and tab selection highlights, the modal panel's darkening layer
+  fading as it closed, and screens changing after a tap. **Inference**:
+  the remaining notices were responses to the recorder's own input.
+  Which checks set them could not be replayed exactly, as the focus
+  band and tap exclusions need the live trees.
+- **Changed** (`Sending`, `InputTimes`, `InResponse`, `InputLead`):
+  the investigation notes the phone time of each input it sends. The
+  phone's own start time is used for taps, Explore by Touch points,
+  Tab focus requests and swipes. For input the phone does not time,
+  the latest time a picture was shown is used: after a Tab key, and
+  both before and after a change of TalkBack mode, a return or
+  reopening the app. A motion tile not in step with speech whose every change came
+  within 1 s after an input, and whose changes never ran on for more
+  than 1 s without a pause of more than two sample intervals, is a
+  response to input. It is left out of the check as before and
+  reported in its own note (`InputResponseNotice`), as inferred from
+  the times, not as video or animation. The pause rule keeps video
+  that plays through frequent input as motion.
 
 ### Fixture
 

@@ -104,6 +104,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// speaking, as TalkBack's own speech output shown on screen does; null otherwise.
     /// </summary>
     public string? SpeechOutputNotice { get; init; }
+    /// <summary>
+    /// Set when picture changes were left out of the screen-change check because each came just after the recorder sent
+    /// input and stopped soon after, as press feedback or a transition does; null otherwise.
+    /// </summary>
+    public string? InputResponseNotice { get; init; }
     public string? StillScrollNotice { get; init; }
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
     /// <summary>What the quiet watch saw change by itself before any input, followed through testing; null when not run.</summary>
@@ -155,6 +160,8 @@ public sealed partial class AndroidInteractionExploration
     private string _pass = "the quiet watch";
     private readonly List<(long From, long? Until)> _talkBackOn = [];
     private readonly List<(long Time, string Target, int X, int Y)> _taps = [];
+    // Phone times of the recorder's own input, to tell picture changes in response to it from video or animation.
+    private readonly List<long> _inputTimes = [];
 
     /// <summary>
     /// Phone times (ns), oldest first, at which TalkBack began speaking, from its recent speech log; null when TalkBack's
@@ -231,6 +238,7 @@ public sealed partial class AndroidInteractionExploration
         _pass = "the quiet watch";
         _talkBackOn.Clear();
         _taps.Clear();
+        _inputTimes.Clear();
         _preview.StopSlides();
         var held = new HashSet<int>();
         var pauseChecked = new HashSet<int>();
@@ -322,6 +330,7 @@ public sealed partial class AndroidInteractionExploration
                 progress?.Report($"Testing TalkBack Explore by Touch at {explorePoints.Length} points. Leave the phone untouched.");
                 _lastAction = "the switch to TalkBack on";
                 _pass = "the switch to TalkBack on";
+                Sending();
                 mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
                 Sent();
                 if (mode is null)
@@ -518,6 +527,7 @@ public sealed partial class AndroidInteractionExploration
             token.ThrowIfCancellationRequested();
             _lastAction = touchOnly ? "the switch to TalkBack off for direct taps" : "the switch to TalkBack off for keyboard testing";
             _pass = "the switch to TalkBack off";
+            Sending();
             mode = await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
             Sent();
             if (mode is null && _talkBackOn.Count > 0 && _talkBackOn[^1].Until is null)
@@ -1064,6 +1074,12 @@ public sealed partial class AndroidInteractionExploration
                 "0.6 s after TalkBack began speaking, as TalkBack's own " +
                 "speech output shown on screen does, and were left out of the screen-change check. This is inferred from the times " +
                 "of the picture changes and of TalkBack's speech log. They do not establish a response to input." : null,
+            InputResponseNotice = guardedViewport?.Picture is { InputChangeAllowed: true } responding ?
+                $"Picture changes over about {responding.InputPercent}% of the app window came each time within 1 s after the " +
+                "recorder sent input and stopped within 1 s, as press feedback, a selection highlight or a screen or panel " +
+                "transition does, and were left out of the screen-change check. This is inferred from the times of the picture " +
+                "changes and of the recorder's input, so they are not taken as video or animation. They do not establish which " +
+                "target responded." : null,
             StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null,
             QuietWatch = guardedViewport?.Watch is { } watch ? WatchReport(watch, rows) : null,
             Appeared = appeared,
@@ -1179,6 +1195,7 @@ public sealed partial class AndroidInteractionExploration
             progress?.Report("A tap left the screen under test. Reading the screen it opened and returning.");
             marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; returning to it.");
             _lastAction = $"returning after the direct tap at ({point.X}, {point.Y})";
+            Sending();
             reopened = await host.ReturnAsync(modes, before, control, token).ConfigureAwait(false);
             Sent();
         }
@@ -1187,6 +1204,7 @@ public sealed partial class AndroidInteractionExploration
             progress?.Report("A tap left the screen under test. Opening the app again from its launcher entry; Back is not used.");
             marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; opening the app again from its launcher entry.");
             _lastAction = $"opening the app again after the direct tap at ({point.X}, {point.Y})";
+            Sending();
             reopened = await modes.ReopenAsync(viewport.Start.PackageName, token).ConfigureAwait(false);
             Sent();
         }
@@ -1291,7 +1309,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 var excluded = viewport.PictureExclusions(current, tappedBox);
                 viewport.ObserveMotion(_preview, current);
-                valid = reference.Check(viewport.Motion, bounds, tappedBox, excluded, RefreshWatch(viewport, current), SpeechStarts());
+                valid = reference.Check(viewport.Motion, bounds, tappedBox, excluded, RefreshWatch(viewport, current), SpeechStarts(),
+                    InputTimes());
             }
             else
             {
@@ -1577,7 +1596,7 @@ public sealed partial class AndroidInteractionExploration
             }
             token.ThrowIfCancellationRequested();
             var reply = await _investigationDispatch!(current.Scope, point, input, timeout.Token).ConfigureAwait(false);
-            Sent();
+            Sent(reply.Started);
             token.ThrowIfCancellationRequested();
             return reply;
         }

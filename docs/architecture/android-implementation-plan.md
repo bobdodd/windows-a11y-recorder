@@ -1029,6 +1029,18 @@ slice's full test goes into a validation plan,
   (`SpeechLead`) after one is in step with the speech. It is left out
   of the check as before but reported in `SpeechOutputNotice`, not
   `MotionNotice`.
+  The next run showed the speech output box sits over the navigation
+  bar, which the check leaves out, and that most of the remaining
+  notices were responses to the recorder's own input: press feedback,
+  selection highlights, a panel's darkening layer fading and screens
+  changing after a tap. The investigation now notes the phone time of
+  each input it sends (`Sending`, `InputTimes`): the phone's start
+  time for taps, Explore by Touch points, Tab requests and swipes, and
+  the latest shown picture time for a Tab key, mode changes, returns
+  and reopening. A motion tile whose every change came within 1 s
+  (`InputLead`) after an input, and which never changed for longer than
+  1 s without a pause (`InResponse`), is reported in
+  `InputResponseNotice`, not `MotionNotice`. Speech is tried first.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

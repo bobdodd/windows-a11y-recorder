@@ -233,13 +233,65 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         return true;
     }
 
-    internal static bool AfterSpeech(IReadOnlyList<long> spoken, long time)
+    internal static bool AfterSpeech(IReadOnlyList<long> spoken, long time) => After(spoken, time, SpeechLead);
+
+    /// <summary>
+    /// True once the picture changed in motion tiles that change in response to the recorder's own input: each of their
+    /// changes came within <see cref="InputLead"/> after the recorder sent input, and they did not keep changing for longer
+    /// than that, as press feedback, a selection highlight or a screen or panel transition does. Left out of the check like
+    /// other motion, but not counted as <see cref="MotionAllowed"/>.
+    /// </summary>
+    public bool InputChangeAllowed { get; private set; }
+
+    /// <summary>Largest share of sampled app points in tiles that change in response to the recorder's input, when they changed the picture.</summary>
+    public int InputPercent { get; private set; }
+
+    /// <summary>
+    /// How soon after the recorder sent input a change counts as a response to it: Android's standard press, selection and
+    /// window animations last about 0.5 s at most, the phone may act on input a little after it was sent, and pictures are
+    /// sampled about 0.15 s apart.
+    /// </summary>
+    internal const long InputLead = 1_000_000_000;
+
+    /// <summary>
+    /// True when every one of <paramref name="changes"/> came within <see cref="InputLead"/> after one of
+    /// <paramref name="inputs"/>, the phone times at which the recorder sent input, oldest first, and the changes never ran
+    /// on without a pause for longer than <see cref="InputLead"/>. A pause is a gap of more than two sample intervals; video
+    /// or an animation that runs by itself keeps changing without one, even when input is sent often.
+    /// </summary>
+    internal static bool InResponse(IReadOnlyList<long> inputs, IReadOnlyList<long>? changes)
     {
-        for (int i = spoken.Count - 1; i >= 0; i--)
+        if (changes is not { Count: > 0 })
         {
-            if (spoken[i] <= time)
+            return false;
+        }
+        long runStart = changes[0], previous = changes[0];
+        foreach (var time in changes)
+        {
+            if (!After(inputs, time, InputLead))
             {
-                return time - spoken[i] <= SpeechLead;
+                return false;
+            }
+            if (time - previous > 2 * AndroidPreviewSample.Interval)
+            {
+                runStart = time;
+            }
+            if (time - runStart > InputLead)
+            {
+                return false;
+            }
+            previous = time;
+        }
+        return true;
+    }
+
+    private static bool After(IReadOnlyList<long> times, long time, long lead)
+    {
+        for (int i = times.Count - 1; i >= 0; i--)
+        {
+            if (times[i] <= time)
+            {
+                return time - times[i] <= lead;
             }
         }
         return false;
@@ -259,20 +311,22 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
     /// <remarks>
     /// <paramref name="spoken"/>, the phone times at which TalkBack began speaking, oldest first, separates motion tiles whose
     /// every change came just after TalkBack began speaking (<see cref="SpeechChangeAllowed"/>) from other motion. Null when
-    /// TalkBack's speech is not collected: all motion is then other motion.
+    /// TalkBack's speech is not collected: all motion is then other motion. <paramref name="inputs"/>, the phone times at
+    /// which the recorder sent input, oldest first, likewise separates motion tiles that change in response to that input
+    /// (<see cref="InputChangeAllowed"/>); speech is tried first.
     /// </remarks>
     public bool Check(AndroidPreviewMotion? motion, AndroidNodeBounds window, AndroidNodeBounds? tapped,
         IReadOnlyList<AndroidPictureExclusion>? excluded = null, IReadOnlyList<AndroidNodeBounds>? watched = null,
-        IReadOnlyList<long>? spoken = null)
+        IReadOnlyList<long>? spoken = null, IReadOnlyList<long>? inputs = null)
     {
         if (_reference is null || motion is null)
         {
             return false;
         }
         var frame = motion.Sample;
-        int samples = 0, changed = 0, moving = 0, paced = 0;
+        int samples = 0, changed = 0, moving = 0, paced = 0, responding = 0;
         int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
-        bool ignoredChange = false, ignoredSpeech = false, watchedChange = false;
+        bool ignoredChange = false, ignoredSpeech = false, ignoredInput = false, watchedChange = false;
         for (int row = 0; row < AndroidPreviewSample.Down; row++)
         {
             var y = frame.Y(row);
@@ -298,8 +352,10 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
                 samples++;
                 var inMotion = motion.AtSample(col, row);
                 var withSpeech = inMotion && spoken is { Count: > 0 } && AllAfterSpeech(spoken, motion.ChangesAtSample(col, row));
-                moving += inMotion && !withSpeech ? 1 : 0;
+                var withInput = inMotion && !withSpeech && inputs is { Count: > 0 } && InResponse(inputs, motion.ChangesAtSample(col, row));
+                moving += inMotion && !withSpeech && !withInput ? 1 : 0;
                 paced += withSpeech ? 1 : 0;
+                responding += withInput ? 1 : 0;
                 var i = (row * AndroidPreviewSample.Across + col) * 3;
                 if (Math.Abs(_reference[i] - frame.Rgb[i]) + Math.Abs(_reference[i + 1] - frame.Rgb[i + 1]) +
                     Math.Abs(_reference[i + 2] - frame.Rgb[i + 2]) >= 60)
@@ -307,6 +363,10 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
                     if (withSpeech)
                     {
                         ignoredSpeech = true;
+                    }
+                    else if (withInput)
+                    {
+                        ignoredInput = true;
                     }
                     else if (inMotion)
                     {
@@ -336,6 +396,11 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         {
             SpeechChangeAllowed = true;
             SpeechPercent = Math.Max(SpeechPercent, Math.Max(1, (paced * 100 + samples / 2) / samples));
+        }
+        if (ignoredInput && samples > 0)
+        {
+            InputChangeAllowed = true;
+            InputPercent = Math.Max(InputPercent, Math.Max(1, (responding * 100 + samples / 2) / samples));
         }
         for (int row = 0; row < AndroidPreviewSample.Down; row++)
         {

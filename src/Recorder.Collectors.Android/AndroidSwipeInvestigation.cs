@@ -966,6 +966,7 @@ public sealed partial class AndroidInteractionExploration
             }
             token.ThrowIfCancellationRequested();
             var reply = await _investigationSwipe!(right, start.Scope, timeout.Token).ConfigureAwait(false);
+            Sending(reply.Started);
             token.ThrowIfCancellationRequested();
             return reply;
         }

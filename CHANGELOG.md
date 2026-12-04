@@ -953,6 +953,22 @@ Changes on `main` since 1.1.0, not yet released.
   began speaking is reported apart, as in step with TalkBack's speech,
   and is still left out of the screen-change check. Other motion keeps
   the motion notice.
+- Picture changes in response to the recorder's own input are no
+  longer reported as repeated visual motion such as video. The next
+  run still had the motion notice on 10 of 13 screens: the speech
+  output box mostly sits over the navigation bar, which the check
+  already leaves out, so it was a small part of the notices, not most
+  of them. The rest were press feedback, list and tab selection
+  highlights, a darkening layer fading as its panel closed, and
+  screens changing after a tap. The recorder now notes the phone time
+  of each input it sends: taps, Explore by Touch points, swipes, Tab,
+  TalkBack mode changes, returns and reopening the app. Motion whose
+  every change came within 1 s after one, and which never kept
+  changing for longer than 1 s without a pause, is reported apart, as
+  a response to the recorder's input, and is still left out of the
+  screen-change check. Video or an animation that runs by itself keeps
+  changing through input and keeps the motion notice. Motion in step
+  with TalkBack's speech is still reported as such first.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

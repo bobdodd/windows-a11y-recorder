@@ -1361,6 +1361,60 @@ public sealed partial class AndroidInteractionExplorationTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PictureChangesJustAfterEachInputAreReportedApartFromVideo(bool afterInput)
+    {
+        var rig = new Rig();
+        // A box whose content flickers for half a second just after each
+        // input, as press feedback or a transition does; or, without that,
+        // keeps changing through each input, as a video would.
+        var box = new AndroidNodeBounds(40, 440, 260, 480);
+        var first = Node(1, new(15, 35, 104, 75)) with { Text = "First fixture switch", Clickable = true };
+        var second = Node(2, Canvas) with { Text = "Second fixture switch", Clickable = true };
+        rig.Publish(2, nodes: [Node(0, Viewport), first, second]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        service.ConfigureQuietWatch(TimeSpan.Zero);
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(first.Text, first.Bounds), Proposal(second.Text, second.Bounds)],
+            new("Fixture tree", [Match(first), Match(second)]));
+        ulong frame = 1;
+        long actionTime = Started;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            actionTime += 2_000_000_000;
+            var (from, until) = afterInput ? (100_000_000L, 600_000_000L) : (-1_200_000_000L, 500_000_000L);
+            for (var time = actionTime + from; time <= actionTime + until; time += 160_000_000)
+            {
+                var level = frame % 2 == 1 ? (byte)220 : (byte)60;
+                rig.Preview.Publish(1, ++frame, 300, 500, Paint(box, level, level, level), time);
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event("TYPE_VIEW_CLICKED", point.Y == 55 ? first : second, actionTime);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", actionTime));
+        }, () => modes, _ => Task.CompletedTask, (_, _, _) => throw new InvalidOperationException("No starting TalkBack focus"));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Contains("Investigation finished", report.Status);
+        Assert.All(report.Findings, finding => Assert.Contains("click on the matched node", Assert.Single(finding.DirectTouch)));
+        if (afterInput)
+        {
+            Assert.Null(report.MotionNotice);
+            Assert.Contains("within 1 s after the recorder sent input and stopped within 1 s, as press feedback",
+                report.InputResponseNotice);
+        }
+        else
+        {
+            Assert.Contains("Repeated visual motion", report.MotionNotice);
+            Assert.Null(report.InputResponseNotice);
+        }
+        Assert.Null(report.SpeechOutputNotice);
+    }
+
     [Fact]
     public async Task VideoStartingDuringASwipeDoesNotPreventTabOrDirectTouch()
     {

@@ -1093,7 +1093,31 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>How many quiet-watch waits a stop looks for a window of the app that came by itself, about 2 seconds.</summary>
     private const int WindowLookRounds = 8;
 
-    private void Sent() => _lastInputAt = Stopwatch.GetTimestamp();
+    private void Sent(long started = 0)
+    {
+        _lastInputAt = Stopwatch.GetTimestamp();
+        Sending(started);
+    }
+
+    /// <summary>
+    /// Notes when the recorder sent input, on the phone's clock: <paramref name="started"/> when the phone reported when it
+    /// began the input; otherwise the latest time a picture was shown, which is the closest phone time the recorder has for
+    /// input that the phone does not time, such as a key, Back or a change of TalkBack mode.
+    /// </summary>
+    private void Sending(long started = 0)
+    {
+        if (started > 0)
+        {
+            _inputTimes.Add(started);
+        }
+        else if (_preview.Current.Frame?.ShownPhoneNanoseconds is > 0 and var shown)
+        {
+            _inputTimes.Add(shown);
+        }
+    }
+
+    /// <summary>The phone times (ns), oldest first, at which the recorder sent input during this investigation.</summary>
+    private IReadOnlyList<long> InputTimes() => _inputTimes.Order().ToArray();
 
     private long PhoneNow() => _preview.Current.Frame?.PhoneNanoseconds ?? 0;
 
