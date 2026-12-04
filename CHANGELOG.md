@@ -876,6 +876,18 @@ Changes on `main` since 1.1.0, not yet released.
     is "Closed its panel", which is not listed for review. That Android
     sends the click after the control's action, so a control its tap
     removes sends none, is stated as inference.
+- The two caps on the model's read of a live screen are now project
+  settings: the target cap, the most targets the model is asked for
+  (default 40), and the answer cap, the longest answer used in
+  characters (default 12,000). They are set in Project settings, beside
+  the project's models, and are used by Investigate this screen and
+  Explore app. Migration 0049 adds them to every project with the
+  defaults, the values used before. An answer listing more targets than
+  the cap, or longer than the answer cap, is not used. When the model
+  returns exactly the target cap, the status says so and that the
+  screen may have more targets than were tested; when the answer is
+  stopped at the answer cap, the status names that cap. With no project,
+  the defaults are used.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

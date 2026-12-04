@@ -6,7 +6,8 @@ namespace Recorder.Analysis;
 public static class AndroidInteractionVision
 {
     public const string ModelUse = ModelUses.ComplexVisionChecks;
-    public const int AnswerLimit = 12_000;
+    /// <summary>The longest answer used when no other cap is given, the project setting's default.</summary>
+    public const int AnswerLimit = ProjectModels.DefaultLiveAnswerCap;
 
     public static (ModelProfile? Profile, string? Problem) SelectProfile(ProjectModels? models, AnalysisSettings settings)
     {
@@ -67,7 +68,7 @@ public static class AndroidInteractionVision
         return body.ToJsonString();
     }
 
-    public static bool Usable(ModelResponse answer) =>
-        answer.Content is { Length: > 0 and <= AnswerLimit } && answer.StoppedBecause is null &&
+    public static bool Usable(ModelResponse answer, int answerCap = AnswerLimit) =>
+        answer.Content is { Length: > 0 } content && content.Length <= answerCap && answer.StoppedBecause is null &&
         answer.FinishReason is not ("length" or "max_tokens" or "refusal" or "content_filter");
 }

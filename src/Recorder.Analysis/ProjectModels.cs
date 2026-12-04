@@ -88,6 +88,28 @@ public sealed record ProjectModels(string? Report, string? TextChecks, string? V
     /// <summary>The choice for complex questions of vision-based checks: null for the same model as simple ones, <see cref="NoModel"/> for none, or a profile.</summary>
     public string? ComplexVisionChecks { get; init; }
 
+    /// <summary>The most targets asked of the model in a live screen's read, 40 unless the project sets another.</summary>
+    public const int DefaultLiveTargetCap = 40;
+
+    /// <summary>The longest answer, in characters, used from the model in a live screen's read, 12,000 unless set.</summary>
+    public const int DefaultLiveAnswerCap = 12_000;
+
+    /// <summary>
+    /// When Investigate this screen or Explore app asks the model for a screen's likely touch targets, the most it is
+    /// asked for; an answer listing more is not used.
+    /// </summary>
+    public int LiveTargetCap { get; init; } = DefaultLiveTargetCap;
+
+    /// <summary>
+    /// The longest answer, in characters, used from that read; a longer one is not used, which also ends a model that
+    /// repeats itself.
+    /// </summary>
+    public int LiveAnswerCap { get; init; } = DefaultLiveAnswerCap;
+
+    /// <summary>A cap as a person typed it: a whole number of 1 or more, digit grouping allowed; otherwise null.</summary>
+    public static int? ReadCap(string? text, IFormatProvider culture) =>
+        int.TryParse(text?.Trim(), System.Globalization.NumberStyles.AllowThousands, culture, out var value) && value > 0 ? value : null;
+
     /// <summary>
     /// The project's Anthropic API key, protected for this Windows user,
     /// or null for none. A Claude model chosen for a use needs it.

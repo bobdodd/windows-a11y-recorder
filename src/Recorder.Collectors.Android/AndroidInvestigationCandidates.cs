@@ -40,8 +40,9 @@ public static class AndroidInvestigationCandidates
             }).ToArray();
         var protectedAreas = snapshot.Occluders.Concat(nodes.Values.Where(node => node.Password).Select(node => node.Bounds)).ToArray();
         var eligible = new List<VisionProposal>();
-        var omitted = Math.Max(0, proposals.Count - AndroidVisionProposals.Limit);
-        foreach (var (box, label) in proposals.Take(AndroidVisionProposals.Limit))
+        // The proposals were already held to the project's target cap when the model's answer was read.
+        var omitted = 0;
+        foreach (var (box, label) in proposals)
         {
             if (!snapshot.HasScreenCoordinates || snapshot.Frame is not { } frame ||
                 box.Right - box.Left < 10 || box.Bottom - box.Top < 10 ||

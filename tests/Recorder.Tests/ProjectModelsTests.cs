@@ -179,4 +179,24 @@ public sealed class ProjectModelsTests
         Assert.False(AnalysisPlayer.NeedsModel(AndroidReportKind.Name));
         Assert.False(AnalysisPlayer.NeedsModel(AndroidProjectReportKind.Name));
     }
+
+    [Theory]
+    [InlineData("40", 40)]
+    [InlineData(" 12,000 ", 12_000)]
+    [InlineData("1", 1)]
+    [InlineData("0", null)]
+    [InlineData("-5", null)]
+    [InlineData("4.5", null)]
+    [InlineData("", null)]
+    [InlineData("many", null)]
+    [InlineData("99999999999", null)]
+    public void A_cap_is_a_whole_number_of_one_or_more(string text, int? expected) =>
+        Assert.Equal(expected, ProjectModels.ReadCap(text, System.Globalization.CultureInfo.InvariantCulture));
+
+    [Fact]
+    public void The_live_screen_caps_start_at_40_targets_and_12000_characters()
+    {
+        Assert.Equal(40, ProjectModels.None.LiveTargetCap);
+        Assert.Equal(12_000, ProjectModels.None.LiveAnswerCap);
+    }
 }

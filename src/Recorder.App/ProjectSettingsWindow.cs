@@ -15,7 +15,9 @@ namespace Recorder.App;
 /// questions"), and the project's Anthropic API key. Each list offers no model, the Claude models, each
 /// the project's own with its defaults, and the models set up on this PC
 /// that can do what the use needs. The key is protected for this Windows
-/// user before it is saved, and never shown again. Every target is at
+/// user before it is saved, and never shown again. The two caps on a live
+/// screen's model read, the most targets asked for and the longest answer
+/// used, are whole numbers of 1 or more. Every target is at
 /// least 44 pixels high, and the text wraps rather than scrolling
 /// sideways.
 /// </summary>
@@ -29,6 +31,8 @@ internal sealed class ProjectSettingsWindow : Window
     private readonly Button _save;
     private readonly PasswordBox _key;
     private readonly SelectableText _keyState;
+    private readonly TextBox _targetCap;
+    private readonly TextBox _answerCap;
     private ProjectModels? _read;
     private ProjectModels? _saved;
 
@@ -82,6 +86,34 @@ internal sealed class ProjectSettingsWindow : Window
             _choices[use] = box;
         }
 
+        page.Children.Add(new SelectableText
+        {
+            Text = "When Investigate this screen or Explore app reads a phone screen, the model for vision-based checks, complex questions, " +
+                "is asked for the screen's likely touch targets. The target cap is the most it is asked for; an answer listing more is not used. " +
+                "The answer cap is the longest answer used, in characters; a longer one is not used, which also ends a model that repeats itself. " +
+                $"The defaults are {ProjectModels.DefaultLiveTargetCap} targets and {ProjectModels.DefaultLiveAnswerCap:N0} characters.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+        _targetCap = Number("Live screen tar_get cap, the most targets asked of the model:", "Live screen target cap");
+        _answerCap = Number("Live screen _answer cap, the longest answer used, in characters:", "Live screen answer cap");
+
+        TextBox Number(string label, string name)
+        {
+            var box = new TextBox
+            {
+                MinHeight = 44, MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 12), IsEnabled = false, InputScope = new System.Windows.Input.InputScope
+                {
+                    Names = { new System.Windows.Input.InputScopeName(System.Windows.Input.InputScopeNameValue.Number) }
+                }
+            };
+            AutomationProperties.SetName(box, name);
+            page.Children.Add(new Label { Content = new AccessText { Text = label, TextWrapping = TextWrapping.Wrap }, Target = box, Padding = new Thickness(0, 0, 0, 4) });
+            page.Children.Add(box);
+            return box;
+        }
+
         _key = new PasswordBox { MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4), IsEnabled = false };
         AutomationProperties.SetName(_key, "Anthropic API key for the project");
         page.Children.Add(new Label
@@ -109,6 +141,9 @@ internal sealed class ProjectSettingsWindow : Window
         Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Loaded += async (_, _) => await ReadAsync();
     }
+
+    /// <summary>A cap as typed: a whole number of 1 or more, with or without digit grouping, or null.</summary>
+    private static int? Cap(TextBox box) => ProjectModels.ReadCap(box.Text, System.Globalization.CultureInfo.CurrentCulture);
 
     /// <summary>The project's models as saved, or null where they were not changed.</summary>
     public ProjectModels? Saved => _saved;
@@ -148,6 +183,10 @@ internal sealed class ProjectSettingsWindow : Window
             box.IsEnabled = true;
         }
 
+        _targetCap.Text = models.LiveTargetCap.ToString(System.Globalization.CultureInfo.CurrentCulture);
+        _answerCap.Text = models.LiveAnswerCap.ToString(System.Globalization.CultureInfo.CurrentCulture);
+        _targetCap.IsEnabled = true;
+        _answerCap.IsEnabled = true;
         _key.IsEnabled = true;
         _keyState.Text = models.ProtectedAnthropicKey is null
             ? "No key is saved for this project. Paste one to use a Claude model."
@@ -164,7 +203,23 @@ internal sealed class ProjectSettingsWindow : Window
             return;
         }
 
-        var models = ProjectModels.None with { ProtectedAnthropicKey = _read.ProtectedAnthropicKey };
+        if (Cap(_targetCap) is not { } targetCap)
+        {
+            _status.Text = "The live screen target cap must be a whole number of 1 or more, so nothing was saved.";
+            _targetCap.Focus();
+            return;
+        }
+        if (Cap(_answerCap) is not { } answerCap)
+        {
+            _status.Text = "The live screen answer cap must be a whole number of 1 or more, so nothing was saved.";
+            _answerCap.Focus();
+            return;
+        }
+
+        var models = ProjectModels.None with
+        {
+            ProtectedAnthropicKey = _read.ProtectedAnthropicKey, LiveTargetCap = targetCap, LiveAnswerCap = answerCap
+        };
         foreach (var (use, box) in _choices)
         {
             models = models.With(use, (box.SelectedItem as ComboBoxItem)?.Tag as string);

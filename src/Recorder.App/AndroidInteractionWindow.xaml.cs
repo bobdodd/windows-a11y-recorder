@@ -23,7 +23,7 @@ public partial class AndroidInteractionWindow : Window
     public AndroidInteractionWindow(AndroidLivePreviewFrame? frame,
         AndroidLiveTreeSnapshot tree, IPhoneDisplay? display,
         AndroidInteractionExploration? exploration, AndroidInteractionSnapshot? start,
-        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem)>> vision,
+        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> vision,
         Func<string, bool> marker, Action<Task> track, bool exploreApp = false)
     {
         InitializeComponent();

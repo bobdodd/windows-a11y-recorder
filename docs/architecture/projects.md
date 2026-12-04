@@ -252,6 +252,22 @@ add escalation".
   as simple questions, an empty name for no model, or the profile's
   name. A check task is queued with the model each group asks, by its
   use (`ProjectModels.ForChecks`), and its row names both.
+- **The caps on a live screen's read.** Added 2026-12-04 at the
+  owner's request, "Make the target cap a setting, default 40.
+  Similarly we can have the answer length cap as a setting, default
+  12000". When Investigate this screen or Explore app asks the model
+  for vision-based checks, complex questions, for a phone screen's
+  likely touch targets, the target cap is the most it is asked for, and
+  an answer listing more is not used. The answer cap is the longest
+  answer used, in characters; the answer is stopped as it arrives once
+  longer, which also ends a model that repeats itself. Migration 0049
+  adds `live_vision_target_cap` and `live_vision_answer_cap` to
+  `projects`, whole numbers of 1 or more, starting at 40 and 12,000 for
+  every project. The settings window has a box for each below the
+  lists; Save keeps nothing and says which box is wrong when either is
+  not a whole number of 1 or more. With no project, the defaults are
+  used. The status of a read says when the model returned exactly the
+  target cap, as the screen may have more targets than were tested.
 - **In the settings window.** The window has five lists, with a line
   saying how the groups work: report analysis, then each kind's simple
   and complex questions. The lists for complex questions start with

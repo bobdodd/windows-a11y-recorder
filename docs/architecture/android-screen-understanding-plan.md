@@ -18,6 +18,11 @@ The rules that already govern investigation still hold:
 
 - The vision model runs first, then its proposals are matched to the
   Android tree. A model proposal is never activation evidence.
+- How many targets the model is asked for, and how long an answer is
+  used, are project settings, the target cap and the answer cap
+  (defaults 40 and 12,000 characters). A screen with more apparent
+  targets, such as search results or a catalogue, needs a larger target
+  cap; a read that returns exactly the cap says the screen may have more.
 - AI is used only when a non-AI test cannot answer the question.
 - Back is sent only on app screens other than home, and every Back is
   checked. The app is never restarted with a clear-task flag, because

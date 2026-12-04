@@ -84,7 +84,7 @@ public partial class MainWindow
         window.Show();
     }
 
-    private Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem)> InvestigationVisionProfileAsync(
+    private Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)> InvestigationVisionProfileAsync(
         CancellationToken cancellation)
     {
         var settings = _analysisSettings;
@@ -92,12 +92,14 @@ public partial class MainWindow
         var catalog = AnalysisCatalogOrNull;
         return ReadProfileAsync();
 
-        async Task<(ModelProfile?, LocalServerSettings?, string?)> ReadProfileAsync()
+        async Task<(ModelProfile?, LocalServerSettings?, string?, int, int)> ReadProfileAsync()
         {
             var models = project is { } id && catalog is not null
                 ? await catalog.ProjectModelsAsync(id, cancellation).ConfigureAwait(false) : null;
             var (profile, problem) = AndroidInteractionVision.SelectProfile(models, settings);
-            return (profile, settings.LocalServer, problem);
+            // The caps come from the project's settings, as the model does; with no project, the defaults.
+            return (profile, settings.LocalServer, problem, models?.LiveTargetCap ?? ProjectModels.DefaultLiveTargetCap,
+                models?.LiveAnswerCap ?? ProjectModels.DefaultLiveAnswerCap);
         }
     }
 }

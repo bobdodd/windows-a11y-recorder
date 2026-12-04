@@ -524,7 +524,9 @@ slice's full test goes into a validation plan,
   are separate proposals only when each has an independent visible cue
   and a distinct likely touch location. The model reads visible labels
   itself. The recorder does not run OCR or shape-based discovery. It validates the structured
-  answer of at most 40 proposals, then displays the exact input PNG, every
+  answer of at most the project's target cap of proposals (default 40),
+  and of at most its answer cap in characters (default 12,000), both set
+  in Project settings; then it displays the exact input PNG, every
   returned label and normalized box in its original order, and an outlined
   close-up for each proposal. Overlapping and identical proposals are not
   suppressed.

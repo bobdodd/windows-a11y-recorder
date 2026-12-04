@@ -103,8 +103,31 @@ public sealed class AndroidInteractionVisionTests
         Assert.Null(AndroidVisionProposals.Parse(JsonSerializer.Serialize(new
         {
             targets = Enumerable.Repeat(new { label = "Tool", box = new[] { 200, 100, 900, 400 } },
-                AndroidVisionProposals.Limit + 1)
+                AndroidVisionProposals.DefaultLimit + 1)
         })));
+
+    [Fact]
+    public void TheProjectsTargetCapDecidesHowManyProposalsAreAccepted()
+    {
+        string Answer(int count) => JsonSerializer.Serialize(new
+        {
+            targets = Enumerable.Repeat(new { label = "Tool", box = new[] { 200, 100, 900, 400 } }, count)
+        });
+        Assert.Equal(60, AndroidVisionProposals.Parse(Answer(60), 60)!.Count);
+        Assert.Null(AndroidVisionProposals.Parse(Answer(61), 60));
+        Assert.Null(AndroidVisionProposals.Parse(Answer(3), 2));
+        Assert.Equal(2, AndroidVisionProposals.Parse(Answer(2), 2)!.Count);
+        Assert.Throws<ArgumentOutOfRangeException>(() => AndroidVisionProposals.Parse(Answer(1), 0));
+    }
+
+    [Fact]
+    public void TheProjectsAnswerCapDecidesHowLongAnAnswerMayBe()
+    {
+        var answer = new ModelResponse(new string('x', 12_001), "stop", null, null, null, null);
+        Assert.False(AndroidInteractionVision.Usable(answer));
+        Assert.True(AndroidInteractionVision.Usable(answer, 12_001));
+        Assert.False(AndroidInteractionVision.Usable(answer, 500));
+    }
 
     [Theory]
     [InlineData("stop", null, true)]

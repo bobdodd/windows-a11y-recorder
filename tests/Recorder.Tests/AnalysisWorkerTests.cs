@@ -1850,12 +1850,16 @@ public sealed class AnalysisWorkerTests(EmbeddedPostgresFixture fixture) : IClas
         var recording = await RecordingAsync(projectName: "Analysis tests, new project");
         var project = (await catalog.ProjectOfAsync(recording, Token))!.Value.ProjectId;
         Assert.Equal(ProjectModels.None, await catalog.ProjectModelsAsync(project, Token));
+        Assert.Equal(40, (await catalog.ProjectModelsAsync(project, Token))!.LiveTargetCap);
+        Assert.Equal(12_000, (await catalog.ProjectModelsAsync(project, Token))!.LiveAnswerCap);
 
         var chosen = new ProjectModels("Claude Opus 5.5", null, "This PC, with images")
         {
             ProtectedAnthropicKey = "protected-key",
             ComplexTextChecks = ProjectModels.NoModel,
             ComplexVisionChecks = "Claude Opus 5.5",
+            LiveTargetCap = 75,
+            LiveAnswerCap = 30_000,
         };
         Assert.True(await catalog.SaveProjectModelsAsync(project, chosen, Token));
         Assert.Equal(chosen, await catalog.ProjectModelsAsync(project, Token));

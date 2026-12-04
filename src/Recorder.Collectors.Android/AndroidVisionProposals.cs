@@ -13,17 +13,20 @@ public sealed record AndroidVisionProposal(string Label, AndroidNodeBounds Norma
 
 public static class AndroidVisionProposals
 {
-    public const int Limit = 40;
+    /// <summary>The most targets accepted when no other cap is given, the project setting's default.</summary>
+    public const int DefaultLimit = 40;
 
-    // Validate the structured answer, but keep its order, values, and duplicates.
-    public static IReadOnlyList<AndroidVisionProposal>? Parse(string content)
+    // Validate the structured answer, but keep its order, values, and duplicates. An answer listing more targets than
+    // the cap the model was asked to keep to is not used.
+    public static IReadOnlyList<AndroidVisionProposal>? Parse(string content, int limit = DefaultLimit)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         try
         {
             using var json = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 6 });
             var root = json.RootElement;
             if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 1 ||
-                !root.TryGetProperty("targets", out var entries) || entries.ValueKind != JsonValueKind.Array || entries.GetArrayLength() > Limit)
+                !root.TryGetProperty("targets", out var entries) || entries.ValueKind != JsonValueKind.Array || entries.GetArrayLength() > limit)
             {
                 return null;
             }

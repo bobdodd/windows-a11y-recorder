@@ -22,7 +22,7 @@ internal static class AndroidInteractionScan
     private static readonly TimeSpan VisionBudget = TimeSpan.FromSeconds(55);
 
     public static async Task<AndroidModelDiscoveryReport> ReadAsync(AndroidLivePreviewFrame source,
-        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem)>> selection,
+        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
         IProgress<string> progress, CancellationToken token)
     {
         if (source.Width <= 0 || source.Height <= 0 ||
@@ -36,14 +36,14 @@ internal static class AndroidInteractionScan
         timeout.CancelAfter(VisionBudget);
         try
         {
-            var (profile, server, problem) = await selection(timeout.Token).ConfigureAwait(false);
+            var (profile, server, problem, targetCap, answerCap) = await selection(timeout.Token).ConfigureAwait(false);
             if (profile is null)
             {
                 return Unavailable(problem ?? "No model is selected for complex vision-based checks.");
             }
             model = profile.Name;
             progress.Report($"Reading one Android app screenshot with the complex vision model, {model}.");
-            return await Task.Run(() => ProposeAsync(source, profile, server, timeout.Token), timeout.Token)
+            return await Task.Run(() => ProposeAsync(source, profile, server, targetCap, answerCap, timeout.Token), timeout.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
@@ -67,7 +67,8 @@ internal static class AndroidInteractionScan
     }
 
     private static async Task<AndroidModelDiscoveryReport> ProposeAsync(
-        AndroidLivePreviewFrame source, ModelProfile profile, LocalServerSettings? server, CancellationToken token)
+        AndroidLivePreviewFrame source, ModelProfile profile, LocalServerSettings? server, int targetCap, int answerCap,
+        CancellationToken token)
     {
         using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
@@ -82,15 +83,19 @@ internal static class AndroidInteractionScan
             await endpoint.LoadAsync(profile, token).ConfigureAwait(false);
         }
         var picture = Encode(source);
-        var body = AndroidInteractionVision.Build(profile, picture, AndroidVisionProposals.Limit);
+        var body = AndroidInteractionVision.Build(profile, picture, targetCap);
         var answer = await endpoint.CompleteAsync(profile, body,
-            content => content.Length > AndroidInteractionVision.AnswerLimit ? "The control list exceeded its size limit." : null,
+            content => content.Length > answerCap ? $"The control list was longer than the project's answer cap of {answerCap:N0} characters." : null,
             token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        var proposals = AndroidInteractionVision.Usable(answer) ? AndroidVisionProposals.Parse(answer.Content!) : null;
-        var status = proposals is null ? "Visual discovery not assessed. The model did not return a usable proposal list." :
+        var tooLong = answer.Content is { } text && text.Length > answerCap;
+        var proposals = AndroidInteractionVision.Usable(answer, answerCap) ? AndroidVisionProposals.Parse(answer.Content!, targetCap) : null;
+        var status = proposals is null ? "Visual discovery not assessed. The model did not return a usable proposal list." +
+                (tooLong || answer.StoppedBecause is not null ? $" Its answer was longer than the project's answer cap of {answerCap:N0} characters, " +
+                    "set in the project's settings." : "") :
             $"The model returned {proposals.Count} screenshot {(proposals.Count == 1 ? "proposal" : "proposals")}." +
-            (proposals.Count == AndroidVisionProposals.Limit ? " The proposal limit was reached." : "");
+            (proposals.Count == targetCap ? $" That is the project's target cap of {targetCap}, set in the project's settings, so the " +
+                "screen may have more targets than were tested." : "");
         return new(status, profile.Name, source.Sequence, picture, proposals);
     }
 

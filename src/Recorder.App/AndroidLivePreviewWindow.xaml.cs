@@ -18,7 +18,7 @@ public partial class AndroidLivePreviewWindow : Window
     private readonly AndroidLiveTree _liveTree;
     private readonly IPhoneDisplay? _display;
     private readonly AndroidInteractionExploration? _exploration;
-    private readonly Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem)>> _visionProfile;
+    private readonly Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> _visionProfile;
     private readonly Func<string, bool> _recordMarker;
     private readonly Action<Task> _trackExploration;
     private readonly DispatcherTimer _timer;
@@ -32,7 +32,7 @@ public partial class AndroidLivePreviewWindow : Window
 
     public AndroidLivePreviewWindow(AndroidLivePreview preview, AndroidLiveTree liveTree, IPhoneDisplay? display,
         AndroidInteractionExploration? exploration,
-        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem)>> visionProfile,
+        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> visionProfile,
         Func<string, bool> recordMarker, Action<Task> trackExploration)
     {
         _preview = preview;
