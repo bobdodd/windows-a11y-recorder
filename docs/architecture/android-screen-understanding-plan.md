@@ -1049,6 +1049,31 @@ all three panels. Two faults with panels remained.
   the panel's own node or one of its ancestors is the panel's own and
   is tapped.
 
+### Run 162208 at 5c36cdf (2026-12-04)
+
+Both panel fixes held: the tap outside Bottom sheet closed it, and
+the dimmed background was the sheet's own target. One swipe stop was
+listed as reached only while not shown.
+
+- **Observed** (Next screen, event 215, trees 88 to 90): the focus
+  event for Open tabs screen had its source visible at 1393 to 1530
+  px, and tree 88 showed it there. Tree 89, read 29 ms later and the
+  last before the next swipe, reported every node of the app window
+  but its root as not visible, 2287 px lower, below the screen. Tree
+  90 was normal again. **Inference**: tree 89 was read while Android
+  was placing the window's content; why is unknown.
+- **Changed** (`VerifiedFocus`, `BlankRead`): when the tree read shows
+  nothing of the window but its root, and the focus event's source
+  was visible inside the window, the read is no evidence of a stop
+  off the screen. The stop is the event's, shown, at the event's
+  place, with a note that the tree read disagreed. A stop on an
+  off-screen page, where the pager and other content stay shown, is
+  still reported as reached while not shown.
+- **Still open**: every screen reported repeated visual motion over
+  about 1 to 5% of the window, as in earlier runs, though the fixture
+  declares nothing moves. It caused no failures and is not yet
+  diagnosed.
+
 ### Fixture
 
 Add to the Navigation Fixture:

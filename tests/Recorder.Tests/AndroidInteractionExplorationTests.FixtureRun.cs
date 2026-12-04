@@ -498,6 +498,104 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// Run 162208 at 5c36cdf: one swipe's focus event reports its button shown on screen, and the one tree read after it
+    /// reports every node of the window but its root as not visible, placed below the screen. The read contradicts the
+    /// event, so the stop is the event's, shown, at the event's place: the button is reached by swipe and nothing is
+    /// listed as reached while not shown.
+    /// </summary>
+    [Fact]
+    public async Task AFocusStopIsNotTakenAsNotShownFromATreeReadThatShowsNothingOfTheWindowButItsRoot()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var title = Node(1, new(20, 100, 280, 140)) with { Text = "Fixture screen" };
+        AndroidTreeNode Button(int index, string label, AndroidNodeBounds box) => Node(index, box) with
+        {
+            Text = label, Clickable = true, Focusable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/button_" + index
+        };
+        var first = Button(2, "First action", new(20, 260, 280, 300));
+        var second = Button(3, "Second action", new(20, 330, 280, 370));
+        var third = Button(4, "Third action", new(20, 400, 280, 440));
+        AndroidTreeNode[] order = [title, first, second, third];
+        AndroidTreeNode[] targets = [first, second, third];
+        var blankFor = -1;
+        int tree = 2, explored = 0, at = -1, tabbed = 0;
+        long started = Started;
+        rig.Publish(tree, nodes: Nodes());
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var proposals = targets.Select(target => Proposal(target.Text, target.Bounds)).ToArray();
+        var matching = new AndroidProposalTreeReport("Fixture tree", targets.Select(Match).ToArray());
+        var plan = AndroidProposalInputPlan.Build(start, proposals, matching);
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabbed < order.Length)
+                {
+                    Focus(order[tabbed], AndroidInteractionExploration.InputFocus, false);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                var target = targets[explored++ % targets.Length];
+                at = Array.IndexOf(order, target);
+                Focus(target, AndroidTalkBackSignals.Focus, true);
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ =>
+        {
+            rig.Publish(++tree, nodes: Nodes(), layer: modes.Changes[^1] == "on" ? 2 : 0);
+            rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, started, windowChanges: 0x90);
+            return Task.CompletedTask;
+        }, (right, _, _) =>
+        {
+            started += 2_000_000_000;
+            var to = at + (right ? 1 : -1);
+            if (to >= 0 && to < order.Length)
+            {
+                // The first swipe onto the third button is followed by one read with the window's content below the screen.
+                blankFor = blankFor != -1 ? -2 : order[to] == third ? third.Index : -1;
+                Focus(order[at = to], AndroidTalkBackSignals.Focus, true);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.True(blankFor != -1, "the blank read was not published");
+        var reached = report.Findings.Single(finding => finding.Item.Label.Contains("Third action", StringComparison.Ordinal));
+        Assert.True(reached.SwipeOutcome == AndroidReachOutcome.Reached, report.Swipe + " | " + string.Join(" | ", reached.Swipe));
+        Assert.True(reached.Swipe.Any(line => line.Contains("the tree read disagreed with it", StringComparison.Ordinal)),
+            report.Swipe + " | " + string.Join(" | ", reached.Swipe) + " | " + string.Join(" | ", report.HiddenStops));
+        Assert.Empty(report.HiddenStops);
+        Assert.All(report.Findings, finding => Assert.Equal(AndroidReachOutcome.Reached, finding.SwipeOutcome));
+        var summary = AndroidInvestigationSummary.Build(proposals, matching, report, null);
+        Assert.DoesNotContain(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.HiddenGroup);
+
+        AndroidTreeNode[] Nodes(int? focusedIndex = null, bool accessibility = false) => new[] { root }.Concat(order)
+            .Select(node => (focusedIndex is { } index && index == blankFor && node != root ?
+                    node with { VisibleToUser = false, Bounds = node.Bounds with { Top = node.Bounds.Top + 500, Bottom = node.Bounds.Bottom + 500 } } :
+                    node) with
+            {
+                Parent = node == root ? null : 0,
+                AccessibilityFocused = accessibility && node.Index == focusedIndex,
+                Focused = !accessibility && node.Index == focusedIndex
+            }).ToArray();
+        void Focus(AndroidTreeNode target, string eventName, bool accessibility)
+        {
+            rig.Event(eventName, target, started);
+            rig.Publish(++tree, nodes: Nodes(target.Index, accessibility), at: started + 70_000_000,
+                accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
+        }
+    }
+
+    /// <summary>
     /// Fix 3 of the aa515b3 phone run: a target matched on a pager's page that was shown at the start is reached by
     /// swipe and by Tab only once its page has gone off the screen. Each method reports it as reached only while not
     /// shown, with the input, event and tree, rather than as not reached, and the summary counts and words say so.

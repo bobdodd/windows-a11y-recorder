@@ -1010,6 +1010,14 @@ slice's full test goes into a validation plan,
   darkening layer was listed as on the screen behind and not tapped; a
   target whose node is the panel's own node or one of its ancestors is
   the panel's own (`AndroidInWindow.Holds`, `OnPanel`).
+  The run at 5c36cdf (2026-12-04) held both fixes and listed one swipe
+  stop as reached while not shown: its focus event had the button on
+  screen, but the one tree read after it reported every node but the
+  window's root as not visible, below the screen. A read that shows
+  nothing of the window but its root (`BlankRead`) is no evidence of a
+  stop off the screen when the focus event's source was visible inside
+  the window; the stop is the event's, at its place
+  (`FocusMatch.ReadUnshown`), for swipe and Tab alike.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

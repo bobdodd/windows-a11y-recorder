@@ -1671,7 +1671,7 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var focused = items.Nodes.Where(node => explore ? node.AccessibilityFocused : node.Focused).Take(2).ToArray();
-        if (focused.Length != 1 || focused[0].VisibleToUser == hidden || focused[0].PackageName != before.PackageName)
+        if (focused.Length != 1 || hidden && focused[0].VisibleToUser || focused[0].PackageName != before.PackageName)
         {
             return null;
         }
@@ -1690,6 +1690,20 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var source = candidates[0].Source!;
+        if (!focused[0].VisibleToUser && BlankRead(items.Nodes) && source.VisibleToUser && Unplaced(source) == unplaced &&
+            AndroidInteractionInventory.Contains(after.App.Window.Bounds, source.Bounds))
+        {
+            // The focus event showed the item on screen, and the tree read after it shows nothing of the window but its
+            // root, as a read taken while Android was placing the window's content can: the read contradicts the event
+            // and is no evidence of a stop off the screen. The stop is the event's, at the event's place.
+            return hidden || items.Nodes.Count(node => Unplaced(node) == unplaced) != 1 ? null :
+                (focused[0] with { Bounds = source.Bounds, VisibleToUser = true }, candidates[0].Index, items.SnapshotIndex,
+                    FocusMatch.ReadUnshown);
+        }
+        if (!hidden && !focused[0].VisibleToUser)
+        {
+            return null;
+        }
         var shown = items.Nodes.Where(node => hidden || node.VisibleToUser).ToArray();
         if (NodeKey.Of(source) == key && shown.Count(node => NodeKey.Of(node) == key) == 1)
         {
@@ -1712,8 +1726,22 @@ public sealed partial class AndroidInteractionExploration
         /// <summary>The same apart from its bounds: it moved.</summary>
         Moved,
         /// <summary>The same apart from its text and description: its words changed.</summary>
-        Reworded
+        Reworded,
+        /// <summary>
+        /// Shown on screen by the focus event, while the tree read after it showed nothing of the window but its root:
+        /// the stop is taken at the event's place.
+        /// </summary>
+        ReadUnshown
     }
+
+    /// <summary>
+    /// True when a window's tree read shows nothing of the window but its root: every other node is reported not
+    /// visible to the user. A window TalkBack or the keyboard has a focused item in is not shown that way, so such a
+    /// read was taken while Android was placing the window's content, and is not evidence of what the screen shows.
+    /// </summary>
+    internal static bool BlankRead(IReadOnlyList<AndroidTreeNode> nodes) =>
+        nodes.Count > 1 && nodes.Count(node => node.Parent is null) == 1 &&
+        !nodes.Any(node => node.Parent is not null && node.VisibleToUser);
 
     private static readonly AndroidNodeBounds Nowhere = new(0, 0, 0, 0);
 
@@ -1728,6 +1756,9 @@ public sealed partial class AndroidInteractionExploration
         FocusMatch.Reworded => " The item's words changed between the focus event and the tree read, as content that changes " +
             "by itself does, so it was matched by its window, class, resource name and place, the only node with them " +
             "(inference from the event and the tree).",
+        FocusMatch.ReadUnshown => " The tree read after the focus event reported nothing of the app's window as shown but its " +
+            "root, while the focus event reported this item shown on screen, so the stop is taken at the event's place " +
+            "(observation from the event; the tree read disagreed with it).",
         _ => ""
     };
 

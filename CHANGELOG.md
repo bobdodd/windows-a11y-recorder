@@ -938,6 +938,13 @@ Changes on `main` since 1.1.0, not yet released.
     behind, where its taps were tested, and not tapped. A target whose
     node holds the panel in the tree is now the panel's own and is
     tapped.
+- The run after that held both panel fixes and listed a button on the
+  screen after the first as reached by swipe only while not shown on
+  screen. Its focus event had the button on screen, but the one tree
+  read after it reported every node of the window but its root as not
+  visible, placed below the screen. Such a read contradicts the focus
+  event, so the stop is now the event's, shown, at the event's place,
+  and is not listed as reached while not shown.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind
