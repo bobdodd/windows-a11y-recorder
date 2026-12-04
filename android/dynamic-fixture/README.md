@@ -194,6 +194,15 @@ Exploration walked the whole fixture, and the Session ending dialog was handled 
 - **See discount had no tree match.** The recorder waited for its page and matched a tree read with the button still sliding in, at x 475, 80 px from where it stopped 0.1 s later (**observed** in the recording's trees). The wait now ends only when the button is at the same place in two reads in a row (**Checked** in unit tests).
 - **Expected next run (inference):** See discount is matched and tested by every method; the sweep turns back after its first left swipe and takes about 10 swipes, not 22.
 
+### Phone run at aa515b3
+
+Exploration walked the whole fixture, and both changes from aa515b3 held: the sweep turned back after reaching a stop already reached, and See discount was matched (**observed** in the report). On Screen 1, 6 of the 7 targets were reached by swipe and Tab, and all 7 by Explore by Touch and touch. See discount was the only target that failed, by swipe and Tab, and both failures were the recorder's (**observed** in the recording).
+
+- **Swipe.** The check after the pass put the focus on See discount by touch at 124.06 s, and a left swipe at 125.49 s moved it to the page's text (**observed** in the focus event and the tree read at 125.55 s). The page turned at about 125.95 s, and the tree read after the fixed 1.1 s settle had the text hidden, so the report said the focus moved to no other item (**observed**). Fixed as general rules: each input of the check is read when its focus event arrives; the check starts when the page is still, waits for it to come round when too little time is left, and is tried once more; a page that moves on again gives not tested by swipe, with the reason (**Checked** in unit tests).
+- **Tab.** Tab 9 reached See discount while its page was not shown (**observed** in the event and tree). It was listed among the items reached but not shown, but its row said not reached. Fixed as a general rule: a target reached only while Android reports it as not visible gets "Reached only while not shown", with the key, event and tree, and still counts as a failure (**Checked** in unit tests).
+- **Real findings, unchanged:** New messages changes without being announced; carousel slide 2 has no text in the tree; both slide shows moved while TalkBack's focus was on them; Pause slides does not stop the pager; Tab and swipe reach the hidden pages' buttons (**observed**).
+- **Expected next run (inference):** See discount is reported as reached by swipe, or as not tested by swipe because its page moved on, and as reached only while not shown by Tab unless Tab also reaches it while shown.
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

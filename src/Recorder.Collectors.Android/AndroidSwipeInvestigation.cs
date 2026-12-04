@@ -128,6 +128,7 @@ public sealed partial class AndroidInteractionExploration
                 var key = viewport.StopKey(offScreen.Node, after.App.Items!.Nodes);
                 var fresh = !seen.Contains(key);
                 moved = Reached(key);
+                CreditHidden(findings, original, proposalsOnly, viewport, offScreen, true, $"swipe {step} ({(useRight ? "right" : "left")})");
                 if (fresh)
                 {
                     hiddenStops++;
@@ -399,6 +400,7 @@ public sealed partial class AndroidInteractionExploration
                 !excluded.Contains(key) && swept.Add(key))
             {
                 hidden.Add(HiddenStop($"A swipe {Way(step.Right)} of the sweep from the {end} of the screen", off.Node, off.Event, off.Tree));
+                CreditHidden(findings, original, proposalsOnly, viewport, off, true, $"a swipe {Way(step.Right)} of the sweep from the {end} of the screen");
             }
         }
 
@@ -593,7 +595,7 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, AndroidTreeNode? Target, AndroidTreeNode? Node, AndroidInteractionPoint Point, bool Landed, bool Repeat)?>
         RecoverFocusAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, IReadOnlyList<NodeKey> order,
-            bool proposalsOnly, CancellationToken token, IReadOnlyCollection<NodeKey>? avoid = null)
+            bool proposalsOnly, CancellationToken token, IReadOnlyCollection<NodeKey>? avoid = null, bool quick = false)
     {
         var nodes = current.App.Items!.Nodes;
         var shown = Enumerable.Range(0, order.Count).Reverse().Select(index => order[index])
@@ -610,19 +612,20 @@ public sealed partial class AndroidInteractionExploration
         {
             return (current, target, null, point, false, true);
         }
-        var touched = await TouchFocusAsync(viewport, current, point, proposalsOnly, "to put TalkBack's focus back on screen", token)
-            .ConfigureAwait(false);
+        var touched = await TouchFocusAsync(viewport, current, point, proposalsOnly, "to put TalkBack's focus back on screen", token,
+            quick).ConfigureAwait(false);
         return touched.Hit is { } hit && viewport.StopKey(hit.Node, touched.Current.App.Items!.Nodes) == key ?
             (touched.Current, target, hit.Node, point, true, false) : (touched.Current, target, null, point, false, false);
     }
 
     /// <summary>
     /// Explore by Touch at <paramref name="point"/> and the TalkBack focus a focus event and the next tree verifiably show
-    /// it gave, if any.
+    /// it gave, if any. When <paramref name="quick"/> is set, the result is read as soon as it is shown; see
+    /// <see cref="QuickSettleAsync"/>.
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? Hit)>
         TouchFocusAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, AndroidInteractionPoint point,
-            bool proposalsOnly, string purpose, CancellationToken token)
+            bool proposalsOnly, string purpose, CancellationToken token, bool quick = false)
     {
         var reply = await SendAsync(current, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
@@ -634,8 +637,10 @@ public sealed partial class AndroidInteractionExploration
             return (current, null);
         }
         _lastAction = $"Explore by Touch at ({point.X}, {point.Y}) {purpose}";
-        await _settle(token).ConfigureAwait(false);
-        var landed = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+        var landed = quick ? await QuickSettleAsync(viewport, current, (after, seen) => ExploreGesture(seen, reply.Started,
+                current.App.Window.Id) && VerifiedFocus(after, current, seen, reply.Started, explore: true,
+                compareLayer: !proposalsOnly) is not null, token).ConfigureAwait(false) :
+            await SettledAsync(viewport, current, token).ConfigureAwait(false);
         var events = Events(current);
         var focus = ExploreGesture(events, reply.Started, current.App.Window.Id) ?
             VerifiedFocus(landed, current, events, reply.Started, explore: true, compareLayer: !proposalsOnly) : null;
@@ -646,11 +651,95 @@ public sealed partial class AndroidInteractionExploration
     private const int SwipeAgainLimit = 3;
 
     /// <summary>
+    /// The seconds one input of the check after the swipe pass is taken to need, until the check has measured its own:
+    /// the input, its focus event and a tree read after it, which <see cref="QuickSettleAsync"/> waits for.
+    /// </summary>
+    private const double QuickStepSeconds = 0.5;
+
+    /// <summary>The short waits <see cref="QuickSettleAsync"/> reads the screen after before it waits the usual settle time.</summary>
+    private const int QuickRounds = 4;
+
+    /// <summary>A target's swipe result when its page moved on during the check after the pass both times it was tried.</summary>
+    internal const string PageMovedOnReason = "its slide or page moved on during the check after the pass both times it was tried, " +
+        "so it could not be swiped to while shown";
+
+    /// <summary>A target's swipe result when its page does not stay still for as long as the check after the pass takes.</summary>
+    internal static string PageTooShortReason(double still, double need) =>
+        $"its slide or page stays still for about {still:0.0} s, less than the about {need:0.0} s the check after the pass takes, " +
+        "so it could not be swiped to while shown";
+
+    /// <summary>Waits the usual settle time after an input and reads the screen.</summary>
+    private async Task<AndroidInteractionSnapshot> SettledAsync(InvestigationViewport viewport, AndroidInteractionSnapshot before,
+        CancellationToken token)
+    {
+        await _settle(token).ConfigureAwait(false);
+        return await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// After one input of the check after the swipe pass, reads the screen after each short wait with no input, and stops
+    /// as soon as <paramref name="done"/> finds the input's result in a tree read after its focus event, so a slide or
+    /// page that is shown for a few seconds is still shown when the check ends. When no result is found in
+    /// <see cref="QuickRounds"/> waits, it waits the usual settle time and reads the screen once more.
+    /// </summary>
+    private async Task<AndroidInteractionSnapshot> QuickSettleAsync(InvestigationViewport viewport, AndroidInteractionSnapshot before,
+        Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidAccessibilityEvent>, bool> done, CancellationToken token)
+    {
+        for (var round = 0; round < QuickRounds; round++)
+        {
+            await _watchWait(token).ConfigureAwait(false);
+            var read = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+            if (done(read, Events(before)))
+            {
+                return read;
+            }
+        }
+        return await SettledAsync(viewport, before, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// For a target inside a followed slide show or pager whose slide or page is shown and still: the seconds until the
+    /// next slide change is due, from its period, and the seconds the slide or page stays still once the recorder has
+    /// seen it settle. Null when its period or the start of its slide's change is not known.
+    /// </summary>
+    private (double Left, double Still)? PageTime(InvestigationViewport viewport, AndroidNodeBounds box)
+    {
+        if (SlideUnder(viewport, box) is not { Period: { } period } slide ||
+            _preview.Slides().FirstOrDefault(state => state.Item == slide.Index) is not { InTransition: false, PendingChange: null } state ||
+            state.Captures.Count == 0 || state.Captures[^1] is not { Resumed: false } shown || shown.Settled < state.LastChange ||
+            _preview.Current.Frame?.ShownPhoneNanoseconds is not (> 0 and var now))
+        {
+            return null;
+        }
+        var next = shown.TransitionStart + (long)(period * 1e9);
+        return ((next - now) / 1e9, (next - shown.Settled) / 1e9);
+    }
+
+    /// <summary>The last change seen in the area of the followed item under <paramref name="box"/>, or null.</summary>
+    private long? SlideChange(InvestigationViewport viewport, AndroidNodeBounds box) =>
+        SlideUnder(viewport, box) is { } slide && _preview.Slides().FirstOrDefault(state => state.Item == slide.Index) is { } state ?
+            state.LastChange : null;
+
+    /// <summary>True when the followed item under <paramref name="box"/> has changed since <paramref name="since"/>, or is changing.</summary>
+    private bool SlideMoved(InvestigationViewport viewport, AndroidNodeBounds box, long? since) =>
+        since is { } change && SlideUnder(viewport, box) is { } slide &&
+        _preview.Slides().FirstOrDefault(state => state.Item == slide.Index) is { } state &&
+        (state.InTransition || state.PendingChange is not null || state.LastChange != change);
+
+    /// <summary>One try of the check after the swipe pass for one target.</summary>
+    private readonly record struct SwipeCheck(AndroidInteractionSnapshot Current, bool Reached, string Line, bool MovedOn,
+        int Inputs, double Seconds);
+
+    /// <summary>
     /// After a swipe pass that ran to its end, each matched target the swipes did not reach that is inside a followed
     /// slide show or pager is checked once more, as its slide or page may not have been shown when the swipes went by.
     /// The recorder waits for its slide or page, with no input, puts TalkBack's focus on it by Explore by Touch, swipes
     /// left once and then right once: the target is reached by swipe when the right swipe brings the focus back to it
-    /// from the item before it. The touch and the left swipe credit nothing. Returns a sentence for the pass summary.
+    /// from the item before it. The touch and the left swipe credit nothing. Each input's result is read as soon as it is
+    /// shown, and the check starts only when the slide or page has time left for it, waiting for it to come round again
+    /// otherwise. When the slide or page moves on during the check, it is tried once more; when it moves on again, or
+    /// does not stay still for as long as the check takes, the target is not tested by swipe, with the reason, rather
+    /// than not reached. Returns a sentence for the pass summary.
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, string? Summary)> SwipeToShownAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot current, IReadOnlyList<Finding> rows, long begunAt, IProgress<string>? progress, CancellationToken token)
@@ -661,65 +750,164 @@ public sealed partial class AndroidInteractionExploration
         {
             return (current, null);
         }
-        var reached = 0;
+        int reached = 0, untested = 0;
         foreach (var row in due)
         {
-            current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
-            var (back, seconds, _) = await SlideBackAsync(viewport, current, row.Candidate.Item.Boxes[0], [row], begunAt, progress, token)
-                .ConfigureAwait(false);
-            current = await VerifyAsync(viewport, back.Cursor, token).ConfigureAwait(false);
-            var waited = seconds is { } wait ? $"the recorder waited {wait:0.0} s, with no input, for the slide or page that holds it" : null;
-            if (viewport.Shown(row) is not { } shown)
+            var box = row.Candidate.Item.Boxes[0];
+            double? perInput = null;
+            var earlier = "";
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                row.Swipe.Add("Checked again by swipe after the pass: " + (waited is null ? "it was not shown on screen" :
-                    $"{waited}, and it was not shown again") + ", so it was not swiped to (observation from the tree).");
-                continue;
+                var opening = attempt == 0 ? "Checked again by swipe after the pass: " : earlier + " Tried once more: ";
+                current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+                var (back, seconds, _) = await SlideBackAsync(viewport, current, box, [row], begunAt, progress, token).ConfigureAwait(false);
+                current = await VerifyAsync(viewport, back.Cursor, token).ConfigureAwait(false);
+                var need = 3 * (perInput ?? QuickStepSeconds);
+                if (viewport.Shown(row) is not null && PageTime(viewport, box) is { } time && time.Left < need)
+                {
+                    if (perInput is not null && time.Still < need)
+                    {
+                        var reason = PageTooShortReason(time.Still, need);
+                        row.SwipeUntested(reason);
+                        row.Swipe.Add($"{opening}{char.ToUpperInvariant(reason[0])}{reason[1..]} (observation from the picture and timing).");
+                        untested++;
+                        break;
+                    }
+                    if (time.Still >= need)
+                    {
+                        // Too little of its time is left: wait, with no input, for it to move on and come round again.
+                        var change = SlideChange(viewport, box);
+                        await QuietAsync(viewport, current.Cursor, time.Left + 1, () => SlideMoved(viewport, box, change), token)
+                            .ConfigureAwait(false);
+                        current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+                        var (again, more, _) = await SlideBackAsync(viewport, current, box, [row], begunAt, progress, token).ConfigureAwait(false);
+                        current = await VerifyAsync(viewport, again.Cursor, token).ConfigureAwait(false);
+                        seconds = (seconds ?? 0) + time.Left + (more ?? 0);
+                    }
+                }
+                var waited = seconds is { } wait ? $"the recorder waited {wait:0.0} s, with no input, for the slide or page that holds it" : null;
+                if (viewport.Shown(row) is null)
+                {
+                    row.Swipe.Add(opening + (waited is null ? "it was not shown on screen" : $"{waited}, and it was not shown again") +
+                        ", so it was not swiped to (observation from the tree).");
+                    break;
+                }
+                var check = await SwipeCheckAsync(viewport, current, row, opening + (waited is null ? "" : waited + "; "), token)
+                    .ConfigureAwait(false);
+                current = check.Current;
+                if (check.Reached)
+                {
+                    reached++;
+                    row.Swiped();
+                    row.Swipe.Add(check.Line);
+                    break;
+                }
+                if (!check.MovedOn)
+                {
+                    row.Swipe.Add(check.Line);
+                    break;
+                }
+                perInput = check.Inputs > 0 ? Math.Max(perInput ?? 0, check.Seconds / check.Inputs) : perInput;
+                if (attempt == 1)
+                {
+                    row.SwipeUntested(PageMovedOnReason);
+                    row.Swipe.Add(check.Line);
+                    untested++;
+                }
+                earlier = check.Line;
             }
-            var key = viewport.StopKey(shown, current.App.Items!.Nodes);
-            var touched = await RecoverFocusAsync(viewport, current, [key], true, token).ConfigureAwait(false);
-            var how = "Checked again by swipe after the pass: " + (waited is null ? "" : waited + "; ");
-            if (touched is not { Landed: true, Point: var point } landed)
-            {
-                current = touched?.Current ?? current;
-                row.Swipe.Add(how + "Explore by Touch on it did not verifiably put TalkBack's focus there, so it was not swiped to " +
-                    "(observation from the events and tree).");
-                continue;
-            }
-            how += $"Explore by Touch at ({point.X}, {point.Y}) put TalkBack's focus on it";
-            var left = await SwipeOnceAsync(viewport, landed.Current, false, "to the item before it", token).ConfigureAwait(false);
-            current = left.Current;
-            if (left.Hit is not { } from || viewport.StopKey(from.Node, current.App.Items!.Nodes) == key)
-            {
-                row.Swipe.Add(how + ", and a swipe left moved the focus to no other item, so it was not swiped to (observation " +
-                    "from the events and tree).");
-                continue;
-            }
-            how += $" and a swipe left moved it to {AndroidTalkBackExploration.ItemLabel(from.Node)} (event {from.Event})";
-            var right = await SwipeOnceAsync(viewport, current, true, "back to it", token).ConfigureAwait(false);
-            current = right.Current;
-            if (right.Hit is { } to && viewport.StopKey(to.Node, current.App.Items!.Nodes) == key)
-            {
-                reached++;
-                row.Swiped();
-                row.Swipe.Add($"Matched Android node reached by a swipe right from {AndroidTalkBackExploration.ItemLabel(from.Node)}; " +
-                    $"accessibility focus (event {to.Event}, tree {to.Tree}). {how}; that touch and the left swipe are not counted as " +
-                    "reaching it (observation from the events and trees).");
-                continue;
-            }
-            row.Swipe.Add(how + ", and the swipe right from there moved the focus " + (right.Hit is { } other ?
-                $"to {AndroidTalkBackExploration.ItemLabel(other.Node)} (event {other.Event}), not to it" : "nowhere verifiable") +
-                " (observation from the events and trees).");
         }
         return (current, $"After the pass, {due.Length} {(due.Length == 1 ? "target" : "targets")} on a slide or page the swipes did not " +
-            $"reach {(due.Length == 1 ? "was" : "were")} checked again once shown: {reached} reached by swipe; see each target's details.");
+            $"reach {(due.Length == 1 ? "was" : "were")} checked again once shown: {reached} reached by swipe" +
+            (untested == 0 ? "" : $", and {untested} not tested by swipe, as {(untested == 1 ? "its" : "their")} slide or page did not " +
+                "stay shown for as long as the check takes") + "; see each target's details.");
     }
 
-    /// <summary>One TalkBack swipe and the new TalkBack focus it verifiably moved to, if any.</summary>
-    private async Task<(AndroidInteractionSnapshot Current, (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? Hit)>
-        SwipeOnceAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, bool right, string purpose, CancellationToken token)
+    /// <summary>
+    /// One try of the check after the swipe pass for <paramref name="row"/>, whose slide or page is shown: Explore by
+    /// Touch on it, a swipe left and a swipe right, each read as soon as its result is shown. <c>MovedOn</c> is true when
+    /// the check failed after its slide or page moved on, by the picture or by the tree; <c>Line</c> says what was seen.
+    /// </summary>
+    private async Task<SwipeCheck> SwipeCheckAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, Finding row,
+        string how, CancellationToken token)
     {
-        var step = await SwipeStepAsync(viewport, current, right, false, purpose, token).ConfigureAwait(false);
-        return (step.Current, step.Hit);
+        var box = row.Candidate.Item.Boxes[0];
+        var change = SlideChange(viewport, box);
+        // The time the inputs that gave a result took, for the next try's estimate: an input that gave none waited longer.
+        var from0 = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
+        var inputs = 0;
+        long timed = from0;
+        void Answered()
+        {
+            inputs++;
+            timed = _preview.Current.Frame?.ShownPhoneNanoseconds ?? timed;
+        }
+        bool Moved(AndroidInteractionSnapshot now) => SlideMoved(viewport, box, change) || viewport.Shown(row) is null;
+        SwipeCheck Done(AndroidInteractionSnapshot now, bool hit, string line, bool moved) =>
+            new(now, hit, line, moved, inputs, Math.Max(0, timed - from0) / 1e9);
+        const string MovedOnNote = " Its slide or page moved on during the check (observation from the picture and tree).";
+
+        var shown = viewport.Shown(row)!;
+        var key = viewport.StopKey(shown, current.App.Items!.Nodes);
+        var touched = await RecoverFocusAsync(viewport, current, [key], true, token, quick: true).ConfigureAwait(false);
+        if (touched is not { Landed: true, Point: var point } landed)
+        {
+            var now = touched?.Current ?? current;
+            var moved = Moved(now);
+            return Done(now, false, how + "Explore by Touch on it did not verifiably put TalkBack's focus there, so it was not swiped to " +
+                "(observation from the events and tree)." + (moved ? MovedOnNote : ""), moved);
+        }
+        Answered();
+        how += $"Explore by Touch at ({point.X}, {point.Y}) put TalkBack's focus on it";
+        var left = await SwipeStepAsync(viewport, landed.Current, false, false, "to the item before it", token, quick: true).ConfigureAwait(false);
+        current = left.Current;
+        var nodes = current.App.Items!.Nodes;
+        if (left.Hit is not null || left.Hidden is not null)
+        {
+            Answered();
+        }
+        if (left.Hit is not { } from || viewport.StopKey(from.Node, nodes) == key)
+        {
+            if (left.Hidden is { } off && viewport.StopKey(off.Node, nodes) != key)
+            {
+                return Done(current, false, $"{how}, and a swipe left moved it to {AndroidTalkBackExploration.ItemLabel(off.Node)} " +
+                    $"(event {off.Event}), which Android reported as not visible on screen in the tree read after it (tree {off.Tree}), " +
+                    "so it was not swiped to (observation from the events and tree)." + MovedOnNote, true);
+            }
+            var moved = Moved(current);
+            return Done(current, false, how + (left.Sent ? ", and a swipe left moved the focus to no other item" : ", and the swipe left was not sent") +
+                ", so it was not swiped to (observation from the events and tree)." + (moved ? MovedOnNote : ""), moved);
+        }
+        how += $" and a swipe left moved it to {AndroidTalkBackExploration.ItemLabel(from.Node)} (event {from.Event})";
+        var right = await SwipeStepAsync(viewport, current, true, false, "back to it", token, quick: true).ConfigureAwait(false);
+        current = right.Current;
+        if (right.Hit is not null || right.Hidden is not null)
+        {
+            Answered();
+        }
+        nodes = current.App.Items!.Nodes;
+        if (right.Hit is { } to && viewport.StopKey(to.Node, nodes) == key)
+        {
+            return Done(current, true, $"Matched Android node reached by a swipe right from {AndroidTalkBackExploration.ItemLabel(from.Node)}; " +
+                $"accessibility focus (event {to.Event}, tree {to.Tree}). {how}; that touch and the left swipe are not counted as " +
+                "reaching it (observation from the events and trees).", false);
+        }
+        if (right.Hidden is { } gone && viewport.StopKey(gone.Node, nodes) == key)
+        {
+            var where = "the swipe right of the check after the pass";
+            if (row.SwipedHidden(where))
+            {
+                row.Swipe.Add($"Reached on {where} only while Android reported it as not visible on screen; accessibility focus " +
+                    $"(event {gone.Event}, tree {gone.Tree}). A user can reach it there but not see it, so it is not counted as reached " +
+                    "(observation from the event and tree).");
+            }
+            return Done(current, false, $"{how}, and the swipe right from there brought the focus back to it (event {gone.Event}) only " +
+                $"once Android reported it as not visible on screen (tree {gone.Tree}) (observation from the events and trees)." + MovedOnNote, true);
+        }
+        var away = Moved(current);
+        return Done(current, false, how + ", and the swipe right from there moved the focus " + (right.Hit is { } other ?
+            $"to {AndroidTalkBackExploration.ItemLabel(other.Node)} (event {other.Event}), not to it" : "nowhere verifiable") +
+            " (observation from the events and trees)." + (away ? MovedOnNote : ""), away);
     }
 
     /// <summary>
@@ -731,7 +919,7 @@ public sealed partial class AndroidInteractionExploration
         (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? Hidden);
 
     private async Task<SwipeStep> SwipeStepAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, bool right,
-        bool compareLayer, string purpose, CancellationToken token)
+        bool compareLayer, string purpose, CancellationToken token, bool quick = false)
     {
         var before = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
         var reply = await SendSwipeAsync(before, right, token).ConfigureAwait(false);
@@ -744,8 +932,10 @@ public sealed partial class AndroidInteractionExploration
             return new(before, right, false, null, null);
         }
         _lastAction = $"TalkBack swipe {(right ? "right" : "left")} {purpose}";
-        await _settle(token).ConfigureAwait(false);
-        var after = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+        var after = quick ? await QuickSettleAsync(viewport, before, (read, seen) =>
+                VerifiedFocus(read, before, seen, reply.Started, explore: true, allowHover: false, compareLayer: compareLayer) is not null ||
+                HiddenFocus(read, before, seen, reply.Started, explore: true, compareLayer: compareLayer) is not null, token).ConfigureAwait(false) :
+            await SettledAsync(viewport, before, token).ConfigureAwait(false);
         var events = Events(before);
         var hit = VerifiedFocus(after, before, events, reply.Started, explore: true, allowHover: false, compareLayer: compareLayer);
         var previous = before.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray();

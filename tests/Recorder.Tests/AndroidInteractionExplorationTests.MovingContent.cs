@@ -815,6 +815,96 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// As above, but each time the check after the pass swipes left from the button, its slide moves on before the focus
+    /// can move: the check is tried once more when the slide comes round again, and when the slide moves on again the
+    /// button is not tested by swipe, with the reason, rather than not reached.
+    /// </summary>
+    [Fact]
+    public async Task ATargetWhoseSlideMovesOnDuringTheCheckAfterThePassIsNotTestedBySwipe()
+    {
+        var screen = new FixtureRunScreen(slideButton: true);
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Events.Text, screen.Events.Bounds),
+            Proposal(screen.Pause.Text, screen.Pause.Bounds)], new("Fixture tree", [Match(screen.Events), Match(screen.Pause)]));
+        var modes = new ModeRig();
+        var waiting = false;
+        var movedOn = false;
+        var waitsAnnounced = 0;
+        var turnedDuringCheck = 0;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            screen.Phone += 1_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                screen.Rig.Event(AndroidInteractionExploration.ExploreStart, null, screen.Phone + 10_000_000);
+                if (screen.SwipeOrder().FirstOrDefault(node => AndroidInteractionInventory.Contains(node.Bounds,
+                    new(point.X, point.Y, point.X + 1, point.Y + 1)) && node.Clickable) is { } touched)
+                {
+                    screen.FocusOn(touched);
+                }
+                screen.Rig.Event(AndroidInteractionExploration.ExploreEnd, null, screen.Phone + 30_000_000);
+                if (waiting && !movedOn)
+                {
+                    waiting = false;
+                    movedOn = true;
+                    screen.Advance(2_000_000_000);
+                }
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                screen.Tap(point);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 5_000_000));
+        }, () => modes, _ => Task.CompletedTask, (right, _, _) =>
+        {
+            screen.Phone += 1_000_000;
+            var started = screen.Phone + 5_000_000;
+            if (!right && waitsAnnounced >= 2 && screen.Focus == screen.Events.Index)
+            {
+                // The slide moves on as the swipe goes: the button goes, and the swipe finds nowhere to move from it.
+                turnedDuringCheck++;
+                screen.Advance(2_000_000_000);
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+            }
+            var order = screen.SwipeOrder();
+            var from = Array.FindIndex(order, node => node.Index == screen.Focus);
+            var to = from + (right ? 1 : -1);
+            if (from >= 0 && to >= 0 && to < order.Length)
+            {
+                screen.FocusOn(order[to]);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            screen.Advance(waiting ? 250_000_000 : modes.Changes.Count == 0 && ++waits <= 7 ? 500_000_000 : 0);
+            await Task.Delay(15, token);
+        });
+        var progress = new SynchronousProgress(message =>
+        {
+            if (message.StartsWith("Waiting up to ", StringComparison.Ordinal))
+            {
+                waiting = true;
+                waitsAnnounced++;
+            }
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, progress, TestContext.Current.CancellationToken);
+
+        var events = report.Findings.Single(finding => finding.Item.Label.Contains("See events", StringComparison.Ordinal));
+        Assert.True(events.SwipeOutcome == AndroidReachOutcome.NotRun, report.Swipe + " | " + string.Join(" | ", events.Swipe));
+        Assert.Equal(AndroidInteractionExploration.PageMovedOnReason, events.SwipeReason);
+        Assert.Equal(2, turnedDuringCheck);
+        Assert.Contains(events.Swipe, line => line.StartsWith("Checked again by swipe after the pass: ", StringComparison.Ordinal) &&
+            line.Contains(" Tried once more: ", StringComparison.Ordinal) &&
+            line.Contains("Its slide or page moved on during the check", StringComparison.Ordinal));
+        Assert.Contains("1 not tested by swipe, as its slide or page did not stay shown for as long as the check takes", report.Swipe);
+    }
+
+    /// <summary>
     /// Tab reaches a button that only one slide of a carousel holds; the slide moves on, the button goes, and Android puts
     /// input focus back on the first item. That is not the traversal coming round again, so the keys go on.
     /// When <paramref name="goneBeforeRead"/> is set, the slide moves on between the focus event and the tree read, so

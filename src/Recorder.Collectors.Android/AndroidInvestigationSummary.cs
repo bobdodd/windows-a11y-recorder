@@ -44,7 +44,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         var tab = new List<string>();
         var touch = new List<string>();
         var lookAlikes = new List<string>();
-        int swipeReached = 0, exploreReached = 0, tabReached = 0, clicked = 0, review = 0;
+        int swipeReached = 0, exploreReached = 0, tabReached = 0, clicked = 0, review = 0, swipeHidden = 0, tabHidden = 0;
         for (var index = 0; index < proposals.Count; index++)
         {
             var number = index + 1;
@@ -57,6 +57,8 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             swipeReached += swipe == AndroidReachOutcome.Reached ? 1 : 0;
             exploreReached += explore == AndroidReachOutcome.Reached ? 1 : 0;
             tabReached += keyboard == AndroidReachOutcome.Reached ? 1 : 0;
+            swipeHidden += swipe == AndroidReachOutcome.ReachedHidden ? 1 : 0;
+            tabHidden += keyboard == AndroidReachOutcome.ReachedHidden ? 1 : 0;
             clicked += tap == AndroidTouchOutcome.Click ? 1 : 0;
             rows.Add(new(number, proposals[index].Label, Match(tree, index),
                 Word(swipe), Word(explore), Word(keyboard), Word(tap)));
@@ -146,9 +148,9 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         }
         var counts = total == 0 || input is null ? Array.Empty<string>() : new[]
         {
-            $"{SwipeMethod}: {swipeReached} of {total} reached.",
+            $"{SwipeMethod}: {swipeReached} of {total} reached{HiddenCount(swipeHidden)}.",
             $"{ExploreMethod}: {exploreReached} of {total} reached.",
-            $"{TabMethod}: {tabReached} of {total} reached.",
+            $"{TabMethod}: {tabReached} of {total} reached{HiddenCount(tabHidden)}.",
             $"{TouchMethod}: {clicked} of {total} produced an Android click on the matched control.",
             $"{LookAlikeGroup}: {lookAlikes.Count} of {total} had no Android touch action and no response to a tap."
         };
@@ -166,11 +168,14 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         static string Targets(int count) => count == 1 ? "1 vision target" : $"{count} vision targets";
         static string Changes(int count) => count == 1 ? "1 change" : $"{count} changes";
         static string Items(int count) => count == 1 ? "1 item" : $"{count} items";
+        static string HiddenCount(int count) => count == 0 ? "" :
+            $", and {count} more reached only while Android reported {(count == 1 ? "it" : "them")} as not visible on screen";
     }
 
     public static string Word(AndroidReachOutcome outcome) => outcome switch
     {
         AndroidReachOutcome.Reached => "Reached",
+        AndroidReachOutcome.ReachedHidden => "Reached only while not shown",
         AndroidReachOutcome.Unclear => "Unclear",
         AndroidReachOutcome.NotReached => "Not reached",
         AndroidReachOutcome.NoTreeMatch => "No tree match",

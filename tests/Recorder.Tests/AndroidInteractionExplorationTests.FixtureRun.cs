@@ -496,4 +496,106 @@ public sealed partial class AndroidInteractionExplorationTests
             }).ToArray(), at: started + 70_000_000, accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
         }
     }
+
+    /// <summary>
+    /// Fix 3 of the aa515b3 phone run: a target matched on a pager's page that was shown at the start is reached by
+    /// swipe and by Tab only once its page has gone off the screen. Each method reports it as reached only while not
+    /// shown, with the input, event and tree, rather than as not reached, and the summary counts and words say so.
+    /// </summary>
+    [Fact]
+    public async Task ATargetReachedOnlyWhileNotShownIsReportedSoForSwipeAndTab()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var title = Node(1, new(20, 100, 280, 140)) with { Text = "Dynamic fixture" };
+        AndroidTreeNode Button(int index, string label, AndroidNodeBounds box) => Node(index, box) with
+        {
+            Text = label, Clickable = true, Focusable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/button_" + index
+        };
+        var see = Button(2, "See discount", new(20, 260, 140, 300));
+        var previous = Button(3, "Previous offer", new(20, 330, 140, 370));
+        var next = Button(4, "Next offer", new(160, 330, 280, 370));
+        AndroidTreeNode[] order = [title, see, previous, next];
+        AndroidTreeNode[] targets = [see, previous, next];
+        var turned = false;
+        int tree = 2, explored = 0, at = -1, tabbed = 0;
+        long started = Started;
+        rig.Publish(tree, nodes: Nodes());
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var proposals = targets.Select(target => Proposal(target.Text, target.Bounds)).ToArray();
+        var matching = new AndroidProposalTreeReport("Fixture tree", targets.Select(Match).ToArray());
+        var plan = AndroidProposalInputPlan.Build(start, proposals, matching);
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabbed < order.Length)
+                {
+                    Focus(order[tabbed], AndroidInteractionExploration.InputFocus, false);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                var target = targets[explored++ % targets.Length];
+                at = Array.IndexOf(order, target);
+                Focus(target, AndroidTalkBackSignals.Focus, true);
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ =>
+        {
+            rig.Publish(++tree, nodes: Nodes(), layer: modes.Changes[^1] == "on" ? 2 : 0);
+            rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, started, windowChanges: 0x90);
+            return Task.CompletedTask;
+        }, (right, _, _) =>
+        {
+            started += 2_000_000_000;
+            // The page that holds See discount has gone off the screen by the time the swipes begin.
+            turned = true;
+            var to = at + (right ? 1 : -1);
+            if (to >= 0 && to < order.Length)
+            {
+                Focus(order[at = to], AndroidTalkBackSignals.Focus, true);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        var discount = report.Findings.Single(finding => finding.Item.Label.Contains("See discount", StringComparison.Ordinal));
+        Assert.True(discount.SwipeOutcome == AndroidReachOutcome.ReachedHidden, report.Swipe + " | " + string.Join(" | ", discount.Swipe));
+        Assert.Equal(AndroidReachOutcome.ReachedHidden, discount.TabOutcome);
+        Assert.Contains(discount.Tab, line => line.StartsWith("Reached on Tab 1 only while Android reported it as not visible on screen; " +
+            "input focus (event ", StringComparison.Ordinal));
+        Assert.Contains(discount.Swipe, line => line.Contains("only while Android reported it as not visible on screen; accessibility focus",
+            StringComparison.Ordinal));
+        Assert.Equal("reached on Tab 1 only while Android reported it as not visible on screen", discount.TabReason);
+        Assert.All(report.Findings.Where(finding => finding != discount), finding => Assert.Equal(AndroidReachOutcome.Reached, finding.TabOutcome));
+        var summary = AndroidInvestigationSummary.Build(proposals, matching, report, null);
+        Assert.Equal("Reached only while not shown", summary.Rows[0].Tab);
+        Assert.Equal("Reached only while not shown", summary.Rows[0].Swipe);
+        Assert.Contains($"{AndroidInvestigationSummary.TabMethod}: 2 of 3 reached, and 1 more reached only while Android reported it " +
+            "as not visible on screen.", summary.Counts);
+        Assert.Contains(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.TabMethod &&
+            group.Targets.Any(line => line.Contains("reached only while not shown (reached on Tab 1 only while", StringComparison.Ordinal)));
+
+        AndroidTreeNode[] Nodes(int? focusedIndex = null, bool accessibility = false) => new[] { root }.Concat(order)
+            .Select(node => (turned && node == see ? node with { VisibleToUser = false, Bounds = new(-260, 260, -140, 300) } : node) with
+            {
+                AccessibilityFocused = accessibility && node.Index == focusedIndex,
+                Focused = !accessibility && node.Index == focusedIndex
+            }).ToArray();
+        void Focus(AndroidTreeNode target, string eventName, bool accessibility)
+        {
+            rig.Event(eventName, turned && target == see ? see with { VisibleToUser = false, Bounds = new(-260, 260, -140, 300) } : target,
+                started);
+            rig.Publish(++tree, nodes: Nodes(target.Index, accessibility), at: started + 70_000_000,
+                accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
+        }
+    }
 }

@@ -56,6 +56,11 @@ public enum AndroidReachOutcome
     NoTreeMatch,
     NotReached,
     Unclear,
+    /// <summary>
+    /// Reached only while Android reported the target's node as not visible on screen, as on a page of a pager that is
+    /// off the screen: a user can reach it there but not see it, so it is not counted as reached.
+    /// </summary>
+    ReachedHidden,
     Reached
 }
 
@@ -590,6 +595,7 @@ public sealed partial class AndroidInteractionExploration
                         var fresh = !seen.Contains(offKey);
                         TabReached(offKey);
                         latest = (offKey, offScreen.Node, step, false);
+                        CreditHidden(rows, original, modelProposalsOnly, viewport, offScreen, false, $"Tab {step}");
                         if (fresh)
                         {
                             hiddenTabs++;
@@ -1747,6 +1753,26 @@ public sealed partial class AndroidInteractionExploration
             finding.Candidate.Item.Role != "Inline link").ToArray();
     }
 
+    /// <summary>
+    /// The rows a stop on a node Android reports as not visible on screen belongs to, found as <see cref="FocusTargets"/>
+    /// finds them, with no row added for a node no row has, and the stop noted on each as reached only while not shown.
+    /// <paramref name="where"/> names the input, such as "Tab 9".
+    /// </summary>
+    private static void CreditHidden(List<Finding> findings, AndroidLiveTreeItems original, bool proposalsOnly,
+        InvestigationViewport viewport, (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved) stop, bool swipe, string where)
+    {
+        var probe = new List<Finding>(findings);
+        foreach (var target in FocusTargets(probe, original, stop.Node, proposalsOnly, viewport).Where(findings.Contains))
+        {
+            if (swipe ? target.SwipedHidden(where) : target.TabbedHidden(where))
+            {
+                (swipe ? target.Swipe : target.Tab).Add($"Reached on {where} only while Android reported it as not visible on " +
+                    $"screen; {(swipe ? "accessibility" : "input")} focus (event {stop.Event}, tree {stop.Tree}). A user can reach it " +
+                    "there but not see it, so it is not counted as reached (observation from the event and tree).");
+            }
+        }
+    }
+
     private static (string Evidence, AndroidTouchOutcome Outcome) AttributeClick(AndroidInteractionTapResult result,
         AndroidAccessibilityEvent[] events, AndroidLiveTreeItems original, AndroidInvestigationCandidate candidate)
     {
@@ -1922,6 +1948,7 @@ public sealed partial class AndroidInteractionExploration
         private (AndroidTouchOutcome Outcome, string? Reason) _touch;
         private bool? _touchDeclared;
         private string? _swipeGap;
+        private string? _swipeHidden, _tabHidden;
 
         public bool SwipeReached => _swipe.Outcome == AndroidReachOutcome.Reached;
 
@@ -1937,6 +1964,25 @@ public sealed partial class AndroidInteractionExploration
         /// </summary>
         public void SwipeUntested(string reason) => _swipeGap ??= reason;
         public void Tabbed() => Raise(ref _tab, AndroidReachOutcome.Reached, null);
+
+        /// <summary>
+        /// A swipe or Tab stop reached this target's node while Android reported it as not visible on screen, on
+        /// <paramref name="where"/>, such as "swipe 9 (left)". Unless the method also reached it while shown, it is
+        /// reported as reached only while not shown, not as not reached. The first such stop is kept, and the return
+        /// value says whether this was it.
+        /// </summary>
+        public bool SwipedHidden(string where) => Hide(ref _swipeHidden, where);
+        public bool TabbedHidden(string where) => Hide(ref _tabHidden, where);
+
+        private static bool Hide(ref string? current, string where)
+        {
+            if (current is not null)
+            {
+                return false;
+            }
+            current = where;
+            return true;
+        }
 
         public void Touched(AndroidTouchOutcome outcome, string? reason = null)
         {
@@ -1957,11 +2003,15 @@ public sealed partial class AndroidInteractionExploration
         // Swipe and Tab stops are attributed only to a unique matched Android node,
         // so absence means "not reached" only when that pass ran to its own end.
         private (AndroidReachOutcome, string?) Traversal((AndroidReachOutcome Outcome, string? Reason) reached,
-            bool completed, string pass, string? gap = null)
+            bool completed, string pass, string? gap = null, string? hidden = null)
         {
             if (reached.Outcome == AndroidReachOutcome.Reached)
             {
                 return reached;
+            }
+            if (hidden is not null)
+            {
+                return (AndroidReachOutcome.ReachedHidden, $"reached on {hidden} only while Android reported it as not visible on screen");
             }
             if (Candidate.ProposalIndex is not null && Candidate.Item.NodeIndex is null)
             {
@@ -1981,8 +2031,8 @@ public sealed partial class AndroidInteractionExploration
 
         public AndroidInvestigationFinding Result(AndroidInteractionSnapshot? picture, bool swipeCompleted, bool tabCompleted)
         {
-            var swipe = Traversal(_swipe, swipeCompleted, "swipe", _swipeGap);
-            var tab = Traversal(_tab, tabCompleted, "Tab");
+            var swipe = Traversal(_swipe, swipeCompleted, "swipe", _swipeGap, _swipeHidden);
+            var tab = Traversal(_tab, tabCompleted, "Tab", hidden: _tabHidden);
             (AndroidTouchOutcome Outcome, string? Reason) touch = _touch.Outcome != AndroidTouchOutcome.NotRun || _touch.Reason is not null ? _touch :
                 Candidate.TapSkipReason is { } skip ? (AndroidTouchOutcome.Skipped, skip) :
                 Candidate.Item.Enabled == false ? (AndroidTouchOutcome.Skipped, "Android reports disabled") :

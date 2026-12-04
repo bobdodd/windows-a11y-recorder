@@ -706,6 +706,29 @@ run on a phone.
   row, or an unchanged tree is read again. All three rules are
   **Checked** in unit tests; on the phone they are **inference** until
   the next run.
+- **Cause, from the run at aa515b3.** Every target but See discount
+  was reached by every method (**observed** in the report). The check
+  by swipe after the pass put TalkBack's focus on See discount by
+  touch, and the left swipe moved it to the page's text (**observed**
+  in the focus event and the tree read 0.06 s later). The page turned
+  about 0.5 s after the swipe, and the tree read after the fixed
+  1.1 s settle had the text hidden, so the check reported that the
+  focus moved to no other item (**observed** in the recording; the
+  cause is **inference** from the code). The page is shown for about
+  4 s, and the check took about 4.4 s (**observed**). Tab reached the
+  button while its page was not shown (**observed** in the event and
+  tree), but the target's row said not reached. Three general rules:
+  - The check reports what it saw. A page that moves on during it
+    gives not tested by swipe, with the reason, not not reached.
+  - Each input of the check is read as soon as its focus event
+    arrives. The check starts when the page is still, waits for the
+    page to come round when too little time is left, and is tried
+    once more.
+  - A target reached by swipe or Tab only while Android reports it as
+    not visible gets "Reached only while not shown", with the input,
+    event and tree, and still counts as a failure.
+  All three are **Checked** in unit tests; on the phone they are
+  **inference** until the next run.
 
 ### Fixture
 

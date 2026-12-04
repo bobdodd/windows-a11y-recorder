@@ -747,6 +747,29 @@ Changes on `main` since 1.1.0, not yet released.
     place, so it had no clear match and was not tested.
   These were reproduced as general cases in unit tests, with a test
   pager that wraps as TalkBack does.
+- The swipe and Tab results for a target on a page that moves by
+  itself now say what the check saw. In the run at aa515b3 See
+  discount was the only target that failed, and both failures were the
+  recorder's own:
+  - The check by swipe after the pass touched the button, and the
+    left swipe moved TalkBack's focus to the page's text. The page
+    turned before the tree was read, the text was then reported as not
+    visible, and the report said the swipe moved the focus to no other
+    item. Each input of the check is now read as soon as its focus
+    event arrives. The check starts when the page has stopped moving,
+    waits for the page to come round when too little of its time is
+    left, and is tried once more when the page moves on during it.
+    When it moves on again, or when the page is never shown for as
+    long as the check takes, the target is listed as not tested by
+    swipe, with the reason, not as not reached.
+  - Tab reached the button while its page was not shown. That was
+    listed among the items reached but not shown, but the target's
+    own row said not reached. A target that swipe or Tab reaches only
+    while Android reports it as not visible on screen now has the new
+    result "Reached only while not shown", with the key or swipe, the
+    focus event and the tree read. It still counts as a failure,
+    since a user can reach it there but not see it.
+  These were reproduced as general cases in unit tests.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

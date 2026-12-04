@@ -899,6 +899,16 @@ slice's full test goes into a validation plan,
   button from a read that caught it sliding in, so the wait for an
   item shown again ends only when it is at the same place in two reads
   in a row (`AndroidProposalTreeMatching.ShownPlaces`). The
+  run at aa515b3 showed the check by swipe after the pass reading the
+  tree after a fixed settle, when the page had turned and its text
+  was hidden. The check now reads each input when its focus event
+  arrives (`QuickSettleAsync`), starts when the page is still, waits
+  for it to come round when too little time is left (`PageTime`), and
+  is tried once more; a page that moves on again gives not tested by
+  swipe (`PageMovedOnReason`, `PageTooShortReason`). A target that
+  swipe or Tab reaches only while Android reports it as not visible
+  gets the result `ReachedHidden`, shown as "Reached only while not
+  shown", with the input, event and tree (`CreditHidden`). The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog
