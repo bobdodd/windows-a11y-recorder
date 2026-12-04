@@ -909,6 +909,8 @@ slice's full test goes into a validation plan,
   swipe or Tab reaches only while Android reports it as not visible
   gets the result `ReachedHidden`, shown as "Reached only while not
   shown", with the input, event and tree (`CreditHidden`). The
+  run at e51b415 confirmed the check on the phone; `HiddenStop` now
+  says when Android's bounds for a stop have no area. The
   tester's request names home by
   title and number and says where the phone is now. The next run walked
   the whole fixture graph. It showed that a click which closes a dialog

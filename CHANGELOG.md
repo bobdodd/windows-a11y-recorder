@@ -770,6 +770,18 @@ Changes on `main` since 1.1.0, not yet released.
     focus event and the tree read. It still counts as a failure,
     since a user can reach it there but not see it.
   These were reproduced as general cases in unit tests.
+- Three wording changes in the investigation and app exploration
+  reports, from the run at e51b415:
+  - A target reached by the check by swipe after the pass now has
+    the check told first, then the check's swipe right that reached
+    it. The line no longer reads as if the pass reached it.
+  - A screen with one vision target now reads "The 1 vision target
+    was reached ... and its tap produced", not "All 1 vision target
+    were reached ... and each tap produced".
+  - A stop on a node off the screen gives its bounds as Android
+    reported them. When their right edge is left of their left edge,
+    or their bottom above their top, the report says they have no
+    area, so they mark no place on the screen.
 - Fixed a dialog button's tap being reported as no Android click when
   the click closed the dialog. Android sent the click event after the
   dialog's window had gone, so the event had no source node. A click

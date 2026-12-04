@@ -806,9 +806,10 @@ public sealed partial class AndroidInteractionExplorationTests
 
         var events = report.Findings.Single(finding => finding.Item.Label.Contains("See events", StringComparison.Ordinal));
         Assert.True(events.SwipeOutcome == AndroidReachOutcome.Reached, report.Swipe + " | " + string.Join(" | ", events.Swipe));
-        Assert.Contains(events.Swipe, line => line.StartsWith("Matched Android node reached by a swipe right from ", StringComparison.Ordinal) &&
+        Assert.Contains(events.Swipe, line => line.StartsWith("Checked again by swipe after the pass: ", StringComparison.Ordinal) &&
+            line.Contains(", and a swipe right moved it back to the matched Android node, so the check's swipe right reached it; ", StringComparison.Ordinal) &&
             line.Contains("Checked again by swipe after the pass: the recorder waited ", StringComparison.Ordinal) &&
-            line.Contains("that touch and the left swipe are not counted as reaching it", StringComparison.Ordinal));
+            line.Contains("The touch and the left swipe are not counted as reaching it", StringComparison.Ordinal));
         Assert.Contains("checked again once shown: 1 reached by swipe", report.Swipe);
         var pause = report.Findings.Single(finding => finding.Item.Label.Contains("Pause slides", StringComparison.Ordinal));
         Assert.DoesNotContain(pause.Swipe, line => line.Contains("Checked again", StringComparison.Ordinal));

@@ -203,6 +203,16 @@ Exploration walked the whole fixture, and both changes from aa515b3 held: the sw
 - **Real findings, unchanged:** New messages changes without being announced; carousel slide 2 has no text in the tree; both slide shows moved while TalkBack's focus was on them; Pause slides does not stop the pager; Tab and swipe reach the hidden pages' buttons (**observed**).
 - **Expected next run (inference):** See discount is reported as reached by swipe, or as not tested by swipe because its page moved on, and as reached only while not shown by Tab unless Tab also reaches it while shown.
 
+### Phone run at e51b415
+
+Exploration walked the whole fixture, and the Session ending dialog, which came about 16 s in during Explore by Touch, was handled without a request to the tester (**observed** in the report). On Screen 1 all 7 targets were reached by swipe, Explore by Touch and Tab, and every tap gave an Android click on the matched control (**observed**).
+
+- **Swipe fix confirmed.** The check by swipe after the pass waited 4.8 s for See discount's page, put the focus on it by touch, swiped left to the page's text (event 395) and right back to See discount (event 397, tree 224), so it was reached by swipe (**observed**).
+- **Tab fix not exercised.** Tab 8 reached See discount while its page was shown, so no target was reached only while not shown (**observed**).
+- **Sweep.** It started on the heading, swiped left until TalkBack went on to the app bar's title, a stop already reached, and swiped right from the heading to the pager: 12 swipes (**observed**).
+- **Real findings, unchanged:** New messages changes without being announced; carousel slide 2 has no text in the tree; the pager moved on while TalkBack's focus was on it and Pause slides does not stop it; swipe and Tab reached the hidden pages' buttons (**observed**). TalkBack's focus stayed on the carousel for at most 1.4 s, so whether it stops under the focus was not known in this run (**observed**).
+- **Wording, since changed:** the check's swipe line read as if the pass reached See discount; the dialog's summary read "All 1 vision target were reached"; and hidden buttons' bounds, such as 1403,1370 to 1041,1487, were given without saying they mark no place on the screen.
+
 ### Slide child screens, stage 2 (planned, not built)
 
 With stage 2 of the plan, every slide of both carousels is expected to be a child screen of the fixture's screen, of kind slide, each investigated with the vision model first on its own picture. This is **inference** from the plan:

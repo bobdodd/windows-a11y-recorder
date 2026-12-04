@@ -888,9 +888,10 @@ public sealed partial class AndroidInteractionExploration
         nodes = current.App.Items!.Nodes;
         if (right.Hit is { } to && viewport.StopKey(to.Node, nodes) == key)
         {
-            return Done(current, true, $"Matched Android node reached by a swipe right from {AndroidTalkBackExploration.ItemLabel(from.Node)}; " +
-                $"accessibility focus (event {to.Event}, tree {to.Tree}). {how}; that touch and the left swipe are not counted as " +
-                "reaching it (observation from the events and trees).", false);
+            // The check is told first, then the swipe of it that reached the target, so the line does not read as the pass's.
+            return Done(current, true, $"{how}, and a swipe right moved it back to the matched Android node, so the check's " +
+                $"swipe right reached it; accessibility focus (event {to.Event}, tree {to.Tree}). The touch and the left swipe are " +
+                "not counted as reaching it (observation from the events and trees).", false);
         }
         if (right.Hidden is { } gone && viewport.StopKey(gone.Node, nodes) == key)
         {

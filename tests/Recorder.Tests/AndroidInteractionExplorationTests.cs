@@ -933,6 +933,31 @@ public sealed partial class AndroidInteractionExplorationTests
         AndroidInvestigationFinding finding) => (finding.SwipeOutcome, finding.ExploreOutcome, finding.TabOutcome, finding.TouchOutcome);
 
     [Fact]
+    public void AStopOffTheScreenGivesItsBoundsAsAndroidReportedThemAndSaysWhenTheyHaveNoArea()
+    {
+        AndroidTreeNode Button(int left, int right) => new()
+        {
+            Index = 3,
+            ClassName = "android.widget.Button",
+            Bounds = new AndroidNodeBounds(left, 1370, right, 1487),
+            Text = "Fixture offer",
+            ImportantForAccessibility = true,
+            VisibleToUser = false,
+            Enabled = true,
+            Actions = [],
+            Checked = "unchecked"
+        };
+
+        var inverted = AndroidInteractionExploration.HiddenStop("Tab 6", Button(1403, 1041), 423, 252);
+        var placed = AndroidInteractionExploration.HiddenStop("Tab 6", Button(39, 330), 423, 252);
+
+        Assert.StartsWith("Tab 6 reached \"Fixture offer\" (Button; Android reported its bounds as 1403,1370 to 1041,1487, which " +
+            "have no area, so they mark no place on the screen), which Android reported as not visible on screen", inverted);
+        Assert.StartsWith("Tab 6 reached \"Fixture offer\" (Button; Android reported its bounds as 39,1370 to 330,1487), which " +
+            "Android reported as not visible on screen", placed);
+    }
+
+    [Fact]
     public void SummaryReportsEveryTargetReachedOnlyWhenAllFourMethodsVerifiedIt()
     {
         var item = new AndroidInteractionCandidate("Fixture play", "Click", [new(0, 0, 10, 10)], true, 4, "Button");
@@ -952,6 +977,9 @@ public sealed partial class AndroidInteractionExplorationTests
             Run(Finding(0, AndroidTouchOutcome.Click), Finding(1, AndroidTouchOutcome.Click)), null);
         Assert.StartsWith("All 2 vision targets were reached by TalkBack swipe, Explore by Touch and Tab, and each tap", all.Headline);
         Assert.Empty(all.NeedsReview);
+        var one = AndroidInvestigationSummary.Build([proposals[0]], null, Run(Finding(0, AndroidTouchOutcome.Click)), null);
+        Assert.StartsWith("The 1 vision target was reached by TalkBack swipe, Explore by Touch and Tab, and its tap produced " +
+            "an Android click on the matched control.", one.Headline);
         Assert.All(all.Rows, row => Assert.Equal("Not compared", row.TreeMatch));
 
         var pictureOnly = AndroidInvestigationSummary.Build(proposals, null,

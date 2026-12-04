@@ -729,6 +729,14 @@ run on a phone.
     event and tree, and still counts as a failure.
   All three are **Checked** in unit tests; on the phone they are
   **inference** until the next run.
+- **Run at e51b415.** All 7 targets were reached by every method.
+  The check by swipe after the pass reached See discount by its swipe
+  right (**observed**); Tab reached it while shown, so the result for
+  a target reached only while not shown was not exercised on the
+  phone. Three report wordings were changed: the check is told before
+  the swipe of it that reached the target, one target reads "The 1
+  vision target was reached", and bounds with no area are said to
+  mark no place on the screen (**Checked** in unit tests).
 
 ### Fixture
 

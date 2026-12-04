@@ -135,8 +135,9 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         }
         else if (review == 0)
         {
-            headline = $"All {Targets(total)} were reached by TalkBack swipe, Explore by Touch and Tab, " +
-                "and each tap produced an Android click on the matched control." +
+            headline = (total == 1 ? "The 1 vision target was reached by TalkBack swipe, Explore by Touch and Tab, and its tap " :
+                    $"All {total} vision targets were reached by TalkBack swipe, Explore by Touch and Tab, and each tap ") +
+                "produced an Android click on the matched control." +
                 (changes.Count > 0 ? $" {Changes(changes.Count)} without input {(changes.Count == 1 ? "needs" : "need")} manual review, " +
                     $"listed under {ChangesGroup}." : "") + hiddenNote;
         }

@@ -1501,7 +1501,11 @@ public sealed partial class AndroidInteractionExploration
         var label = AndroidQuietWatch.Value(node) is { Length: > 0 } text ? $"\"{text}\"" : "a node with no text";
         var kind = node.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "node";
         var box = node.Bounds;
-        return $"{how} reached {label} ({kind}, bounds {box.Left},{box.Top} to {box.Right},{box.Bottom}), which Android reported " +
+        // Android's bounds for a node off the screen can have their right edge left of their left edge, or their bottom
+        // above their top: they are given as Android reported them, and said to mark no place on the screen.
+        var place = $"Android reported its bounds as {box.Left},{box.Top} to {box.Right},{box.Bottom}" +
+            (box.Right <= box.Left || box.Bottom <= box.Top ? ", which have no area, so they mark no place on the screen" : "");
+        return $"{how} reached {label} ({kind}; {place}), which Android reported " +
             $"as not visible on screen (observation from the focus event {focusEvent} and tree {tree}). A user can reach it but not " +
             "see it, as on a page of a pager that is off the screen.";
     }
