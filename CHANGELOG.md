@@ -888,6 +888,31 @@ Changes on `main` since 1.1.0, not yet released.
   screen may have more targets than were tested; when the answer is
   stopped at the answer cap, the status names that cap. With no project,
   the defaults are used.
+- The run on the navigation fixture after the caps became settings
+  showed three faults in Explore app, now fixed:
+  - The Tab pass on the modal panel and the bottom sheet stopped at
+    Tab 2 with "Android reported a window change". Android sends any
+    state change of a view with a pane title, such as the panel's card
+    losing input focus, as a window state change from that view. Such
+    an event from the screen's own window, which does not say a pane
+    opened, closed or was renamed, and whose source is a pane of the
+    starting and current trees by class, bounds and pane title, is no
+    longer taken as a window change.
+  - Explore by Touch skipped every point on those panels, so the swipe
+    pass had no starting focus. The darkening layer under each panel is
+    unnamed and covers the window, so it looked the same as the
+    window's own containers and could not be matched again. A node that
+    looks the same as another is now matched by its place in the tree:
+    the class and position among its siblings of it and each ancestor.
+  - Back on a screen that asks before leaving opened a dialog that was
+    then never investigated, and the tester was asked to return the
+    app. A Back on an app screen other than home that opens a screen or
+    dialog other than the one expected is now a way to reach it, so
+    routes take the same Back again. When the phone lands on an app
+    screen or dialog not yet investigated that has a route from home,
+    it is investigated there before the tester is asked. A return where
+    Back has gone somewhere else taps a control known to reach the
+    screen below, when there is one, instead of asking the tester.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

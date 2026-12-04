@@ -808,6 +808,126 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task APanelOverAnUnnamedDarkeningLayerIsReachedByTouchAndTabAndItsFocusChangeIsNotAWindowChange()
+    {
+        // The darkening layer under the panel has the class and bounds of the window's own containers and no words, so
+        // it is told apart from them by its place in the tree. When keyboard focus leaves the panel's card, Android
+        // reports it as a window state change from the card, because the card has a pane title.
+        var rig = new Rig();
+        AndroidTreeNode Frame(int index, int? parent) => Node(index, Viewport) with
+        {
+            Parent = parent, Depth = parent is null ? 0 : 1, ClassName = "android.widget.FrameLayout"
+        };
+        var root = Frame(0, null);
+        var content = Frame(1, 0);
+        var layer = Frame(2, 0) with { Clickable = true };
+        var card = Node(3, new(30, 150, 270, 350)) with
+        {
+            Parent = 2, Depth = 2, ClassName = "android.widget.LinearLayout", PaneTitle = "Fixture panel", Clickable = true,
+            Focusable = true
+        };
+        var close = Node(4, new(50, 250, 250, 300)) with
+        {
+            Parent = 3, Depth = 3, ClassName = "android.widget.Button", Text = "Fixture close", Clickable = true, Focusable = true
+        };
+        AndroidTreeNode[] nodes = [root, content, layer, card, close];
+        int tree = 2, tab = 0;
+        long started = Started;
+        rig.Publish(tree, nodes: nodes);
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                switch (++tab)
+                {
+                    case 1: Focus(card, AndroidInteractionExploration.InputFocus, false); break;
+                    case 2:
+                        Focus(close, AndroidInteractionExploration.InputFocus, false);
+                        rig.Event(AndroidAccessibilityRecords.WindowStateChangedName, card with { Focused = false }, started);
+                        break;
+                }
+            }
+        };
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        AndroidVisionProposal[] proposals = [Proposal(close.Text, close.Bounds)];
+        var plan = AndroidProposalInputPlan.Build(start, proposals, new("Fixture tree", [Match(close)]));
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            started += 2_000_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                rig.Event(AndroidInteractionExploration.ExploreStart, null, started);
+                Focus(close, AndroidTalkBackSignals.Focus, true);
+                rig.Event(AndroidInteractionExploration.ExploreEnd, null, started);
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event("TYPE_VIEW_CLICKED", close, started);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", started));
+        }, () => modes, _ =>
+        {
+            rig.Publish(++tree, nodes: nodes, layer: modes.Changes[^1] == "on" ? 2 : 0);
+            rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, started, windowChanges: 0x90);
+            return Task.CompletedTask;
+        }, (_, _, _) =>
+        {
+            started += 2_000_000_000;
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        var status = report.Status + " | " + string.Join(" | ", rig.Markers);
+        Assert.True(!status.Contains("window change", StringComparison.Ordinal), status);
+        var finding = Assert.Single(report.Findings);
+        Assert.True(finding.ExploreByTouch.Any(line => line.Contains("reached at", StringComparison.Ordinal)),
+            string.Join(" | ", finding.ExploreByTouch) + " | " + status);
+        Assert.True(finding.Tab.Any(line => line.Contains("on Tab 2", StringComparison.Ordinal)), string.Join(" | ", finding.Tab) + " | " + status);
+        Assert.True(tab >= 2, status);
+
+        void Focus(AndroidTreeNode target, string eventName, bool accessibility)
+        {
+            rig.Event(eventName, target, started);
+            rig.Publish(++tree, nodes: nodes.Select(node => node with
+            {
+                AccessibilityFocused = accessibility && node.Index == target.Index,
+                Focused = !accessibility && node.Index == target.Index
+            }).ToArray(), at: started + 70_000_000, accessibilityFocused: accessibility, layer: accessibility ? 2 : 0);
+        }
+    }
+
+    [Fact]
+    public void APanesOwnStateChangeIsNotAWindowChangeButItsOpeningClosingOrRenamingIs()
+    {
+        var card = Node(3, new(30, 150, 270, 350)) with { ClassName = "android.widget.LinearLayout", PaneTitle = "Fixture panel" };
+        AndroidInteractionSnapshot Snapshot(params AndroidTreeNode[] nodes)
+        {
+            var rig = new Rig();
+            rig.Publish(2, nodes: nodes);
+            return rig.Service(() => throw new InvalidOperationException()).Capture()!;
+        }
+        var snapshot = Snapshot(Node(0, Viewport), card);
+        AndroidAccessibilityEvent Change(int types, AndroidAccessibilityNode source, int window = 0) => new()
+        {
+            Index = 1, EventType = 32, EventTypeName = AndroidAccessibilityRecords.WindowStateChangedName, EventTimeMilliseconds = 1,
+            ReceivedPhoneNanoseconds = 1, HandledPhoneNanoseconds = 1, WindowId = window == 0 ? App.Id : window,
+            PackageName = PackageName, Source = source, ContentChangeTypes = types
+        };
+        Assert.True(AndroidInteractionExploration.PaneStateChange(Change(0, card), snapshot, snapshot));
+        Assert.True(AndroidInteractionExploration.PaneStateChange(Change(0x40, card), snapshot, snapshot));
+        Assert.False(AndroidInteractionExploration.PaneStateChange(Change(0x10, card), snapshot, snapshot));
+        Assert.False(AndroidInteractionExploration.PaneStateChange(Change(0x20, card), snapshot, snapshot));
+        Assert.False(AndroidInteractionExploration.PaneStateChange(Change(0x8, card), snapshot, snapshot));
+        Assert.False(AndroidInteractionExploration.PaneStateChange(Change(0, card, window: App.Id + 1), snapshot, snapshot));
+        Assert.False(AndroidInteractionExploration.PaneStateChange(Change(0, card with { PaneTitle = null }), snapshot, snapshot));
+        Assert.False(AndroidInteractionExploration.PaneStateChange(Change(0, card with { Bounds = Viewport }), snapshot, snapshot));
+        // A pane that was not on the starting screen is a window change.
+        var before = Snapshot(Node(0, Viewport));
+        Assert.False(AndroidInteractionExploration.PaneStateChange(Change(0, card), before, snapshot));
+    }
+
+    [Fact]
     public async Task ASwipePassStartingOnTheLastStopReturnsRightToReachIt()
     {
         var rig = new Rig();
@@ -2263,7 +2383,7 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
-    public async Task AnUnexpectedBackAsksTheTesterForHomeAndIsNeverRepeated()
+    public async Task ABackThatOpensADialogHasTheDialogInvestigatedWhereItIsAndIsNeverSentThereAgainToGoBack()
     {
         var (_, app, service, modes) = ExplorationRig();
         app.Add("home", 11, Viewport, null, null, ("caught", "Fixture open caught", "caught"), ("stay", "Fixture stay", null));
@@ -2272,22 +2392,23 @@ public sealed partial class AndroidInteractionExplorationTests
         app.Show("home");
         var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
 
-        Assert.Equal(1, app.Asked);
         var graph = report.Graph!;
         var unexpected = Assert.Single(graph.Edges, edge => edge.Unexpected);
         Assert.Equal(("Screen 2", "Dialog 3", "Screen 1"), (unexpected.From.Name, unexpected.To.Name, unexpected.Expected!.Name));
-        Assert.Null(graph.Screens[2].FoundBy);
+        // The Back that opened the dialog is how it was found, and the dialog is investigated where it is, without the tester.
+        Assert.Same(unexpected, graph.Screens[2].FoundBy);
         Assert.Contains("Back on Screen 2 went to Dialog 3, not Screen 1 as expected.", graph.Describe());
-        Assert.Equal(AndroidScreenProgress.Investigated, graph.Home.Progress);
-        Assert.Equal(AndroidScreenProgress.Investigated, graph.Screens[1].Progress);
-        Assert.Equal(1, modes.Backs);
+        Assert.All(graph.Screens, screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        Assert.Equal(["Screen 1", "Dialog 3", "Screen 2"], report.Screens.Select(visit => visit.Screen.Name));
         Assert.Equal(0, app.BackOnHome);
+        // Back on Screen 2 is not sent again to go back to Screen 1, which no control there reaches; the tester is asked once.
+        Assert.Equal(1, app.Asked);
         Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Tester && edge.To == graph.Home);
         var lines = graph.Describe();
         Assert.Contains(lines, line => line.StartsWith("Dialog 3, ", StringComparison.Ordinal) &&
-            line.Contains(": first reached with Back on Screen 2; ", StringComparison.Ordinal));
-        Assert.Contains(lines, line => line.StartsWith("The recorder asked the tester to return the app to Screen 1", StringComparison.Ordinal) &&
-            line.EndsWith(", and the tester did so; the recorder confirmed it.", StringComparison.Ordinal));
+            line.Contains(": first reached with Back on Screen 2, which opened it, not Screen 1 as expected; investigated.",
+                StringComparison.Ordinal));
+        Assert.Contains("Screen 1 > Screen 2 > Dialog 3: a dialog opened from Screen 2 by Back.", graph.Hierarchy());
     }
 
     /// <summary>
@@ -2889,29 +3010,50 @@ public sealed partial class AndroidInteractionExplorationTests
         app.Add("home", 11, Viewport, null, "first", ("start", "Fixture return to start", "first"));
         app.Add("first", 12, Viewport, null, "launcher", ("nothing", "Fixture first nothing", null));
         app.AddOutside("launcher", 40);
+        // A screen no action reaches, as one the app restores from an earlier session.
+        app.Add("elsewhere", 13, Viewport, null, null, ("elsewhere", "Fixture elsewhere nothing", null));
         app.Show("home");
         return (app, service, modes);
     }
 
     [Fact]
-    public async Task BackThatLeavesTheAppReopensItOnceAndNamesWhereThePhoneIsForTheTester()
+    public async Task BackThatLeavesTheAppReopensItOnceAndAScreenNotYetInvestigatedIsInvestigatedThere()
     {
         var (app, service, modes) = BackLeavesTheAppRig();
         app.ReopensOn = "first";
         var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
 
         Assert.Single(modes.Reopened);
-        Assert.Equal(1, app.Asked);
-        var message = Assert.Single(app.Messages);
-        Assert.StartsWith("Exploration started on \"Untitled screen\" (Screen 1), so that screen is home", message, StringComparison.Ordinal);
-        Assert.Contains("The app is on Screen 2, \"Untitled screen\".", message, StringComparison.Ordinal);
-        Assert.Contains("open it from its icon, but do not force-stop it or clear its data", message, StringComparison.Ordinal);
-        Assert.DoesNotContain("home screen", message, StringComparison.Ordinal);
+        Assert.Equal(0, app.Asked);
         var graph = report.Graph!;
         Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Launcher &&
             edge.From.Kind == AndroidScreenKind.OutsideApp && edge.To.Name == "Screen 2");
         Assert.Contains("Back on Screen 2 left the app, which Back does on the first screen of an app's task; the recorder " +
             "opened the app again from its launcher entry, and it opened on Screen 2, not Screen 1.", graph.Describe());
+        Assert.All(graph.Screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp),
+            screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        Assert.Equal(0, app.BackOnHome);
+    }
+
+    [Fact]
+    public async Task BackThatLeavesTheAppReopensItOnceAndNamesWhereThePhoneIsForTheTester()
+    {
+        var (app, service, modes) = BackLeavesTheAppRig();
+        app.ReopensOn = "elsewhere";
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Single(modes.Reopened);
+        Assert.Equal(1, app.Asked);
+        var message = Assert.Single(app.Messages);
+        Assert.StartsWith("Exploration started on \"Untitled screen\" (Screen 1), so that screen is home", message, StringComparison.Ordinal);
+        Assert.Contains("The app is on Screen 4, \"Untitled screen\".", message, StringComparison.Ordinal);
+        Assert.Contains("open it from its icon, but do not force-stop it or clear its data", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("home screen", message, StringComparison.Ordinal);
+        var graph = report.Graph!;
+        Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Launcher &&
+            edge.From.Kind == AndroidScreenKind.OutsideApp && edge.To.Name == "Screen 4");
+        Assert.Contains("Back on Screen 2 left the app, which Back does on the first screen of an app's task; the recorder " +
+            "opened the app again from its launcher entry, and it opened on Screen 4, not Screen 1.", graph.Describe());
         Assert.Equal(0, app.BackOnHome);
         Assert.DoesNotContain(app.Messages, text => text.Contains("org.example.launcher", StringComparison.Ordinal));
     }
@@ -2934,15 +3076,15 @@ public sealed partial class AndroidInteractionExplorationTests
     public async Task EachRequestToTheTesterSaysWhereThePhoneWasAndTheStopNamesIt()
     {
         var (app, service, _) = BackLeavesTheAppRig();
-        app.ReopensOn = "first";
-        app.TesterLeaves = "first";
+        app.ReopensOn = "elsewhere";
+        app.TesterLeaves = "elsewhere";
         var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
 
         Assert.Equal(3, app.Asked);
         Assert.StartsWith("The app was still not on \"Untitled screen\" (Screen 1) when Continue was selected. " +
-            "The app is on Screen 2, \"Untitled screen\".", app.Messages[1], StringComparison.Ordinal);
+            "The app is on Screen 4, \"Untitled screen\".", app.Messages[1], StringComparison.Ordinal);
         Assert.Contains("Screen 1 was not confirmed after 3 requests to the tester. Each time Continue was selected: " +
-            "The app is on Screen 2.", report.Status, StringComparison.Ordinal);
+            "The app is on Screen 4.", report.Status, StringComparison.Ordinal);
     }
 
     [Fact]

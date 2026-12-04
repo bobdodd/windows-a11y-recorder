@@ -136,10 +136,11 @@ public sealed partial class AndroidInteractionExplorationTests
     [Fact]
     public async Task StoppingWhileTheTesterIsAskedForHelpStillSaysTheRunWasStoppedManually()
     {
-        // Back on the second screen does nothing, so the recorder asks the tester; the tester stops the run instead.
+        // Back on the second screen does nothing. That screen is investigated where it is, and then, to send the
+        // first screen's other tap, the recorder asks the tester; the tester stops the run instead.
         var rig = new Rig();
         var app = new InWindowApp(rig);
-        app.Add("s1", null, Chain(app, 1, 2));
+        app.Add("s1", null, [.. Chain(app, 1, 2), app.Button(2, "other", "Fixture other", new(10, 80, 290, 130))]);
         app.Add("s2", null, Chain(app, 2, 2));
         app.Opens("s1", "next", "s2");
         app.Show("s1");

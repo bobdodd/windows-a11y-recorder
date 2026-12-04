@@ -341,7 +341,9 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>
     /// Records that an action taken with one method left the phone on a screen. The first edge that reaches a
-    /// screen other than by Back, the launcher or the tester is how the screen was found, and routes use it.
+    /// screen by an activation is how the screen was found, and routes use it. So is a Back on an app screen other
+    /// than home that opened an app screen or dialog other than the one expected, as an app that asks before
+    /// leaving does: the route takes the same Back there again. Other Backs, the launcher and the tester do not.
     /// </summary>
     public AndroidNavigationEdge Record(AndroidScreenNode from, string action, AndroidNavigationMethod method,
         AndroidScreenNode to, AndroidScreenNode? expected = null, AndroidNavigationControl? control = null)
@@ -360,7 +362,8 @@ public sealed class AndroidNavigationGraph
         };
         _edges.Add(edge);
         if (to.FoundBy is null && !ReferenceEquals(to, Home) && !ReferenceEquals(to, Start) && !ReferenceEquals(from, to) &&
-            Activations.Contains(method))
+            (Activations.Contains(method) || method == AndroidNavigationMethod.Back && edge.Unexpected &&
+                !ReferenceEquals(from, Home) && from.Kind != AndroidScreenKind.OutsideApp && to.Kind != AndroidScreenKind.OutsideApp))
         {
             to.FoundBy = edge;
         }
@@ -507,6 +510,16 @@ public sealed class AndroidNavigationGraph
         }
     }
 
+    /// <summary>Whether Back on a screen has gone somewhere other than <paramref name="expected"/>, staying put among them.</summary>
+    public bool BackLeadsElsewhere(AndroidScreenNode screen, AndroidScreenNode expected) => _edges.Any(edge =>
+        ReferenceEquals(edge.From, screen) && edge.Method == AndroidNavigationMethod.Back && !ReferenceEquals(edge.To, expected));
+
+    /// <summary>A tap on a screen, with the control it was on, that reached another screen, direct touch first; or null.</summary>
+    private AndroidNavigationEdge? ControlTo(AndroidScreenNode screen, AndroidScreenNode to) => _edges
+        .Where(edge => ReferenceEquals(edge.From, screen) && ReferenceEquals(edge.To, to) && Activations.Contains(edge.Method) &&
+            edge.Control is not null)
+        .OrderBy(edge => edge.Method == AndroidNavigationMethod.Touch ? 0 : 1).FirstOrDefault();
+
     /// <summary>The screens from home to this one along the actions that first reached each, home first.</summary>
     public IReadOnlyList<AndroidScreenNode> PathTo(AndroidScreenNode screen)
     {
@@ -547,9 +560,13 @@ public sealed class AndroidNavigationGraph
             for (var at = stack.Count - 1; at >= shared; at--)
             {
                 // Back on a tab would leave the screen the tabs are on; a person taps the tab selected before instead.
+                // Where Back already went somewhere other than the screen below, a person uses a control there that
+                // is known to reach it.
                 steps.Add(stack[at] is { Relation: AndroidScreenRelation.Tab, ReturnControl: { } tab } sibling &&
                     ReferenceEquals(sibling.Parent, stack[at - 1]) ?
                     new(AndroidNavigationMethod.Touch, tab.Label, stack[at - 1]) { Control = tab } :
+                    BackLeadsElsewhere(stack[at], stack[at - 1]) && ControlTo(stack[at], stack[at - 1]) is { } known ?
+                    new(AndroidNavigationMethod.Touch, known.Action, stack[at - 1]) { Control = known.Control } :
                     new(AndroidNavigationMethod.Back, "Back", stack[at - 1]));
             }
             for (var at = shared; at < path.Count; at++)
@@ -606,7 +623,9 @@ public sealed class AndroidNavigationGraph
         {
             var back = _edges.FirstOrDefault(edge => ReferenceEquals(edge.To, screen) && !edge.StaysOnScreen &&
                 edge.Method == AndroidNavigationMethod.Back);
-            var found = screen.FoundBy is { } by ? $"first reached from {by.From.Name} by {by.Action} ({Word(by.Method)})" :
+            var found = screen.FoundBy is { Method: AndroidNavigationMethod.Back } byBack ?
+                    $"first reached with Back on {byBack.From.Name}, which opened it, not {byBack.Expected!.Name} as expected" :
+                screen.FoundBy is { } by ? $"first reached from {by.From.Name} by {by.Action} ({Word(by.Method)})" :
                 ReferenceEquals(screen, Home) ? "home" :
                 ReferenceEquals(screen, Start) ? "open when exploration started" :
                 screen.Appeared is { } appeared && screen.AppearedOver is { } over ?
@@ -776,6 +795,7 @@ public sealed class AndroidNavigationGraph
                 var back = _edges.Any(edge => ReferenceEquals(edge.From, screen) && edge.Method == AndroidNavigationMethod.Back &&
                     ReferenceEquals(edge.To, from) && ReferenceEquals(edge.Expected, from));
                 relation = (screen.Kind == AndroidScreenKind.Dialog ? $"a dialog opened from {from.Name}" : $"a child of {from.Name}") +
+                    (by.Method == AndroidNavigationMethod.Back ? " by Back" : "") +
                     (items > 1 ? $"; {items} different items there open it, so it is an item screen of a list on {from.Name}" : "") +
                     (back ? $"; Back on it returned to {from.Name}, as expected" : "");
             }

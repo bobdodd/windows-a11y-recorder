@@ -503,8 +503,10 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
-    /// Makes the stack match where the phone is: a screen in the stack keeps the screens below it; anywhere else,
-    /// the tester is asked to put the app on home.
+    /// Makes the stack match where the phone is: a screen in the stack keeps the screens below it. An app screen or
+    /// dialog not yet investigated, with a route from home, takes that route as the screens below it, so it is
+    /// investigated where the phone is, before anything else and without the tester; each screen is investigated
+    /// once, so this happens at most once for each. Anywhere else, the tester is asked to put the app on home.
     /// </summary>
     private async Task<AndroidInteractionSnapshot> PlaceAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
         AndroidInteractionSnapshot? here, AndroidScreenNode? at, string package, Func<string, CancellationToken, Task<bool>> askTester,
@@ -513,6 +515,15 @@ public sealed partial class AndroidInteractionExploration
         if (here is not null && at is not null && stack.IndexOf(at) is var index and >= 0)
         {
             stack.RemoveRange(index + 1, stack.Count - index - 1);
+            return here;
+        }
+        if (here is not null && at is { Kind: not AndroidScreenKind.OutsideApp, Progress: AndroidScreenProgress.NotInvestigated } &&
+            here.PackageName == package && graph.PathTo(at) is var path && ReferenceEquals(path[0], graph.Home))
+        {
+            stack.Clear();
+            stack.AddRange(path);
+            marker($"Recorder app exploration {tag}: the app is on {at.Name}, not yet investigated, reached from " +
+                $"{path[^2].Name}; investigating it here.");
             return here;
         }
         if (TryRehome(graph, stack, here, at, package, marker, tag))
@@ -661,7 +672,7 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// Takes each step of a route with TalkBack off, checking the screen on arrival. Back is never sent on home, and
-    /// not on a screen whose Back already went somewhere unexpected; the tester is asked instead.
+    /// not on a screen whose Back already went somewhere other than the step expects; the tester is asked instead.
     /// </summary>
     private async Task<(bool Reached, AndroidInteractionSnapshot Snapshot)> FollowAsync(AndroidNavigationGraph graph,
         List<AndroidScreenNode> stack, AndroidNavigationRoute route, IAndroidInvestigationModes modes, string package,
@@ -686,8 +697,7 @@ public sealed partial class AndroidInteractionExploration
             }
             if (step.Method == AndroidNavigationMethod.Back)
             {
-                if (ReferenceEquals(top, graph.Home) || graph.Edges.Any(edge => ReferenceEquals(edge.From, top) &&
-                    edge.Method == AndroidNavigationMethod.Back && edge.Unexpected))
+                if (ReferenceEquals(top, graph.Home) || graph.BackLeadsElsewhere(top, step.Expected))
                 {
                     return (false, await AskForHomeAsync(graph, stack, top, package, askTester, marker, progress, tag, token).ConfigureAwait(false));
                 }
@@ -724,8 +734,9 @@ public sealed partial class AndroidInteractionExploration
             }
             if (arrived is not null && ReferenceEquals(arrived, step.Expected))
             {
-                // A tap on the tab selected before goes back down the stack, as Back does.
-                if (step.Method == AndroidNavigationMethod.Back || stack.Count > 1 && ReferenceEquals(arrived, stack[^2]))
+                // A step to the screen below goes back down the stack, as Back and a tap on the tab selected before do;
+                // any other step, a Back that opens a screen among them, goes forward.
+                if (stack.Count > 1 && ReferenceEquals(arrived, stack[^2]))
                 {
                     stack.RemoveAt(stack.Count - 1);
                 }

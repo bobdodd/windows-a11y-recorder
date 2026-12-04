@@ -1364,7 +1364,7 @@ public sealed partial class AndroidInteractionExploration
         var toasts = ToastTimes(viewport.Start);
         foreach (var entry in batch.Events.OfType<AndroidAccessibilityEvent>())
         {
-            if (IsWindowChange(entry, current, beforeMode, viewport.ProposalsOnly) &&
+            if (IsWindowChange(entry, current, beforeMode, viewport.ProposalsOnly) && !PaneStateChange(entry, viewport.Start, current) &&
                 !ToastWindow(entry, viewport.Start, toasts))
             {
                 throw (entry.PackageName == viewport.Start.PackageName && entry.WindowId != startingWindow.Id ?
@@ -1454,6 +1454,31 @@ public sealed partial class AndroidInteractionExploration
             entry.PackageName == before.PackageName).ToArray();
         return hovers.Length > 0 && hovers.All(entry => entry.Source?.Bounds is { } bounds &&
             CoversWindow(bounds, before.App.Window.Bounds)) ? ExploreHoverKind.WholeWindowOnly : ExploreHoverKind.NoFocusEvent;
+    }
+
+    /// <summary>The content change types that say a pane opened, closed or was renamed.</summary>
+    private const int PaneLifecycle = 0x8 | 0x10 | 0x20;
+
+    /// <summary>
+    /// True when a window state change is Android reporting a state change of a pane already on the screen, not a
+    /// window change: Android sends any state change of a view with a pane title, such as its losing keyboard focus,
+    /// as a window state change from that view (AOSP <c>View.notifyViewAccessibilityStateChangedIfNeeded</c>). It is
+    /// one only when it comes from the screen's own window, does not say a pane opened, closed or was renamed, and its
+    /// source is a pane of the starting tree, by class, bounds and pane title, that the current tree still holds. Other
+    /// checks still see what the change did to the screen.
+    /// </summary>
+    internal static bool PaneStateChange(AndroidAccessibilityEvent entry, AndroidInteractionSnapshot start,
+        AndroidInteractionSnapshot current)
+    {
+        if (entry.EventTypeName != AndroidAccessibilityRecords.WindowStateChangedName ||
+            entry.WindowId != start.App.Window.Id || entry.WindowId != current.App.Window.Id ||
+            (entry.ContentChangeTypes & PaneLifecycle) != 0 || entry.Source is not { PaneTitle: { Length: > 0 } title } source)
+        {
+            return false;
+        }
+        bool Holds(AndroidLiveTreeItems? items) => items?.Nodes.Count(node => node.PaneTitle == title &&
+            node.ClassName == source.ClassName && node.Bounds == source.Bounds) == 1;
+        return Holds(start.App.Items) && Holds(current.App.Items);
     }
 
     private static bool IsWindowChange(AndroidAccessibilityEvent entry, AndroidInteractionSnapshot current,
@@ -2454,8 +2479,8 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>The target's matched node as Android reports it shown now, when it is uniquely there.</summary>
         public AndroidTreeNode? Shown(Finding target) =>
-            target.Candidate.Item.NodeIndex is { } id && _matchedTargets.TryGetValue(id, out var key) &&
-            _original.Unique(key) is { } original ? _live.Find(original, Moving) : null;
+            target.Candidate.Item.NodeIndex is { } id && _matchedTargets.ContainsKey(id) &&
+            _original.Node(id) is { } original ? _live.Find(original, _original, Moving) : null;
 
         /// <summary>True when <paramref name="bounds"/> meet an area the quiet watch saw changing by itself.</summary>
         private bool Moving(AndroidNodeBounds bounds) =>
@@ -2522,8 +2547,8 @@ public sealed partial class AndroidInteractionExploration
                     fixedTouchControl = false;
                     continue;
                 }
-                if (!_matchedTargets.TryGetValue(id, out var key) || _original.Unique(key) is not { } original ||
-                    _live.Find(original, Moving) is not { } live || !AndroidInteractionInventory.Contains(live.Bounds, at) ||
+                if (!_matchedTargets.ContainsKey(id) || _original.Node(id) is not { } original ||
+                    _live.Find(original, _original, Moving) is not { } live || !AndroidInteractionInventory.Contains(live.Bounds, at) ||
                     !SamePointState(original, live))
                 {
                     return NotReverified;
@@ -2536,8 +2561,8 @@ public sealed partial class AndroidInteractionExploration
             var originalHits = _original.TouchHits(at).ToArray();
             var liveHits = _live.TouchHits(at).ToArray();
             if (!SameBag(originalHits.Select(node => _original.HitKey(node, Moving)), liveHits.Select(node => _live.HitKey(node, Moving))) ||
-                liveHits.Any(node => _original.Find(node, Moving) is not { } original ||
-                    _live.Find(node, Moving) is null || !SamePointState(original, node)) ||
+                liveHits.Any(node => _original.Find(node, _live, Moving) is not { } original ||
+                    _live.Find(node, _live, Moving) is null || !SamePointState(original, node)) ||
                 !SameBag(_original.LinksAt(at), _live.LinksAt(at)))
             {
                 return "the Android touch targets at this point changed or were not unique";
@@ -2630,14 +2655,69 @@ public sealed partial class AndroidInteractionExploration
 
             public AndroidTreeNode? Unique(NodeKey key) => _uniqueNodes.GetValueOrDefault(key);
 
+            // Each node's place in the tree: the class and position among its parent's children of it and of each
+            // ancestor, from the root. Two nodes of one tree never share a place.
+            private readonly Dictionary<int, string> _places = Places(items.Nodes);
+            private readonly Dictionary<int, AndroidTreeNode> _byIndex = items.Nodes.Where(node => node.VisibleToUser)
+                .GroupBy(node => node.Index).Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
+            private readonly Dictionary<(NodeKey, string), AndroidTreeNode> _byPlace = PlacedNodes(items, key);
+
+            /// <summary>This tree's shown node with the index, or null.</summary>
+            public AndroidTreeNode? Node(int index) => _byIndex.GetValueOrDefault(index);
+
             /// <summary>
-            /// The node of this tree that is <paramref name="node"/> of another tree: the one with its key, or, when
-            /// <paramref name="moving"/> says it is on content that moves by itself, the only node with its identity apart
-            /// from position, as a button on a pager page that settles a little way from where a read caught it sliding.
-            /// A node known by its place, whose words change there by themselves, keeps that identity.
+            /// The node of this tree that is <paramref name="node"/> of <paramref name="from"/>: the one with its key when
+            /// that key is unique in <paramref name="from"/>, or else the one with its key at the same place in the tree,
+            /// as an unnamed layer over the whole window that shares its class and bounds with the window's own
+            /// containers. When <paramref name="moving"/> says it is on content that moves by itself, it is also the only
+            /// node with its identity apart from position, as a button on a pager page that settles a little way from
+            /// where a read caught it sliding. A node known by its place, whose words change there by themselves, keeps
+            /// that identity.
             /// </summary>
-            public AndroidTreeNode? Find(AndroidTreeNode node, Func<AndroidNodeBounds, bool> moving) =>
-                Unique(key(node)) ?? (Placed(node, moving) ? _unplacedNodes.GetValueOrDefault(Unplaced(node)) : null);
+            public AndroidTreeNode? Find(AndroidTreeNode node, VisibleTree from, Func<AndroidNodeBounds, bool> moving) =>
+                (from.Unique(key(node)) is not null ? Unique(key(node)) :
+                    from.PlaceOf(node) is { } place ? _byPlace.GetValueOrDefault((key(node), place)) : null) ??
+                (Placed(node, moving) ? _unplacedNodes.GetValueOrDefault(Unplaced(node)) : null);
+
+            /// <summary>The place in this tree of one of its own nodes, or null for a node of another tree.</summary>
+            private string? PlaceOf(AndroidTreeNode node) =>
+                _byIndex.TryGetValue(node.Index, out var own) && ReferenceEquals(own, node) ? _places.GetValueOrDefault(node.Index) : null;
+
+            private static Dictionary<(NodeKey, string), AndroidTreeNode> PlacedNodes(AndroidLiveTreeItems items,
+                Func<AndroidAccessibilityNode, NodeKey> key)
+            {
+                var places = Places(items.Nodes);
+                return items.Nodes.Where(node => node.VisibleToUser && places.ContainsKey(node.Index))
+                    .GroupBy(node => (key(node), places[node.Index])).Where(group => group.Count() == 1)
+                    .ToDictionary(group => group.Key, group => group.Single());
+            }
+
+            internal static Dictionary<int, string> Places(IReadOnlyList<AndroidTreeNode> nodes)
+            {
+                var byIndex = nodes.GroupBy(node => node.Index).Where(group => group.Count() == 1)
+                    .ToDictionary(group => group.Key, group => group.Single());
+                var position = nodes.GroupBy(node => node.Parent).SelectMany(group => group.OrderBy(node => node.Index)
+                    .Select((node, at) => (node.Index, at))).GroupBy(entry => entry.Index)
+                    .ToDictionary(group => group.Key, group => group.First().at);
+                var places = new Dictionary<int, string>();
+                foreach (var node in nodes)
+                {
+                    var steps = new List<string>();
+                    var seen = new HashSet<int>();
+                    AndroidTreeNode? at = node;
+                    while (at is not null && seen.Add(at.Index))
+                    {
+                        steps.Add($"{position.GetValueOrDefault(at.Index)}:{at.ClassName}");
+                        at = at.Parent is { } parent ? byIndex.GetValueOrDefault(parent) : null;
+                    }
+                    if (at is null && byIndex.ContainsKey(node.Index))
+                    {
+                        steps.Reverse();
+                        places[node.Index] = string.Join("/", steps);
+                    }
+                }
+                return places;
+            }
 
             /// <summary>A touch target's key for comparing trees: apart from position when it is on moving content and unique.</summary>
             public NodeKey HitKey(AndroidTreeNode node, Func<AndroidNodeBounds, bool> moving) =>

@@ -203,6 +203,67 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void ABackThatOpensANewDialogIsHowItWasFoundAndRoutesTakeItAgain()
+    {
+        var (graph, home, next, _) = Explored();
+        var (ask, found) = graph.Arrive(Sig("ask", AndroidScreenKind.Dialog), "Leave this screen?");
+        Assert.True(found);
+        graph.Record(next, "Back", AndroidNavigationMethod.Back, ask, expected: home);
+        Assert.Same(next, ask.FoundBy!.From);
+        Assert.Equal(AndroidNavigationMethod.Back, ask.FoundBy.Method);
+        graph.Finish(home);
+        graph.Finish(next);
+        graph.Finish(graph.Screens.Single(screen => screen.Label == "Leave?"));
+        // From home the route goes forward to the screen, then takes the same Back there.
+        var route = graph.NextRoute([home])!;
+        Assert.Same(ask, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Touch, "Open next screen"), (AndroidNavigationMethod.Back, "Back")],
+            route.Steps.Select(step => (step.Method, step.Action)));
+        Assert.Equal([next, ask], route.Steps.Select(step => step.Expected));
+        Assert.Contains(graph.Describe(), line => line.StartsWith("Dialog 4, Leave this screen?: first reached with Back on Screen 2, " +
+            "which opened it, not Screen 1 as expected;", StringComparison.Ordinal));
+        Assert.Contains("Screen 1 > Screen 2 > Dialog 4: a dialog opened from Screen 2 by Back.", graph.Hierarchy());
+    }
+
+    [Fact]
+    public void ABackOnHomeOrIntoAnotherAppOrToAKnownScreenIsNotHowAScreenWasFound()
+    {
+        var (graph, home, next, _) = Explored();
+        var (outside, _) = graph.Arrive(Sig("outside") with { PackageName = "org.example.other", Kind = AndroidScreenKind.OutsideApp }, "Other");
+        graph.Record(next, "Back", AndroidNavigationMethod.Back, outside, expected: home);
+        Assert.Null(outside.FoundBy);
+        var (third, _) = graph.Arrive(Sig("third"), "Third screen");
+        graph.Record(home, "Back", AndroidNavigationMethod.Back, third, expected: home);
+        Assert.Null(third.FoundBy);
+        var (fourth, _) = graph.Arrive(Sig("fourth"), "Fourth screen");
+        graph.Record(next, "Back", AndroidNavigationMethod.Back, fourth, expected: fourth);
+        Assert.Null(fourth.FoundBy);
+    }
+
+    [Fact]
+    public void AReturnWhereBackWentElsewhereUsesAControlKnownToReachTheScreenBelow()
+    {
+        var (graph, home, next, dialog) = Explored();
+        var (ask, _) = graph.Arrive(Sig("ask", AndroidScreenKind.Dialog), "Leave this screen?");
+        graph.Record(next, "Back", AndroidNavigationMethod.Back, ask, expected: home);
+        graph.Finish(home);
+        graph.Finish(next);
+        graph.Finish(ask);
+        // Without a known control, the return is still Back, which the route then declines to send.
+        Assert.Equal(AndroidNavigationMethod.Back, graph.NextRoute([home, next])!.Steps[0].Method);
+        Assert.True(graph.BackLeadsElsewhere(next, home));
+        Assert.False(graph.BackLeadsElsewhere(next, ask));
+        var up = new AndroidNavigationControl("Up", new(0, 0, 100, 100));
+        graph.Record(next, "Up", AndroidNavigationMethod.Touch, home, control: up);
+        var route = graph.NextRoute([home, next])!;
+        Assert.Same(dialog, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Touch, "Up"), (AndroidNavigationMethod.Touch, "Show dialog")],
+            route.Steps.Select(step => (step.Method, step.Action)));
+        Assert.Same(up, route.Steps[0].Control);
+        Assert.Same(home, route.Steps[0].Expected);
+    }
+
+    [Fact]
     public void ReachIsPerInputMethodAndUntriedIsNotTested()
     {
         var (graph, home, next, dialog) = Explored();

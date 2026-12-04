@@ -773,9 +773,11 @@ slice's full test goes into a validation plan,
   recorded control's class, resource name, text, description and bounds;
   with none or several the step fails, and after 2 failures the screen is
   marked not explored. Every arrival is checked. A Back that arrives
-  elsewhere is recorded as its own edge, that screen's Back is never sent
-  again, and the tester is asked, in the window, to return the app to
-  home and select Continue; home is checked, with at most 3 requests. The
+  elsewhere is recorded as its own edge, and that screen's Back is never
+  sent again to go back. A screen or dialog it opened is investigated
+  where it is, and otherwise the tester is asked, in the window, to
+  return the app to home and select Continue; home is checked, with at
+  most 3 requests. The
   run has no limit on screens, visits or time; Stop exploration ends it
   with a report marked as stopped manually. The report has
   a per-screen summary, the navigation from the graph, and one section per
@@ -960,6 +962,32 @@ slice's full test goes into a validation plan,
   status and navigation bars, which are now left out; and Close panel,
   whose tap removed it before Android could send its click, is now
   credited as closing its panel, observed from the tree.
+  The run at 226348b (2026-12-04) made the modal panel and the bottom
+  sheet overlays of their own and showed three general faults, now
+  fixed. Android sends any state change of a view with a pane title,
+  such as the panel's card losing input focus on Tab 2, as a window
+  state change from that view
+  (`View.notifyViewAccessibilityStateChangedIfNeeded` in the Android
+  source), and the Tab pass stopped there. Such an event
+  from the screen's own window, with no pane opened, closed or renamed
+  in its change types and a source that is a pane of both the starting
+  and current trees by class, bounds and pane title, is no longer a
+  window change (`PaneStateChange`). The modal darkening layer, an
+  unnamed full-window layer, had the key of the window's own
+  containers, so every Explore by Touch point it covered was skipped
+  and the swipe pass had no starting focus. A node whose key is not
+  unique is now matched by its key and its place in the tree, the class
+  and child position of it and each ancestor (`VisibleTree.Find`,
+  `Places`). Back on the caught Back screen opened **Leave this
+  screen?**, which was then never investigated, and the tester was
+  asked for home. A Back on an app screen other than home that opens an
+  app screen or dialog other than the one expected is now how that
+  screen was found, so routes take the same Back again; an app screen
+  or dialog not yet investigated that the phone lands on, with a route
+  from home, is investigated where it is before the tester is asked
+  (`PlaceAsync`); and a return where Back has gone elsewhere uses a
+  control on the screen known to reach the screen below, when there is
+  one.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

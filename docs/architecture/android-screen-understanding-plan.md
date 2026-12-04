@@ -965,6 +965,43 @@ screens, is not built yet.
   under "Reached behind the panel" with each pass's result, not counted
   as needing review; a stop behind the panel names its class once.
 
+### Run 133416 at 226348b (2026-12-04)
+
+The modal panel and the bottom sheet were overlays of their own, the
+reachable panel's background was flagged, and the tabs and list item
+screens passed. Three faults remained.
+
+- **Observed** (Overlays 12 and 13): Tab 1 focused the panel's card,
+  and with Tab 2 Android sent `TYPE_WINDOW_STATE_CHANGED` from the
+  same window with change types 0 and the pane-titled card as source.
+  **Declared** (Android source, `View.onFocusChanged` and
+  `notifyViewAccessibilityStateChangedIfNeeded`): a view with a pane
+  title sends its own state changes, focus loss among them, as window
+  state changes. **Changed** (`PaneStateChange`): such an event, from
+  the screen's own window, with no pane appeared, disappeared or title
+  change type, whose source is a pane of the starting and current
+  trees by class, bounds and pane title, is not a window change. The
+  real close, with pane disappeared, still stops.
+- **Observed** (tree 502): the darkening layer is a clickable, unnamed
+  full-window `FrameLayout`, not important for accessibility, with the
+  same key as two of the window's own containers, so no point it
+  covers could be checked and Explore by Touch skipped every point;
+  the swipe pass then had no starting focus. **Changed**
+  (`VisibleTree.Find`, `Places`): a node whose key is not unique is
+  matched by its key and its place in the tree, the class and child
+  position of it and each ancestor; targets are found by their own
+  node.
+- **Observed**: Back on Caught Back opened Leave this screen?, which
+  had no route and stayed not investigated, and the tester was asked
+  for home, a wait of about 6.5 minutes. **Changed**: a Back on an app
+  screen other than home that opens an app screen or dialog other than
+  the one expected is how that screen was found, so routes take it
+  again; an app screen or dialog not yet investigated that the phone
+  lands on, with a route from home, is investigated where it is before
+  the tester is asked (`PlaceAsync`); a return where Back has gone
+  elsewhere taps a control known to reach the screen below, when there
+  is one.
+
 ### Fixture
 
 Add to the Navigation Fixture:
