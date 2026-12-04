@@ -91,8 +91,14 @@ internal sealed class AndroidPreviewMotion(AndroidPreviewSample sample, bool[] t
         return false;
     }
 
-    public static AndroidPreviewMotion Detect(AndroidPreviewSample current, IReadOnlyList<AndroidPreviewSample> earlier)
+    /// <summary>
+    /// Recurrent motion in each tile over the short history. It must have been seen within 750 ms of
+    /// <paramref name="shown"/>, the latest phone time this picture was shown, when later than its own time:
+    /// a phone sends a still picture again instead of a new one, so a picture still for longer has no ongoing motion.
+    /// </summary>
+    public static AndroidPreviewMotion Detect(AndroidPreviewSample current, IReadOnlyList<AndroidPreviewSample> earlier, long? shown = null)
     {
+        var now = Math.Max(current.Time, shown ?? 0);
         const int columns = AndroidPreviewSample.Columns, rows = AndroidPreviewSample.Rows;
         const int side = AndroidPreviewSample.Side, across = AndroidPreviewSample.Across;
         var tiles = new bool[columns * rows];
@@ -141,7 +147,7 @@ internal sealed class AndroidPreviewMotion(AndroidPreviewSample sample, bool[] t
                         lastMotion = frames[i].Time;
                     }
                 }
-                if (transitions >= 3 && current.Time - lastMotion <= 750_000_000)
+                if (transitions >= 3 && now - lastMotion <= 750_000_000)
                 {
                     int reversals = 0;
                     foreach (var d in directions)

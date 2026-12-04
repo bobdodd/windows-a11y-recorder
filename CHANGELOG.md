@@ -913,6 +913,20 @@ Changes on `main` since 1.1.0, not yet released.
     it is investigated there before the tester is asked. A return where
     Back has gone somewhere else taps a control known to reach the
     screen below, when there is one, instead of asking the tester.
+- The next run walked the whole fixture without asking the tester and
+  showed two faults, now fixed:
+  - Date and time on the first screen was skipped as covered by
+    motion. The screen had slid back into place after Settings, and
+    the phone then only sent its still picture again. Motion is now
+    judged up to the latest time the phone showed the picture, so
+    movement that ended in a still picture is not taken for ongoing
+    motion, and pictures from before a confirmed return to the screen
+    are not used for it.
+  - Close panel on the reachable and modal panels was not credited as
+    closing its panel. Text of the screen behind, whose middle lies
+    under the panel, stayed after the panel closed and was taken for
+    one of the panel's items. When the tree holds a node with the
+    panel's bounds, the panel's items are now the nodes below it.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

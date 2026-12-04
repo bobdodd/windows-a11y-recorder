@@ -1092,14 +1092,33 @@ public sealed partial class AndroidInteractionExploration
     /// On a panel drawn in the app's window, states that a tap closed it: every item Android showed inside the panel
     /// before the tap, matched by class, view id, text and description, is missing from the tree read after it. Null when
     /// any of them is still there. The sentence gives the tree as the observation and the missing click as inference.
+    /// When the tree holds the panel's own container, a node with the panel's bounds, its items are the nodes below it,
+    /// so items of the screen behind whose middle lies under the panel are not taken for the panel's own.
     /// </summary>
     internal static string? PanelClosed(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidNodeBounds panel)
     {
         static (string?, string?, string?, string?) Key(AndroidTreeNode node) =>
             (node.ClassName, node.ViewId, node.Text, node.ContentDescription);
-        var inside = (before.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser && AndroidInWindow.Inside(node.Bounds, panel) &&
-            !AndroidInteractionInventory.Contains(node.Bounds, panel) && (node.Text is { Length: > 0 } ||
-            node.ContentDescription is { Length: > 0 } || node.Clickable)).Select(Key).ToHashSet();
+        var nodes = before.App.Items?.Nodes ?? [];
+        var window = before.App.Window.Bounds;
+        var containers = nodes.Where(node => node.VisibleToUser &&
+            (AndroidInteractionInventory.Intersection(node.Bounds, window) ?? node.Bounds) == panel).Select(node => node.Index).ToHashSet();
+        var byIndex = nodes.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        bool Below(AndroidTreeNode node)
+        {
+            var seen = new HashSet<int>();
+            for (var parent = node.Parent; parent is { } at && seen.Add(at); parent = byIndex.TryGetValue(at, out var up) ? up.Parent : null)
+            {
+                if (containers.Contains(at))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        var inside = nodes.Where(node => node.VisibleToUser && (containers.Count > 0 ? Below(node) :
+            AndroidInWindow.Inside(node.Bounds, panel) && !AndroidInteractionInventory.Contains(node.Bounds, panel)) &&
+            (node.Text is { Length: > 0 } || node.ContentDescription is { Length: > 0 } || node.Clickable)).Select(Key).ToHashSet();
         if (inside.Count == 0 || after.App.Items is not { } read || read.Nodes.Any(node => node.VisibleToUser && inside.Contains(Key(node))))
         {
             return null;
@@ -2372,11 +2391,13 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>
         /// Accepts the transition of the same window coming back to the front. From now on no new motion is
-        /// learned anywhere, because the frames of leaving and returning must not be taken for video or animation.
+        /// learned anywhere, because the frames of leaving and returning must not be taken for video or animation,
+        /// and short-term motion is judged only from pictures shown since the return was confirmed.
         /// </summary>
         public void Returned(AndroidInteractionSnapshot current)
         {
             Transition = current.App.Window.TransitionTimeMilliseconds;
+            _returnedAt = current.Frame?.ShownPhoneNanoseconds ?? _returnedAt;
             Array.Fill(_inputTiles, true);
             Motion = null;
         }
@@ -2445,7 +2466,9 @@ public sealed partial class AndroidInteractionExploration
 
         public AndroidPreviewMotion? MotionAt(AndroidLivePreview preview, AndroidInteractionSnapshot current) =>
             preview.MotionAt(current.Preview, ProposalsOnly ? Start.Frame?.PhoneNanoseconds : null, _activityUntil,
-                _activityUntil is null ? null : _inputTiles);
+                _activityUntil is null ? null : _inputTiles, _returnedAt);
+
+        private long? _returnedAt;
 
         public void EndActivityObservation(AndroidInteractionSnapshot current)
         {

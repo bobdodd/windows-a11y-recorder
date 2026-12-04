@@ -988,6 +988,19 @@ slice's full test goes into a validation plan,
   (`PlaceAsync`); and a return where Back has gone elsewhere uses a
   control on the screen known to reach the screen below, when there is
   one.
+  The run at eb1a9c9 (2026-12-04) walked every screen and dialog
+  without the tester and showed two general faults, now fixed. Date
+  and time was skipped as covered by motion: the first screen had slid
+  back after Settings, the phone then only repeated its still picture,
+  and recency of motion was measured from the picture's own time.
+  Motion recency is now measured from the latest time the picture was
+  shown, repeats included (`AndroidPreviewMotion.Detect`), and short
+  term motion uses only pictures shown since a confirmed return
+  (`InvestigationViewport.Returned`). Close panel on the reachable and
+  modal panels was not credited, because text of the screen behind
+  whose middle lies under the panel stayed after closing and was taken
+  for a panel item. When the tree holds a node with the panel's
+  bounds, the panel's items are the nodes below it (`PanelClosed`).
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

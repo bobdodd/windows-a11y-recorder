@@ -146,9 +146,12 @@ public sealed class AndroidLivePreview
     /// (phone time) when given. Ongoing change after <paramref name="activityUntil"/> is not counted,
     /// unless <paramref name="laterExcluded"/> is given: then later change counts in every other tile.
     /// If that later area grows beyond a bounded player or animation, only the earlier area is used.
+    /// Short-term motion is judged up to the latest time the phone showed this picture, its repeats included,
+    /// so movement that ended in a still picture is not taken for ongoing motion. Pictures from before
+    /// <paramref name="historySince"/> (phone time), such as those of leaving and returning, are not used for it.
     /// </summary>
     internal AndroidPreviewMotion? MotionAt(AndroidLivePreviewSnapshot preview, long? activitySince = null, long? activityUntil = null,
-        bool[]? laterExcluded = null)
+        bool[]? laterExcluded = null, long? historySince = null)
     {
         if (preview.Frame is not { } frame)
         {
@@ -169,7 +172,8 @@ public sealed class AndroidLivePreview
             }
         }
         var current = earlier.FirstOrDefault(sample => sample.Sequence == frame.Sequence) ?? AndroidPreviewSample.Read(frame);
-        return current is null ? null : AndroidPreviewMotion.Detect(current, earlier).With(ongoing);
+        var history = historySince is { } since0 ? earlier.Where(sample => sample.Time >= since0).ToArray() : earlier;
+        return current is null ? null : AndroidPreviewMotion.Detect(current, history, frame.ShownPhoneNanoseconds).With(ongoing);
     }
 
     /// <summary>

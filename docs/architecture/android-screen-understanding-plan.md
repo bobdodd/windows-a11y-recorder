@@ -1002,6 +1002,30 @@ screens passed. Three faults remained.
   elsewhere taps a control known to reach the screen below, when there
   is one.
 
+### Run 143948 at eb1a9c9 (2026-12-04)
+
+Every screen and both dialogs were investigated, Leave this screen?
+where Back opened it, and the tester was never asked. Two faults
+remained.
+
+- **Observed** (home, Date and time): the touch was skipped because
+  motion covered the point. The screen had slid back into place after
+  Settings; the decoded video shows the slide over the Date bar, then
+  the phone only sent its last picture again every 100 ms or so. The
+  check used that picture, whose own time was within 750 ms of the
+  slide. **Changed** (`AndroidPreviewMotion.Detect`, `MotionAt`):
+  recency of motion is measured from the latest time the picture was
+  shown, its repeats included, and short term motion uses only
+  pictures shown since the return to the screen was confirmed
+  (`InvestigationViewport.Returned`).
+- **Observed** (Overlays 11 and 12, tree after Close panel): the
+  panel was gone, but Count taps and the status text of Overlays,
+  whose middles lie under the panel, were still there, so the tap was
+  reported as opening another screen. Overlay 13, the bottom sheet,
+  was credited. **Changed** (`PanelClosed`): when
+  the tree holds a node with the panel's bounds, the panel's items
+  are the nodes below it; otherwise the middle rule is kept.
+
 ### Fixture
 
 Add to the Navigation Fixture:

@@ -125,6 +125,42 @@ public sealed class AndroidLivePreviewTests
         Assert.Equal(expected, preview.MotionAt(preview.Current)!.AtPixel(40, 60));
     }
 
+    [Theory]
+    [InlineData(500_000_000L, true)]
+    [InlineData(1_000_000_000L, false)]
+    public void MovementThatEndsInAStillPictureThePhoneSendsAgainIsNotOngoingMotion(long stillFor, bool expected)
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        byte[] levels = [0, 210, 50, 180, 60];
+        for (int i = 0; i < levels.Length; i++)
+        {
+            preview.Publish(1, (ulong)i + 1, 80, 128, Solid(levels[i]), 1_000_000_000 + i * 180_000_000L);
+        }
+        Assert.True(preview.MotionAt(preview.Current)!.AtPixel(40, 60));
+        preview.Repeated(1, (ulong)levels.Length, 1_720_000_000 + stillFor);
+        Assert.Equal(expected, preview.MotionAt(preview.Current)!.AtPixel(40, 60));
+    }
+
+    [Fact]
+    public void PicturesFromBeforeAReturnAreNotUsedForShortTermMotion()
+    {
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        byte[] levels = [0, 210, 50, 180, 60];
+        for (int i = 0; i < levels.Length; i++)
+        {
+            preview.Publish(1, (ulong)i + 1, 80, 128, Solid(levels[i]), 1_000_000_000 + i * 180_000_000L);
+        }
+        Assert.True(preview.MotionAt(preview.Current)!.AtPixel(40, 60));
+        Assert.False(preview.MotionAt(preview.Current, historySince: 1_720_000_000)!.AtPixel(40, 60));
+        for (int i = 0; i < levels.Length; i++)
+        {
+            preview.Publish(1, (ulong)(i + 6), 80, 128, Solid(levels[(i + 1) % levels.Length]), 1_900_000_000 + i * 180_000_000L);
+        }
+        Assert.True(preview.MotionAt(preview.Current, historySince: 1_720_000_000)!.AtPixel(40, 60));
+    }
+
     [Fact]
     public void MotionPixelsMaySettleButLaterStaticReplacementIsStillDetected()
     {

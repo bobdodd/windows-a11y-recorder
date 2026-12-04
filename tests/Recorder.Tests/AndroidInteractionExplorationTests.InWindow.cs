@@ -72,6 +72,40 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task AClosedPanelIsSeenWhenTextOfTheScreenBehindLiesUnderItsMiddle()
+    {
+        // The screen behind has a line of text whose middle lies under the panel. It stays after the panel closes,
+        // but it is not one of the panel's items: those are the nodes below the panel's own container.
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var stay = app.Button(1, "stay", "Fixture stay", new(10, 20, 290, 70));
+        var open = app.Button(2, "open", "Fixture open panel", new(10, 80, 290, 130));
+        var status = Node(5, new(10, 230, 290, 260)) with
+        {
+            WindowId = 11, ClassName = "android.widget.TextView", Text = "Fixture status", ImportantForAccessibility = true
+        };
+        var card = Node(3, new(30, 200, 270, 400)) with
+        {
+            WindowId = 11, ClassName = "android.widget.FrameLayout", PaneTitle = "Fixture panel"
+        };
+        var close = app.Button(4, "close", "Fixture close", new(50, 300, 250, 350)) with { Parent = 3 };
+        app.Add("home", null, stay, open, status);
+        app.Add("panel", "home", stay, open, status, card, close);
+        app.Opens("home", "open", "panel");
+        app.Opens("panel", "close", "home");
+        app.OutsideCloses("panel", new(30, 200, 270, 400));
+        app.Show("home");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var report = await app.ExploreAsync(modes, () => { });
+
+        var overlay = report.Graph!.Screens.Single(screen => screen.Relation == AndroidScreenRelation.Overlay);
+        var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, overlay));
+        var closing = visit.Input!.Findings.Single(finding => finding.Item.Label.Contains("Fixture close", StringComparison.Ordinal));
+        Assert.True(closing.TouchOutcome == AndroidTouchOutcome.ClosedPanel, string.Join(" | ", closing.DirectTouch));
+        Assert.Contains(closing.DirectTouch, line => line.Contains("none of the panel's 1 items", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ExplorationHasNoLimitOnTheNumberOfScreensItInvestigates()
     {
         // A chain of screens in one window, each opening the next: every screen is investigated, however many there are.
