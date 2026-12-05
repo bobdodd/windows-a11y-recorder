@@ -1216,6 +1216,32 @@ from the plan listed at the end.
   carousel's change events went on every 4 s after the tap, and with
   the new rule all 943 of the window's trees match its starting
   shape, against 213 before.
+- **Fixes after run 115204 (2026-12-05).** The carousel's pause
+  check failed although its tap held the show: Android reported the
+  click with the control's new words, Play slides, and the recorder
+  required the click's bounds to equal the model's box. The click's
+  source now counts when its window-clipped bounds hold the control
+  with a matching class, or its words match; a click tied to another
+  view still counts as a pause when the picture shows the show held;
+  and the control is found again by the innermost node of its class
+  and view id that holds it. A step control was credited with the
+  show's own move: the tracker now records every start of motion after
+  a still spell of 0.3 s, the show's rhythm is the median gap between
+  starts with no input near them, and a change counts as a tap's only
+  when it came soon after the tap and sooner after the last move than
+  the rhythm allows. The restart line now uses the show's first own
+  move, not a later tap's step. Last, a pager's turn ends with no
+  Android event, so the tree kept the page before: the model's
+  screenshot of a slide was matched to that tree, and touches on the
+  slide hit the old page's buttons. Before a slide is investigated and
+  before input on a target inside an area that moves by itself, the
+  recorder now asks the companion to read every window again, and uses
+  the read only when it started after the picture and the area stayed
+  still until a picture after it. Replaying the run's data with the
+  new rules credits Next slide and Previous slide, not See discount,
+  on the carousel (rhythm 4.01 s), credits Previous offer and Next
+  offer on the pager, and finds the carousel moving again 5.2 s after
+  its restart.
 - **Tests.** `AndroidNavigationGraphTests` covers slide nodes, their
   names, routes through Show and Leave steps and the report lines.
   An exploration test walks a show of three slides with Previous,

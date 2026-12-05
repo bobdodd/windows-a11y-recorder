@@ -1079,6 +1079,22 @@ slice's full test goes into a validation plan,
   .StoppedSentence` takes the away spans from `Left` and `Returned`:
   time away is not quiet, and an away span still open at the end of
   testing is reported as changes not watched after that tap.
+  Seven more followed run 115204. `IsControl` also takes a click
+  whose source's window-clipped bounds hold the control with a
+  matching class; `ShowControlTapAsync` returns `ShowTap`, and a tap
+  tied to another view still pauses when `HeldAsync` sees the area
+  held; `LocateShowControl` takes the innermost unique node of the
+  control's class and view id that holds its box.
+  `AndroidSlideTracker` records `Starts` (motion after 300 ms still)
+  and `Inputs`; `AndroidSlideShow.Rhythm` learns `AndroidSlideRhythm`
+  from gaps with no input near them, and `InputCaused` and
+  `MovedAgain` use it for step controls, slide showing
+  (`run.LastMove`, `run.Unclear`) and the restart line.
+  `AndroidFreshTrees.cs` asks the companion to read every window
+  again (`RequestAccessibilityTreesAsync`) before a slide's discovery
+  and before input inside a watched area, and takes a read that
+  started after the picture with the area still until a later
+  picture; no companion change is needed.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

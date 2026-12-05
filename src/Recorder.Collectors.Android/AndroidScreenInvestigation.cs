@@ -379,6 +379,14 @@ public sealed partial class AndroidInteractionExploration
                         {
                             progress?.Report($"TalkBack Explore by Touch: {sent} sampled, {skipped} skipped, {explorePoints.Length} planned.");
                         }
+                        // Inside an area that moves by itself, the tree is read again while the area is still first.
+                        if (!await FreshForInputAsync(viewport, box, token).ConfigureAwait(false))
+                        {
+                            foreach (var target in targets)
+                            {
+                                target.Explore.Add(StaleTreeNote);
+                            }
+                        }
                         var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
                         var problem = ExplorePointProblem(viewport, before, box, targets, out var point);
                         if ((problem == InvestigationViewport.NotReverified || PictureAway(viewport, before, box, targets)) &&
@@ -787,6 +795,14 @@ public sealed partial class AndroidInteractionExploration
                     if (CountDue())
                     {
                         progress?.Report($"Direct touch: {tapped} completed, {skipped} skipped, {tapPoints.Length} planned.");
+                    }
+                    // Inside an area that moves by itself, the tree is read again while the area is still first.
+                    if (!await FreshForInputAsync(viewport, box, token).ConfigureAwait(false))
+                    {
+                        foreach (var target in targets)
+                        {
+                            target.Touch.Add(StaleTreeNote);
+                        }
                     }
                     var before = await VerifyAsync(viewport, phase.Cursor, token, pictureBaseline: phase.Frame).ConfigureAwait(false);
                     var at = Center(box);

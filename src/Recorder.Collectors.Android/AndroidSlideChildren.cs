@@ -31,8 +31,19 @@ public sealed partial class AndroidInteractionExploration
         /// <summary>True while the recorder's tap on the show's pause control holds it still.</summary>
         public bool Paused { get; set; }
         public bool Waited { get; set; }
+        /// <summary>Set when the last slide shown had no Android tree read taken while it was still in the area.</summary>
+        public bool NoFreshTree { get; set; }
         public double Period => Item.PeriodSeconds ?? 4;
         public int Kept => Pictures.Count;
+        /// <summary>
+        /// The phone time the area was last seen to leave a kept slide, or the show was last started again by a tap on its
+        /// pause control: the moment the show's own timing counts from. Zero until seen.
+        /// </summary>
+        public long LastMove { get; set; }
+        /// <summary>The kept slide the area showed at the last look, or null when it showed none clearly.</summary>
+        public int? LastShown { get; set; }
+        /// <summary>The step controls whose tap was followed by a change the show's own timing would have made anyway.</summary>
+        public HashSet<string> Unclear { get; } = [];
     }
 
     private readonly Dictionary<AndroidScreenNode, SlideShowRun> _slideRuns = [];
@@ -158,13 +169,19 @@ public sealed partial class AndroidInteractionExploration
         }
         if (run.Show.Pause is { } pause)
         {
-            run.Paused = await TapShowControlAsync(run, pause, token).ConfigureAwait(false) &&
-                await HeldAsync(run, Math.Min(2 * run.Period + 1, 12), token).ConfigureAwait(false);
-            run.Notes.Add(run.Paused ?
-                $"The recorder tapped {Quoted(pause.Label)} to stop it while its slides were investigated, and its area then stayed still " +
-                    "(observation from the picture)." :
-                $"The recorder tapped {Quoted(pause.Label)} to stop it while its slides were investigated, but its area went on changing " +
-                    "or the tap could not be sent, so each slide was investigated while the show was free to move (observation from the picture).");
+            // Whatever Android's click said, a tap that was sent may have stopped the show, so the picture decides whether it
+            // is held, and a held show is started again once its slides are done.
+            var tap = await ShowControlTapAsync(run, pause, token).ConfigureAwait(false);
+            run.Paused = tap != ShowTap.NotSent && await HeldAsync(run, Math.Min(2 * run.Period + 1, 12), token).ConfigureAwait(false);
+            run.Notes.Add(tap == ShowTap.NotSent ?
+                $"The recorder could not tap {Quoted(pause.Label)} to stop it, so each slide was investigated while the show was free to move." :
+                run.Paused ?
+                    $"The recorder tapped {Quoted(pause.Label)} to stop it while its slides were investigated, and its area then stayed still " +
+                        "(observation from the picture)." +
+                        (tap == ShowTap.Other ? " Android's click was not tied to that control, but the picture shows the show held still, so it " +
+                            "is started again once its slides are done." : "") :
+                    $"The recorder tapped {Quoted(pause.Label)} to stop it while its slides were investigated, but its area went on changing, " +
+                        "so each slide was investigated while the show was free to move (observation from the picture).");
         }
         try
         {
@@ -183,7 +200,10 @@ public sealed partial class AndroidInteractionExploration
                 var shown = await ShowSlideAsync(run, slide, token).ConfigureAwait(false);
                 if (shown is null || graph.Find(Sign(shown, package)) is not { } where || !ReferenceEquals(where, parent))
                 {
-                    Unshown(graph, visits, order, slide, shown is null ?
+                    Unshown(graph, visits, order, slide, shown is null && run.NoFreshTree ?
+                        "it was shown in the picture, but no Android tree read was taken while it was still in its area, so its " +
+                            "Android items could not be told from another slide's; review it by hand" :
+                        shown is null ?
                         "it could not be shown again to test it: no control was seen to step the slides to it, and it did not come round " +
                             "again while the recorder waited; review it by hand and against WCAG 2.2.2 Pause, Stop, Hide" :
                         $"the phone was no longer on {parent.Name} once it was shown");
@@ -316,6 +336,32 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<AndroidInteractionSnapshot?> ShowSlideAsync(SlideShowRun run, AndroidScreenNode slide, CancellationToken token)
     {
+        // The picture shows the slide; the tree is then read again while the area is still on it, as a page turn can end
+        // with no Android event and leave the last read on the slide before (fixes after run 115204, E and F).
+        run.NoFreshTree = false;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (await ShowSlidePictureAsync(run, slide, token).ConfigureAwait(false) is not { } shown)
+            {
+                return null;
+            }
+            if (_requestTrees is null)
+            {
+                return shown;
+            }
+            if (await FreshTreeAsync(run.Region, token).ConfigureAwait(false) is { Frame: { } frame } fresh &&
+                AndroidSlideShow.ShownSlide(frame, run.Region, run.Pictures) == slide.SlideNumber - 1)
+            {
+                return fresh;
+            }
+        }
+        run.NoFreshTree = true;
+        return null;
+    }
+
+    /// <summary>Shows <paramref name="slide"/> in the picture; see <see cref="ShowSlideAsync"/>.</summary>
+    private async Task<AndroidInteractionSnapshot?> ShowSlidePictureAsync(SlideShowRun run, AndroidScreenNode slide, CancellationToken token)
+    {
         var target = slide.SlideNumber - 1;
         var (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
         if (shown == target)
@@ -350,7 +396,26 @@ public sealed partial class AndroidInteractionExploration
                 run.Notes.Add(OtherClickNote(step, other) + " It was not used again to step the slides.");
                 continue;
             }
-            if (!await ChangedAsync(run, crop, StepResponseSeconds, token).ConfigureAwait(false))
+            var since = run.LastMove;
+            var changed = await ChangeTimeAsync(run, crop, StepResponseSeconds, token).ConfigureAwait(false);
+            if (changed is { } at && !run.Paused && run.Show.Rhythm is { } rhythm && since > 0 && (at - since) / 1e9 >= rhythm.TooSoon)
+            {
+                // The show was free to move and was due to by its own timing, so the change may be its own move, not the
+                // tap's: the control is neither dropped nor counted as working, and is tried again.
+                if (run.Unclear.Add(step.Label))
+                {
+                    run.Notes.Add($"After a tap on {Quoted(step.Label)}, its area changed {AndroidWindowAppearance.Seconds((at - since) / 1e9)} " +
+                        $"after the show last moved, when its own timing (about every {AndroidWindowAppearance.Seconds(rhythm.Period)}) would move " +
+                        "it anyway, so that change was not taken as the tap's (inference from the timing).");
+                }
+                (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
+                if (shown == target)
+                {
+                    return snapshot;
+                }
+                continue;
+            }
+            if (changed is null)
             {
                 run.Steps.RemoveAt(0);
                 run.Notes.Add($"A tap on {Quoted(step.Label)} changed nothing in its area within {AndroidWindowAppearance.Seconds(StepResponseSeconds)}, " +
@@ -427,6 +492,12 @@ public sealed partial class AndroidInteractionExploration
             {
                 start = start == 0 ? time : start;
                 var shown = AndroidSlideShow.ShownSlide(frame, run.Region, run.Pictures);
+                // The area leaving the kept slide it showed is a move of the show, by itself or by a tap.
+                if (run.LastShown is not null && shown != run.LastShown)
+                {
+                    run.LastMove = Math.Max(run.LastMove, time);
+                }
+                run.LastShown = shown;
                 if (previous?.Frame is { ShownPhoneNanoseconds: { } before } earlier && shown is not null && shown == previousShown)
                 {
                     if (time - before >= 300_000_000)
@@ -455,7 +526,14 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>Whether the show's area changes from <paramref name="crop"/> within <paramref name="seconds"/> of phone time.</summary>
-    private async Task<bool> ChangedAsync(SlideShowRun run, AndroidLivePreviewFrame crop, double seconds, CancellationToken token)
+    private async Task<bool> ChangedAsync(SlideShowRun run, AndroidLivePreviewFrame crop, double seconds, CancellationToken token) =>
+        await ChangeTimeAsync(run, crop, seconds, token).ConfigureAwait(false) is not null;
+
+    /// <summary>
+    /// The phone time of the first picture whose show area differs from <paramref name="crop"/>, within
+    /// <paramref name="seconds"/> of phone time, or null when none did.
+    /// </summary>
+    private async Task<long?> ChangeTimeAsync(SlideShowRun run, AndroidLivePreviewFrame crop, double seconds, CancellationToken token)
     {
         long start = 0;
         for (var poll = 0; poll < (int)(seconds * 8) + 8; poll++)
@@ -465,16 +543,17 @@ public sealed partial class AndroidInteractionExploration
                 start = start == 0 ? time : start;
                 if (AndroidSlideShow.Differs(crop, AndroidInvestigationPictures.Pixels(frame, run.Region)) is > 0.1)
                 {
-                    return true;
+                    run.LastMove = Math.Max(run.LastMove, time);
+                    return time;
                 }
                 if ((time - start) / 1e9 >= seconds)
                 {
-                    return false;
+                    return null;
                 }
             }
             await _watchWait(token).ConfigureAwait(false);
         }
-        return false;
+        return null;
     }
 
     /// <summary>
@@ -493,7 +572,11 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// A slide show control found again: as a route finds a control, or, since a pause control often changes its words
-    /// when tapped (Pause to Play), the one visible node of the same class and view id at the same place.
+    /// when tapped (Pause to Play), the one visible node of the same class and view id still at the same place. The
+    /// control's box is where it was tapped, often the model's box clipped to the node, so it lies inside the node's bounds
+    /// rather than on them: the node counts when its bounds, clipped to the window, contain that box. Of several such
+    /// nodes nested in one another, the innermost is the one a tap at the box reaches; two apart from each other are
+    /// ambiguous, and none is taken.
     /// </summary>
     internal static AndroidNodeBounds? LocateShowControl(AndroidInteractionSnapshot snapshot, AndroidNavigationControl control)
     {
@@ -506,41 +589,67 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var same = (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser && node.ClassName == control.ClassName &&
-            node.ViewId == control.ViewId && AndroidInteractionInventory.Intersection(node.Bounds, snapshot.App.Window.Bounds) == control.Box)
+                node.ViewId == control.ViewId)
+            .Select(node => AndroidInteractionInventory.Intersection(node.Bounds, snapshot.App.Window.Bounds))
+            .OfType<AndroidNodeBounds>().Where(bounds => AndroidInteractionInventory.Contains(bounds, control.Box)).Distinct().ToArray();
+        var innermost = same.Where(bounds => !same.Any(other => other != bounds && AndroidInteractionInventory.Contains(bounds, other)))
             .Take(2).ToArray();
-        return same.Length == 1 ? control.Box : null;
+        return innermost.Length == 1 ? control.Box : null;
+    }
+
+    /// <summary>What became of a tap on one of the show's controls.</summary>
+    private enum ShowTap
+    {
+        /// <summary>The control was not found again or the tap could not be sent.</summary>
+        NotSent,
+        /// <summary>Sent, and Android's click, if any, was not on another control.</summary>
+        Control,
+        /// <summary>Sent, but Android reported a click on another control.</summary>
+        Other
     }
 
     /// <summary>Taps one of the show's controls, found again as a route finds a control; false when it was not sent.</summary>
-    private async Task<bool> TapShowControlAsync(SlideShowRun run, AndroidNavigationControl control, CancellationToken token)
+    private async Task<bool> TapShowControlAsync(SlideShowRun run, AndroidNavigationControl control, CancellationToken token) =>
+        await ShowControlTapAsync(run, control, token).ConfigureAwait(false) == ShowTap.Control;
+
+    /// <summary>Taps one of the show's controls, found again as a route finds a control, and says what became of it.</summary>
+    private async Task<ShowTap> ShowControlTapAsync(SlideShowRun run, AndroidNavigationControl control, CancellationToken token)
     {
         var snapshot = Capture();
         if (snapshot?.Frame is null || LocateShowControl(snapshot, control) is not { } box || !TryPoint(snapshot, box, out var point))
         {
             run.Notes.Add($"{Quoted(control.Label)} was not found again, so it was not tapped.");
-            return false;
+            return ShowTap.NotSent;
         }
         var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
         {
             run.Notes.Add($"A tap on {Quoted(control.Label)} could not be sent: {InputProblem(reply.Status).TrimEnd('.')}.");
-            return false;
+            return ShowTap.NotSent;
         }
         _lastAction = $"the tap on {Quoted(control.Label)}, for the slide show";
+        if (ReferenceEquals(control, run.Show.Pause))
+        {
+            // Stopped or started again here: the show's own timing counts from this tap.
+            run.LastMove = Math.Max(run.LastMove, reply.Started);
+        }
         await _settle(token).ConfigureAwait(false);
         if (OtherClick(snapshot, reply.Started, control) is { } other)
         {
             run.Notes.Add(OtherClickNote(control, other));
-            return false;
+            return ShowTap.Other;
         }
-        return true;
+        return ShowTap.Control;
     }
 
     /// <summary>
     /// The app's Android click after <paramref name="started"/> on a node other than <paramref name="control"/>, when no
     /// click on the control itself came: the tap meant for the control went to another one. A click counts as the
-    /// control's when its node has the control's box, or its text or description is the control's text, description or
-    /// label, since a pause control's words may change with the tap. Null when no click came or one was the control's.
+    /// control's when its node holds the control's box, and is of the control's class where both are known, or when its
+    /// text or description is the control's text, description or label. The box is the place tapped, the model's box
+    /// trimmed to the control's node, so it lies inside the node's bounds without equalling them; and a toggle's click
+    /// carries its words after the tap (Pause to Play), so its words alone cannot identify it. Null when no click came
+    /// or one was the control's.
     /// </summary>
     private AndroidAccessibilityEvent? OtherClick(AndroidInteractionSnapshot before, long started, AndroidNavigationControl control)
     {
@@ -555,7 +664,9 @@ public sealed partial class AndroidInteractionExploration
         bool Same(string? words) => words is { Length: > 0 } && new[] { control.Text, control.Description, control.Label }
             .Any(known => string.Equals(known?.Trim(), words.Trim(), StringComparison.OrdinalIgnoreCase));
         var source = click.Source;
-        return (source is not null && AndroidInteractionInventory.Intersection(source.Bounds, window) == control.Box) ||
+        return (source is not null && AndroidInteractionInventory.Intersection(source.Bounds, window) is { } bounds &&
+                AndroidInteractionInventory.Intersection(bounds, control.Box) == control.Box &&
+                (control.ClassName is null || source.ClassName is null || source.ClassName == control.ClassName)) ||
             Same(source?.Text) || Same(source?.ContentDescription) || Same(string.Join(" ", click.Text)) || Same(click.ContentDescription);
     }
 
@@ -579,7 +690,8 @@ public sealed partial class AndroidInteractionExploration
             return;
         }
         var crop = AndroidInvestigationPictures.Pixels(frame, run.Region);
-        if (!await TapShowControlAsync(run, pause, token).ConfigureAwait(false))
+        // The picture, not Android's click, says whether the show moves again.
+        if (await ShowControlTapAsync(run, pause, token).ConfigureAwait(false) == ShowTap.NotSent)
         {
             return;
         }

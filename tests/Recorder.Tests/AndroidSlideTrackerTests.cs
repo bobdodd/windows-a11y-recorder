@@ -459,6 +459,132 @@ public sealed class AndroidSlideTrackerTests
         Assert.Equal(4, show.Slides.Count);
     }
 
+    private static long At(double seconds) => (long)Math.Round(seconds * Second);
+
+    private static AndroidNavigationControl Control(string label, int left) => new(label, new(left, 440, left + 60, 480))
+    {
+        ClassName = "android.widget.Button", Text = label
+    };
+
+    /// <summary>
+    /// A show that moves every 4 s and starts its timing again when stepped, as the Dynamic Fixture's carousel does: a
+    /// tap on Next steps it at once, and a tap on a button elsewhere 3.5 s later is followed 0.5 s after by the show's own
+    /// move, 4.0 s after the step. Only Next is a step control: the second move came when the show was due to move anyway.
+    /// </summary>
+    [Fact]
+    public void AMoveDueByTheShowsOwnTimingIsNotCreditedToATapJustBeforeIt()
+    {
+        var tracker = Tracker(0, Shades[0]);
+        var time = 4 * Second;
+        foreach (var slide in new[] { 1, 2 })
+        {
+            time = Hold(tracker, time, 4, Shades[slide]);
+        }
+        // Own moves at 4, 8 and 12 s; the next tap comes at 13 s and the show steps 20 ms later.
+        Hold(tracker, time, 1, Shades[3]);
+        tracker.Input(At(13));
+        Hold(tracker, At(13.02), 3.5, Shades[0]);
+        tracker.Input(At(16.52));
+        time = Hold(tracker, At(17.02), 3, Shades[1]);
+        var next = Control("Next slide", 200);
+        var other = Control("See discount", 20);
+        var state = Assert.Single(tracker.States());
+        var show = AndroidSlideShow.Describe(new(AndroidSelfChangeKind.Picture, Card), state, 0, time, [], [], [],
+            [(At(13), next), (At(16.52), other)]);
+        Assert.Equal(4.0, show.Rhythm!.Period, 2);
+        Assert.Equal(0.5, show.Rhythm.Tolerance, 2);
+        Assert.Equal(["Next slide"], show.Steps.Select(step => step.Label));
+    }
+
+    /// <summary>
+    /// Two page turns 1.2 s apart, Previous then Next, as the Dynamic Fixture's pager showed: the area never stays
+    /// still for its settle time between them and ends on the page it started from, so no slide change is taken. Each
+    /// turn is still a start of motion of its own, so both taps are credited with stepping the pages.
+    /// </summary>
+    [Fact]
+    public void TwoPageTurnsCloseTogetherAreTwoStartsAndBothTapsStepThePages()
+    {
+        var tiles = PagerTiles();
+        var tracker = new AndroidSlideTracker(300, 500, PagerFrame(0, Shades[0], false), [(0, tiles, -3 * Second, null)]);
+        var time = 0L;
+        void Still(int page, double seconds)
+        {
+            var still = PagerFrame(time, Shades[page], false);
+            for (var until = time + At(seconds); time < until; time += Second / 4)
+            {
+                tracker.Repeat(still, time);
+            }
+        }
+        void Turn(int from, int to)
+        {
+            for (var edge = Pager.Right - 15; edge > Pager.Left; edge -= 15)
+            {
+                tracker.Frame(SlidingFrame(time, Shades[from], Shades[to], edge), time);
+                time += Second / 30;
+            }
+            tracker.Frame(PagerFrame(time, Shades[to], false), time);
+        }
+        Still(0, 4);
+        Turn(0, 1);
+        Still(1, 4);
+        Turn(1, 2);
+        Still(2, 2.5);
+        var previous = time - 20_000_000;
+        tracker.Input(previous);
+        Turn(2, 1);
+        Still(1, 0.7);
+        var next = time - 30_000_000;
+        tracker.Input(next);
+        Turn(1, 2);
+        Still(2, 4);
+        var state = Assert.Single(tracker.States());
+        // The two turns ended on the page they started from, with no slide taken between them.
+        Assert.Equal([0, 1, 2], state.Captures.Select(capture => capture.Slide));
+        Assert.Equal(4, state.Starts.Count);
+        Assert.Equal([previous, next], state.Inputs);
+        var show = AndroidSlideShow.Describe(new(AndroidSelfChangeKind.Picture, Pager), state, 0, time, [], [], [],
+            [(previous, Control("Previous offer", 20)), (next, Control("Next offer", 200))]);
+        Assert.Equal(["Previous offer", "Next offer"], show.Steps.Select(step => step.Label));
+    }
+
+    [Fact]
+    public void TheShowsOwnTimingLeavesOutGapsWithInputNearThemAndAllowsForItsSpread()
+    {
+        long[] starts = [At(0), At(4), At(8.2), At(12), At(13.02), At(17.02)];
+        // The gap from 12 to 13.02 s has an input in it, and so has the one after, which starts just after an input.
+        var rhythm = AndroidSlideShow.Rhythm(starts, [At(13), At(16.52)])!;
+        Assert.Equal(4.0, rhythm.Period, 3);
+        Assert.Equal(0.5, rhythm.Tolerance, 3);
+        var wide = AndroidSlideShow.Rhythm([At(0), At(3.5), At(8), At(12), At(15.5)], [])!;
+        Assert.Equal(3.75, wide.Period, 3);
+        Assert.Equal(0.5, wide.Tolerance, 3);
+        var loose = AndroidSlideShow.Rhythm([At(0), At(3), At(8), At(11), At(16)], [])!;
+        Assert.Equal(4.0, loose.Period, 3);
+        Assert.Equal(2.0, loose.Tolerance, 3);
+        Assert.Null(AndroidSlideShow.Rhythm([At(0), At(4)], [At(2)]));
+    }
+
+    /// <summary>
+    /// The pause check's restart, as the Dynamic Fixture's carousel showed it: tapped again, stepped by a tap on
+    /// Next 1.19 s later, then a tap elsewhere 3.53 s after that, and its own move 0.5 s after the tap. The move that says
+    /// it moves again is its own, 5.2 s after the restart, not the step.
+    /// </summary>
+    [Fact]
+    public void AShowStartedAgainMovesAgainByItsOwnMoveNotByALaterTapsStep()
+    {
+        var rhythm = new AndroidSlideRhythm(4.0, 0.5);
+        var again = At(100);
+        long[] starts = [At(87.8), At(101.203), At(105.221), At(109.229)];
+        long[] inputs = [At(88.4), again, At(101.191), At(104.717), At(105.9)];
+        var (moved, skipped) = AndroidSlideShow.MovedAgain(again, starts, inputs, [again], rhythm);
+        Assert.Equal(At(105.221), moved);
+        Assert.True(skipped);
+        // A move with no input before it is the show's own.
+        Assert.Equal((At(101.203), false), AndroidSlideShow.MovedAgain(again, starts, [again], [again], rhythm));
+        // Not known to move again by itself.
+        Assert.Equal(((long?)null, true), AndroidSlideShow.MovedAgain(again, [At(101.203)], inputs, [again], rhythm));
+    }
+
     private static AndroidQuietWatch.Item Item(long at, params (string Value, double Seconds)[] values)
     {
         var item = new AndroidQuietWatch.Item(AndroidSelfChangeKind.Text, Card);

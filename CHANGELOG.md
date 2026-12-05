@@ -1031,6 +1031,41 @@ Changes on `main` since 1.1.0, not yet released.
   is not counted as quiet, and when watching did not start again
   before testing ended, the report says the content's changes were
   not watched after that tap, so whether it stopped is unknown.
+- Seven fixes from the next Dynamic Fixture run, each a general rule.
+  A pause control whose words changed when it was tapped was not
+  taken as the show's control when Android reported the click with its
+  new words, or on a view whose bounds hold the control. Now the
+  click's source counts when its bounds, clipped to the window, hold
+  the control and the class matches where both are known, or when its
+  words match. When Android ties the click to another view but the
+  picture shows the show held still, the show is taken as paused and
+  is started again once its slides are done. The control is found
+  again by the innermost node of its class and view id whose bounds
+  hold it, not only by bounds equal to the model's box.
+  A step control was credited with a move the show made by its own
+  timing. The recorder now records each start of motion in a show's
+  area after a still spell of at least 0.3 s, even when two starts
+  come close together, and learns the show's own rhythm from the gaps
+  between starts with no input of the recorder's near them. A change
+  after a tap counts as the tap's only when it came soon after the
+  tap and sooner after the show's last move than its rhythm allows.
+  When showing a slide, a change due by the show's own timing is
+  neither credited to the tap nor counted against the control.
+  After the show was started again, the report said it moved again
+  when a later tap stepped it. Now it says so by the show's own first
+  move, and leaves out a change that followed a later input sooner
+  than the show's timing allows.
+  A pager's turn sent one content change as it started and none when
+  it ended, so the companion's tree kept the page before. The model's
+  screenshot of a slide was then matched to the old page's tree, and
+  touches inside the area hit the old page's buttons. Now, before a
+  slide is investigated and before input on a target inside an area
+  that moves by itself, the recorder asks the companion to read every
+  window again and uses the read only when it started after the
+  picture and the area stayed still until a picture after it. When no
+  such read comes, the slide is not investigated and the report says
+  why, and an input that goes ahead says its tree may be older than
+  the picture.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

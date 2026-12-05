@@ -88,6 +88,7 @@ public sealed partial class AndroidInteractionExploration
         _investigationSupported = () => companion.SupportsScreenInvestigation;
         _quietWatch = TimeSpan.FromSeconds(5);
         _speech = talkBack is null ? null : talkBack.RecentSpeech;
+        _requestTrees = async cancellation => await companion.RequestAccessibilityTreesAsync(cancellation).ConfigureAwait(false);
     }
 
     internal AndroidInteractionExploration(AndroidLivePreview preview, AndroidLiveTree tree, AndroidTalkBackSignals signals,

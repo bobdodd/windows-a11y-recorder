@@ -32,6 +32,20 @@ public sealed record AndroidSlideShowReport(IReadOnlyList<AndroidSlide> Slides, 
     /// they are taken to step the slides (inference).
     /// </summary>
     public IReadOnlyList<AndroidNavigationControl> Steps { get; init; } = [];
+    /// <summary>The show's own timing, from its motion with no input near it; null when it was not seen.</summary>
+    public AndroidSlideRhythm? Rhythm { get; init; }
+}
+
+/// <summary>
+/// A slide show's own timing: <see cref="Period"/>, the middle gap in seconds between starts of its motion with no
+/// recorder input near them, and <see cref="Tolerance"/>, how far its own moves were seen to stray from that, at least
+/// 0.5 s. A move that starts sooner after the show's previous move than the period less the tolerance came too soon to
+/// be the show's own.
+/// </summary>
+public sealed record AndroidSlideRhythm(double Period, double Tolerance)
+{
+    /// <summary>Gaps shorter than this, in seconds, are too soon for the show's own move.</summary>
+    public double TooSoon => Period - Tolerance;
 }
 
 /// <summary>A tap on a control whose label suggests it pauses moving content, and what followed it.</summary>
@@ -186,6 +200,10 @@ internal static class AndroidSlideShow
         }
 
         var slideChanges = changes.Select(change => change.TransitionStart).ToArray();
+        // Every start of motion, with the quiet watch's changes from before any input, and the show's own timing from them.
+        var starts = MotionStarts(item.Times.Where(time => state.Inputs.Count == 0 || time < state.Inputs[0]), state);
+        var rhythm = Rhythm(starts, state.Inputs);
+        var restarts = checks.Select(check => check.Again).OfType<long>().ToArray();
         if (focus.Count == 0)
         {
             lines.Add("TalkBack's focus was not seen on it, so whether it stops moving while TalkBack's focus is on it is not known.");
@@ -230,11 +248,17 @@ internal static class AndroidSlideShow
             }
             else if (check.Again is { } again)
             {
-                var moving = slideChanges.Concat(state.PendingChange is { } pending ? [pending] : []).Where(time => time > again).ToArray();
+                // Only a move of its own says it moves again: one that may be a later input's doing, as a tap on a step
+                // control is, does not.
+                var (moved, skipped) = MovedAgain(again, starts.Concat(state.PendingChange is { } pending ? [pending] : []).ToArray(),
+                    state.Inputs, restarts, rhythm);
+                long[] moving = moved is { } first ? [first] : [];
                 lines.Add($"The recorder tapped {check.Target} again to start it moving again" +
                     (check.AgainClick is { } click ? $"; Android reported a click (event {click})" : "; no Android click was matched") +
-                    (moving.Length > 0 ? $", and it moved again {AndroidWindowAppearance.Seconds((moving.Min() - again) / 1e9)} later (observation)." :
-                        $", and it had not moved again {AndroidWindowAppearance.Seconds(Math.Max(0, now - again) / 1e9)} later, when testing ended (observation)."));
+                    (moving.Length > 0 ? $", and it moved again {AndroidWindowAppearance.Seconds((moving[0] - again) / 1e9)} later (observation)." :
+                        $", and it had not moved again by itself {AndroidWindowAppearance.Seconds(Math.Max(0, now - again) / 1e9)} later, when testing ended (observation).") +
+                    (skipped ? " A change that followed a later input of the recorder's sooner than the show's own timing allows is not counted, " +
+                        "as that input may have caused it (inference from the timing)." : ""));
             }
         }
 
@@ -264,20 +288,117 @@ internal static class AndroidSlideShow
             Region = state.Region,
             Continuous = state.Continuous,
             Pause = pause,
-            Steps = StepControls(state, checks, controls ?? [])
+            Steps = StepControls(state, checks, controls ?? [], starts, rhythm),
+            Rhythm = rhythm
         };
 
         static string Slides(int[] numbers) => numbers.Length == 1 ? $"slide {numbers[0]}" :
             "slides " + string.Join(", ", numbers[..^1]) + $" and {numbers[^1]}";
     }
 
+    /// <summary>The least tolerance of a show's own timing, in seconds.</summary>
+    internal const double LeastTolerance = 0.5;
+
     /// <summary>
-    /// The controls outside the show's area whose direct tap was followed within 1 s by the start of a slide change,
-    /// other than a pause check's control. One distinct control per label and box.
+    /// Every start of motion seen in the show's area, oldest first: the quiet watch's changes before any input, the
+    /// tracker's starts of motion and its slide changes. Starts less than <see cref="AndroidSlideTracker.MotionStill"/>
+    /// apart are one.
+    /// </summary>
+    internal static IReadOnlyList<long> MotionStarts(IEnumerable<long> watched, AndroidSlideTrackState state)
+    {
+        var starts = new List<long>();
+        foreach (var time in watched.Concat(state.Starts).Concat(state.Changes.Select(change => change.TransitionStart)).Where(time => time > 0).Order())
+        {
+            if (starts.Count == 0 || time - starts[^1] >= AndroidSlideTracker.MotionStill)
+            {
+                starts.Add(time);
+            }
+        }
+        return starts;
+    }
+
+    /// <summary>
+    /// The show's own timing from <paramref name="starts"/>: the gaps between starts next to each other with no
+    /// input from just before the first (within <see cref="AndroidInvestigationPicture.InputLead"/>) to the second, so
+    /// neither may be an input's doing. The period is their middle gap; the tolerance is twice the middle distance of the
+    /// gaps from it, at least 0.5 s. Null when no such gap was seen.
+    /// </summary>
+    internal static AndroidSlideRhythm? Rhythm(IReadOnlyList<long> starts, IReadOnlyList<long> inputs)
+    {
+        var gaps = new List<double>();
+        for (var at = 1; at < starts.Count; at++)
+        {
+            var (from, to) = (starts[at - 1], starts[at]);
+            if (!inputs.Any(input => input >= from - AndroidInvestigationPicture.InputLead && input <= to))
+            {
+                gaps.Add((to - from) / 1e9);
+            }
+        }
+        if (gaps.Count == 0)
+        {
+            return null;
+        }
+        var period = Middle(gaps);
+        var spread = Middle(gaps.Select(gap => Math.Abs(gap - period)).ToArray());
+        return new(period, Math.Max(LeastTolerance, 2 * spread));
+
+        static double Middle(IReadOnlyList<double> values)
+        {
+            var ordered = values.Order().ToArray();
+            return ordered.Length % 2 == 1 ? ordered[ordered.Length / 2] : (ordered[ordered.Length / 2 - 1] + ordered[ordered.Length / 2]) / 2;
+        }
+    }
+
+    /// <summary>
+    /// Whether the motion that started at <paramref name="change"/> may be the doing of the input at
+    /// <paramref name="input"/>: it started within <see cref="AndroidInvestigationPicture.InputLead"/> after it, and,
+    /// when the show's own timing is known, sooner than <see cref="AndroidSlideRhythm.TooSoon"/> after the show last
+    /// moved or was started again (<paramref name="restarts"/>), so too soon to be the show's own move. A move due by
+    /// the show's own timing that happens to follow an input is not the input's. When the timing or an earlier move is
+    /// not known, nearness alone decides.
+    /// </summary>
+    internal static bool InputCaused(long input, long change, IReadOnlyList<long> starts, IReadOnlyList<long> restarts,
+        AndroidSlideRhythm? rhythm)
+    {
+        if (change <= input || change - input > AndroidInvestigationPicture.InputLead)
+        {
+            return false;
+        }
+        if (rhythm is null)
+        {
+            return true;
+        }
+        var earlier = starts.Where(time => time <= change - AndroidSlideTracker.MotionStill).Concat(restarts.Where(time => time < change))
+            .Select(time => (long?)time).Max();
+        return earlier is not { } last || (change - last) / 1e9 < rhythm.TooSoon;
+    }
+
+    /// <summary>
+    /// The first start of motion after the tap at <paramref name="again"/> that started the show again and that no later
+    /// input of the recorder's may have caused (see <see cref="InputCaused"/>), so a move of the show's own; and whether
+    /// an earlier start was passed over as a later input's doing.
+    /// </summary>
+    internal static (long? Moved, bool Skipped) MovedAgain(long again, IReadOnlyList<long> starts, IReadOnlyList<long> inputs,
+        IReadOnlyList<long> restarts, AndroidSlideRhythm? rhythm)
+    {
+        var later = inputs.Where(input => input > again && Math.Abs(input - again) > SameInput).ToArray();
+        var following = starts.Where(time => time > again).Order().ToArray();
+        var own = following.Where(time => !later.Any(input => InputCaused(input, time, starts, restarts, rhythm))).Select(time => (long?)time)
+            .FirstOrDefault();
+        return (own, following.Length > 0 && (own is null || following[0] < own));
+    }
+
+    /// <summary>
+    /// The controls outside the show's area whose direct tap was followed by a start of motion in its area that may be
+    /// the tap's doing (see <see cref="InputCaused"/>), other than a pause check's control. One distinct control per
+    /// label and box.
     /// </summary>
     internal static IReadOnlyList<AndroidNavigationControl> StepControls(AndroidSlideTrackState state,
-        IReadOnlyList<AndroidPauseCheck> checks, IReadOnlyList<(long Time, AndroidNavigationControl Control)> controls)
+        IReadOnlyList<AndroidPauseCheck> checks, IReadOnlyList<(long Time, AndroidNavigationControl Control)> controls,
+        IReadOnlyList<long>? starts = null, AndroidSlideRhythm? rhythm = null)
     {
+        starts ??= MotionStarts([], state);
+        var restarts = checks.Select(check => check.Again).OfType<long>().ToArray();
         var region = state.Region;
         // A pause check's taps are known by its control where it has one, as two taps can carry the same phone time.
         bool PauseTap(long time, AndroidNavigationControl control) => checks.Any(check => check.Control is { } pause ?
@@ -288,7 +409,7 @@ internal static class AndroidSlideShow
             var x = (control.Box.Left + control.Box.Right) / 2;
             var y = (control.Box.Top + control.Box.Bottom) / 2;
             if (PauseTap(time, control) || (x >= region.Left && x < region.Right && y >= region.Top && y < region.Bottom) ||
-                !state.Changes.Any(change => change.TransitionStart > time && change.TransitionStart - time <= AndroidInvestigationPicture.InputLead))
+                !starts.Any(change => InputCaused(time, change, starts, restarts, rhythm)))
             {
                 continue;
             }
@@ -354,6 +475,9 @@ internal static class AndroidSlideShow
         }
         return samples == 0 ? null : (double)differ / samples;
     }
+
+    /// <summary>Inputs this close together are one, as the tap that started the show again is also among the inputs.</summary>
+    private const long SameInput = 50_000_000;
 
     private const double SameSlide = 0.2;
     private const double ClearlyBetter = 0.1;

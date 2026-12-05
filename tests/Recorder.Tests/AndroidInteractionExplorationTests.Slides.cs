@@ -98,6 +98,99 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ASlideWhoseTurnSendsNoTreeIsMatchedToATreeReadAgainWhileItIsStill()
+    {
+        // Run 115204: a pager's turn sent one content change as it started and none at its end, so the tree kept the slide
+        // before and the second slide's own button was missed. The tree is read again while the area is still on a slide.
+        var app = new SlideApp { StaleTrees = true };
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Publish };
+        modes.Switched = _ => app.Publish();
+        var service = app.Rig.Service(() => throw new InvalidOperationException());
+        var testing = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            testing = true;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                app.Tap(point);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                app.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", app.Phone + 5_000_000)));
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            app.Advance(testing ? 250_000_000 : 500_000_000);
+            await Task.Delay(15, token);
+        });
+        var requests = 0;
+        service.ConfigureTreeRequests(_ =>
+        {
+            requests++;
+            app.Publish();
+            return Task.CompletedTask;
+        });
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
+            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var status = $"{report.Status} | {string.Join(" | ", report.Screens.Select(visit => $"{visit.Screen.Name}: " +
+            (visit.Input?.Status ?? visit.InputUnavailable)))} | {string.Join(" | ", graph.Describe())} | " +
+            string.Join(" | ", graph.Home.SlideShowNotes) + " ## " + string.Join(" | ", app.Taps);
+        Assert.True(requests > 0, status);
+        Assert.True(graph.Slides.Count == 3, status);
+        var second = Assert.Single(graph.Slides, slide => slide.SlideNumber == app.SecondSlideNumber(slide));
+        var visit = Assert.Single(report.Screens, entry => ReferenceEquals(entry.Screen, second));
+        Assert.True(visit.Discovery.Proposals?.Select(proposal => proposal.Label).SequenceEqual(["See events"]) == true, status);
+        Assert.True(graph.Screens.Count == 2 && ReferenceEquals(graph.Screens[1].FoundBy?.From, second), status);
+        Assert.All(report.Screens.Where(entry => entry.Screen.Relation == AndroidScreenRelation.Slide && !ReferenceEquals(entry.Screen, second)),
+            entry => Assert.StartsWith("No targets found inside the slide show's area", entry.InputUnavailable, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task APauseTapAndroidReportsOnAnotherViewStillHoldsTheShowAndTheShowIsStartedAgain()
+    {
+        // The click is reported on the row holding the three controls, without words, while the tap did stop the show.
+        var app = new SlideApp { PauseClickSource = Node(6, new(15, 395, 285, 445)) with { Parent = 0, ClassName = "android.widget.LinearLayout" } };
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Publish };
+        modes.Switched = _ => app.Publish();
+        var service = app.Rig.Service(() => throw new InvalidOperationException());
+        var testing = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            testing = true;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                app.Tap(point);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                app.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", app.Phone + 5_000_000)));
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            app.Advance(testing ? 250_000_000 : 500_000_000);
+            await Task.Delay(15, token);
+        });
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
+            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken);
+
+        var home = report.Graph!.Home;
+        var status = string.Join(" | ", home.SlideShowNotes);
+        Assert.Contains(home.SlideShowNotes, line => line.StartsWith("The tap meant for \"Pause slides\" was sent, but Android reported a click " +
+            "on another control", StringComparison.Ordinal));
+        Assert.Contains(home.SlideShowNotes, line => line.StartsWith("The recorder tapped \"Pause slides\" to stop it while its slides were " +
+            "investigated, and its area then stayed still", StringComparison.Ordinal) &&
+            line.Contains("Android's click was not tied to that control", StringComparison.Ordinal));
+        Assert.Contains(home.SlideShowNotes, line => line.StartsWith("Once its slides were investigated, the recorder tapped \"Pause slides\" " +
+            "again, and it moved again", StringComparison.Ordinal));
+        // The show is left moving, as it was found.
+        Assert.False(app.Paused, status);
+    }
+
+    [Fact]
     public void OnlyTheProposalsWhoseCentreIsInsideTheSlideAreaAreKeptForASlide()
     {
         var frame = new AndroidLivePreviewFrame(1, 300, 500, Paint()) { PhoneNanoseconds = Started };
@@ -149,6 +242,11 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Null(AndroidInteractionExploration.Locate(snapshot, pause));
         Assert.Equal(play.Bounds, AndroidInteractionExploration.LocateShowControl(snapshot, pause));
         Assert.Null(AndroidInteractionExploration.LocateShowControl(snapshot, pause with { Box = new(100, 300, 200, 340) }));
+        // Tapped at the model's box, which lies just inside the button, as on a phone.
+        var tapped = new AndroidNodeBounds(103, 402, 197, 438);
+        Assert.Equal(tapped, AndroidInteractionExploration.LocateShowControl(snapshot, pause with { Box = tapped }));
+        // A box reaching outside the button is not where it is.
+        Assert.Null(AndroidInteractionExploration.LocateShowControl(snapshot, pause with { Box = new(103, 402, 210, 438) }));
     }
 
     /// <summary>
@@ -240,7 +338,13 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             _lastSlide = Phone;
             Slide = to;
-            if (Current == "home")
+            if (Current == "home" && StaleTrees)
+            {
+                // As a pager turning its page: one content change as the turn starts, read before the page moved, and
+                // no event when it ends, so the companion's tree keeps the slide before until it is asked to read again.
+                Rig.Event(AndroidTalkBackSignals.ContentChanged, _card, Phone, contentChanges: 2);
+            }
+            else if (Current == "home")
             {
                 Publish();
                 Rig.Event(AndroidTalkBackSignals.ContentChanged, _card, Phone, contentChanges: 2);
@@ -248,6 +352,12 @@ public sealed partial class AndroidInteractionExplorationTests
         }
 
         public List<string> Taps { get; } = [];
+
+        /// <summary>When set, a slide's turn sends no tree, as a pager whose turn ends with no Android event.</summary>
+        public bool StaleTrees { get; init; }
+
+        /// <summary>When set, the node Android reports the pause control's click on, as an app whose click handler sits on another view.</summary>
+        public AndroidTreeNode? PauseClickSource { get; init; }
         public int Joins { get; private set; }
 
         public void Tap(AndroidInteractionPoint point)
@@ -264,7 +374,9 @@ public sealed partial class AndroidInteractionExplorationTests
                 Paused = !Paused;
                 _lastSlide = Phone;
                 Publish();
-                Rig.Event("TYPE_VIEW_CLICKED", _pause, Phone + 20_000_000);
+                // As Android does, the click is sent after the control's click handler ran, so it carries its new words.
+                Rig.Event("TYPE_VIEW_CLICKED", PauseClickSource ?? (_pause with { Text = Paused ? "Play slides" : "Pause slides" }),
+                    Phone + 20_000_000);
             }
             else if (Hit(_previous))
             {
@@ -315,7 +427,9 @@ public sealed partial class AndroidInteractionExplorationTests
         public static AndroidScreenDiscovery Discover(AndroidInteractionSnapshot snapshot)
         {
             var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable).ToArray();
-            return new(buttons.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+            // A model's box lies a little inside the control's bounds, as on a phone, not on them.
+            return new(buttons.Select(node => Proposal(node.Text, new(node.Bounds.Left + 3, node.Bounds.Top + 2, node.Bounds.Right - 3,
+                    node.Bounds.Bottom - 2))).ToArray(),
                 new("Fixture tree", buttons.Select(Match).ToArray()), null);
         }
     }

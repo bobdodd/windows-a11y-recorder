@@ -36,6 +36,32 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public void AToggleWhoseTappedBoxIsInsideItsBoundsIsTheShowControlAfterItsWordsChanged()
+    {
+        // The stored box is the model's box trimmed to the control, so it lies inside the control's bounds without
+        // equalling them; the click carries the toggle's words after the tap.
+        var pause = new AndroidNavigationControl("PAUSE SLIDES", new(383, 1094, 697, 1183))
+        {
+            ClassName = "android.widget.Button", Text = "PAUSE SLIDES"
+        };
+        var window = new AndroidNodeBounds(0, 0, 1080, 2404);
+        Assert.True(AndroidInteractionExploration.IsControl(Click(Node(2, new(373, 1082, 707, 1199)) with
+        {
+            ClassName = "android.widget.Button", Text = "PLAY SLIDES"
+        }), pause, window));
+        // A container of another class round the same place is not the control.
+        Assert.False(AndroidInteractionExploration.IsControl(Click(Node(1, new(39, 1082, 1041, 1199)) with
+        {
+            ClassName = "android.widget.LinearLayout"
+        }), pause, window));
+        // A control of the same class beside it does not hold the box.
+        Assert.False(AndroidInteractionExploration.IsControl(Click(Node(3, new(707, 1082, 1041, 1199)) with
+        {
+            ClassName = "android.widget.Button", Text = "NEXT SLIDE"
+        }), pause, window));
+    }
+
+    [Fact]
     public void AnAreaIsHeldByTheSlideRegionOnlyWhenAtLeastHalfOfItIsInside()
     {
         var region = new AndroidNodeBounds(15, 260, 285, 390);
