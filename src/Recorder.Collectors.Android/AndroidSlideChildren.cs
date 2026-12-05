@@ -60,12 +60,21 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     internal sealed record InheritedWatch(AndroidQuietWatch Watch, string From, AndroidNodeBounds? Held);
 
-    /// <summary>Takes a parent's quiet watch for a child slide, and follows its slide shows as the parent did.</summary>
+    /// <summary>
+    /// Takes a parent's quiet watch for a child slide, and follows its slide shows as the parent did. Nothing followed
+    /// them between the watch's last look and this slide's start, as while the model looked at the slide, so how long
+    /// each has been still is not known: its quiet is counted from now, and it is not taken to have stopped until it has
+    /// been followed still for as long as a stopped show is. The show the recorder's tap holds still is not counted from
+    /// now, as the recorder saw it stay still. Each item's last change is kept as seen, so the tracker's settle time is
+    /// not lengthened by a change that was not seen.
+    /// </summary>
     private void Inherit(InvestigationViewport viewport, AndroidInteractionSnapshot start, InheritedWatch inherited)
     {
         viewport.SetWatch(inherited.Watch, inherited.Held);
         if (start.Frame is { } frame)
         {
+            viewport.FollowedFrom(_preview.Current.Frame?.ShownPhoneNanoseconds ?? frame.ShownPhoneNanoseconds ?? frame.PhoneNanoseconds ?? 0,
+                inherited.Held);
             _preview.TrackSlides(inherited.Watch.SlideItems(frame.Width, frame.Height,
                 start.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)));
         }

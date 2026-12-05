@@ -1066,6 +1066,35 @@ Changes on `main` since 1.1.0, not yet released.
   such read comes, the slide is not investigated and the report says
   why, and an input that goes ahead says its tree may be older than
   the picture.
+- Four fixes from the run after that, each a general rule.
+  When the swipe pass had no starting TalkBack focus and every target
+  was on a slide or page that had moved on, the pass was given up with
+  no reason. Now the recorder waits with no input for the first such
+  target's slide or page, touches the target to put the focus on it
+  and swipes from there. When the slide or page is not shown again,
+  the report says so and how long it waited.
+  A slide's quiet watch, taken from its parent screen's, counted the
+  show as still since the parent's last look, which could be well
+  before the slide's investigation started, as while the model looked
+  at the slide. A show that had only moved on was then taken as
+  stopped, and its target was not waited for. Each moving item's quiet
+  is now counted from the slide's start, except for a show the
+  recorder's tap holds still. Its last change is still the one seen,
+  so the slide tracker's settle time does not grow. While waiting for a slide or page,
+  content seen still for as long as a stopped show is is no longer
+  waited for.
+  Inside an area that moves by itself, Explore by Touch's result is
+  now read as soon as a tree shows it, not after the usual settle
+  time, so a slide that starts to move soon after the touch does not
+  carry the focused item off the point before it is read.
+  The Tab check after the pass sent a fixed number of keys, counted
+  from the order the pass found, to reach the stop before a target.
+  Content that changes by itself can add a stop to that order, and
+  move input focus with no key. The check now sends one key at a time
+  and reads focus after each, goes on past stops the pass had not
+  found and from wherever focus lands, sends at most two full rounds
+  of the order, and says how many keys reached stops the pass had not
+  found.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

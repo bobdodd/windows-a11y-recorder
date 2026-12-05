@@ -39,33 +39,38 @@ public sealed partial class AndroidInteractionExploration
             {
                 var opening = attempt == 0 ? "Checked again by Tab after the pass: " : "Tried once more: ";
                 current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
-                var at = Focused(viewport, current) is { } focused ? order.ToList().IndexOf(focused) : -1;
-                if (at < 0)
-                {
-                    row.Tab.Add(opening + "input focus was not on a stop the pass had reached, so the Tab keys that lead to it were " +
-                        "not known and it was not tabbed to again (observation from the tree).");
-                    break;
-                }
-                // Tab keys to the stop just before the target; it may be on a slide or page that is not shown.
-                var keys = ((target - 1 - at) % order.Count + order.Count) % order.Count;
+                // Tab keys, one at a time, until input focus is on the stop just before the target, which may be on a slide or
+                // page that is not shown. Focus is read after each key, so a stop the pass did not find, as a button on other
+                // content that changes by itself, is passed by, and focus that moves with no key, as when the focused button's
+                // slide goes away, is followed from where it lands. Two full rounds of the pass's order is the most sent.
                 progress?.Report($"Checking {TargetName(row)} again by Tab once its slide or page is shown. Leave the phone untouched.");
                 var lost = false;
-                for (var step = 0; step < keys && !lost; step++)
+                int keys = 0, unknown = 0;
+                var most = 2 * order.Count;
+                while (!lost && Focused(viewport, current) != before && keys < most)
                 {
                     var sent = await TabKeyAsync(viewport, current, modes, $"Tab to the stop before {TargetName(row)}", token)
                         .ConfigureAwait(false);
                     lost = sent is null;
-                    current = sent?.After ?? current;
+                    if (sent is { } done)
+                    {
+                        keys++;
+                        current = done.After;
+                        unknown += Focused(viewport, current) is { } stop && !order.Contains(stop) ? 1 : 0;
+                    }
                 }
+                var way = unknown == 0 ? "" : $"{Plural(unknown, "Tab key")} on the way reached {(unknown == 1 ? "a stop" : "stops")} the pass " +
+                    $"had not found, as on content that changes by itself, and the recorder went on past {(unknown == 1 ? "it" : "them")}; ";
                 if (lost || Focused(viewport, current) != before)
                 {
-                    row.Tab.Add(opening + $"{(lost ? "a Tab key could not be sent" : "the Tab keys did not lead to the stop before it in the order the pass found")}, " +
-                        "so it was not tabbed to again (observation from the tree).");
+                    row.Tab.Add(opening + way + (lost ? "a Tab key could not be sent, so it was not tabbed to again (observation from the tree)." :
+                        $"{Plural(keys, "Tab key")}, two full rounds of the order the pass found, did not lead to the stop before it, so it " +
+                            "was not tabbed to again (observation from the tree)."));
                     break;
                 }
                 var (back, seconds, _) = await SlideBackAsync(viewport, current, box, [row], progress, token).ConfigureAwait(false);
                 current = await VerifyAsync(viewport, back.Cursor, token).ConfigureAwait(false);
-                var waited = seconds is { } wait ? $"the recorder waited {wait:0.0} s, with no input, for the slide or page that holds it; " : "";
+                var waited = way + (seconds is { } wait ? $"the recorder waited {wait:0.0} s, with no input, for the slide or page that holds it; " : "");
                 if (viewport.Shown(row) is null)
                 {
                     row.Tab.Add(opening + $"{waited}it was not shown on screen, so it was not tabbed to (observation from the tree).");

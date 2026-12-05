@@ -1242,6 +1242,27 @@ from the plan listed at the end.
   on the carousel (rhythm 4.01 s), credits Previous offer and Next
   offer on the pager, and finds the carousel moving again 5.2 s after
   its restart.
+- **Fixes after run 130522 (2026-12-05).** Four faults showed, each
+  fixed as a general rule. The swipe pass had no starting TalkBack
+  focus and no target shown to touch for one, as the model took about
+  7 s to look at the slide and the pager moved off its only target;
+  the recorder now waits for the target's slide or page, touches the
+  target and swipes from there, and says why when it is not shown
+  again. A slide's inherited watch counted each show's quiet from the
+  parent's last look, so a show that had moved on was taken as stopped
+  and its target was not waited for; each item's quiet now counts from
+  the slide's start, except for a show the recorder's tap holds still,
+  and a wait for a slide or page ends when the content has been seen
+  still for as long as a stopped show is. Explore by Touch put the
+  focus on a slide's button, but the slide moved within a second and
+  the read after the usual settle time found the button off the point;
+  inside an area that moves by itself the result is now read as soon
+  as a tree shows it. The Tab check after the pass sent a fixed number
+  of keys, and a carousel button the pass had not found, then a focus
+  jump with no key, left it on the wrong stop; it now sends one key at
+  a time, reads focus after each, goes on past unknown stops and from
+  wherever focus lands, sends at most two rounds of the order, and
+  counts the unknown stops in the report.
 - **Tests.** `AndroidNavigationGraphTests` covers slide nodes, their
   names, routes through Show and Leave steps and the report lines.
   An exploration test walks a show of three slides with Previous,

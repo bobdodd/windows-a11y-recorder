@@ -816,6 +816,270 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// Run 130522: the only target is on a slide, and Explore by Touch tests it once its slide is shown again; the slide
+    /// then moves on and takes TalkBack's focus with it, so the swipe pass has no starting focus and no target shown to
+    /// touch for one. The recorder waits with no input for the target's slide, touches the target to put the focus on it
+    /// and swipes from there, rather than giving up the pass.
+    /// </summary>
+    [Fact]
+    public async Task WhenNoTargetIsShownForTheSwipesStartTheRecorderWaitsForItsSlideAndTouchesIt()
+    {
+        var screen = new FixtureRunScreen(slideButton: true);
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Events.Text, screen.Events.Bounds)],
+            new("Fixture tree", [Match(screen.Events)]));
+        var modes = new ModeRig();
+        var waiting = false;
+        var movedOn = false;
+        var touches = 0;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            screen.Phone += 1_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                touches++;
+                screen.Rig.Event(AndroidInteractionExploration.ExploreStart, null, screen.Phone + 10_000_000);
+                if (screen.SwipeOrder().FirstOrDefault(node => AndroidInteractionInventory.Contains(node.Bounds,
+                    new(point.X, point.Y, point.X + 1, point.Y + 1)) && node.Clickable) is { } touched)
+                {
+                    screen.FocusOn(touched);
+                }
+                screen.Rig.Event(AndroidInteractionExploration.ExploreEnd, null, screen.Phone + 30_000_000);
+                if (waiting && !movedOn)
+                {
+                    // The carousel moves on from the button's slide once Explore by Touch has tested it.
+                    waiting = false;
+                    movedOn = true;
+                    screen.Advance(2_000_000_000);
+                }
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                screen.Tap(point);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 5_000_000));
+        }, () => modes, _ => Task.CompletedTask, (right, _, _) =>
+        {
+            screen.Phone += 1_000_000;
+            var started = screen.Phone + 5_000_000;
+            var order = screen.SwipeOrder();
+            var from = Array.FindIndex(order, node => node.Index == screen.Focus);
+            var to = from + (right ? 1 : -1);
+            if (from >= 0 && to >= 0 && to < order.Length)
+            {
+                screen.FocusOn(order[to]);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            screen.Advance(waiting ? 250_000_000 : modes.Changes.Count == 0 && ++waits <= 7 ? 500_000_000 : 0);
+            await Task.Delay(15, token);
+        });
+        var progress = new SynchronousProgress(message => waiting |= message.StartsWith("Waiting up to ", StringComparison.Ordinal));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, progress, TestContext.Current.CancellationToken);
+
+        var events = report.Findings.Single();
+        var status = report.Swipe + " | " + string.Join(" | ", events.Swipe);
+        Assert.True(movedOn, status);
+        Assert.False(report.Swipe.StartsWith("Unavailable", StringComparison.Ordinal), status);
+        Assert.True(report.Swipe.Contains("There was no single starting TalkBack focus in the app, so the recorder put it on \"See events\" " +
+            "by Explore by Touch at ", StringComparison.Ordinal) && report.Swipe.Contains(" before the first swipe once the recorder had " +
+            "waited ", StringComparison.Ordinal) && report.Swipe.Contains(", with no input, for the slide or page that holds ", StringComparison.Ordinal),
+            status);
+        // Once by the Explore pass and once for the swipes' start.
+        Assert.True(touches >= 2, status);
+    }
+
+    /// <summary>
+    /// Run 130522: Explore by Touch put TalkBack's focus on a button on a carousel's slide, and the tree then showed it
+    /// focused at the touched point, but the slide began to slide away within a second, before the usual settle time
+    /// ended, and the read after it found the button off the point. Inside an area that moves by itself, the touch's
+    /// result is read as soon as a tree shows it, so the button is reached.
+    /// </summary>
+    [Fact]
+    public async Task ATouchOnASlideIsReadBeforeTheSlideMovesTheFocusedButtonOffThePoint()
+    {
+        var screen = new FixtureRunScreen(slideButton: true);
+        var touched = false;
+        var slid = 0;
+        var service = screen.Rig.Service(() => throw new InvalidOperationException(), _ =>
+        {
+            // The usual settle time: the slide starts to move away 0.9 s after the touch.
+            if (touched)
+            {
+                touched = false;
+                slid++;
+                screen.SlideEventsAway(900_000_000, -150);
+            }
+            return Task.CompletedTask;
+        });
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(screen.Events.Text, screen.Events.Bounds),
+            Proposal(screen.Pause.Text, screen.Pause.Bounds)], new("Fixture tree", [Match(screen.Events), Match(screen.Pause)]));
+        var modes = new ModeRig();
+        var waiting = false;
+        var explored = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            screen.Phone += 1_000_000;
+            touched = false;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                screen.Rig.Event(AndroidInteractionExploration.ExploreStart, null, screen.Phone + 10_000_000);
+                if (screen.SwipeOrder().FirstOrDefault(node => AndroidInteractionInventory.Contains(node.Bounds,
+                    new(point.X, point.Y, point.X + 1, point.Y + 1)) && node.Clickable) is { } hit)
+                {
+                    screen.FocusOn(hit);
+                    touched = !explored && hit.Index == screen.Events.Index;
+                    explored |= touched;
+                }
+                screen.Rig.Event(AndroidInteractionExploration.ExploreEnd, null, screen.Phone + 30_000_000);
+            }
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                screen.Tap(point);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 5_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", screen.Phone + 5_000_000)));
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            screen.Advance(waiting ? 250_000_000 : modes.Changes.Count == 0 && ++waits <= 7 ? 500_000_000 : 0);
+            await Task.Delay(15, token);
+        });
+        var progress = new SynchronousProgress(message => waiting |= message.StartsWith("Waiting up to ", StringComparison.Ordinal));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, progress, TestContext.Current.CancellationToken);
+
+        var events = report.Findings.Single(finding => finding.Item.Label.Contains("See events", StringComparison.Ordinal));
+        var status = $"slid {slid} | {report.TalkBack} | " + string.Join(" | ", events.ExploreByTouch);
+        Assert.True(explored, status);
+        Assert.True(events.ExploreOutcome == AndroidReachOutcome.Reached, status);
+    }
+
+    /// <summary>
+    /// Run 130522: the Tab pass found its order while the carousel showed no button, and reached a pager's page buttons
+    /// while their pages were not shown. When the check after the pass tabbed to the stop before one, the carousel showed
+    /// its button: the first key reached it, a stop the pass had not found, and as the slide moved on, input focus went
+    /// back to the first stop with no key. Tabbing a fixed number of keys then ended on the wrong stop. Focus is read after
+    /// each key, so the keys go on past the button and from where focus lands, and the target is reached once shown.
+    /// </summary>
+    [Fact]
+    public async Task TheTabCheckGoesPastAStopThePassHadNotFoundAndFollowsFocusThatMovesByItself()
+    {
+        var screen = new FixtureRunScreen(slideButton: true, pageButtons: true);
+        // The model's screenshot shows the pager's second page and its button.
+        screen.Advance(3_000_000_000);
+        Assert.Equal(1, screen.Page);
+        var service = screen.Rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        AndroidTreeNode[] targets = [screen.Offers[1]];
+        var plan = AndroidProposalInputPlan.Build(start, targets.Select(target => Proposal(target.Text, target.Bounds)).ToArray(),
+            new("Fixture tree", targets.Select(Match).ToArray()));
+        var checking = false;
+        var buttonShown = false;
+        var jumped = 0;
+        var keys = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (keys++ == 0)
+                {
+                    // While the Tab pass finds its order, the carousel shows a slide with no button and the pager another
+                    // page, as on the phone.
+                    if (screen.EventsShown)
+                    {
+                        screen.ShowSlide(2);
+                    }
+                    if (screen.Page == 1)
+                    {
+                        screen.ShowPage(2);
+                    }
+                }
+                if (screen.InputFocus == screen.Events.Index && screen.EventsShown)
+                {
+                    // The slide moves on as the next key goes: its button goes, and Android puts input focus on the first stop.
+                    jumped++;
+                    screen.ShowSlide(2);
+                    screen.TabTo(screen.Pause);
+                }
+                AndroidTreeNode[] order = [screen.Pause, .. screen.EventsShown ? [screen.Events] : Array.Empty<AndroidTreeNode>(),
+                    .. screen.Offers];
+                var from = Array.FindIndex(order, node => node.Index == screen.InputFocus);
+                screen.TabTo(order[(from + 1) % order.Length]);
+            }
+        };
+        var waiting = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            screen.Phone += 1_000_000;
+            if (kind == AndroidInvestigationInput.Explore)
+            {
+                screen.Rig.Event(AndroidInteractionExploration.ExploreStart, null, screen.Phone + 10_000_000);
+                if (screen.SwipeOrder().FirstOrDefault(node => AndroidInteractionInventory.Contains(node.Bounds,
+                    new(point.X, point.Y, point.X + 1, point.Y + 1)) && node.Clickable) is { } touched)
+                {
+                    screen.FocusOn(touched);
+                }
+                screen.Rig.Event(AndroidInteractionExploration.ExploreEnd, null, screen.Phone + 30_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                screen.Phone + 5_000_000));
+        }, () => modes, _ => Task.CompletedTask, (right, _, _) =>
+        {
+            screen.Phone += 1_000_000;
+            var started = screen.Phone + 5_000_000;
+            var order = screen.SwipeOrder();
+            var from = Array.FindIndex(order, node => node.Index == screen.Focus);
+            var to = from + (right ? 1 : -1);
+            if (from >= 0 && to >= 0 && to < order.Length)
+            {
+                screen.FocusOn(order[to]);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
+        });
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            screen.Advance(waiting ? 250_000_000 : modes.Changes.Count == 0 && ++waits <= 7 ? 500_000_000 : 0);
+            await Task.Delay(15, token);
+        });
+        var progress = new SynchronousProgress(message =>
+        {
+            waiting |= message.StartsWith("Waiting up to ", StringComparison.Ordinal);
+            if (!checking && message.StartsWith("Checking ", StringComparison.Ordinal) && message.Contains(" again by Tab once ", StringComparison.Ordinal))
+            {
+                // As the check after the pass starts, the carousel turns to its slide with the button.
+                checking = true;
+                buttonShown = true;
+                screen.ShowSlide(1);
+            }
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, screen.Rig.Marker, progress, TestContext.Current.CancellationToken);
+
+        var checkedAgain = report.Findings.Where(finding => finding.Tab.Any(line => line.StartsWith("Checked again by Tab after the pass: ",
+            StringComparison.Ordinal))).ToArray();
+        var status = report.Status + " || " + report.Tab + " || " + string.Join(" || ", report.Findings.Select(finding => finding.Item.Label + ": " +
+            finding.TabOutcome + " :: " + string.Join(" | ", finding.Tab))) + " ## " + string.Join(" | ", report.QuietWatch?.Items.Select(item =>
+                $"{item.Name} {item.Bounds} moving {item.PeriodSeconds} {item.Kind}") ?? []) + " ## " + report.QuietWatch?.Summary;
+        Assert.True(buttonShown && jumped == 1, status);
+        Assert.True(checkedAgain.Length > 0, status);
+        Assert.True(checkedAgain.All(finding => finding.TabOutcome == AndroidReachOutcome.Reached), status);
+        Assert.True(checkedAgain.Any(finding => finding.Tab.Any(line => line.StartsWith("Checked again by Tab after the pass: 1 Tab key on " +
+            "the way reached a stop the pass had not found, as on content that changes by itself, and the recorder went on past it; ",
+            StringComparison.Ordinal))), status);
+    }
+
+    /// <summary>
     /// As above, but each time the check after the pass swipes left from the button, its slide moves on before the focus
     /// can move: the check is tried once more when the slide comes round again, and when the slide moves on again the
     /// button is not tested by swipe, with the reason, rather than not reached.
@@ -1180,7 +1444,10 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.Contains("Investigation finished", report.Status);
         var finding = Assert.Single(report.Findings);
-        Assert.Equal([true], explored);
+        // One Explore by Touch for its own test, and one to give the TalkBack swipe pass its start: with no other target
+        // on the screen, the swipes start from it, once its slide is shown again. This screen gives TalkBack no focus.
+        Assert.Equal([true, true], explored);
+        Assert.Contains("Explore by Touch on 1 target did not give a single TalkBack focus to start from", report.Swipe, StringComparison.Ordinal);
         Assert.Equal([true], tapped);
         Assert.Equal(1, screen.EventsTaps);
         Assert.Contains(finding.ExploreByTouch, line => line.StartsWith("The recorder waited ", StringComparison.Ordinal) &&

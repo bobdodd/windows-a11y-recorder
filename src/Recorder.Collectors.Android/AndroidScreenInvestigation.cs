@@ -445,8 +445,15 @@ public sealed partial class AndroidInteractionExploration
                         var exploreCounts = targets.Select(target => target.Explore.Count).ToArray();
                         _lastAction = $"Explore by Touch at ({point.X}, {point.Y})";
                         talkBack = $"{sent} completed point samples; {reached} mapped focus observations. Pass interrupted.";
-                        await _settle(token).ConfigureAwait(false);
-                        phase = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+                        // Inside an area that moves by itself, the touch's result is read as soon as a tree shows it: the area
+                        // can move the focused item off the point before the usual settle time ends.
+                        var touchedAt = point;
+                        phase = viewport.MostlyMoving(box) ?
+                            await QuickSettleAsync(viewport, before, (after, seen) => ExploreGesture(seen, reply.Started, before.App.Window.Id) &&
+                                VerifiedFocus(after, before, seen, reply.Started, explore: true, compareLayer: !modelProposalsOnly) is { } quick &&
+                                AndroidInteractionInventory.Contains(quick.Node.Bounds, new(touchedAt.X, touchedAt.Y, touchedAt.X + 1, touchedAt.Y + 1)),
+                                token).ConfigureAwait(false) :
+                            await SettledAsync(viewport, before, token).ConfigureAwait(false);
                         var events = Events(before);
                         var observedExplore = ExploreGesture(events, reply.Started, before.App.Window.Id);
                         if (observedExplore)
@@ -2433,6 +2440,27 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>The areas the quiet watch saw changing by themselves, left out of every picture comparison.</summary>
         public IReadOnlyList<AndroidNodeBounds> WatchedAreas { get; private set; } = [];
+
+        private long _followedFrom;
+        private AndroidNodeBounds? _held;
+
+        /// <summary>
+        /// Marks the watch as taken from another investigation, with its moving content followed again from phone time
+        /// <paramref name="from"/> only, but for the content inside <paramref name="held"/>, which the recorder's tap holds still.
+        /// </summary>
+        public void FollowedFrom(long from, AndroidNodeBounds? held)
+        {
+            _followedFrom = from;
+            _held = held;
+        }
+
+        /// <summary>
+        /// The phone time from which the quiet of the moving content in <paramref name="area"/> is counted: its last change,
+        /// or when it was followed again after a time nothing followed it, whichever is later. Quiet that was not seen
+        /// is not counted.
+        /// </summary>
+        public long QuietSince(AndroidNodeBounds area, long lastChange) =>
+            _held is { } held && HeldInside(area, held) ? lastChange : Math.Max(lastChange, _followedFrom);
 
         /// <summary>
         /// Takes the watch's nodes and regions. A watched node is known by its place, without its text or description,

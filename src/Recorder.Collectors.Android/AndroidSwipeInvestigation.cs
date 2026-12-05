@@ -18,7 +18,7 @@ public sealed partial class AndroidInteractionExploration
         string? startNote = null;
         if (!SingleFocus(before))
         {
-            (before, startNote) = await StartFocusAsync(viewport, before, original, findings, proposalsOnly, token).ConfigureAwait(false);
+            (before, startNote) = await StartFocusAsync(viewport, before, original, findings, proposalsOnly, progress, token).ConfigureAwait(false);
         }
         if (!SingleFocus(before))
         {
@@ -611,23 +611,51 @@ public sealed partial class AndroidInteractionExploration
     /// off the screen or out of the tree, puts it on a target by Explore by Touch at the target's centre, as a tester
     /// would before swiping: a target with an Android node shown once in the current tree, outside the areas that change
     /// by themselves first, then from the top. Up to <see cref="StartFocusTries"/> targets are touched until a focus
-    /// event and the next tree show TalkBack's focus on the touched one. Returns the screen as last read and a sentence
-    /// saying what was done, or null for the sentence when there was no target to touch.
+    /// event and the next tree show TalkBack's focus on the touched one. When no target is shown, as when every target is
+    /// on a slide or page that moved on, the recorder waits with no input for the first such target's slide or page to be
+    /// shown again, as before a touch or a tap. Returns the screen as last read and a sentence saying what was done.
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, string? Note)> StartFocusAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot current, AndroidLiveTreeItems original, List<Finding> findings, bool proposalsOnly,
-        CancellationToken token)
+        IProgress<string>? progress, CancellationToken token)
     {
         var keys = findings.Select(finding => finding.Candidate.Item.NodeIndex).OfType<int>().Distinct()
             .Select(index => original.Nodes.FirstOrDefault(node => node.Index == index)).OfType<AndroidTreeNode>()
             .Select(node => viewport.StopKey(node, original.Nodes)).Distinct().ToArray();
-        var nodes = current.App.Items!.Nodes;
-        var choices = keys.Select(key => (Key: key, Found: nodes.Where(node => node.VisibleToUser && viewport.StopKey(node, nodes) == key)
-                .Take(2).ToArray()))
-            .Where(entry => entry.Found.Length == 1 && TryPoint(current, entry.Found[0].Bounds, out _))
-            .OrderBy(entry => viewport.MostlyMoving(entry.Found[0].Bounds))
-            .ThenBy(entry => entry.Found[0].Bounds.Top).ThenBy(entry => entry.Found[0].Bounds.Left)
-            .Take(StartFocusTries).ToArray();
+        (NodeKey Key, AndroidTreeNode[] Found)[] Choices(AndroidInteractionSnapshot snapshot)
+        {
+            var nodes = snapshot.App.Items!.Nodes;
+            return keys.Select(key => (Key: key, Found: nodes.Where(node => node.VisibleToUser && viewport.StopKey(node, nodes) == key)
+                    .Take(2).ToArray()))
+                .Where(entry => entry.Found.Length == 1 && TryPoint(snapshot, entry.Found[0].Bounds, out _))
+                .OrderBy(entry => viewport.MostlyMoving(entry.Found[0].Bounds))
+                .ThenBy(entry => entry.Found[0].Bounds.Top).ThenBy(entry => entry.Found[0].Bounds.Left)
+                .Take(StartFocusTries).ToArray();
+        }
+        var choices = Choices(current);
+        var waited = "";
+        if (choices.Length == 0)
+        {
+            // Every target may be on a slide or page that moved on while the model looked at the screen: wait for one.
+            var away = findings.FirstOrDefault(finding => finding.Candidate.Item.NodeIndex is not null &&
+                finding.Candidate.Item.Boxes.Count > 0 && SlideUnder(viewport, finding.Candidate.Item.Boxes[0]) is not null);
+            if (away is null)
+            {
+                return (current, "no target was shown on screen to touch for a start (observation from the tree)");
+            }
+            var (back, seconds, shown) = await SlideBackAsync(viewport, current, away.Candidate.Item.Boxes[0], [away], progress, token)
+                .ConfigureAwait(false);
+            current = await VerifyAsync(viewport, back.Cursor, token).ConfigureAwait(false);
+            choices = shown ? Choices(current) : [];
+            if (choices.Length == 0)
+            {
+                return (current, "no target was shown on screen to touch for a start" + (seconds is { } wait ?
+                    $", and the slide or page that holds {TargetName(away)} was not shown again in {AndroidWindowAppearance.Seconds(wait)} " +
+                        "of waiting with no input (observation from the tree and the picture)" : " (observation from the tree)"));
+            }
+            waited = $" once the recorder had waited {AndroidWindowAppearance.Seconds(seconds ?? 0)}, with no input, for the slide or page " +
+                $"that holds {TargetName(away)} to be shown again";
+        }
         var tried = 0;
         foreach (var (key, _) in choices)
         {
@@ -641,8 +669,8 @@ public sealed partial class AndroidInteractionExploration
             if (result.Landed && SingleFocus(current))
             {
                 return (current, $"There was no single starting TalkBack focus in the app, so the recorder put it on " +
-                    $"{(AndroidQuietWatch.Value(result.Target) is { Length: > 0 } text ? $"\"{text}\"" : "a node with no text")} by Explore by Touch at ({result.Point.X}, {result.Point.Y}) before the first swipe " +
-                    "(observation from the focus event and the tree).");
+                    $"{(AndroidQuietWatch.Value(result.Target) is { Length: > 0 } text ? $"\"{text}\"" : "a node with no text")} by Explore by Touch at ({result.Point.X}, {result.Point.Y}) before the first swipe" +
+                    $"{waited} (observation from the focus event and the tree).");
             }
         }
         return (current, tried == 0 ? null : $"Explore by Touch on {Plural(tried, "target")} did not give a single TalkBack focus " +

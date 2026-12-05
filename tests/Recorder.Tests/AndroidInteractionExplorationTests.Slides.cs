@@ -98,6 +98,68 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ASlideOfAShowThatCannotBePausedIsWaitedForWhenItMovedOnWhileTheModelLookedAtIt()
+    {
+        // Run 130522: the model looked at each slide for about 7 s, so the show had moved on when the slide's investigation
+        // started, and the slide's quiet watch, taken from Screen 1's, counted the show still since Screen 1's last look.
+        // The show was taken to have stopped, and the slide's button was not waited for. Its quiet is counted from the
+        // slide's start, so the recorder waits for the slide and tests the button. The show has no previous and next
+        // controls, so only the show itself moves its slides.
+        var app = new SlideApp(stepButtons: false) { PauseIgnored = true };
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Publish };
+        modes.Switched = _ => app.Publish();
+        var service = app.Rig.Service(() => throw new InvalidOperationException());
+        var testing = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            testing = true;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                app.Tap(point);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                app.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", app.Phone + 5_000_000)));
+        // Before any input, phone time moves for the first 5 waits only, 2.5 s, so how many waits fit in the watch's 500 ms
+        // on a busy machine does not change what the show did before Screen 1 was tested.
+        var watched = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            app.Advance(testing ? 250_000_000 : ++watched <= 5 ? 500_000_000 : 0);
+            await Task.Delay(15, token);
+        });
+        var looks = 0;
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            {
+                // After Screen 1, the model takes 8 s to look at each screen it is shown, 4 turns of the show.
+                if (looks++ > 0 && app.Current == "home")
+                {
+                    for (var step = 0; step < 16; step++)
+                    {
+                        app.Advance(500_000_000);
+                    }
+                }
+                return Task.FromResult(SlideApp.Discover(snapshot));
+            },
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
+            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var status = $"{report.Status} | {string.Join(" | ", report.Screens.Select(visit => $"{visit.Screen.Name}: " +
+            (visit.Input?.Status ?? visit.InputUnavailable) + " :: " + string.Join(" / ", visit.Input?.Findings.SelectMany(finding =>
+                finding.ExploreByTouch.Prepend(finding.Item.Label)) ?? [])))} | " + string.Join(" | ", graph.Home.SlideShowNotes) + " ## " +
+            string.Join(" | ", app.Taps);
+        var second = Assert.Single(graph.Slides, slide => slide.SlideNumber == app.SecondSlideNumber(slide));
+        var visit = Assert.Single(report.Screens, entry => ReferenceEquals(entry.Screen, second) && entry.Input is not null);
+        var events = Assert.Single(visit.Input!.Findings, finding => finding.Item.Label.Contains("See events", StringComparison.Ordinal));
+        Assert.True(events.ExploreByTouch.Any(line => line.StartsWith("The recorder waited ", StringComparison.Ordinal) &&
+            line.Contains(", with no input, for the slide or page that holds it to be shown again before testing it", StringComparison.Ordinal)),
+            status);
+        Assert.True(events.ExploreOutcome != AndroidReachOutcome.NotRun, status);
+    }
+
+    [Fact]
     public async Task ASlideWhoseTurnSendsNoTreeIsMatchedToATreeReadAgainWhileItIsStill()
     {
         // Run 115204: a pager's turn sent one content change as it started and none at its end, so the tree kept the slide
@@ -274,7 +336,12 @@ public sealed partial class AndroidInteractionExplorationTests
         private ulong _frame = 1;
         private long _tree = 1;
 
-        public SlideApp() => Publish();
+        /// <param name="stepButtons">When false, the show has no previous and next controls, as a show that only moves on by itself.</param>
+        public SlideApp(bool stepButtons = true)
+        {
+            StepButtons = stepButtons;
+            Publish();
+        }
 
         private static AndroidTreeNode Button(int index, AndroidNodeBounds box, string text, string id) => Node(index, box) with
         {
@@ -303,8 +370,8 @@ public sealed partial class AndroidInteractionExplorationTests
             if (Current == "home")
             {
                 AndroidTreeNode[] nodes = [Node(0, Viewport), _card with { Text = $"Slide {Slide + 1} of 3: {Names[Slide]}" },
-                    .. Slide == 1 ? [_join] : Array.Empty<AndroidTreeNode>(), _previous,
-                    _pause with { Text = Paused ? "Play slides" : "Pause slides" }, _next];
+                    .. Slide == 1 ? [_join] : Array.Empty<AndroidTreeNode>(), .. StepButtons ? [_previous] : Array.Empty<AndroidTreeNode>(),
+                    _pause with { Text = Paused ? "Play slides" : "Pause slides" }, .. StepButtons ? [_next] : Array.Empty<AndroidTreeNode>()];
                 Rig.Publish(++_tree, nodes: nodes, at: Phone);
             }
             else
@@ -360,6 +427,11 @@ public sealed partial class AndroidInteractionExplorationTests
         public AndroidTreeNode? PauseClickSource { get; init; }
         public int Joins { get; private set; }
 
+        /// <summary>When set, the pause control's tap is clicked but does not stop the show, as a show that cannot be paused.</summary>
+        public bool PauseIgnored { get; init; }
+
+        private bool StepButtons { get; }
+
         public void Tap(AndroidInteractionPoint point)
         {
             Taps.Add($"{point.X},{point.Y}@{Phone / 1_000_000}");
@@ -369,7 +441,11 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             bool Hit(AndroidTreeNode node) => point.X >= node.Bounds.Left && point.X < node.Bounds.Right &&
                 point.Y >= node.Bounds.Top && point.Y < node.Bounds.Bottom;
-            if (Hit(_pause))
+            if (Hit(_pause) && PauseIgnored)
+            {
+                Rig.Event("TYPE_VIEW_CLICKED", _pause, Phone + 20_000_000);
+            }
+            else if (Hit(_pause))
             {
                 Paused = !Paused;
                 _lastSlide = Phone;

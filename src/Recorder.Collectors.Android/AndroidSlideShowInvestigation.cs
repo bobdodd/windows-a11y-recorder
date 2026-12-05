@@ -72,7 +72,8 @@ public sealed partial class AndroidInteractionExploration
             return (current, null, false);
         }
         var now = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
-        if (!state.InTransition && now - state.LastChange > (long)(AndroidSlideShow.StopAfter(slide.Period) * 1e9))
+        var area = viewport.Watch!.Items[slide.Index].Bounds;
+        if (!state.InTransition && now - viewport.QuietSince(area, state.LastChange) > (long)(AndroidSlideShow.StopAfter(slide.Period) * 1e9))
         {
             return (current, null, false);
         }
@@ -94,9 +95,15 @@ public sealed partial class AndroidInteractionExploration
             token.ThrowIfCancellationRequested();
             current = VerifyScope(viewport, current.Cursor, false, null, null);
             var shown = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
-            if (!Away(current) && _preview.Slides().FirstOrDefault(entry => entry.Item == slide.Index) is { InTransition: false })
+            var followed = _preview.Slides().FirstOrDefault(entry => entry.Item == slide.Index);
+            if (!Away(current) && followed is { InTransition: false })
             {
                 return (current, Math.Max(0, shown - from) / 1e9, true);
+            }
+            // Content seen still for as long as a stopped show is has stopped: it is not waited for any longer.
+            if (followed is { InTransition: false } still && shown - viewport.QuietSince(area, still.LastChange) > (long)(AndroidSlideShow.StopAfter(slide.Period) * 1e9))
+            {
+                return (current, Math.Max(0, shown - from) / 1e9, false);
             }
             if (from > 0 && shown - from >= (long)(seconds * 1e9))
             {

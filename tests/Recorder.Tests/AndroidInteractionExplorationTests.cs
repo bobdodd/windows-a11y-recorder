@@ -3409,7 +3409,8 @@ public sealed partial class AndroidInteractionExplorationTests
             Publish(1);
         }
 
-        internal AndroidInteractionExploration Service(Func<CompanionNavigationReply> dispatch) =>
+        /// <param name="settle">The wait after an input, as the phone's settle time; by default no phone time passes.</param>
+        internal AndroidInteractionExploration Service(Func<CompanionNavigationReply> dispatch, Func<CancellationToken, Task>? settle = null) =>
             new(Preview, _tree, Signals, () => Ready, () => Input, _ => Display, (scope, point, _) =>
             {
                 Assert.Equal(App.Id, scope.Window.Id);
@@ -3417,7 +3418,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 Assert.Equal((125, 161, 300, 500, 0), (point.X, point.Y, point.Width, point.Height, point.Rotation));
                 Dispatched++;
                 return Task.FromResult(dispatch());
-            }, _ => Task.CompletedTask);
+            }, settle ?? (_ => Task.CompletedTask));
 
         internal void Publish(long index, bool overlay = false, IReadOnlyList<AndroidTreeNode>? nodes = null,
             long at = Started - 30_000_000, bool accessibilityFocused = false, AndroidNodeBounds? bounds = null,

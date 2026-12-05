@@ -1095,6 +1095,23 @@ slice's full test goes into a validation plan,
   and before input inside a watched area, and takes a read that
   started after the picture with the area still until a later
   picture; no companion change is needed.
+  Four more followed run 130522. `StartFocusAsync` takes the
+  progress reporter, and when no target is shown it calls
+  `SlideBackAsync` for the first target under a followed slide show
+  before touching, with a reason when the slide is not shown again.
+  `Inherit` calls `InvestigationViewport.FollowedFrom` with the
+  slide's start and the held area, and `SlideBackAsync` counts quiet
+  from `QuietSince`, the later of the item's `LastChange` and that
+  start, unless the item lies in the held area. Each item's
+  `LastChange` goes to the slide tracker as seen: set to the slide's
+  start, it counted the still time before the first change seen as a
+  gap inside a transition, so a show turning every 2 s never settled
+  again. `SlideBackAsync` also returns when the followed item has been
+  still for `StopAfter(period)` from `QuietSince`. The Explore pass uses `QuickSettleAsync` inside
+  an area where `MostlyMoving` holds, finishing when a verified focus
+  holds the touched point. `TabToShownAsync` sends `TabKeyAsync` one
+  key at a time until `Focused` is the stop before the target, up to
+  twice the order's length, counting stops not in the order.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

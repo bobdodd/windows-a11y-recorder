@@ -72,8 +72,26 @@ public sealed partial class AndroidInteractionExplorationTests
         /// </summary>
         public int EventsShift { get; private set; }
 
-        public FixtureRunScreen(bool pagesShareId = false, bool slideButton = false, bool drawnButton = false, int eventsShift = 0)
+        /// <summary>
+        /// When set, each of the pager's pages holds a real button, as See delivery, See gift cards and See discount on the
+        /// Dynamic Fixture's pager; the buttons of pages not shown stay in the tree, not visible to the user, as a pager
+        /// keeps its pages off the screen.
+        /// </summary>
+        public bool PageButtons { get; }
+        public static readonly AndroidNodeBounds PageButtonBox = new(120, 290, 180, 310);
+        /// <summary>The page buttons, the first page's first.</summary>
+        public AndroidTreeNode[] Offers { get; } = Enumerable.Range(0, 3).Select(page => Node(8 + page, PageButtonBox) with
         {
+            Text = $"See offer {page + 1}", Clickable = true, Focusable = true, ClassName = "android.widget.Button",
+            ViewId = $"fixture:id/see_offer_{page + 1}"
+        }).ToArray();
+        /// <summary>The node input focus is on, when a test moves it.</summary>
+        public int? InputFocus;
+
+        public FixtureRunScreen(bool pagesShareId = false, bool slideButton = false, bool drawnButton = false, int eventsShift = 0,
+            bool pageButtons = false)
+        {
+            PageButtons = pageButtons;
             EventsShift = eventsShift;
             PagesShareId = pagesShareId;
             SlideButton = slideButton;
@@ -83,8 +101,8 @@ public sealed partial class AndroidInteractionExplorationTests
             Show();
         }
 
-        public AndroidTreeNode[] Nodes() => Focus is null ? Items() :
-            Items().Select(node => node with { AccessibilityFocused = node.Index == Focus }).ToArray();
+        public AndroidTreeNode[] Nodes() => Focus is null && InputFocus is null ? Items() :
+            Items().Select(node => node with { AccessibilityFocused = node.Index == Focus, Focused = node.Index == InputFocus }).ToArray();
 
         private AndroidTreeNode[] Items() =>
         [
@@ -103,7 +121,8 @@ public sealed partial class AndroidInteractionExplorationTests
             .. EventsShown ? [EventsShift == 0 ? Events : Events with
             {
                 Bounds = new(SlideButtonBox.Left + EventsShift, SlideButtonBox.Top, SlideButtonBox.Right + EventsShift, SlideButtonBox.Bottom)
-            }] : Array.Empty<AndroidTreeNode>()
+            }] : Array.Empty<AndroidTreeNode>(),
+            .. PageButtons ? Offers.Select((offer, page) => offer with { VisibleToUser = page == Page }) : Array.Empty<AndroidTreeNode>()
         ];
 
         public bool EventsShown => SlideButton && Slide == 1;
@@ -121,6 +140,49 @@ public sealed partial class AndroidInteractionExplorationTests
             Focus = node.Index;
             Rig.Event(AndroidTalkBackSignals.Focus, node, Phone + 20_000_000);
             Rig.Publish(++_tree, nodes: Nodes(), at: Phone + 100_000_000, accessibilityFocused: true);
+        }
+
+        /// <summary>
+        /// The slide with the button starts to slide away: the next tree, read after <paramref name="nanoseconds"/>, has
+        /// the button still shown and still focused, <paramref name="shift"/> pixels from its place, as part way through
+        /// the slide's move. Its next turn is counted from then.
+        /// </summary>
+        public void SlideEventsAway(long nanoseconds, int shift)
+        {
+            Phone += nanoseconds;
+            _lastSlide = Phone;
+            EventsShift = shift;
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone, accessibilityFocused: Focus is not null);
+            Show();
+        }
+
+        /// <summary>Moves input focus to <paramref name="node"/>, with a focus event, as a Tab key does.</summary>
+        public void TabTo(AndroidTreeNode node)
+        {
+            Phone += 1_000_000;
+            InputFocus = node.Index;
+            Rig.Event(AndroidInteractionExploration.InputFocus, node, Phone + 20_000_000);
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone + 100_000_000);
+        }
+
+        /// <summary>The carousel shows slide <paramref name="slide"/> now, as its own timing or a step control does.</summary>
+        public void ShowSlide(int slide)
+        {
+            Phone += 1_000_000;
+            _lastSlide = Phone;
+            Slide = slide;
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone, accessibilityFocused: Focus is not null);
+            Show();
+        }
+
+        /// <summary>The pager shows page <paramref name="page"/> now, as its own timing does.</summary>
+        public void ShowPage(int page)
+        {
+            Phone += 1_000_000;
+            _lastPage = Phone;
+            Page = page;
+            Rig.Publish(++_tree, nodes: Nodes(), at: Phone, accessibilityFocused: Focus is not null);
+            Show();
         }
 
         public void Advance(long nanoseconds)
