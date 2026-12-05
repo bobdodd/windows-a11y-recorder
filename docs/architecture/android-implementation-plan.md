@@ -1041,6 +1041,20 @@ slice's full test goes into a validation plan,
   (`InputLead`) after an input, and which never changed for longer than
   1 s without a pause (`InResponse`), is reported in
   `InputResponseNotice`, not `MotionNotice`. Speech is tried first.
+  Every slide of a slide show is now a child screen of the screen it
+  is shown on (`AndroidSlideChildren.cs`), named "Screen N, slide show
+  S, slide K". Slides keep the parent's number and signature and are
+  not counted as screens. After the parent's own investigation, a show
+  stopped by its pause control is stopped again, and each slide is
+  shown, by a control the parent's direct tap was seen to step it with
+  (a slide change starting within 1 s), or by waiting for it, told by
+  the picture (`AndroidSlideShow.ShownSlide`). The model's proposals
+  inside the show's area only are then investigated by every pass. A
+  screen a slide opens is the slide's child; its route shows the slide
+  first. The show is started again at the end and checked to move. A
+  slide seen again within 1 s of the recorder's input no longer closes
+  the slide cycle. There is no swipe or scroll-action stepping, as the
+  companion has no such input.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

@@ -132,8 +132,24 @@ public sealed class AndroidScreenNode
     public bool OutsidePending => Relation == AndroidScreenRelation.Overlay && Panel is not null && OutsideTap is null &&
         Progress == AndroidScreenProgress.Investigated;
 
+    /// <summary>For a slide, the slide show's area on its parent screen, in phone pixels.</summary>
+    public AndroidNodeBounds? SlideArea { get; internal set; }
+
+    /// <summary>For a slide, its number in its show, in the order first seen, from 1.</summary>
+    public int SlideNumber { get; internal set; }
+
+    /// <summary>For a slide, which of its parent's slide shows it belongs to, from 1.</summary>
+    public int ShowNumber { get; internal set; }
+
+    /// <summary>For a slide, the crop of the show's area taken while it was shown.</summary>
+    public AndroidLivePreviewFrame? SlidePicture { get; internal set; }
+
+    /// <summary>For a screen with slide shows, what investigating each show's slides found, for the report.</summary>
+    public IReadOnlyList<string> SlideShowNotes { get; internal set; } = [];
+
     public string Name => Kind switch
     {
+        _ when Relation == AndroidScreenRelation.Slide && Parent is { } parent => $"{parent.Name}, slide show {ShowNumber}, slide {SlideNumber}",
         AndroidScreenKind.Dialog => $"Dialog {Number}",
         AndroidScreenKind.OutsideApp => $"Other app {Number}",
         _ when Relation == AndroidScreenRelation.Overlay => $"Overlay {Number}",
@@ -178,6 +194,12 @@ public sealed record AndroidNavigationControl(string Label, AndroidNodeBounds Bo
 public sealed record AndroidNavigationStep(AndroidNavigationMethod Method, string Action, AndroidScreenNode Expected)
 {
     public AndroidNavigationControl? Control { get; init; }
+
+    /// <summary>
+    /// For a step onto or off a slide: the slide. When <see cref="Expected"/> is the slide, the slide is shown in its
+    /// show's area; when it is the slide's parent, the step only leaves the slide, with no input.
+    /// </summary>
+    public AndroidScreenNode? Slide { get; init; }
 }
 
 /// <summary>The steps from where the phone is to the next screen to investigate, each checked on arrival.</summary>
@@ -199,6 +221,9 @@ public sealed class AndroidNavigationGraph
         [AndroidNavigationMethod.Touch, AndroidNavigationMethod.TalkBack, AndroidNavigationMethod.Keyboard];
 
     private readonly List<AndroidScreenNode> _screens = [];
+    // Slides are children of their parent screen, not screens of their own: they are never route targets, are not
+    // matched by signature, and are not counted with the screens.
+    private readonly List<AndroidScreenNode> _slides = [];
     private readonly Dictionary<string, AndroidScreenNode> _byKey = [];
     private readonly List<AndroidNavigationEdge> _edges = [];
     private readonly HashSet<(AndroidScreenNode, string, AndroidNavigationMethod)> _attempts = [];
@@ -249,6 +274,38 @@ public sealed class AndroidNavigationGraph
         return true;
     }
     public IReadOnlyList<AndroidScreenNode> Screens => _screens;
+
+    /// <summary>Every slide of every slide show, as a child of its parent screen, in the order added.</summary>
+    public IReadOnlyList<AndroidScreenNode> Slides => _slides;
+
+    /// <summary>
+    /// The node for slide <paramref name="number"/> of slide show <paramref name="show"/> on <paramref name="parent"/>,
+    /// added once. It shares its parent's signature, as the phone shows the same screen whichever slide is shown.
+    /// </summary>
+    public AndroidScreenNode Slide(AndroidScreenNode parent, int show, AndroidNodeBounds area, int number, AndroidLivePreviewFrame? picture)
+    {
+        if (_slides.FirstOrDefault(slide => ReferenceEquals(slide.Parent, parent) && slide.ShowNumber == show && slide.SlideNumber == number)
+            is { } known)
+        {
+            return known;
+        }
+        var slide = new AndroidScreenNode(parent.Number, parent.Signature, $"slide {number} of {parent.Label}")
+        {
+            Relation = AndroidScreenRelation.Slide,
+            Parent = parent,
+            SlideArea = area,
+            SlideNumber = number,
+            ShowNumber = show,
+            SlidePicture = picture,
+            LastWindow = parent.LastWindow
+        };
+        _slides.Add(slide);
+        return slide;
+    }
+
+    /// <summary>The node whose screen the phone shows when it is on <paramref name="screen"/>: a slide's parent, else the screen itself.</summary>
+    public static AndroidScreenNode Shown(AndroidScreenNode screen) =>
+        screen.Relation == AndroidScreenRelation.Slide && screen.Parent is { } parent ? parent : screen;
     public IReadOnlyList<AndroidNavigationEdge> Edges => _edges;
 
     /// <summary>The node for a screen the phone is on, added when no screen with the same signature is known.</summary>
@@ -524,9 +581,12 @@ public sealed class AndroidNavigationGraph
     public IReadOnlyList<AndroidScreenNode> PathTo(AndroidScreenNode screen)
     {
         var path = new List<AndroidScreenNode> { screen };
-        for (var at = screen; at.FoundBy is { } edge && path.Count <= _screens.Count; at = edge.From)
+        // A slide is reached by showing it on its parent screen.
+        static AndroidScreenNode? Before(AndroidScreenNode at) => at.FoundBy?.From ??
+            (at.Relation == AndroidScreenRelation.Slide ? at.Parent : null);
+        for (var at = screen; Before(at) is { } from && path.Count <= _screens.Count + _slides.Count; at = from)
         {
-            path.Insert(0, edge.From);
+            path.Insert(0, from);
         }
         return path;
     }
@@ -559,6 +619,12 @@ public sealed class AndroidNavigationGraph
             var steps = new List<AndroidNavigationStep>();
             for (var at = stack.Count - 1; at >= shared; at--)
             {
+                if (stack[at].Relation == AndroidScreenRelation.Slide && ReferenceEquals(stack[at].Parent, stack[at - 1]))
+                {
+                    // Leaving a slide for its parent screen needs no input: the phone already shows that screen.
+                    steps.Add(new(AndroidNavigationMethod.Touch, $"Leave {stack[at].Name}", stack[at - 1]) { Slide = stack[at] });
+                    continue;
+                }
                 // Back on a tab would leave the screen the tabs are on; a person taps the tab selected before instead.
                 // Where Back already went somewhere other than the screen below, a person uses a control there that
                 // is known to reach it.
@@ -571,7 +637,11 @@ public sealed class AndroidNavigationGraph
             }
             for (var at = shared; at < path.Count; at++)
             {
-                var edge = path[at].FoundBy!;
+                if (path[at].FoundBy is not { } edge)
+                {
+                    steps.Add(new(AndroidNavigationMethod.Touch, $"Show {path[at].Name}", path[at]) { Slide = path[at] });
+                    continue;
+                }
                 steps.Add(new(edge.Method, edge.Action, path[at]) { Control = edge.Control });
             }
             if (best is null || steps.Count < best.Steps.Count)
@@ -713,6 +783,25 @@ public sealed class AndroidNavigationGraph
                 line += " " + string.Join("; ", Activations.Select(method => $"{Word(method)}: {Word(Reach(screen, method))}")) + ".";
             }
             lines.Add(line);
+            lines.AddRange(screen.SlideShowNotes);
+            foreach (var slide in _slides.Where(slide => ReferenceEquals(slide.Parent, screen)))
+            {
+                var slideLine = $"{slide.Name}: a slide of {screen.Name}'s slide show {slide.ShowNumber}, shown in its area and " +
+                    $"investigated as a child of {screen.Name}; {Word(slide.Progress)}" + (slide.Note is { } slideNote ? $" ({slideNote})." : ".");
+                var slideStays = _edges.Where(edge => ReferenceEquals(edge.From, slide) && edge.StaysOnScreen).Select(edge => edge.Action).Distinct().Count();
+                var slideLeads = _edges.Where(edge => ReferenceEquals(edge.From, slide) && !edge.StaysOnScreen &&
+                    edge.Method is not (AndroidNavigationMethod.Launcher or AndroidNavigationMethod.Tester or AndroidNavigationMethod.WithoutInput))
+                    .Select(edge => edge.To).Distinct().ToArray();
+                if (slideStays > 0)
+                {
+                    slideLine += $" {Count(slideStays, "action")} stayed on it.";
+                }
+                if (slideLeads.Length > 0)
+                {
+                    slideLine += $" Leads to {string.Join(", ", slideLeads.Select(to => to.Name))}.";
+                }
+                lines.Add(slideLine);
+            }
         }
         foreach (var edge in _edges.Where(edge => edge.Unexpected))
         {
@@ -808,6 +897,11 @@ public sealed class AndroidNavigationGraph
                 relation = "reached only by the launcher entry, Back or the tester, so its place is not known";
             }
             lines.Add($"{Path(screen)}: {relation}.");
+            foreach (var slide in _slides.Where(slide => ReferenceEquals(slide.Parent, screen)))
+            {
+                lines.Add($"{Path(screen)} > slide show {slide.ShowNumber}, slide {slide.SlideNumber}: a slide of {screen.Name}'s slide " +
+                    "show, in its area; every slide is a child of the screen it is shown on (inference from the picture).");
+            }
         }
         return lines;
     }
@@ -837,6 +931,10 @@ public sealed class AndroidNavigationGraph
         var queue = new Queue<AndroidScreenNode>([Home]);
         while (queue.TryDequeue(out var at))
         {
+            foreach (var slide in _slides.Where(slide => ReferenceEquals(slide.Parent, at) && reached.Add(slide)))
+            {
+                queue.Enqueue(slide);
+            }
             foreach (var edge in _edges.Where(edge => ReferenceEquals(edge.From, at) &&
                 (edge.Method == method || edge.Method == AndroidNavigationMethod.Back) && reached.Add(edge.To)))
             {

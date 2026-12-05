@@ -1,3 +1,5 @@
+using Recorder.Contracts;
+
 namespace Recorder.Collectors.Android;
 
 /// <summary>One different slide of a slide show, as taken once its area had settled.</summary>
@@ -19,11 +21,24 @@ public sealed record AndroidSlideShowReport(IReadOnlyList<AndroidSlide> Slides, 
 {
     /// <summary>The number of slides, once a slide seen before was shown again; null until then.</summary>
     public int? Count { get; init; }
+    /// <summary>The show's area on the screen.</summary>
+    public AndroidNodeBounds? Region { get; init; }
+    /// <summary>True when the area went on changing without settling, as video or animation does.</summary>
+    public bool Continuous { get; init; }
+    /// <summary>The control whose tap stopped the show, and whose second tap was sent to start it again; null when none did.</summary>
+    public AndroidNavigationControl? Pause { get; init; }
+    /// <summary>
+    /// Controls outside the show's area whose direct tap was followed within 1 s by a slide change (observation), so
+    /// they are taken to step the slides (inference).
+    /// </summary>
+    public IReadOnlyList<AndroidNavigationControl> Steps { get; init; } = [];
 }
 
 /// <summary>A tap on a control whose label suggests it pauses moving content, and what followed it.</summary>
 internal sealed record AndroidPauseCheck(int Item, string Target, long Tap, double Waited, double? ChangedAfter)
 {
+    /// <summary>The control tapped, to tap it again when its slides are investigated.</summary>
+    public AndroidNavigationControl? Control { get; init; }
     /// <summary>The phone time of the second tap, sent to start the content moving again.</summary>
     public long? Again { get; init; }
     public long? AgainClick { get; init; }
@@ -62,7 +77,7 @@ internal static class AndroidSlideShow
 
     internal static AndroidSlideShowReport Describe(AndroidQuietWatch.Item item, AndroidSlideTrackState state, long arrival,
         long now, IReadOnlyList<(long Time, string Target, int X, int Y)> taps, IReadOnlyList<AndroidPauseCheck> checks,
-        IReadOnlyList<(long From, long Until)> focus)
+        IReadOnlyList<(long From, long Until)> focus, IReadOnlyList<(long Time, AndroidNavigationControl Control)>? controls = null)
     {
         now = Math.Max(now, state.LastSeen);
         var lines = new List<string>();
@@ -93,7 +108,9 @@ internal static class AndroidSlideShow
         if (state.ClosedAt is { } closed)
         {
             var again = state.Captures[closed].Slide;
-            var cycle = state.Captures.Take(closed).Select(capture => capture.Slide).Distinct().Count() - again;
+            // Every different slide seen before then is one of the show's: the recorder's taps may have stepped to some
+            // of them in another order, so none is taken for a lead-in before the cycle.
+            var cycle = state.Captures.Take(closed).Select(capture => capture.Slide).Distinct().Count();
             // A slide first seen after the cycle closed was missed in the first cycle: stepped past by a tap, or shown
             // while its area did not stay still for its settle time. It still counts.
             var later = state.Captures.Skip(closed).Select(capture => capture.Slide)
@@ -112,8 +129,9 @@ internal static class AndroidSlideShow
         }
         else if (state.Kept >= 2)
         {
-            lines.Add($"{state.Kept} different slides were seen and none was shown again before testing ended, so the number of " +
-                "slides is not known (observation from the picture)." +
+            lines.Add($"{state.Kept} different slides were seen and none was shown again by itself before testing ended, so the " +
+                "number of slides is not known (observation from the picture). A slide shown again within 1 s after the recorder's " +
+                "input does not count, as the input may have stepped back to it." +
                 (state.Kept >= AndroidSlideTracker.SlideLimit || state.Unkept > 0 ? $" The recorder keeps at most {AndroidSlideTracker.SlideLimit} slides." : ""));
         }
         else
@@ -239,11 +257,106 @@ internal static class AndroidSlideShow
             reviews.Add("it moved by itself for more than 5 seconds" + (notStopped is not null ? $", and the tap on {notStopped.Target} did not stop it" :
                 ", and no control was seen to stop it") + "; review it against WCAG 2.2.2 Pause, Stop, Hide");
         }
-        return new(slides, lines, reviews) { Count = count };
+        var pause = checks.FirstOrDefault(check => check.ChangedAfter is null && check.Again is not null && check.AgainProblem is null)?.Control;
+        return new(slides, lines, reviews)
+        {
+            Count = count,
+            Region = state.Region,
+            Continuous = state.Continuous,
+            Pause = pause,
+            Steps = StepControls(state, checks, controls ?? [])
+        };
 
         static string Slides(int[] numbers) => numbers.Length == 1 ? $"slide {numbers[0]}" :
             "slides " + string.Join(", ", numbers[..^1]) + $" and {numbers[^1]}";
     }
+
+    /// <summary>
+    /// The controls outside the show's area whose direct tap was followed within 1 s by the start of a slide change,
+    /// other than a pause check's control. One distinct control per label and box.
+    /// </summary>
+    internal static IReadOnlyList<AndroidNavigationControl> StepControls(AndroidSlideTrackState state,
+        IReadOnlyList<AndroidPauseCheck> checks, IReadOnlyList<(long Time, AndroidNavigationControl Control)> controls)
+    {
+        var region = state.Region;
+        // A pause check's taps are known by its control where it has one, as two taps can carry the same phone time.
+        bool PauseTap(long time, AndroidNavigationControl control) => checks.Any(check => check.Control is { } pause ?
+            pause.Box == control.Box && pause.Label == control.Label : check.Tap == time || check.Again == time);
+        var steps = new List<AndroidNavigationControl>();
+        foreach (var (time, control) in controls)
+        {
+            var x = (control.Box.Left + control.Box.Right) / 2;
+            var y = (control.Box.Top + control.Box.Bottom) / 2;
+            if (PauseTap(time, control) || (x >= region.Left && x < region.Right && y >= region.Top && y < region.Bottom) ||
+                !state.Changes.Any(change => change.TransitionStart > time && change.TransitionStart - time <= AndroidInvestigationPicture.InputLead))
+            {
+                continue;
+            }
+            if (!steps.Any(step => step.Label == control.Label && step.Box == control.Box))
+            {
+                steps.Add(control);
+            }
+        }
+        return steps;
+    }
+
+    /// <summary>
+    /// Which of a show's slides <paramref name="frame"/> shows in <paramref name="region"/>: the kept slide picture
+    /// its crop looks most like, sampling every second pixel, when at most a fifth of the samples differ and the next
+    /// best match differs clearly more. Null when no slide matches, as during a transition or on a slide not kept.
+    /// </summary>
+    internal static int? ShownSlide(AndroidLivePreviewFrame frame, AndroidNodeBounds region, IReadOnlyList<AndroidLivePreviewFrame?> pictures)
+    {
+        if (region.Left < 0 || region.Top < 0 || region.Right > frame.Width || region.Bottom > frame.Height ||
+            region.Right <= region.Left || region.Bottom <= region.Top || frame.Rgb.Length < frame.Width * frame.Height * 3)
+        {
+            return null;
+        }
+        var crop = AndroidInvestigationPictures.Pixels(frame, region);
+        var scores = new List<(int Slide, double Differs)>();
+        for (var slide = 0; slide < pictures.Count; slide++)
+        {
+            if (pictures[slide] is { } picture && Differs(crop, picture) is { } differs)
+            {
+                scores.Add((slide, differs));
+            }
+        }
+        var ranked = scores.OrderBy(score => score.Differs).ToArray();
+        if (ranked.Length == 0 || ranked[0].Differs > SameSlide)
+        {
+            return null;
+        }
+        return ranked.Length == 1 || ranked[1].Differs - ranked[0].Differs >= ClearlyBetter ? ranked[0].Slide : null;
+    }
+
+    /// <summary>The fraction of sampled points that differ between two crops of the same size, or null when the sizes differ.</summary>
+    internal static double? Differs(AndroidLivePreviewFrame a, AndroidLivePreviewFrame b)
+    {
+        if (a.Width != b.Width || a.Height != b.Height || a.Rgb.Length < a.Width * a.Height * 3 || b.Rgb.Length < b.Width * b.Height * 3)
+        {
+            return null;
+        }
+        var first = a.Rgb.Span;
+        var second = b.Rgb.Span;
+        int samples = 0, differ = 0;
+        for (var y = 0; y < a.Height; y += 2)
+        {
+            for (var x = 0; x < a.Width; x += 2)
+            {
+                var at = (y * a.Width + x) * 3;
+                var sum = Math.Abs(first[at] - second[at]) + Math.Abs(first[at + 1] - second[at + 1]) + Math.Abs(first[at + 2] - second[at + 2]);
+                samples++;
+                if (sum >= 30)
+                {
+                    differ++;
+                }
+            }
+        }
+        return samples == 0 ? null : (double)differ / samples;
+    }
+
+    private const double SameSlide = 0.2;
+    private const double ClearlyBetter = 0.1;
 
     /// <summary>The item's value in the tree at phone time <paramref name="time"/>, from its starting value and its changes.</summary>
     internal static string? TextAt(AndroidQuietWatch.Item item, long time)

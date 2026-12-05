@@ -12,7 +12,10 @@ public enum AndroidScreenRelation
     Overlay,
 
     /// <summary>The content of another tab, beside the screen whose tab was selected before.</summary>
-    Tab
+    Tab,
+
+    /// <summary>One slide of a slide show on its parent screen, shown in the show's area.</summary>
+    Slide
 }
 
 /// <summary>

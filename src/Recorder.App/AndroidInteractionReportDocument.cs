@@ -97,13 +97,14 @@ internal static class AndroidInteractionReportDocument
         var lines = new List<string>();
         foreach (var visit in exploration.Screens)
         {
-            var name = $"{visit.Screen.Name}, {visit.Screen.Label}";
-            if (visit.Discovery.Detail is not AndroidModelDiscoveryReport detail || visit.Input is null)
+            var name = visit.Screen.Relation == AndroidScreenRelation.Slide ? visit.Screen.Name : $"{visit.Screen.Name}, {visit.Screen.Label}";
+            if (visit.Discovery.Detail is not AndroidModelDiscoveryReport || visit.Input is null)
             {
                 lines.Add($"{name}: input not tested. {visit.InputUnavailable ?? visit.Discovery.Problem ?? ""}".TrimEnd());
                 continue;
             }
-            var summary = AndroidInvestigationSummary.Build(detail.Proposals ?? [], visit.Rematch ?? detail.Tree, visit.Input, null);
+            // The visit's own proposals and matches: on a slide, only those inside the slide show's area.
+            var summary = AndroidInvestigationSummary.Build(visit.Discovery.Proposals ?? [], visit.Rematch ?? visit.Discovery.Tree, visit.Input, null);
             var headline = summary.Headline.EndsWith(AndroidInvestigationSummary.ListedBelow, StringComparison.Ordinal) ?
                 summary.Headline[..^AndroidInvestigationSummary.ListedBelow.Length] + "See its section for which methods did not verify them." :
                 summary.Headline;
@@ -134,9 +135,49 @@ internal static class AndroidInteractionReportDocument
                 "from the actions that reached it.");
             blocks.List(graph.Hierarchy());
         }
-        foreach (var visit in exploration.Screens)
+        // Each slide's section sits under the section of the screen it is shown on.
+        var slideVisits = exploration.Screens.Where(visit => visit.Screen.Relation == AndroidScreenRelation.Slide).ToArray();
+        foreach (var visit in exploration.Screens.Where(visit => visit.Screen.Relation != AndroidScreenRelation.Slide))
         {
-            blocks.Heading(2, $"{visit.Screen.Name}: {visit.Screen.Label}");
+            ComposeVisit(blocks, visit, 2);
+            foreach (var slide in slideVisits.Where(entry => ReferenceEquals(entry.Screen.Parent, visit.Screen)))
+            {
+                ComposeVisit(blocks, slide, 3);
+            }
+        }
+        foreach (var slide in slideVisits.Where(entry => exploration.Screens.All(visit => !ReferenceEquals(visit.Screen, entry.Screen.Parent))))
+        {
+            ComposeVisit(blocks, slide, 2);
+        }
+        return blocks;
+    }
+
+    /// <summary>One screen's or slide's section in an exploration report, with its heading at the given level.</summary>
+    private static void ComposeVisit(InvestigationReport blocks, AndroidScreenVisit visit, int level)
+    {
+        {
+            if (visit.Screen.Relation == AndroidScreenRelation.Slide && visit.Screen.Parent is { } parent)
+            {
+                blocks.Heading(level, visit.Screen.Name);
+                blocks.Paragraph($"A slide of {parent.Name}'s slide show {visit.Screen.ShowNumber}, investigated as a child of {parent.Name}: " +
+                    "the slide was shown in the show's area, the model read the screen again, and only its proposals inside the area " +
+                    "were tested here." + (visit.OutsideArea > 0 ?
+                        $" {(visit.OutsideArea == 1 ? "1 proposal lay" : $"{visit.OutsideArea} proposals lay")} outside the area and " +
+                            $"{(visit.OutsideArea == 1 ? "belongs" : "belong")} to {parent.Name}, so {(visit.OutsideArea == 1 ? "it is" : "they are")} " +
+                            $"reported in {parent.Name}'s section." : ""));
+                if (visit.Screen.SlidePicture is { Width: > 0, Height: > 0 } picture)
+                {
+                    var bitmap = BitmapSource.Create(picture.Width, picture.Height, 96, 96, PixelFormats.Rgb24, null, picture.Rgb.ToArray(), picture.Width * 3);
+                    blocks.Add(Picture($"Slide {visit.Screen.SlideNumber} of {parent.Name}'s slide show {visit.Screen.ShowNumber}, as the quiet watch " +
+                        $"took it, from recording frame {picture.Sequence}.",
+                        $"Slide {visit.Screen.SlideNumber} of the slide show, as the phone showed it.",
+                        bitmap, new(0, 0, picture.Width, picture.Height), null, null, maxHeight: 200));
+                }
+            }
+            else
+            {
+                blocks.Heading(level, $"{visit.Screen.Name}: {visit.Screen.Label}");
+            }
             if (visit.Interrupted is { } first)
             {
                 blocks.Paragraph("The first investigation of this screen was interrupted. " +
@@ -150,15 +191,15 @@ internal static class AndroidInteractionReportDocument
                 ComposeScreen(blocks, detail with
                 {
                     Status = visit.Input?.Status ?? detail.Status, Input = visit.Input, InputUnavailable = visit.InputUnavailable,
-                    Tree = visit.Rematch ?? detail.Tree
-                }, 3);
+                    Proposals = visit.Discovery.Proposals ?? detail.Proposals,
+                    Tree = visit.Rematch ?? visit.Discovery.Tree ?? detail.Tree
+                }, level + 1);
             }
             else
             {
                 blocks.Paragraph(visit.InputUnavailable ?? visit.Discovery.Problem ?? "Not investigated.");
             }
         }
-        return blocks;
     }
 
     /// <summary>One screen's sections, with the top heading at the given level.</summary>

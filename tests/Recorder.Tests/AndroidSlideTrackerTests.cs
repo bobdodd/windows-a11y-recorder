@@ -102,6 +102,35 @@ public sealed class AndroidSlideTrackerTests
         Assert.All(show.Slides, slide => Assert.Equal((270, 125), (slide.Picture!.Width, slide.Picture.Height)));
     }
 
+    /// <summary>
+    /// The known fault of the stage 1 extension: a tap on a previous control stepped back to a slide seen before, which
+    /// closed the cycle at once, so a slide show of 4 was counted as 2. A step just after the recorder's input closes
+    /// nothing; the cycle closes when the show comes round to a slide seen before by itself, and every slide is counted.
+    /// </summary>
+    [Fact]
+    public void AStepBackByTheRecordersTapDoesNotCloseTheCycleSoEverySlideIsCounted()
+    {
+        var tracker = Tracker(0, Shades[0]);
+        var time = Hold(tracker, 4 * Second, 4, Shades[1]);
+        // A tap on Previous at 8 s: slide 1 shows again 200 ms later.
+        tracker.Input(time);
+        time = Hold(tracker, time + Second / 5, 4, Shades[0]);
+        foreach (var slide in new[] { 1, 2, 3, 0 })
+        {
+            time = Hold(tracker, time, 4, Shades[slide]);
+        }
+        var state = Assert.Single(tracker.States());
+        Assert.Equal([0, 1, 0, 1, 2, 3, 0], state.Captures.Select(capture => capture.Slide));
+        Assert.Equal(3, state.ClosedAt);
+        Assert.Equal(4, state.Kept);
+
+        var item = Item(0, ("Slide 1 of 4", 0));
+        var show = AndroidSlideShow.Describe(item, state, 0, time, [(8 * Second, "Previous slide", 60, 420)], [], []);
+        Assert.Equal(4, show.Count);
+        Assert.StartsWith("Recognised as a slide show of 4 slides: slide 2 was shown again after 2 slide changes, so the cycle closed " +
+            "(observation from the picture). 2 more slides were first seen after that and are counted too", show.Lines[0]);
+    }
+
     [Fact]
     public void ASlideWithNoTextAndSlidesThatShareTextAreListedAsNotInTheTree()
     {
@@ -146,8 +175,9 @@ public sealed class AndroidSlideTrackerTests
         Assert.Contains("It moved on to another slide 1 time while TalkBack's focus was on it (observation from Android's focus " +
             "events and the picture).", show.Lines);
         Assert.Contains("it moved on to another slide while TalkBack's focus was on it", show.Reviews);
-        Assert.Contains("3 different slides were seen and none was shown again before testing ended, so the number of slides is " +
-            "not known (observation from the picture).", show.Lines);
+        Assert.Contains("3 different slides were seen and none was shown again by itself before testing ended, so the number of " +
+            "slides is not known (observation from the picture). A slide shown again within 1 s after the recorder's input does " +
+            "not count, as the input may have stepped back to it.", show.Lines);
         Assert.Contains("It has not moved for 16 s, at least 9.0 s, with no input since its last slide change: it stopped by itself " +
             "after 2 slide changes (observation).", show.Lines);
         Assert.True(AndroidSlideShow.Finished(state, time, null));

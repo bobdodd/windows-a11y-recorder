@@ -100,6 +100,7 @@ internal sealed class AndroidSlideTracker
     }
 
     private readonly List<Track> _tracks = [];
+    private readonly List<long> _inputs = [];
     private bool _lost;
     private bool _paused;
 
@@ -206,6 +207,23 @@ internal sealed class AndroidSlideTracker
     }
 
     public void Lose() => _lost = true;
+
+    /// <summary>
+    /// The recorder sent input at phone time <paramref name="time"/>. A slide change that starts within
+    /// <see cref="AndroidInvestigationPicture.InputLead"/> after it may be the input's doing, as a tap on a previous
+    /// or next control steps the slides, so it does not close the cycle: a step back to a slide seen before says
+    /// nothing about how many slides the show has. Nor does the first slide taken after the screen came back to the front,
+    /// as the app may have started its slides again.
+    /// </summary>
+    public void Input(long time)
+    {
+        if (time > 0)
+        {
+            _inputs.Add(time);
+        }
+    }
+
+    private bool AfterInput(long start) => _inputs.Any(time => start >= time && start - time <= AndroidInvestigationPicture.InputLead);
 
     /// <summary>
     /// The screen under test left the front at phone time <paramref name="since"/>: slides taken from then on were of
@@ -320,7 +338,7 @@ internal sealed class AndroidSlideTracker
             var seenBefore = track.Captures.Any(capture => capture.Slide == slide);
             track.Captures.Add(new(track.TransitionStart, time, slide, resumed ? 0 : (track.LastChange - track.TransitionStart) / 1e9)
                 { Resumed = resumed });
-            if (seenBefore && track.ClosedAt is null)
+            if (seenBefore && track.ClosedAt is null && !resumed && !AfterInput(track.TransitionStart))
             {
                 track.ClosedAt = track.Captures.Count - 1;
             }

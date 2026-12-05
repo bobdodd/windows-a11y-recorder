@@ -160,6 +160,8 @@ public sealed partial class AndroidInteractionExploration
     private string _pass = "the quiet watch";
     private readonly List<(long From, long? Until)> _talkBackOn = [];
     private readonly List<(long Time, string Target, int X, int Y)> _taps = [];
+    // The control each direct tap was sent to, by the tap's phone time, so a slide show's step controls can be named.
+    private readonly List<(long Time, AndroidNavigationControl Control)> _tapControls = [];
     // Phone times of the recorder's own input, to tell picture changes in response to it from video or animation.
     private readonly List<long> _inputTimes = [];
 
@@ -238,6 +240,7 @@ public sealed partial class AndroidInteractionExploration
         _pass = "the quiet watch";
         _talkBackOn.Clear();
         _taps.Clear();
+        _tapControls.Clear();
         _inputTimes.Clear();
         _preview.StopSlides();
         var held = new HashSet<int>();
@@ -848,6 +851,7 @@ public sealed partial class AndroidInteractionExploration
                     _lastAction = $"the direct tap at ({point.X}, {point.Y})";
                     _activating = true;
                     _taps.Add((reply.Started, TargetName(targets[0]), point.X, point.Y));
+                    _tapControls.Add((reply.Started, ControlOf(targets[0], original, box)));
                     tapped++;
                     direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click). Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);

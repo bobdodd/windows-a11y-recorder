@@ -883,7 +883,8 @@ again; and no slide is taken in the middle of a fade.
 
 Changes 1 to 4 are built for screens drawn inside the app's own
 window (`AndroidInWindowArrival.cs`). Change 5, slides as child
-screens, is not built yet.
+screens, is built too; see "As built: slides as child screens"
+below.
 
 - **Leaving the screen inside its window.** After a tap that keeps
   the app in the same Android window, the tree is compared with the
@@ -1119,6 +1120,79 @@ listed as reached only while not shown.
   the times, not as video or animation. The pause rule keeps video
   that plays through frequent input as motion.
 
+### As built: slides as child screens (2026-12-04)
+
+Change 5 is built (`AndroidSlideChildren.cs`), with the departures
+from the plan listed at the end.
+
+- **When.** After a screen's own investigation, when no window
+  appeared, no tap left it unconfirmed and it has no slides yet, each
+  of its slide shows with at least two kept slide pictures, a known
+  area and changes that pause between slides is taken in turn. A show
+  that never stops changing, such as video, is not.
+- **Slide nodes.** Each kept slide is a node named "Screen N, slide
+  show S, slide K", with the relation Slide and the screen as its
+  parent. Slides keep the parent's number and signature: they are not
+  counted as screens, never matched as an arrival, and never a route's
+  target. A screen reached from a slide is a child of the slide.
+- **Stopping the show.** When the screen's own pause check found a
+  control that stopped the show, it is tapped again and the area is
+  checked to stay still for twice the period plus 1 s, up to 12 s. A
+  pause control is found again by its node, or, as its words often
+  change when tapped, by the one node of the same class and view id
+  at the same place.
+- **Showing a slide.** The slide shown is told by the picture: the
+  kept slide whose crop differs in at most a fifth of its samples,
+  sampling every second pixel, and clearly less than the next best
+  (`AndroidSlideShow.ShownSlide`). It must stay on the slide for two
+  pictures at least 0.3 s apart. Step controls are tapped first, each
+  checked to change the area within 1.5 s; one that changes nothing is
+  dropped. Without one, the recorder waits for the show to come round,
+  starting a stopped show again and stopping it once the slide shows.
+- **Step controls, by evidence.** A control outside the show's area
+  whose direct tap on the parent was followed within 1 s by the start
+  of a slide change is taken to step the slides; a pause check's
+  control is not. The observation is the timing; that the control
+  steps the show is inference.
+- **Investigating a slide.** With TalkBack off, the phone is checked
+  to be on the parent first. The model is asked about the screen with
+  the slide shown, and only proposals whose centre lies inside the
+  show's area are kept: the rest belong to the parent, investigated
+  already. Every pass then runs as on any screen. A slide with no
+  proposal inside the area is finished with "No targets found" and
+  how many proposals lay outside.
+- **Returning.** After the last slide, a show the recorder stopped is
+  started again with the same control and checked to move again.
+  A tap on a slide that opens a screen is an ordinary edge from the
+  slide; the route back to it shows the slide first ("Show" step),
+  and a step off a slide needs no input ("Leave" step).
+- **Reading the slide show while input is sent.** The slide tracker
+  notes the recorder's own inputs: a slide shown again within 1 s of
+  one, as after Previous, does not close the cycle, so a step back no
+  longer makes the count too low.
+- **Report.** The parent's navigation line lists, for each show, how
+  many slides were investigated, the step controls with the parent's
+  TalkBack swipe and Tab outcomes for each, the pause and restart
+  taps, and slides not shown with the reason. Each slide is a section
+  under its parent with its picture and targets, and the hierarchy
+  lists the slides under the parent.
+- **Departures from the plan.** No swipe across the slides and no
+  scroll action: the companion's inputs are Explore by Touch, Tab and
+  tap only. No separate edges per method from the parent to each
+  slide; the parent's own findings on the step controls carry them.
+  Nodes of slides not shown are not reported apart from each slide's
+  own passes and the parent's "reached while not shown" outcomes. A
+  slide's taps that went to another screen are not resumed later; the
+  slides after it are marked not investigated, with the reason, as are
+  those after a window that appeared without input, and they are not
+  tried again.
+- **Tests.** `AndroidNavigationGraphTests` covers slide nodes, their
+  names, routes through Show and Leave steps and the report lines.
+  An exploration test walks a show of three slides with Previous,
+  Pause and Next, whose one slide has a button opening a screen, end
+  to end. Unit tests cover the area filter, the slide matcher and a
+  pause control whose words change.
+
 ### Fixture
 
 Add to the Navigation Fixture:
@@ -1143,10 +1217,10 @@ Case 3 is covered by unit tests on recorded fixture data.
 
 The Dynamic Fixture's part is built (2026-12-01). The pager's pages
 not shown are moved off to either side and clipped, as a pager keeps
-its neighbouring pages. With the recorder as built, a backward step to
-a slide already seen closes the cycle early, so the slide count can be
-too low (**inference** from `AndroidSlideShow.Describe`); stepping
-slides by input is this stage's work.
+its neighbouring pages. Before change 5, a backward step to a slide
+already seen closed the cycle early, so the slide count could be too
+low (**inference** from `AndroidSlideShow.Describe`); the slide
+tracker now leaves such steps out of the cycle.
 
 The Navigation Fixture's part is built (2026-12-03). Next screen opens
 **Overlays**, with the reachable panel, the modal panel and the bottom

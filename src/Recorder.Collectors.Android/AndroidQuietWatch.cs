@@ -734,7 +734,8 @@ internal sealed class AndroidQuietWatch
     internal AndroidQuietWatchReport Report(IReadOnlyList<AndroidTalkBackFragment>? speech,
         IReadOnlyList<(long From, long? Until)> talkBackOn, long endPhone,
         IReadOnlyList<(long Time, string Target, int X, int Y)> taps, IReadOnlyList<string> pauseControls,
-        IReadOnlyList<AndroidSlideTrackState>? slides = null, IReadOnlyList<(long Time, AndroidNodeBounds? Focused)>? focus = null)
+        IReadOnlyList<AndroidSlideTrackState>? slides = null, IReadOnlyList<(long Time, AndroidNodeBounds? Focused)>? focus = null,
+        IReadOnlyList<(long Time, AndroidNavigationControl Control)>? controls = null)
     {
         var items = new List<AndroidSelfChange>();
         for (var index = 0; index < Items.Count; index++)
@@ -802,7 +803,7 @@ internal sealed class AndroidQuietWatch
             {
                 var checks = PauseChecks.Where(check => check.Item == index).ToArray();
                 var show = AndroidSlideShow.Describe(item, state, StartPhone, endPhone, taps, checks,
-                    FocusSpans(item, focus ?? [], talkBackOn, endPhone));
+                    FocusSpans(item, focus ?? [], talkBackOn, endPhone), controls);
                 change = change with
                 {
                     SlideShow = show,
@@ -1109,10 +1110,12 @@ public sealed partial class AndroidInteractionExploration
         if (started > 0)
         {
             _inputTimes.Add(started);
+            _preview.SlideInput(started);
         }
         else if (_preview.Current.Frame?.ShownPhoneNanoseconds is > 0 and var shown)
         {
             _inputTimes.Add(shown);
+            _preview.SlideInput(shown);
         }
     }
 
@@ -1162,7 +1165,7 @@ public sealed partial class AndroidInteractionExploration
                 entry.EventTypeName == AndroidTalkBackSignals.FocusCleared)
             .Select(entry => (entry.ReceivedPhoneNanoseconds, entry.EventTypeName == AndroidTalkBackSignals.Focus &&
                 entry.WindowId == watch.Start.App.Window.Id ? entry.Source?.Bounds : null)).ToArray();
-        return watch.Report(_speech?.Invoke(), _talkBackOn.ToArray(), now, _taps.ToArray(), pause, slides, focus);
+        return watch.Report(_speech?.Invoke(), _talkBackOn.ToArray(), now, _taps.ToArray(), pause, slides, focus, _tapControls.ToArray());
     }
 
     private static readonly string[] PauseWords = ["pause", "stop", "play", "resume", "freeze"];

@@ -1,0 +1,311 @@
+using Recorder.Collectors.Android;
+using Recorder.Contracts;
+
+namespace Recorder.Tests;
+
+/// <summary>
+/// Stage 2 change 5: every slide of a slide show is a child screen of the screen it is shown on. A show with Previous,
+/// Pause and Next controls, whose second slide alone has a button inside the show's area, is investigated as its
+/// screen, then each slide is shown with the controls the screen's own taps were seen to step it with and investigated
+/// with the proposals inside the area only. The screen the slide's button opens is a child of that slide, and the show
+/// is started again once its slides are done.
+/// </summary>
+public sealed partial class AndroidInteractionExplorationTests
+{
+    [Fact]
+    public async Task EverySlideIsInvestigatedAsAChildAndAScreenOnlyOneSlideOpensIsReachedThroughThatSlide()
+    {
+        var app = new SlideApp();
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Publish };
+        modes.Switched = _ => app.Publish();
+        var service = app.Rig.Service(() => throw new InvalidOperationException());
+        var testing = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            testing = true;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                app.Tap(point);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                app.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", app.Phone + 5_000_000)));
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            app.Advance(testing ? 250_000_000 : 500_000_000);
+            await Task.Delay(15, token);
+        });
+        var asked = 0;
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
+            (_, _) =>
+            {
+                asked++;
+                app.Go("home");
+                return Task.FromResult(true);
+            }, app.Rig.Marker, null, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var status = $"{report.Status} | {string.Join(" | ", report.Screens.Select(visit => $"{visit.Screen.Name}: " +
+            (visit.Input?.Status ?? visit.InputUnavailable)))} | {string.Join(" | ", graph.Describe())} | " +
+            string.Join(" | ", report.Screens[0].Input?.QuietWatch?.Items.SelectMany(item => item.SlideShow?.Lines ?? []) ?? []) + " ## " +
+            string.Join(" | ", report.Screens[0].Input?.Findings.SelectMany(finding => finding.DirectTouch.Prepend(finding.Item.Label)) ?? []) + " ## " +
+            string.Join(" | ", app.Taps);
+        Assert.True(asked == 0, status);
+        Assert.True(app.BackOnHome == 0, status);
+        Assert.True(graph.Slides.Count == 3, status);
+        var home = graph.Home;
+        Assert.All(graph.Slides, slide => Assert.Same(home, slide.Parent));
+        Assert.Equal(["Screen 1, slide show 1, slide 1", "Screen 1, slide show 1, slide 2", "Screen 1, slide show 1, slide 3"],
+            graph.Slides.Select(slide => slide.Name).Order());
+        Assert.True(graph.Slides.All(slide => slide.Progress == AndroidScreenProgress.Investigated), status);
+        // Slides are not screens: the screens are home and the one the second slide's button opens.
+        Assert.True(graph.Screens.Count == 2, status);
+        var events = graph.Screens[1];
+        var second = Assert.Single(graph.Slides, slide => slide.SlideNumber == app.SecondSlideNumber(slide));
+        Assert.True(ReferenceEquals(events.FoundBy?.From, second), status);
+        Assert.True(events.Progress == AndroidScreenProgress.Investigated, status);
+        // Once when the slide's tap found it, and once on the route there, which showed the slide first.
+        Assert.True(app.Joins == 2, status);
+        // Only the second slide's own button was tapped on it: the controls outside the area belong to home.
+        var visit = Assert.Single(report.Screens, entry => ReferenceEquals(entry.Screen, second));
+        Assert.Equal(["See events"], visit.Discovery.Proposals!.Select(proposal => proposal.Label));
+        Assert.Equal(3, visit.OutsideArea);
+        Assert.All(report.Screens.Where(entry => entry.Screen.Relation == AndroidScreenRelation.Slide && !ReferenceEquals(entry.Screen, second)),
+            entry => Assert.StartsWith("No targets found inside the slide show's area; the model's 3 proposals outside it belong to Screen 1.",
+                entry.InputUnavailable, StringComparison.Ordinal));
+        Assert.Contains(home.SlideShowNotes, line => line.StartsWith("Controls taken to step its slides, because Screen 1's direct tap " +
+            "on each was followed within 1 s by a slide change", StringComparison.Ordinal) && line.Contains("\"Next slide\"", StringComparison.Ordinal));
+        Assert.Contains(home.SlideShowNotes, line => line.StartsWith("The recorder tapped \"Pause slides\" to stop it while its slides were " +
+            "investigated, and its area then stayed still", StringComparison.Ordinal));
+        Assert.Contains(home.SlideShowNotes, line => line.StartsWith("Once its slides were investigated, the recorder tapped \"Pause slides\" " +
+            "again, and it moved again", StringComparison.Ordinal));
+        Assert.False(app.Paused, status);
+        Assert.Contains(graph.Hierarchy(), line => line.StartsWith("Screen 1 > Screen 1, slide show 1, slide ", StringComparison.Ordinal) &&
+            line.Contains(" > Screen 2: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OnlyTheProposalsWhoseCentreIsInsideTheSlideAreaAreKeptForASlide()
+    {
+        var frame = new AndroidLivePreviewFrame(1, 300, 500, Paint()) { PhoneNanoseconds = Started };
+        var inside = Node(1, new(100, 330, 200, 370)) with { Text = "See events", Clickable = true };
+        var below = Node(2, new(100, 400, 200, 440)) with { Text = "Pause slides", Clickable = true };
+        // Straddling the area's edge with its centre outside, as a control drawn just below the slides is.
+        var edge = Node(3, new(20, 380, 90, 440)) with { Text = "Previous slide", Clickable = true };
+        var found = new AndroidScreenDiscovery([Proposal(below.Text, below.Bounds), Proposal(inside.Text, inside.Bounds),
+            Proposal(edge.Text, edge.Bounds)], new("Fixture tree", [Match(below), Match(inside), Match(edge)]), null);
+        var (discovery, outside) = AndroidInteractionExploration.InsideArea(found, frame, new(15, 260, 285, 390));
+        Assert.Equal(2, outside);
+        Assert.Equal(["See events"], discovery.Proposals!.Select(proposal => proposal.Label));
+        Assert.Equal(["See events"], discovery.Tree!.Matches.Select(match => match.Candidates[0].Item.Label));
+    }
+
+    [Fact]
+    public void TheSlideShownIsTheKeptPictureItMatchesClearlyAndAnUnclearPictureIsNone()
+    {
+        var area = new AndroidNodeBounds(15, 260, 285, 390);
+        AndroidLivePreviewFrame Slide(byte r, byte g, byte b)
+        {
+            var picture = Paint();
+            Colour(picture, area, r, g, b);
+            return new(1, 300, 500, picture) { PhoneNanoseconds = Started };
+        }
+        var kept = new[] { Slide(30, 90, 170), Slide(40, 125, 50), Slide(105, 30, 155) };
+        var pictures = kept.Select(frame => (AndroidLivePreviewFrame?)AndroidInvestigationPictures.Pixels(frame, area)).ToArray();
+        Assert.Equal(1, AndroidSlideShow.ShownSlide(Slide(40, 125, 50), area, pictures));
+        Assert.Equal(2, AndroidSlideShow.ShownSlide(Slide(105, 30, 155), area, pictures));
+        // A slide part way through a cross-fade is like none of them clearly.
+        Assert.Null(AndroidSlideShow.ShownSlide(Slide(200, 200, 0), area, pictures));
+        Assert.Equal(0, AndroidSlideShow.Differs(pictures[0]!, pictures[0]!));
+        Assert.Equal(1, AndroidSlideShow.Differs(pictures[0]!, pictures[1]!));
+    }
+
+    [Fact]
+    public void APauseControlWhoseWordsChangeWhenTappedIsFoundAgainAtTheSamePlace()
+    {
+        var rig = new Rig();
+        var play = Node(1, new(100, 400, 200, 440)) with { Text = "Play slides", Clickable = true, ClassName = "android.widget.Button",
+            ViewId = "fixture:id/pause" };
+        rig.Publish(2, nodes: [Node(0, Viewport), play]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var snapshot = service.Capture()!;
+        var pause = new AndroidNavigationControl("Pause slides", play.Bounds)
+        {
+            ClassName = "android.widget.Button", ViewId = "fixture:id/pause", Text = "Pause slides"
+        };
+        Assert.Null(AndroidInteractionExploration.Locate(snapshot, pause));
+        Assert.Equal(play.Bounds, AndroidInteractionExploration.LocateShowControl(snapshot, pause));
+        Assert.Null(AndroidInteractionExploration.LocateShowControl(snapshot, pause with { Box = new(100, 300, 200, 340) }));
+    }
+
+    /// <summary>
+    /// One screen with a slide show of 3 slides that moves every 2 s, with Previous, Pause and Next below it, as the
+    /// Dynamic Fixture's carousel; the second slide has a button inside the slides that opens another screen.
+    /// </summary>
+    private sealed class SlideApp
+    {
+        public readonly Rig Rig = new();
+        private static readonly AndroidNodeBounds CardBox = new(15, 260, 285, 390);
+        private static readonly byte[][] Shades = [[30, 90, 170], [40, 125, 50], [105, 30, 155]];
+        private static readonly string[] Names = ["Morning offers", "Weekend events", "New arrivals"];
+        private readonly AndroidTreeNode _card = Node(1, CardBox) with { Parent = 0, ClassName = "android.widget.TextView" };
+        private readonly AndroidTreeNode _join = Button(2, new(100, 330, 200, 370), "See events", "join");
+        private readonly AndroidTreeNode _previous = Button(3, new(20, 400, 90, 440), "Previous slide", "previous");
+        private readonly AndroidTreeNode _pause = Button(4, new(100, 400, 200, 440), "Pause slides", "pause");
+        private readonly AndroidTreeNode _next = Button(5, new(210, 400, 280, 440), "Next slide", "next");
+        public long Phone = Started - 50_000_000;
+        public int Slide;
+        public bool Paused;
+        public string Current { get; private set; } = "home";
+        public int BackOnHome { get; private set; }
+        private int? _pending;
+        private long _lastSlide = Started - 50_000_000;
+        private ulong _frame = 1;
+        private long _tree = 1;
+
+        public SlideApp() => Publish();
+
+        private static AndroidTreeNode Button(int index, AndroidNodeBounds box, string text, string id) => Node(index, box) with
+        {
+            Parent = 0, Text = text, Clickable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/" + id
+        };
+
+        /// <summary>The 1-based number of the slide named "Weekend events", the one with the button, in the show's own order.</summary>
+        public int SecondSlideNumber(AndroidScreenNode slide) =>
+            slide.SlidePicture is { } picture && Matches(picture, 1) ? slide.SlideNumber : -1;
+
+        private static bool Matches(AndroidLivePreviewFrame picture, int slide)
+        {
+            var pos = (picture.Height / 2 * picture.Width + picture.Width / 2) * 3;
+            var rgb = picture.Rgb.Span;
+            return rgb[pos] == Shades[slide][0] && rgb[pos + 1] == Shades[slide][1];
+        }
+
+        public void Go(string screen)
+        {
+            Current = screen;
+            Publish();
+        }
+
+        public void Publish()
+        {
+            if (Current == "home")
+            {
+                AndroidTreeNode[] nodes = [Node(0, Viewport), _card with { Text = $"Slide {Slide + 1} of 3: {Names[Slide]}" },
+                    .. Slide == 1 ? [_join] : Array.Empty<AndroidTreeNode>(), _previous,
+                    _pause with { Text = Paused ? "Play slides" : "Pause slides" }, _next];
+                Rig.Publish(++_tree, nodes: nodes, at: Phone);
+            }
+            else
+            {
+                Rig.PublishWindows(++_tree, [App with
+                {
+                    Id = 12, Layer = 1, Active = true, Focused = true, TransitionTimeMilliseconds = 1,
+                    Items = [Node(0, Viewport) with { WindowId = 12 }, Node(1, new(20, 40, 280, 90)) with
+                        { WindowId = 12, Parent = 0, Text = "Events this weekend", ClassName = "android.widget.TextView" }]
+                }]);
+            }
+            Show();
+        }
+
+        public void Advance(long nanoseconds)
+        {
+            Phone += nanoseconds;
+            if (_pending is { } to)
+            {
+                _pending = null;
+                Step(to);
+            }
+            else if (!Paused && Phone - _lastSlide >= 2_000_000_000)
+            {
+                Step((Slide + 1) % 3);
+            }
+            Show();
+        }
+
+        private void Step(int to)
+        {
+            _lastSlide = Phone;
+            Slide = to;
+            if (Current == "home")
+            {
+                Publish();
+                Rig.Event(AndroidTalkBackSignals.ContentChanged, _card, Phone, contentChanges: 2);
+            }
+        }
+
+        public List<string> Taps { get; } = [];
+        public int Joins { get; private set; }
+
+        public void Tap(AndroidInteractionPoint point)
+        {
+            Taps.Add($"{point.X},{point.Y}@{Phone / 1_000_000}");
+            if (Current != "home")
+            {
+                return;
+            }
+            bool Hit(AndroidTreeNode node) => point.X >= node.Bounds.Left && point.X < node.Bounds.Right &&
+                point.Y >= node.Bounds.Top && point.Y < node.Bounds.Bottom;
+            if (Hit(_pause))
+            {
+                Paused = !Paused;
+                _lastSlide = Phone;
+                Publish();
+                Rig.Event("TYPE_VIEW_CLICKED", _pause, Phone + 20_000_000);
+            }
+            else if (Hit(_previous))
+            {
+                // The change shows from the next picture on, after the tap.
+                _pending = (Slide + 2) % 3;
+                Rig.Event("TYPE_VIEW_CLICKED", _previous, Phone + 20_000_000);
+            }
+            else if (Hit(_next))
+            {
+                _pending = (Slide + 1) % 3;
+                Rig.Event("TYPE_VIEW_CLICKED", _next, Phone + 20_000_000);
+            }
+            else if (Slide == 1 && Hit(_join))
+            {
+                Joins++;
+                Go("events");
+            }
+        }
+
+        public void Back()
+        {
+            if (Current == "home")
+            {
+                BackOnHome++;
+                return;
+            }
+            Go("home");
+        }
+
+        private void Show()
+        {
+            var picture = Paint();
+            if (Current == "home")
+            {
+                Colour(picture, CardBox, Shades[Slide][0], Shades[Slide][1], Shades[Slide][2]);
+                if (Slide == 1)
+                {
+                    Colour(picture, _join.Bounds, 250, 250, 250);
+                }
+            }
+            else
+            {
+                Colour(picture, Viewport, 90, 90, 90);
+            }
+            Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Phone);
+        }
+
+        public static AndroidScreenDiscovery Discover(AndroidInteractionSnapshot snapshot)
+        {
+            var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable).ToArray();
+            return new(buttons.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+                new("Fixture tree", buttons.Select(Match).ToArray()), null);
+        }
+    }
+}

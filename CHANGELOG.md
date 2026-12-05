@@ -969,6 +969,22 @@ Changes on `main` since 1.1.0, not yet released.
   screen-change check. Video or an animation that runs by itself keeps
   changing through input and keeps the motion notice. Motion in step
   with TalkBack's speech is still reported as such first.
+- Explore app now investigates every slide of a slide show as a
+  child screen of the screen it is shown on, named "Screen 1, slide
+  show 1, slide 2" and so on. Slides are not counted as screens.
+  After the screen itself, the recorder stops the show with its pause
+  control when it has one, shows each slide and investigates only the
+  model's targets inside the show's area; the rest belong to the
+  screen. A slide is shown with a control the screen's own tap was
+  seen to step the slides with, or by waiting for it to come round,
+  and told by its picture. A screen a slide's button opens is that
+  slide's child, and the route back to it shows the slide first. The
+  show is started again at the end and checked to move. The report
+  gives each slide its own section under its screen, with its picture,
+  and lists the slides in the hierarchy. Stepping back to a slide
+  already seen, as Previous does, no longer ends the slide count
+  early. Swiping across slides is not tried, as the recorder has no
+  swipe input.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

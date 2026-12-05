@@ -242,6 +242,15 @@ public sealed class AndroidLivePreview
         }
     }
 
+    /// <summary>The recorder sent input at phone time <paramref name="time"/>; see <see cref="AndroidSlideTracker.Input"/>.</summary>
+    internal void SlideInput(long time)
+    {
+        lock (_gate)
+        {
+            _slides?.Input(time);
+        }
+    }
+
     internal void StopSlides()
     {
         lock (_gate)

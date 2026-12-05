@@ -53,6 +53,9 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
     public AndroidInvestigationReport? Input { get; init; }
     public string? InputUnavailable { get; init; }
 
+    /// <summary>For a slide, how many of the model's proposals lay outside the show's area: they belong to the parent screen.</summary>
+    public int OutsideArea { get; init; }
+
     /// <summary>
     /// The first investigation, when a window that appeared without input interrupted it and the screen was then
     /// investigated again from the start; Input holds the second.
@@ -104,6 +107,7 @@ public sealed partial class AndroidInteractionExploration
         }
         var token = cancellation;
         var package = home.PackageName;
+        _slideRuns.Clear();
         var graph = new AndroidNavigationGraph(Sign(home, package), AndroidScreenSignature.LabelOf(home.App));
         var visits = new Dictionary<AndroidScreenNode, AndroidScreenVisit>();
         var order = new List<AndroidScreenNode>();
@@ -151,6 +155,16 @@ public sealed partial class AndroidInteractionExploration
                     visits[screen] = visit;
                     graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
                         report?.QuietWatch?.MovingAreas ?? []));
+                    // Every slide of the screen's slide shows is a child screen, investigated once, after the screen itself.
+                    var slideAppeared = (AndroidWindowAppearance?)null;
+                    if (visit.Input is { Appeared: null } && navigator.Unconfirmed is null && !navigator.ResumesLater &&
+                        screen.Relation != AndroidScreenRelation.Slide && !graph.Slides.Any(slide => ReferenceEquals(slide.Parent, screen)))
+                    {
+                        var (appearedOnSlide, unconfirmedOnSlide) = await SlidesAsync(graph, screen, visit, stack, visits, order, modes,
+                            discover, package, marker, progress, tag, () => modesTouched = true, token).ConfigureAwait(false);
+                        slideAppeared = appearedOnSlide;
+                        navigator.Unconfirm(unconfirmedOnSlide);
+                    }
                     if (screen.Relation == AndroidScreenRelation.Overlay && screen.OutsideTap is null && visit.Input?.Appeared is null &&
                         navigator.Unconfirmed is null)
                     {
@@ -159,7 +173,7 @@ public sealed partial class AndroidInteractionExploration
                     }
 
                     // A window that appeared without input is a node of its own, investigated next when it is the app's.
-                    if (visit.Input?.Appeared is { } appeared && navigator.Unconfirmed is null)
+                    if ((visit.Input?.Appeared ?? slideAppeared) is { } appeared && navigator.Unconfirmed is null)
                     {
                         var (there, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
                         var window = there is null ? null : graph.Arrive(Sign(there, package), Label(there, package)).Screen;
@@ -253,7 +267,7 @@ public sealed partial class AndroidInteractionExploration
                 }
                 var counts = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp);
                 marker($"Recorder app exploration {tag}: ended" + (cancellation.IsCancellationRequested ? ", stopped manually" : "") +
-                    $". {counts} app screens and dialogs found, {order.Count} investigated." +
+                    $". {counts} app screens and dialogs found, {order.Count(node => node.Relation != AndroidScreenRelation.Slide)} investigated." +
                     (restoration is null ? "" : " " + restoration));
             }
             finally
@@ -694,9 +708,26 @@ public sealed partial class AndroidInteractionExploration
         foreach (var step in route.Steps)
         {
             var top = stack[^1];
-            if (snapshot is null || graph.Find(Sign(snapshot, package)) is not { } where || !ReferenceEquals(where, top))
+            if (snapshot is null || graph.Find(Sign(snapshot, package)) is not { } where || !ReferenceEquals(where, AndroidNavigationGraph.Shown(top)))
             {
                 return (false, await AskForHomeAsync(graph, stack, null, package, askTester, marker, progress, tag, token).ConfigureAwait(false));
+            }
+            if (step.Slide is { } slide)
+            {
+                // Onto a slide: show it in its show's area. Off a slide: the phone already shows its parent screen.
+                if (!ReferenceEquals(step.Expected, slide))
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                    continue;
+                }
+                if (!_slideRuns.TryGetValue(slide, out var run) || await ShowSlideAsync(run, slide, token).ConfigureAwait(false) is not { } shown)
+                {
+                    GiveUpAfterFailures(graph, failures, route.Target, $"{slide.Name}, which it is reached from, could not be shown again");
+                    return (false, snapshot);
+                }
+                stack.Add(slide);
+                snapshot = shown;
+                continue;
             }
             if (step.Method == AndroidNavigationMethod.Back)
             {
@@ -731,6 +762,12 @@ public sealed partial class AndroidInteractionExploration
                 !snapshot.Tree.Windows.Any(entry => entry.Window.Id == top.LastWindow) ?
                     graph.ArriveAfterDialog(top, step.Expected, Sign(snapshot, package), Label(snapshot, package)).Screen :
                     graph.Arrive(Sign(snapshot, package), Label(snapshot, package)).Screen;
+            if (arrived is not null && !ReferenceEquals(arrived, step.Expected) &&
+                ReferenceEquals(arrived, AndroidNavigationGraph.Shown(step.Expected)))
+            {
+                // Back to a slide arrives on its parent screen, which the slide is shown on.
+                arrived = step.Expected;
+            }
             if (arrived is not null)
             {
                 graph.Record(top, step.Action, step.Method, arrived, expected: step.Expected, control: step.Control);
@@ -960,6 +997,11 @@ public sealed partial class AndroidInteractionExploration
                 !after.Tree.Windows.Any(entry => entry.Window.Id == before.App.Window.Id);
             var (to, found) = dialogGone ? graph.ArriveAfterDialog(screen, Below(stack, screen), Sign(after, package),
                 Label(after, package)) : graph.Arrive(Sign(after, package), Label(after, package));
+            if (ReferenceEquals(to, AndroidNavigationGraph.Shown(screen)))
+            {
+                // On a slide, the screen it is shown on is the slide still.
+                to = screen;
+            }
             // The same window with other content: a panel over the screen, another tab beside it, or a screen of its own.
             var inWindow = after.PackageName == package && after.App.Window.Id == before.App.Window.Id &&
                 after.App.Window.DisplayId == before.App.Window.DisplayId;
@@ -970,7 +1012,7 @@ public sealed partial class AndroidInteractionExploration
             }
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
             marker($"Recorder app exploration {tag}: a tap on {screen.Name} led to {to.Name}" + (found ? ", found now." : "."));
-            if (inWindow && ReferenceEquals(to, screen))
+            if ((inWindow || screen.Relation == AndroidScreenRelation.Slide) && ReferenceEquals(to, screen))
             {
                 return new(null, $"Its content changed in the same window, but the tree matched {screen.Name} again by its " +
                     "signature, so no return input was needed.")
@@ -1056,6 +1098,12 @@ public sealed partial class AndroidInteractionExploration
                 Then = "Back was then sent on the screen the tap opened",
                 ByBack = true
             };
+        }
+
+        /// <summary>Takes on a return sent while a slide of this screen was investigated, for the exploration to check.</summary>
+        public void Unconfirm((AndroidScreenNode From, AndroidNavigationMethod Method, string Action, AndroidNavigationControl? Control)? sent)
+        {
+            Unconfirmed ??= sent;
         }
 
         public void Confirmed()

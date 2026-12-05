@@ -318,6 +318,67 @@ public sealed class AndroidNavigationGraphTests
             "not explored (the route to it went elsewhere 2 times).", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void EverySlideIsAChildOfItsScreenNeverARouteTargetAndAScreenItOpensIsReachedByShowingTheSlide()
+    {
+        var (graph, home, next, dialog) = Explored();
+        var area = new AndroidNodeBounds(0, 300, 1080, 700);
+        var first = graph.Slide(home, 1, area, 1, null);
+        var second = graph.Slide(home, 1, area, 2, null);
+        Assert.Same(second, graph.Slide(home, 1, area, 2, null));
+        Assert.Equal(AndroidScreenRelation.Slide, second.Relation);
+        Assert.Same(home, second.Parent);
+        Assert.Same(home, AndroidNavigationGraph.Shown(second));
+        Assert.Equal("Screen 1, slide show 1, slide 2", second.Name);
+        // Slides share their screen's signature but are not screens: a read of the screen finds the screen.
+        Assert.Same(home, graph.Find(home.Signature));
+        Assert.DoesNotContain(second, graph.Screens);
+        Assert.Equal([first, second], graph.Slides);
+
+        // A tap on slide 2 opened a screen; the route there shows slide 2 first, and back leaves it with no input.
+        graph.Finish(home);
+        graph.Finish(next);
+        graph.Finish(dialog);
+        graph.Finish(first);
+        graph.Finish(second);
+        var (offer, _) = graph.Arrive(Sig("offer"), "Offer");
+        graph.Record(second, "See events", AndroidNavigationMethod.Touch, offer,
+            control: new("See events", new(400, 600, 680, 690)));
+        Assert.Equal([home, second, offer], graph.PathTo(offer));
+        var route = graph.NextRoute([home, next])!;
+        Assert.Same(offer, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Back, (AndroidScreenNode?)null), (AndroidNavigationMethod.Touch, second),
+            (AndroidNavigationMethod.Touch, null)], route.Steps.Select(step => (step.Method, step.Slide)));
+        Assert.Equal([home, second, offer], route.Steps.Select(step => step.Expected));
+        graph.Finish(offer);
+        Assert.Null(graph.NextRoute([home, second, offer]));
+        Assert.Null(graph.NextRoute([home, second]));
+
+        Assert.Equal(AndroidMethodReach.Reached, graph.Reach(offer, AndroidNavigationMethod.Touch));
+        var lines = graph.Describe();
+        Assert.Contains(lines, line => line.StartsWith("Screen 1, slide show 1, slide 2: a slide of Screen 1's slide show 1, shown in its " +
+            "area and investigated as a child of Screen 1; investigated.", StringComparison.Ordinal) && line.EndsWith(" Leads to Screen 4.", StringComparison.Ordinal));
+        Assert.StartsWith("Found 3 screens and 1 dialog in the app", lines[0], StringComparison.Ordinal);
+        var hierarchy = graph.Hierarchy();
+        Assert.Contains("Screen 1 > slide show 1, slide 2: a slide of Screen 1's slide show, in its area; every slide is a child of the " +
+            "screen it is shown on (inference from the picture).", hierarchy);
+        Assert.Contains(hierarchy, line => line.StartsWith("Screen 1 > Screen 1, slide show 1, slide 2 > Screen 4: a child of " +
+            "Screen 1, slide show 1, slide 2", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AStepOffASlideGoesBackDownTheStackWithNoInput()
+    {
+        var (graph, home, next, _) = Explored();
+        var slide = graph.Slide(home, 1, new(0, 300, 1080, 700), 1, null);
+        graph.Finish(home);
+        graph.Finish(slide);
+        // On the slide, the next screen is reached by leaving the slide, with no input, then the action from home.
+        var route = graph.NextRoute([home, slide])!;
+        Assert.Same(next, route.Target);
+        Assert.Equal([(slide, (AndroidScreenNode)home), (null, next)], route.Steps.Select(step => (step.Slide, step.Expected)));
+    }
+
     private static (AndroidNavigationGraph, AndroidScreenNode, AndroidScreenNode, AndroidScreenNode) Explored()
     {
         var graph = new AndroidNavigationGraph(Sig("home"), "Start");

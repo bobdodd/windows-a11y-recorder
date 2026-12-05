@@ -144,6 +144,7 @@ public sealed partial class AndroidInteractionExploration
             return phase;
         }
         var name = TargetName(pauseTarget);
+        var control = phase.App.Items is { } items ? ControlOf(pauseTarget, items, box) : new(name, box);
         var period = moving.Select(state => AndroidSlideShow.Period(state) ?? AndroidQuietWatch.Period(watch.Items[state.Item].Times) ?? 4).Max();
         var wait = Math.Min(2 * period + 1, 12);
         progress?.Report($"Checking whether {name} stopped the moving content ({wait:0.#} seconds). Leave the phone untouched.");
@@ -172,7 +173,7 @@ public sealed partial class AndroidInteractionExploration
             checkedItems.Add(state.Item);
             if (changedAt.TryGetValue(state.Item, out var at))
             {
-                watch.PauseChecks.Add(new(state.Item, name, tapped, wait, (at - tapped) / 1e9));
+                watch.PauseChecks.Add(new(state.Item, name, tapped, wait, (at - tapped) / 1e9) { Control = control });
             }
         }
         if (stopped.Length == 0)
@@ -223,7 +224,10 @@ public sealed partial class AndroidInteractionExploration
         {
             foreach (var item in stopped)
             {
-                watch.PauseChecks.Add(new(item, name, tapped, wait, null) { Again = again, AgainClick = againClick, AgainProblem = problem });
+                watch.PauseChecks.Add(new(item, name, tapped, wait, null)
+                {
+                    Again = again, AgainClick = againClick, AgainProblem = problem, Control = control
+                });
             }
         }
     }

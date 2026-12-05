@@ -1,0 +1,551 @@
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>
+/// Stage 2 change 5 of android-screen-understanding-plan.md: every slide of a slide show is a child screen of the
+/// screen it is shown on. After a screen's own investigation, each slide its quiet watch kept is shown in the show's
+/// area and investigated on its own, with the model's proposals inside the area only; what lies outside the area
+/// belongs to the parent screen, which was investigated already. A slide is shown by the controls the parent's direct
+/// taps were seen to step the slides with, checked by the picture, or by waiting for the show to come round to it.
+/// </summary>
+public sealed partial class AndroidInteractionExploration
+{
+    /// <summary>A slide show of a screen whose slides are investigated as children.</summary>
+    private sealed class SlideShowRun(int number, AndroidSelfChange item, AndroidSlideShowReport show, AndroidNodeBounds region)
+    {
+        public int Number { get; } = number;
+        public AndroidSelfChange Item { get; } = item;
+        public AndroidSlideShowReport Show { get; } = show;
+        public AndroidNodeBounds Region { get; } = region;
+        public IReadOnlyList<AndroidLivePreviewFrame?> Pictures { get; } = show.Slides.Select(slide => slide.Picture).ToArray();
+        /// <summary>The controls still taken to step the slides; one that changes nothing when tapped is dropped.</summary>
+        public List<AndroidNavigationControl> Steps { get; } = [.. show.Steps];
+        public List<string> Notes { get; } = [];
+        public HashSet<string> Used { get; } = [];
+        /// <summary>True while the recorder's tap on the show's pause control holds it still.</summary>
+        public bool Paused { get; set; }
+        public bool Waited { get; set; }
+        public double Period => Item.PeriodSeconds ?? 4;
+        public int Kept => Pictures.Count;
+    }
+
+    private readonly Dictionary<AndroidScreenNode, SlideShowRun> _slideRuns = [];
+
+    /// <summary>How long a step control's tap is given to change the show's area, in seconds.</summary>
+    private const double StepResponseSeconds = 1.5;
+
+    /// <summary>
+    /// The slide shows of a screen's investigation whose slides can be investigated as children: two or more different
+    /// slides were kept, it did not change all the time, and its area is known.
+    /// </summary>
+    private static IReadOnlyList<(AndroidSelfChange Item, AndroidSlideShowReport Show, AndroidNodeBounds Region)> SlideShowsOf(
+        AndroidInvestigationReport? report) =>
+        (report?.QuietWatch?.Items ?? []).Where(item => item.Moving && item.SlideShow is { Continuous: false, Region: not null } show &&
+                show.Slides.Count(slide => slide.Picture is not null) >= 2 && show.Slides.All(slide => slide.Picture is not null))
+            .Select(item => (item, item.SlideShow!, item.SlideShow!.Region!)).ToArray();
+
+    /// <summary>
+    /// Investigates every kept slide of each of the screen's slide shows as a child of the screen. Returns a window that
+    /// appeared without input during it, or a return that went elsewhere, for the exploration to handle as it does for
+    /// any screen; null for both when the phone was left on the screen.
+    /// </summary>
+    private async Task<(AndroidWindowAppearance? Appeared, (AndroidScreenNode From, AndroidNavigationMethod Method, string Action,
+        AndroidNavigationControl? Control)? Unconfirmed)> SlidesAsync(AndroidNavigationGraph graph, AndroidScreenNode parent,
+        AndroidScreenVisit visit, List<AndroidScreenNode> stack, Dictionary<AndroidScreenNode, AndroidScreenVisit> visits,
+        List<AndroidScreenNode> order, IAndroidInvestigationModes modes,
+        Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover, string package,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
+    {
+        var shows = SlideShowsOf(visit.Input);
+        if (shows.Count == 0)
+        {
+            return (null, null);
+        }
+        var notes = new List<string>();
+        try
+        {
+            for (var at = 0; at < shows.Count; at++)
+            {
+                var (item, show, region) = shows[at];
+                var run = new SlideShowRun(at + 1, item, show, region);
+                var slides = show.Slides.Select(slide => graph.Slide(parent, run.Number, region, slide.Number, slide.Picture)).ToArray();
+                foreach (var slide in slides)
+                {
+                    _slideRuns[slide] = run;
+                }
+                var outcome = await ShowRunAsync(graph, parent, run, slides, visit, stack, visits, order, modes, discover, package,
+                    marker, progress, tag, touched, token).ConfigureAwait(false);
+                notes.AddRange(ShowNotes(parent, run, slides, visit.Input!));
+                if (outcome.Appeared is not null || outcome.Unconfirmed is not null || outcome.Left)
+                {
+                    return (outcome.Appeared, outcome.Unconfirmed);
+                }
+            }
+            return (null, null);
+        }
+        finally
+        {
+            parent.SlideShowNotes = parent.SlideShowNotes.Concat(notes).ToArray();
+        }
+    }
+
+    private async Task<(AndroidWindowAppearance? Appeared, (AndroidScreenNode From, AndroidNavigationMethod Method, string Action,
+        AndroidNavigationControl? Control)? Unconfirmed, bool Left)> ShowRunAsync(AndroidNavigationGraph graph, AndroidScreenNode parent,
+        SlideShowRun run, IReadOnlyList<AndroidScreenNode> slides, AndroidScreenVisit visit, List<AndroidScreenNode> stack,
+        Dictionary<AndroidScreenNode, AndroidScreenVisit> visits, List<AndroidScreenNode> order, IAndroidInvestigationModes modes,
+        Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover, string package,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
+    {
+        var name = $"slide show {run.Number} of {parent.Name}";
+        progress?.Report($"Investigating the {slides.Count} slides of {name}, each as a child screen.");
+        marker($"Recorder app exploration {tag}: investigating the {slides.Count} slides of {name} as child screens.");
+        if (!await OnParentAsync(graph, parent, modes, package, touched, token).ConfigureAwait(false))
+        {
+            foreach (var slide in slides)
+            {
+                Unshown(graph, visits, order, slide, $"the phone was no longer on {parent.Name} when its slides were to be investigated");
+            }
+            return (null, null, true);
+        }
+        if (run.Show.Pause is { } pause)
+        {
+            run.Paused = await TapShowControlAsync(run, pause, token).ConfigureAwait(false) &&
+                await HeldAsync(run, Math.Min(2 * run.Period + 1, 12), token).ConfigureAwait(false);
+            run.Notes.Add(run.Paused ?
+                $"The recorder tapped {Quoted(pause.Label)} to stop it while its slides were investigated, and its area then stayed still " +
+                    "(observation from the picture)." :
+                $"The recorder tapped {Quoted(pause.Label)} to stop it while its slides were investigated, but its area went on changing " +
+                    "or the tap could not be sent, so each slide was investigated while the show was free to move (observation from the picture).");
+        }
+        try
+        {
+            for (var index = 0; index < slides.Count; index++)
+            {
+                var slide = slides[index];
+                token.ThrowIfCancellationRequested();
+                if (!await OnParentAsync(graph, parent, modes, package, touched, token).ConfigureAwait(false))
+                {
+                    foreach (var rest in slides.Skip(index))
+                    {
+                        Unshown(graph, visits, order, rest, $"the phone was no longer on {parent.Name}");
+                    }
+                    return (null, null, true);
+                }
+                var shown = await ShowSlideAsync(run, slide, token).ConfigureAwait(false);
+                if (shown is null || graph.Find(Sign(shown, package)) is not { } where || !ReferenceEquals(where, parent))
+                {
+                    Unshown(graph, visits, order, slide, shown is null ?
+                        "it could not be shown again to test it: no control was seen to step the slides to it, and it did not come round " +
+                            "again while the recorder waited; review it by hand and against WCAG 2.2.2 Pause, Stop, Hide" :
+                        $"the phone was no longer on {parent.Name} once it was shown");
+                    continue;
+                }
+                progress?.Report($"Investigating {slide.Name}.");
+                marker($"Recorder app exploration {tag}: investigating {slide.Name}.");
+                var found = await discover(shown, token).ConfigureAwait(false);
+                var (discovery, outside) = InsideArea(found with { Frame = shown.Frame }, shown.Frame, run.Region);
+                var slideVisit = new AndroidScreenVisit(slide, discovery) { OutsideArea = outside };
+                if (!visits.ContainsKey(slide))
+                {
+                    order.Add(slide);
+                }
+                if (discovery.Proposals is not { Count: > 0 } proposals || discovery.Tree is null)
+                {
+                    var problem = found.Problem;
+                    graph.Finish(slide, partly: problem is not null, note: problem is null ? null : "model discovery did not complete");
+                    visits[slide] = slideVisit with
+                    {
+                        InputUnavailable = (problem ?? (found.Proposals is { Count: > 0 } ?
+                            $"No targets found inside the slide show's area; the model's {Plural(outside, "proposal")} outside it belong to {parent.Name}." :
+                            "No targets found: the model proposed none.")) + " No phone input was sent."
+                    };
+                    continue;
+                }
+                var plan = AndroidProposalInputPlan.Build(shown, proposals, discovery.Tree) with { ProposalFrame = shown.Frame };
+                if (plan.Candidates.Count == 0)
+                {
+                    graph.Finish(slide, partly: true, note: "no input could be planned");
+                    visits[slide] = slideVisit with { InputUnavailable = plan.Coverage + " No phone input was sent." };
+                    continue;
+                }
+                var navigator = new Navigator(this, graph, stack, slide, package, tag, marker);
+                var report = await InvestigateFromAsync(shown, (_, _) => Task.FromResult(plan), marker, progress, token, host: navigator)
+                    .ConfigureAwait(false);
+                visits[slide] = slideVisit with { Input = report };
+                var finished = report.Status == "Investigation finished on the selected viewport.";
+                if (report.Appeared is not null)
+                {
+                    graph.Finish(slide, partly: true, note: "a window that appeared without input interrupted its testing");
+                    foreach (var rest in slides.Skip(index + 1))
+                    {
+                        Unshown(graph, visits, order, rest, "a window that appeared without input interrupted the slide show's testing");
+                    }
+                    return (report.Appeared, null, true);
+                }
+                var navigated = navigator.ResumesLater || navigator.Unconfirmed is not null;
+                graph.Finish(slide, partly: !finished || navigator.ResumesLater, note: navigator.ResumesLater ?
+                    "a tap went to a screen on the way here, so its remaining taps were not sent" :
+                    !finished && !navigated ? token.IsCancellationRequested ? "testing was stopped manually; see its section" :
+                        "testing stopped early; see its section" : null);
+                if (navigated)
+                {
+                    foreach (var rest in slides.Skip(index + 1))
+                    {
+                        Unshown(graph, visits, order, rest, $"a tap on {slide.Name} left {parent.Name} before it was shown");
+                    }
+                    return (null, navigator.Unconfirmed, true);
+                }
+            }
+        }
+        finally
+        {
+            if (run.Paused && run.Show.Pause is { } again && !token.IsCancellationRequested)
+            {
+                await RestartShowAsync(run, again, modes, touched, token).ConfigureAwait(false);
+            }
+        }
+        return (null, null, false);
+    }
+
+    /// <summary>A slide that was not investigated: partly investigated, with the reason, and listed in the report.</summary>
+    private static void Unshown(AndroidNavigationGraph graph, Dictionary<AndroidScreenNode, AndroidScreenVisit> visits,
+        List<AndroidScreenNode> order, AndroidScreenNode slide, string reason)
+    {
+        graph.Finish(slide, partly: true, note: reason);
+        if (!visits.ContainsKey(slide))
+        {
+            order.Add(slide);
+            visits[slide] = new(slide, new(null, null, null)) { InputUnavailable = $"Not investigated: {reason}. No phone input was sent." };
+        }
+    }
+
+    /// <summary>With TalkBack off, whether the phone is still on the screen the slides are shown on.</summary>
+    private async Task<bool> OnParentAsync(AndroidNavigationGraph graph, AndroidScreenNode parent, IAndroidInvestigationModes modes,
+        string package, Action touched, CancellationToken token)
+    {
+        touched();
+        if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+        {
+            throw new InvestigationStop(off + " The exploration needs TalkBack off to show each slide.");
+        }
+        var snapshot = await SettledAsync(token).ConfigureAwait(false);
+        return snapshot is not null && ReferenceEquals(graph.Find(Sign(snapshot, package)), parent);
+    }
+
+    /// <summary>
+    /// The model's discovery with only the proposals whose centre lies inside the show's area, and how many lay outside.
+    /// Proposals and tree matches are kept in step, one match for each proposal.
+    /// </summary>
+    internal static (AndroidScreenDiscovery Discovery, int Outside) InsideArea(AndroidScreenDiscovery found, AndroidLivePreviewFrame? frame,
+        AndroidNodeBounds area)
+    {
+        if (found.Proposals is not { } proposals || frame is null)
+        {
+            return (found, 0);
+        }
+        var keep = proposals.Select(proposal =>
+        {
+            var box = proposal.ImageBounds(frame.Width, frame.Height);
+            var (x, y) = ((box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2);
+            return x >= area.Left && x < area.Right && y >= area.Top && y < area.Bottom;
+        }).ToArray();
+        var inside = proposals.Where((_, index) => keep[index]).ToArray();
+        var tree = found.Tree is { } matched && matched.Matches.Count == proposals.Count ?
+            matched with { Matches = matched.Matches.Where((_, index) => keep[index]).ToArray() } : found.Tree is null ? null : found.Tree;
+        if (found.Tree is not null && found.Tree.Matches.Count != proposals.Count)
+        {
+            tree = null;
+        }
+        return (found with { Proposals = inside, Tree = tree }, proposals.Count - inside.Length);
+    }
+
+    /// <summary>
+    /// Shows <paramref name="slide"/> in its show's area and returns the screen once the area is still on it, or null
+    /// when it could not be shown. Step controls are tapped first, each checked by the picture: one whose tap changes
+    /// nothing in the area within 1.5 s is dropped. Without one, the recorder waits for the show to come round to the
+    /// slide, starting it again with its pause control first when the recorder had stopped it, and stopping it again there.
+    /// </summary>
+    private async Task<AndroidInteractionSnapshot?> ShowSlideAsync(SlideShowRun run, AndroidScreenNode slide, CancellationToken token)
+    {
+        var target = slide.SlideNumber - 1;
+        var (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
+        if (shown == target)
+        {
+            return snapshot;
+        }
+        var taps = 0;
+        while (run.Steps.Count > 0 && taps < 2 * run.Kept + 2)
+        {
+            var step = run.Steps[0];
+            var before = Capture();
+            if (before?.Frame is not { } frame || LocateShowControl(before, step) is not { } box || !TryPoint(before, box, out var point))
+            {
+                run.Steps.RemoveAt(0);
+                run.Notes.Add($"{Quoted(step.Label)} was not found again, so it was not used to step the slides.");
+                continue;
+            }
+            var crop = AndroidInvestigationPictures.Pixels(frame, run.Region);
+            var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+            if (reply.Status != "dispatched" || reply.Started <= 0)
+            {
+                run.Steps.RemoveAt(0);
+                run.Notes.Add($"A tap on {Quoted(step.Label)} could not be sent: {InputProblem(reply.Status).TrimEnd('.')}.");
+                continue;
+            }
+            _lastAction = $"the tap on {Quoted(step.Label)}, to show {slide.Name}";
+            taps++;
+            if (!await ChangedAsync(run, crop, StepResponseSeconds, token).ConfigureAwait(false))
+            {
+                run.Steps.RemoveAt(0);
+                run.Notes.Add($"A tap on {Quoted(step.Label)} changed nothing in its area within {AndroidWindowAppearance.Seconds(StepResponseSeconds)}, " +
+                    "so it was not used again to step the slides (observation from the picture).");
+                continue;
+            }
+            run.Used.Add(step.Label);
+            (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
+            if (shown == target)
+            {
+                return snapshot;
+            }
+        }
+        run.Waited = true;
+        var wait = Math.Min(run.Period * run.Kept + 3, 30);
+        if (run.Paused && run.Show.Pause is { } pause)
+        {
+            // Held still by the recorder's own tap: start it again, wait for the slide, then stop it again there.
+            if (!await TapShowControlAsync(run, pause, token).ConfigureAwait(false))
+            {
+                return null;
+            }
+            run.Paused = false;
+            (snapshot, shown) = await WaitForSlideAsync(run, target, wait, token).ConfigureAwait(false);
+            if (shown != target)
+            {
+                return null;
+            }
+            run.Paused = await TapShowControlAsync(run, pause, token).ConfigureAwait(false);
+            (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
+            if (run.Paused && shown == target)
+            {
+                return snapshot;
+            }
+            (snapshot, shown) = await WaitForSlideAsync(run, target, wait, token).ConfigureAwait(false);
+            return shown == target ? snapshot : null;
+        }
+        (snapshot, shown) = await WaitForSlideAsync(run, target, wait, token).ConfigureAwait(false);
+        return shown == target ? snapshot : null;
+    }
+
+    /// <summary>Waits up to <paramref name="seconds"/> of phone time for the area to be still on slide <paramref name="target"/>.</summary>
+    private async Task<(AndroidInteractionSnapshot? Snapshot, int? Shown)> WaitForSlideAsync(SlideShowRun run, int target, double seconds,
+        CancellationToken token)
+    {
+        var start = Capture()?.Frame?.ShownPhoneNanoseconds ?? 0;
+        (AndroidInteractionSnapshot? Snapshot, int? Shown) last = (null, null);
+        for (var poll = 0; poll < (int)(seconds * 8) + 16; poll++)
+        {
+            last = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
+            var now = last.Snapshot?.Frame?.ShownPhoneNanoseconds ?? Capture()?.Frame?.ShownPhoneNanoseconds ?? 0;
+            if (last.Shown == target || (now - start) / 1e9 >= seconds)
+            {
+                return last;
+            }
+        }
+        return last;
+    }
+
+    /// <summary>
+    /// Waits up to <paramref name="seconds"/> of phone time until two pictures at least 0.3 s apart show the same kept
+    /// slide in the show's area with nothing changed between them, and returns the later screen and the slide's index;
+    /// the index is null when the area did not settle on a kept slide.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot? Snapshot, int? Shown)> StillSlideAsync(SlideShowRun run, double seconds, CancellationToken token)
+    {
+        AndroidInteractionSnapshot? previous = null;
+        int? previousShown = null;
+        long start = 0;
+        for (var poll = 0; poll < (int)(seconds * 8) + 8; poll++)
+        {
+            var snapshot = Capture();
+            if (snapshot?.Frame is { ShownPhoneNanoseconds: { } time } frame)
+            {
+                start = start == 0 ? time : start;
+                var shown = AndroidSlideShow.ShownSlide(frame, run.Region, run.Pictures);
+                if (previous?.Frame is { ShownPhoneNanoseconds: { } before } earlier && shown is not null && shown == previousShown)
+                {
+                    if (time - before >= 300_000_000)
+                    {
+                        if (AndroidSlideShow.Differs(AndroidInvestigationPictures.Pixels(earlier, run.Region),
+                            AndroidInvestigationPictures.Pixels(frame, run.Region)) is <= 0.05)
+                        {
+                            return (snapshot, shown);
+                        }
+                        previous = snapshot;
+                    }
+                }
+                else
+                {
+                    previous = snapshot;
+                    previousShown = shown;
+                }
+                if ((time - start) / 1e9 >= seconds)
+                {
+                    return (snapshot, null);
+                }
+            }
+            await _watchWait(token).ConfigureAwait(false);
+        }
+        return (previous, null);
+    }
+
+    /// <summary>Whether the show's area changes from <paramref name="crop"/> within <paramref name="seconds"/> of phone time.</summary>
+    private async Task<bool> ChangedAsync(SlideShowRun run, AndroidLivePreviewFrame crop, double seconds, CancellationToken token)
+    {
+        long start = 0;
+        for (var poll = 0; poll < (int)(seconds * 8) + 8; poll++)
+        {
+            if (_preview.Current.Frame is { ShownPhoneNanoseconds: { } time } frame)
+            {
+                start = start == 0 ? time : start;
+                if (AndroidSlideShow.Differs(crop, AndroidInvestigationPictures.Pixels(frame, run.Region)) is > 0.1)
+                {
+                    return true;
+                }
+                if ((time - start) / 1e9 >= seconds)
+                {
+                    return false;
+                }
+            }
+            await _watchWait(token).ConfigureAwait(false);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the show's area stays as it is 1.5 s after the call, while a transition under way finishes, for
+    /// <paramref name="seconds"/> more of phone time.
+    /// </summary>
+    private async Task<bool> HeldAsync(SlideShowRun run, double seconds, CancellationToken token)
+    {
+        var (snapshot, _) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
+        if (snapshot?.Frame is not { } frame)
+        {
+            return false;
+        }
+        return !await ChangedAsync(run, AndroidInvestigationPictures.Pixels(frame, run.Region), seconds, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A slide show control found again: as a route finds a control, or, since a pause control often changes its words
+    /// when tapped (Pause to Play), the one visible node of the same class and view id at the same place.
+    /// </summary>
+    internal static AndroidNodeBounds? LocateShowControl(AndroidInteractionSnapshot snapshot, AndroidNavigationControl control)
+    {
+        if (Locate(snapshot, control) is { } box)
+        {
+            return box;
+        }
+        if (!control.HasNode)
+        {
+            return null;
+        }
+        var same = (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser && node.ClassName == control.ClassName &&
+            node.ViewId == control.ViewId && AndroidInteractionInventory.Intersection(node.Bounds, snapshot.App.Window.Bounds) == control.Box)
+            .Take(2).ToArray();
+        return same.Length == 1 ? control.Box : null;
+    }
+
+    /// <summary>Taps one of the show's controls, found again as a route finds a control; false when it was not sent.</summary>
+    private async Task<bool> TapShowControlAsync(SlideShowRun run, AndroidNavigationControl control, CancellationToken token)
+    {
+        var snapshot = Capture();
+        if (snapshot?.Frame is null || LocateShowControl(snapshot, control) is not { } box || !TryPoint(snapshot, box, out var point))
+        {
+            run.Notes.Add($"{Quoted(control.Label)} was not found again, so it was not tapped.");
+            return false;
+        }
+        var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+        if (reply.Status != "dispatched" || reply.Started <= 0)
+        {
+            run.Notes.Add($"A tap on {Quoted(control.Label)} could not be sent: {InputProblem(reply.Status).TrimEnd('.')}.");
+            return false;
+        }
+        _lastAction = $"the tap on {Quoted(control.Label)}, for the slide show";
+        await _settle(token).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Taps the pause control again, as the screen was found, and checks by the picture that the show moves again.</summary>
+    private async Task RestartShowAsync(SlideShowRun run, AndroidNavigationControl pause, IAndroidInvestigationModes modes, Action touched,
+        CancellationToken token)
+    {
+        touched();
+        if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is not null || Capture()?.Frame is not { } frame)
+        {
+            run.Notes.Add($"The recorder could not tap {Quoted(pause.Label)} again to start it moving again.");
+            return;
+        }
+        var crop = AndroidInvestigationPictures.Pixels(frame, run.Region);
+        if (!await TapShowControlAsync(run, pause, token).ConfigureAwait(false))
+        {
+            return;
+        }
+        run.Paused = false;
+        var wait = Math.Min(2 * run.Period + 1, 12);
+        run.Notes.Add(await ChangedAsync(run, crop, wait, token).ConfigureAwait(false) ?
+            $"Once its slides were investigated, the recorder tapped {Quoted(pause.Label)} again, and it moved again within " +
+                $"{AndroidWindowAppearance.Seconds(wait)} (observation from the picture)." :
+            $"Once its slides were investigated, the recorder tapped {Quoted(pause.Label)} again, but it had not moved again " +
+                $"{AndroidWindowAppearance.Seconds(wait)} later (observation from the picture).");
+    }
+
+    /// <summary>The report's lines on one show's slides, for its parent screen's line in the navigation section.</summary>
+    private static IReadOnlyList<string> ShowNotes(AndroidScreenNode parent, SlideShowRun run, IReadOnlyList<AndroidScreenNode> slides,
+        AndroidInvestigationReport parentReport)
+    {
+        var investigated = slides.Count(slide => slide.Progress == AndroidScreenProgress.Investigated);
+        var lines = new List<string>
+        {
+            $"{parent.Name}, slide show {run.Number} ({run.Item.Name}): each of its {slides.Count} slides is a child of {parent.Name}, " +
+                $"investigated in the show's area with the model's proposals inside the area only; {investigated} of {slides.Count} " +
+                "investigated (inference from the picture)."
+        };
+        if (run.Show.Steps.Count > 0)
+        {
+            var steps = run.Show.Steps.Select(step =>
+            {
+                var finding = parentReport.Findings.FirstOrDefault(entry => entry.Item.Boxes.Contains(step.Box) || entry.Item.Label == step.Label);
+                var reach = finding is null ? "" : $" (on {parent.Name}: TalkBack swipe {Reach(finding.SwipeOutcome)}, Tab {Reach(finding.TabOutcome)})";
+                return Quoted(step.Label) + reach;
+            });
+            lines.Add($"Controls taken to step its slides, because {parent.Name}'s direct tap on each was followed within 1 s by a slide " +
+                $"change (observation; inference that they step it): {string.Join("; ", steps)}." +
+                (run.Used.Count > 0 ? $" The recorder showed slides with {string.Join(" and ", run.Used.Select(Quoted))}." : ""));
+        }
+        else
+        {
+            lines.Add("No control was seen to step its slides, so the recorder waited for the show to come round to each slide " +
+                "(observation from the picture). Moving on a slide by swiping across it was not tried: the recorder has no swipe input.");
+        }
+        if (run.Waited && run.Show.Steps.Count > 0)
+        {
+            lines.Add("For some slides the step controls did not reach them, so the recorder waited for the show to come round.");
+        }
+        lines.AddRange(run.Notes);
+        return lines;
+
+        static string Reach(AndroidReachOutcome outcome) => outcome switch
+        {
+            AndroidReachOutcome.Reached => "reached it",
+            AndroidReachOutcome.NotReached => "did not reach it",
+            AndroidReachOutcome.ReachedHidden => "reached it only while not shown",
+            AndroidReachOutcome.NotRun or AndroidReachOutcome.Skipped => "not run",
+            _ => "unclear"
+        };
+    }
+
+    private static string Quoted(string label) => $"\"{label}\"";
+
+    private static string Plural(int count, string word) => count == 1 ? $"1 {word}" : $"{count} {word}s";
+}
