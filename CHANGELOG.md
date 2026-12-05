@@ -985,6 +985,24 @@ Changes on `main` since 1.1.0, not yet released.
   already seen, as Previous does, no longer ends the slide count
   early. Swiping across slides is not tried, as the recorder has no
   swipe input.
+- Six fixes from a run on the Dynamic Fixture, each a general rule.
+  A slide show's pause and step taps now count only when Android's
+  click is on that control: a click on another control, as when the
+  tree changed between finding the control and tapping it, is
+  reported and the tap is not taken as a pause or step. A direct tap
+  answered only by the app's toast is now "App message only", kept
+  for review, and no longer "No response". A slide no longer runs its
+  own quiet watch or pause check: it inherits its screen's, and the
+  report says what changes by itself once, on the screen. When
+  TalkBack has no single focus before the swipe pass, as after moving
+  content took the focused node away, the recorder now puts it on up
+  to 3 targets by Explore by Touch, still ones first, before giving
+  the swipes up. Tab now retries a slide's target it did not reach,
+  by tabbing to the stop before it, waiting for its slide to show and
+  sending one more Tab; only focus landing on the target counts. A
+  tap after which the screen under test is found again by its
+  signature, as when a show moved on during the tap, is no longer
+  counted as opening another screen.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

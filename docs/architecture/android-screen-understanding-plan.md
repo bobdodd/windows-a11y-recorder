@@ -1186,12 +1186,28 @@ from the plan listed at the end.
   slides after it are marked not investigated, with the reason, as are
   those after a window that appeared without input, and they are not
   tried again.
+- **Fixes after run 200245 (2026-12-04).** The show's own pause
+  tap went to another control when the tree's node indices shifted,
+  so the show moved on during the slides and a tap was read as
+  opening a new screen. Now: a pause or step tap counts only when
+  Android's click is on that control, by its box or words; a slide
+  inherits its parent's quiet watch and pause result rather than
+  watching again; a tap after which the screen is found again by its
+  signature keeps its result on the screen; a tap answered only by a
+  toast is "App message only"; the swipe pass puts TalkBack's focus
+  on a target by Explore by Touch when there is no single focus; and
+  Tab retries an unreached slide target from the stop before it once
+  its slide shows. A show that cannot be stopped, such as one that
+  plays by itself with no controls, is still a slide show and its
+  slides are still children.
 - **Tests.** `AndroidNavigationGraphTests` covers slide nodes, their
   names, routes through Show and Leave steps and the report lines.
   An exploration test walks a show of three slides with Previous,
   Pause and Next, whose one slide has a button opening a screen, end
-  to end. Unit tests cover the area filter, the slide matcher and a
-  pause control whose words change.
+  to end, and checks each slide inherits the watch. Unit tests cover
+  the area filter, the slide matcher, a pause control whose words
+  change, a click on another control, the held area and a tap
+  answered only by a toast.
 
 ### Fixture
 

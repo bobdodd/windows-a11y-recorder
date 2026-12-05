@@ -27,6 +27,12 @@ internal sealed record AndroidReopenResult(string? Problem, string Detail)
     public string Then { get; init; } = "The app was then opened again from its launcher entry";
 
     public bool ByBack { get; init; }
+
+    /// <summary>
+    /// True when the content shown after the tap matched the screen under test again by its signature, with what changes by
+    /// itself left out, so the tap did not leave the screen and no return input was sent.
+    /// </summary>
+    public bool Same { get; init; }
 }
 
 /// <summary>Temporarily changes one known service without changing the other services or the global switch.</summary>

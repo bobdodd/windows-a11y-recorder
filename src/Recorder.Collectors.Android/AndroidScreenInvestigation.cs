@@ -82,6 +82,11 @@ public enum AndroidTouchOutcome
     NoResponse,
     Unclear,
     PictureOnly,
+    /// <summary>
+    /// No Android click was matched and no picture change was counted, but the app showed a message, such as a toast,
+    /// after the tap and before any other input: something responded, though Android did not tie it to a control.
+    /// </summary>
+    AppMessage,
     /// <summary>No Android click was matched, and the tap took the phone away from the screen under test.</summary>
     LeftScreen,
     /// <summary>
@@ -217,7 +222,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<AndroidInvestigationReport> InvestigateFromAsync(AndroidInteractionSnapshot? start,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidInvestigationInventory>> inventory,
         Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation,
-        bool touchOnly = false, IAndroidNavigationHost? host = null)
+        bool touchOnly = false, IAndroidNavigationHost? host = null, InheritedWatch? inherited = null)
     {
         if (Interlocked.Exchange(ref _investigating, 1) != 0)
         {
@@ -306,7 +311,14 @@ public sealed partial class AndroidInteractionExploration
                     proposalFrame : start.Frame,
                 Panel = found.Panel
             };
-            await WatchAsync(viewport, start, progress, token).ConfigureAwait(false);
+            if (inherited is not null)
+            {
+                Inherit(viewport, start, inherited);
+            }
+            else
+            {
+                await WatchAsync(viewport, start, progress, token).ConfigureAwait(false);
+            }
             var verifiedStart = await VerifyAsync(viewport, start.Cursor, token, beforeInput: true).ConfigureAwait(false);
             var explorePoints = Points(rows.Where(row => row.Candidate.SampleByTouch))
                 .OrderBy(entry => !entry.Row.Candidate.Tap).GroupBy(entry => Center(entry.Box))
@@ -732,6 +744,13 @@ public sealed partial class AndroidInteractionExploration
                     }
                     keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" ;
                 }
+                if (!touchOnly && sent > 0 && tabOrder.Count > 1)
+                {
+                    string? again;
+                    (phase, again) = await TabToShownAsync(viewport, phase, rows, original, tabOrder, modes, progress, token)
+                        .ConfigureAwait(false);
+                    keyboard += again is null ? "" : " " + again;
+                }
 
                 progress?.Report($"Testing apparent controls with direct taps at {tapPoints.Length} points. The app can react.");
                 int tapped = 0, clicks = 0, visual = 0, skipped = 0, returns = 0, backReturns = 0;
@@ -879,17 +898,28 @@ public sealed partial class AndroidInteractionExploration
                     var afterMotion = modelProposalsOnly && after is not null ? viewport.MotionAt(_preview, after) : null;
                     var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly,
                         beforeMotion, afterMotion, viewport.WatchedAreas);
-                    var toast = ToastAfter(before, reply.Started);
+                    var toastEvent = ToastEventAfter(before, reply.Started);
+                    var toast = ToastNote(toastEvent);
                     clicks += result.ClickEvent.HasValue ? 1 : 0;
                     visual += result.AfterFrame.HasValue ? 1 : 0;
                     var focusNote = viewport.FocusHighlightNote(before, box);
                     var declared = TouchDeclaredAt(before, at);
+                    // Each target's result as if the tap had stayed on the screen, and its touch result before this tap,
+                    // for when the content shown after the tap matches the screen under test again.
+                    var stays = new Dictionary<Finding, (AndroidTouchOutcome Outcome, string? Reason, (AndroidTouchOutcome, string?) Prior)>();
                     foreach (var target in targets)
                     {
                         target.TapDeclared(declared);
                         var (evidence, outcome) = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) :
                             (result.Evidence, result.Outcome);
                         string? reason = null;
+                        if (outcome == AndroidTouchOutcome.NoResponse && toastEvent is not null)
+                        {
+                            // The app's own message after this tap, with no other input between, is a response to it.
+                            outcome = AndroidTouchOutcome.AppMessage;
+                            reason = "a toast from the app followed the tap, but Android reported no click to tie it to a control";
+                        }
+                        stays[target] = (outcome, reason, target.TouchState);
                         if (panelClosed is not null && outcome is not (AndroidTouchOutcome.Click or AndroidTouchOutcome.ClickElsewhere))
                         {
                             (evidence, outcome, reason) = ($"No Android click event followed; {panelClosed}.", AndroidTouchOutcome.ClosedPanel,
@@ -955,8 +985,17 @@ public sealed partial class AndroidInteractionExploration
                         foreach (var target in targets)
                         {
                             target.Touch.Add($"{way.Then}, and the starting screen was confirmed before testing continued.");
+                            if (way.Same && stays.TryGetValue(target, out var stay))
+                            {
+                                // The screen under test was found again with what changes by itself left out: the tap stayed on it.
+                                target.TouchState = stay.Prior;
+                                target.Touched(stay.Outcome, stay.Reason);
+                                target.Touch.Add("The tree after the tap matched the screen under test again, with what changes by itself " +
+                                    "left out, so the tap is not counted as opening another screen (observation from the tree).");
+                            }
                         }
-                        returns++;
+                        // A tap whose content matched the screen again did not leave it, so it is not counted as a return.
+                        returns += way.Same ? 0 : 1;
                         backReturns += way.ByBack ? 1 : 0;
                         direct = Direct();
                         continue;
@@ -976,10 +1015,12 @@ public sealed partial class AndroidInteractionExploration
                             row.Pictures.Add(pictures);
                         }
                     }
-                    if (targets.FirstOrDefault(row => PauseLabel(row.Candidate.VisionLabel ?? row.Candidate.Item.Label)) is { } pauseTarget &&
+                    // A child slide's pause controls belong to its show, which the parent screen's investigation checked.
+                    if (inherited is null &&
+                        targets.FirstOrDefault(row => PauseLabel(row.Candidate.VisionLabel ?? row.Candidate.Item.Label)) is { } pauseTarget &&
                         viewport.Watch is { } pauseWatch)
                     {
-                        phase = await PauseCheckAsync(viewport, pauseWatch, pauseChecked, phase, pauseTarget, reply.Started, point, box,
+                        phase = await PauseCheckAsync(viewport, pauseWatch, pauseChecked, phase, original, pauseTarget, reply.Started, point, box,
                             progress, token).ConfigureAwait(false);
                     }
                 }
@@ -987,7 +1028,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     direct = $"All {skipped} direct-tap points were skipped; see the individual reasons below.";
                 }
-                if (!away && viewport.Watch is { } endWatch)
+                if (!away && inherited is null && viewport.Watch is { } endWatch)
                 {
                     await SlidesEndAsync(viewport, endWatch, phase, progress, token).ConfigureAwait(false);
                 }
@@ -1036,6 +1077,7 @@ public sealed partial class AndroidInteractionExploration
             }
             finally
             {
+                _lastWatch = inherited is null ? guardedViewport?.Watch : null;
                 Volatile.Write(ref _investigating, 0);
             }
         }
@@ -1085,7 +1127,7 @@ public sealed partial class AndroidInteractionExploration
                 "changes and of the recorder's input, so they are not taken as video or animation. They do not establish which " +
                 "target responded." : null,
             StartingPicture = findings.Any(finding => finding.StartingLocation is not null) ? picture?.Frame : null,
-            QuietWatch = guardedViewport?.Watch is { } watch ? WatchReport(watch, rows) : null,
+            QuietWatch = inherited is not null ? InheritedReport(inherited) : guardedViewport?.Watch is { } watch ? WatchReport(watch, rows) : null,
             Appeared = appeared,
             HiddenStops = hidden.ToArray(),
             BehindPanel = guardedViewport?.Behind.ToArray() ?? [],
@@ -2167,6 +2209,7 @@ public sealed partial class AndroidInteractionExploration
         private string? _swipeHidden, _tabHidden;
 
         public bool SwipeReached => _swipe.Outcome == AndroidReachOutcome.Reached;
+        public bool TabReached => _tab.Outcome == AndroidReachOutcome.Reached;
 
         public void TapDeclared(bool declared) => _touchDeclared = _touchDeclared == true || declared;
 
@@ -2198,6 +2241,13 @@ public sealed partial class AndroidInteractionExploration
             }
             current = where;
             return true;
+        }
+
+        /// <summary>The touch result so far, to put back when a later finding replaces one tap's result.</summary>
+        public (AndroidTouchOutcome Outcome, string? Reason) TouchState
+        {
+            get => _touch;
+            set => _touch = value;
         }
 
         public void Touched(AndroidTouchOutcome outcome, string? reason = null)
@@ -2372,10 +2422,10 @@ public sealed partial class AndroidInteractionExploration
         /// Takes the watch's nodes and regions. A watched node is known by its place, without its text or description,
         /// which change by themselves, so a target there can still be reverified; no new motion is learned in its area.
         /// </summary>
-        public void SetWatch(AndroidQuietWatch watch)
+        public void SetWatch(AndroidQuietWatch watch, AndroidNodeBounds? held = null)
         {
             Watch = watch;
-            WatchedAreas = watch.Areas;
+            WatchedAreas = held is { } still ? watch.Areas.Where(area => !HeldInside(area, still)).ToArray() : watch.Areas;
             var tiles = watch.AllTiles();
             for (var tile = 0; tile < tiles.Length; tile++)
             {

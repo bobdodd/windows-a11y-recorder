@@ -1055,6 +1055,20 @@ slice's full test goes into a validation plan,
   slide seen again within 1 s of the recorder's input no longer closes
   the slide cycle. There is no swipe or scroll-action stepping, as the
   companion has no such input.
+  Six general fixes followed a Dynamic Fixture run. A show control's
+  tap counts only when Android's click is the control's
+  (`IsControl`: its box in the window, or its text, description or
+  label, as a toggle's words change); otherwise `OtherClickNote` is
+  reported and the tap or step is dropped. A tap with no click and
+  the app's toast within 4 s is `AppMessage`. Slides inherit the
+  parent's quiet watch (`InheritedWatch`), with areas at least half
+  inside the held show area (`HeldInside`) left out; their pause
+  check and restart are skipped. `StartFocusAsync` gives the swipe
+  pass a starting focus by Explore by Touch on up to 3 targets.
+  `AndroidTabRecheck.cs` retries an unreached slide target from the
+  stop before it once its slide shows. `AndroidReopenResult.Same`
+  restores a tap's result when the screen is found again by
+  signature.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

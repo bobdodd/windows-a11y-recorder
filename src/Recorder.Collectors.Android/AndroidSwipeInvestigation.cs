@@ -15,16 +15,21 @@ public sealed partial class AndroidInteractionExploration
         Action<string> summary, Action completed, List<string> hidden, IProgress<string>? progress, CancellationToken token)
     {
         var before = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
-        if (!before.App.Window.AccessibilityFocused ||
-            before.App.Items!.Nodes.Count(node => node.VisibleToUser && node.AccessibilityFocused) != 1)
+        string? startNote = null;
+        if (!SingleFocus(before))
         {
-            summary("Unavailable. There was no single starting TalkBack focus in the app.");
+            (before, startNote) = await StartFocusAsync(viewport, before, original, findings, proposalsOnly, token).ConfigureAwait(false);
+        }
+        if (!SingleFocus(before))
+        {
+            summary("Unavailable. There was no single starting TalkBack focus in the app" + (startNote is null ? "." :
+                $", and {startNote}."));
             return before;
         }
 
         progress?.Report("Testing TalkBack reachability with right and left swipes. Leave the phone untouched.");
         var right = true;
-        var starting = before.App.Items.Nodes.Single(node => node.VisibleToUser && node.AccessibilityFocused);
+        var starting = before.App.Items!.Nodes.Single(node => node.VisibleToUser && node.AccessibilityFocused);
         var startKey = viewport.StopKey(starting, before.App.Items.Nodes);
         var seen = new HashSet<NodeKey> { startKey };
         // The stops of the current direction in the order they were first reached, and those a swipe may reach again
@@ -33,6 +38,10 @@ public sealed partial class AndroidInteractionExploration
         var passing = new HashSet<NodeKey>();
         var recoveries = 0;
         var recovered = new List<string>();
+        if (startNote is not null)
+        {
+            recovered.Add(startNote);
+        }
         // Every stop the pass reached, the directions in which moving content took TalkBack's focus off the screen, the
         // stops a touch has put the focus back on, and whether left swipes ran at all.
         var reachedAll = new HashSet<NodeKey> { startKey };
@@ -589,6 +598,55 @@ public sealed partial class AndroidInteractionExploration
             [var only] when !only.VisibleToUser => (only, false),
             _ => null
         };
+    }
+
+    private static bool SingleFocus(AndroidInteractionSnapshot current) => current.App.Window.AccessibilityFocused &&
+        current.App.Items!.Nodes.Count(node => node.VisibleToUser && node.AccessibilityFocused) == 1;
+
+    /// <summary>How many targets the swipe pass touches, at most, to give TalkBack a starting focus.</summary>
+    private const int StartFocusTries = 3;
+
+    /// <summary>
+    /// When TalkBack's focus is not on exactly one shown node of the app, as after moving content took the focused node
+    /// off the screen or out of the tree, puts it on a target by Explore by Touch at the target's centre, as a tester
+    /// would before swiping: a target with an Android node shown once in the current tree, outside the areas that change
+    /// by themselves first, then from the top. Up to <see cref="StartFocusTries"/> targets are touched until a focus
+    /// event and the next tree show TalkBack's focus on the touched one. Returns the screen as last read and a sentence
+    /// saying what was done, or null for the sentence when there was no target to touch.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot Current, string? Note)> StartFocusAsync(InvestigationViewport viewport,
+        AndroidInteractionSnapshot current, AndroidLiveTreeItems original, List<Finding> findings, bool proposalsOnly,
+        CancellationToken token)
+    {
+        var keys = findings.Select(finding => finding.Candidate.Item.NodeIndex).OfType<int>().Distinct()
+            .Select(index => original.Nodes.FirstOrDefault(node => node.Index == index)).OfType<AndroidTreeNode>()
+            .Select(node => viewport.StopKey(node, original.Nodes)).Distinct().ToArray();
+        var nodes = current.App.Items!.Nodes;
+        var choices = keys.Select(key => (Key: key, Found: nodes.Where(node => node.VisibleToUser && viewport.StopKey(node, nodes) == key)
+                .Take(2).ToArray()))
+            .Where(entry => entry.Found.Length == 1 && TryPoint(current, entry.Found[0].Bounds, out _))
+            .OrderBy(entry => viewport.MostlyMoving(entry.Found[0].Bounds))
+            .ThenBy(entry => entry.Found[0].Bounds.Top).ThenBy(entry => entry.Found[0].Bounds.Left)
+            .Take(StartFocusTries).ToArray();
+        var tried = 0;
+        foreach (var (key, _) in choices)
+        {
+            var touched = await RecoverFocusAsync(viewport, current, [key], proposalsOnly, token).ConfigureAwait(false);
+            if (touched is not { } result)
+            {
+                continue;
+            }
+            tried++;
+            current = result.Current;
+            if (result.Landed && SingleFocus(current))
+            {
+                return (current, $"There was no single starting TalkBack focus in the app, so the recorder put it on " +
+                    $"{(AndroidQuietWatch.Value(result.Target) is { Length: > 0 } text ? $"\"{text}\"" : "a node with no text")} by Explore by Touch at ({result.Point.X}, {result.Point.Y}) before the first swipe " +
+                    "(observation from the focus event and the tree).");
+            }
+        }
+        return (current, tried == 0 ? null : $"Explore by Touch on {Plural(tried, "target")} did not give a single TalkBack focus " +
+            "to start from (observation from the focus events and the tree)");
     }
 
     /// <summary>

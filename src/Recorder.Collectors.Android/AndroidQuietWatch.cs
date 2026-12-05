@@ -60,6 +60,11 @@ public sealed record AndroidQuietWatchReport(double Seconds, IReadOnlyList<Andro
     /// them. The screen is matched again with what changes inside these areas left out.
     /// </summary>
     public IReadOnlyList<AndroidNodeBounds> MovingAreas { get; init; } = [];
+    /// <summary>
+    /// The screen whose quiet watch this screen took instead of watching again, as a slide takes its parent's; null when
+    /// the screen was watched itself.
+    /// </summary>
+    public string? InheritedFrom { get; init; }
 }
 
 /// <summary>A window that came to the front while no activating input was in flight.</summary>
@@ -1142,13 +1147,14 @@ public sealed partial class AndroidInteractionExploration
             entry.ReceivedPhoneNanoseconds >= time - 1_000_000_000 && entry.ReceivedPhoneNanoseconds <= time + 6_000_000_000);
 
     /// <summary>A sentence for a toast from the app that followed a tap within its response time, or empty.</summary>
-    private string ToastAfter(AndroidInteractionSnapshot before, long started)
-    {
-        var toast = _signals.ChangesAfter(before.EventIndex).Events.FirstOrDefault(entry => entry.PackageName == before.PackageName &&
+    /// <summary>The app's first toast within 4 s after <paramref name="started"/>, or null.</summary>
+    private AndroidAccessibilityEvent? ToastEventAfter(AndroidInteractionSnapshot before, long started) =>
+        _signals.ChangesAfter(before.EventIndex).Events.FirstOrDefault(entry => entry.PackageName == before.PackageName &&
             AndroidQuietWatch.IsToast(entry) && entry.ReceivedPhoneNanoseconds >= started &&
             entry.ReceivedPhoneNanoseconds - started <= 4_000_000_000);
-        return toast is null ? "" : $" A toast from the app followed the tap: \"{string.Join(" ", toast.Text).Trim()}\" (event {toast.Index}).";
-    }
+
+    private static string ToastNote(AndroidAccessibilityEvent? toast) =>
+        toast is null ? "" : $" A toast from the app followed the tap: \"{string.Join(" ", toast.Text).Trim()}\" (event {toast.Index}).";
 
     private AndroidQuietWatchReport WatchReport(AndroidQuietWatch watch, IReadOnlyList<Finding> rows)
     {

@@ -1279,7 +1279,10 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("Investigation finished", report.Status);
         Assert.Contains("Repeated visual motion", report.MotionNotice);
         Assert.Contains("no single starting TalkBack focus", report.Swipe);
-        Assert.Equal([55, 161], explore);
+        // The Explore by Touch pass samples the two stable controls; the swipe pass then touches each target with a node
+        // shown once to give TalkBack a starting focus, and no focus event follows in this rig.
+        Assert.Equal([55, 161], explore.Take(2));
+        Assert.Contains("did not give a single TalkBack focus to start from", report.Swipe);
         Assert.Contains("on Tab 1; input focus", Assert.Single(report.Findings[1].Tab));
         Assert.Equal([55, 161], taps);
         Assert.All(report.Findings.Take(2), finding => Assert.Contains("click on the matched node", Assert.Single(finding.DirectTouch)));
@@ -2493,8 +2496,10 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal([AndroidTouchOutcome.LeftScreen, AndroidTouchOutcome.NoResponse], input.Findings.Select(finding => finding.TouchOutcome));
         Assert.Contains(input.Findings[1].DirectTouch, line => line.StartsWith("Later visit. ", StringComparison.Ordinal));
         Assert.Contains("Later visit:", input.DirectTouch);
-        // Explore by Touch sampled both of detail's targets on the first visit, and nothing on the later visit.
-        Assert.Equal(2, app.Explored.Count(name => name == "detail"));
+        // Explore by Touch sampled both of detail's targets on the first visit, and the swipe pass touched both again to
+        // give TalkBack a starting focus, which this app never reports; nothing was touched on the later visit.
+        Assert.Equal(4, app.Explored.Count(name => name == "detail"));
+        Assert.Contains("Explore by Touch on 2 targets did not give a single TalkBack focus", report.Screens[1].Input!.Swipe);
     }
 
     [Fact]

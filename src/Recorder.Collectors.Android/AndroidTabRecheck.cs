@@ -1,0 +1,149 @@
+using Recorder.Contracts;
+using NodeKey = Recorder.Collectors.Android.AndroidTalkBackExploration.NodeKey;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>
+/// The check after the Tab pass for targets on a slide or page: the pass may reach such a target while its slide or page
+/// is not shown, as a pager keeps its pages off the screen in the tree, or not at all while it is shown, when the keys
+/// that lead to it take longer than the slide stays. Tab cannot be sent backwards, so the check uses the order the pass
+/// found: it moves input focus to the stop just before the target, waits with no input for the target's slide or page to
+/// be shown, then sends the one Tab that should reach it there.
+/// </summary>
+public sealed partial class AndroidInteractionExploration
+{
+    /// <summary>How many times the check after the Tab pass tries a target whose slide or page moves on.</summary>
+    private const int TabCheckTries = 2;
+
+    private async Task<(AndroidInteractionSnapshot Current, string? Summary)> TabToShownAsync(InvestigationViewport viewport,
+        AndroidInteractionSnapshot current, List<Finding> rows, AndroidLiveTreeItems original, IReadOnlyList<NodeKey> order,
+        IAndroidInvestigationModes modes, IProgress<string>? progress, CancellationToken token)
+    {
+        var due = rows.Where(row => !row.TabReached && row.Candidate.Item.NodeIndex is not null && row.Candidate.Item.Boxes.Count > 0 &&
+                SlideUnder(viewport, row.Candidate.Item.Boxes[0]) is not null)
+            .Select(row => (Row: row, Key: original.Nodes.FirstOrDefault(node => node.Index == row.Candidate.Item.NodeIndex) is { } node ?
+                viewport.StopKey(node, original.Nodes) : (NodeKey?)null))
+            .Where(entry => entry.Key is { } key && order.Contains(key)).ToArray();
+        if (due.Length == 0)
+        {
+            return (current, null);
+        }
+        var reached = 0;
+        foreach (var (row, targetKey) in due)
+        {
+            var key = targetKey!;
+            var box = row.Candidate.Item.Boxes[0];
+            var target = order.ToList().IndexOf(key);
+            var before = order[(target - 1 + order.Count) % order.Count];
+            for (var attempt = 0; attempt < TabCheckTries; attempt++)
+            {
+                var opening = attempt == 0 ? "Checked again by Tab after the pass: " : "Tried once more: ";
+                current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+                var at = Focused(viewport, current) is { } focused ? order.ToList().IndexOf(focused) : -1;
+                if (at < 0)
+                {
+                    row.Tab.Add(opening + "input focus was not on a stop the pass had reached, so the Tab keys that lead to it were " +
+                        "not known and it was not tabbed to again (observation from the tree).");
+                    break;
+                }
+                // Tab keys to the stop just before the target; it may be on a slide or page that is not shown.
+                var keys = ((target - 1 - at) % order.Count + order.Count) % order.Count;
+                progress?.Report($"Checking {TargetName(row)} again by Tab once its slide or page is shown. Leave the phone untouched.");
+                var lost = false;
+                for (var step = 0; step < keys && !lost; step++)
+                {
+                    var sent = await TabKeyAsync(viewport, current, modes, $"Tab to the stop before {TargetName(row)}", token)
+                        .ConfigureAwait(false);
+                    lost = sent is null;
+                    current = sent?.After ?? current;
+                }
+                if (lost || Focused(viewport, current) != before)
+                {
+                    row.Tab.Add(opening + $"{(lost ? "a Tab key could not be sent" : "the Tab keys did not lead to the stop before it in the order the pass found")}, " +
+                        "so it was not tabbed to again (observation from the tree).");
+                    break;
+                }
+                var (back, seconds, _) = await SlideBackAsync(viewport, current, box, [row], progress, token).ConfigureAwait(false);
+                current = await VerifyAsync(viewport, back.Cursor, token).ConfigureAwait(false);
+                var waited = seconds is { } wait ? $"the recorder waited {wait:0.0} s, with no input, for the slide or page that holds it; " : "";
+                if (viewport.Shown(row) is null)
+                {
+                    row.Tab.Add(opening + $"{waited}it was not shown on screen, so it was not tabbed to (observation from the tree).");
+                    break;
+                }
+                if (Focused(viewport, current) != before)
+                {
+                    row.Tab.Add(opening + $"{waited}input focus left the stop before it while the recorder waited, so it was not tabbed " +
+                        "to (observation from the tree).");
+                    break;
+                }
+                if (await TabKeyAsync(viewport, current, modes, $"Tab to {TargetName(row)}", token).ConfigureAwait(false) is not
+                    { } last)
+                {
+                    row.Tab.Add(opening + "the Tab key could not be sent.");
+                    break;
+                }
+                current = last.After;
+                if (VerifiedFocus(current, last.Before, Events(last.Before), last.Started, explore: false, compareLayer: false) is { } hit &&
+                    viewport.StopKey(hit.Node, current.App.Items!.Nodes) == key)
+                {
+                    reached++;
+                    row.Tabbed();
+                    row.Tab.Add(opening + $"{waited}with input focus on the stop before it, a Tab moved input focus to the matched " +
+                        $"Android node while it was shown; input focus (event {hit.Event}, tree {hit.Tree}). The keys before it are " +
+                        "not counted as reaching it (observation from the events and trees).");
+                    break;
+                }
+                var moved = viewport.Shown(row) is null;
+                row.Tab.Add(opening + $"{waited}a Tab from the stop before it did not verifiably move input focus to it while it was " +
+                    "shown (observation from the events and tree)." + (moved ? " Its slide or page moved on during the check." : ""));
+                if (!moved)
+                {
+                    break;
+                }
+            }
+        }
+        return (current, $"After the pass, {due.Length} {(due.Length == 1 ? "target" : "targets")} on a slide or page that Tab did not " +
+            $"reach while shown {(due.Length == 1 ? "was" : "were")} checked again once shown: {reached} reached by Tab; see each " +
+            "target's details.");
+    }
+
+    /// <summary>The stop that has input focus in the app's tree, or null when not exactly one node has it.</summary>
+    private static NodeKey? Focused(InvestigationViewport viewport, AndroidInteractionSnapshot current)
+    {
+        var nodes = current.App.Items!.Nodes;
+        var focused = nodes.Where(node => node.Focused).Take(2).ToArray();
+        return focused.Length == 1 ? viewport.StopKey(focused[0], nodes) : null;
+    }
+
+    /// <summary>One Tab key, as the Tab pass sends it, and the screen read after it; null when it could not be sent.</summary>
+    private async Task<(AndroidInteractionSnapshot After, AndroidInteractionSnapshot Before, long Started)?> TabKeyAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current,
+        IAndroidInvestigationModes modes, string action, CancellationToken token)
+    {
+        var before = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+        if (!TryPoint(before, before.App.Window.Bounds, out var point, checkOverlay: false))
+        {
+            return null;
+        }
+        var reply = await SendAsync(before, point, AndroidInvestigationInput.Tab, token).ConfigureAwait(false);
+        if (reply.Status != "ready" || reply.Started <= 0)
+        {
+            if (UnsafeReply(reply))
+            {
+                throw new InvestigationStop(InputProblem(reply.Status));
+            }
+            return null;
+        }
+        before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+        _lastAction = action;
+        var problem = await modes.TabAsync(CancellationToken.None).ConfigureAwait(false);
+        Sent();
+        token.ThrowIfCancellationRequested();
+        if (problem is not null)
+        {
+            throw new InvestigationStop(problem + " No further input was sent.");
+        }
+        await _settle(token).ConfigureAwait(false);
+        return (await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false), before, reply.Started);
+    }
+}

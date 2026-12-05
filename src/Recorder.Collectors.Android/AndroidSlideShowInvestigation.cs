@@ -131,10 +131,11 @@ public sealed partial class AndroidInteractionExploration
     /// After a direct tap on a control whose label suggests it pauses moving content, waits twice the content's period
     /// plus 1 second, up to 12 seconds, to see whether the content moves again. When it does not, the control stopped
     /// it, and the recorder taps the same point again to start it moving again, checking that tap as it checks any other.
-    /// Each followed item is checked once per investigation.
+    /// Each followed item is checked once per investigation. The control is described from <paramref name="original"/>,
+    /// the tree the model's proposals were matched against, since a node's index in a later tree may be another node's.
     /// </summary>
     private async Task<AndroidInteractionSnapshot> PauseCheckAsync(InvestigationViewport viewport, AndroidQuietWatch watch,
-        HashSet<int> checkedItems, AndroidInteractionSnapshot phase, Finding pauseTarget, long tapped,
+        HashSet<int> checkedItems, AndroidInteractionSnapshot phase, AndroidLiveTreeItems original, Finding pauseTarget, long tapped,
         AndroidInteractionPoint point, AndroidNodeBounds box, IProgress<string>? progress, CancellationToken token)
     {
         var moving = _preview.Slides().Where(state => !state.Continuous && !state.Lost && !state.Paused && !checkedItems.Contains(state.Item) &&
@@ -144,7 +145,7 @@ public sealed partial class AndroidInteractionExploration
             return phase;
         }
         var name = TargetName(pauseTarget);
-        var control = phase.App.Items is { } items ? ControlOf(pauseTarget, items, box) : new(name, box);
+        var control = ControlOf(pauseTarget, original, box);
         var period = moving.Select(state => AndroidSlideShow.Period(state) ?? AndroidQuietWatch.Period(watch.Items[state.Item].Times) ?? 4).Max();
         var wait = Math.Min(2 * period + 1, 12);
         progress?.Report($"Checking whether {name} stopped the moving content ({wait:0.#} seconds). Leave the phone untouched.");

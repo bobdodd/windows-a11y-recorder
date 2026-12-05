@@ -75,6 +75,17 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.All(report.Screens.Where(entry => entry.Screen.Relation == AndroidScreenRelation.Slide && !ReferenceEquals(entry.Screen, second)),
             entry => Assert.StartsWith("No targets found inside the slide show's area; the model's 3 proposals outside it belong to Screen 1.",
                 entry.InputUnavailable, StringComparison.Ordinal));
+        // Each slide inherits Screen 1's quiet watch rather than watching again, and says so once.
+        var slideInputs = report.Screens.Where(entry => entry.Screen.Relation == AndroidScreenRelation.Slide && entry.Input is not null)
+            .Select(entry => entry.Input!).ToArray();
+        Assert.NotEmpty(slideInputs);
+        Assert.All(slideInputs, input =>
+        {
+            Assert.Equal("Screen 1", input.QuietWatch?.InheritedFrom);
+            Assert.Empty(input.QuietWatch!.Items);
+            Assert.StartsWith("Not watched again: this slide is shown on Screen 1", input.QuietWatch.Summary, StringComparison.Ordinal);
+        });
+        Assert.Null(report.Screens[0].Input?.QuietWatch?.InheritedFrom);
         Assert.Contains(home.SlideShowNotes, line => line.StartsWith("Controls taken to step its slides, because Screen 1's direct tap " +
             "on each was followed within 1 s by a slide change", StringComparison.Ordinal) && line.Contains("\"Next slide\"", StringComparison.Ordinal));
         Assert.Contains(home.SlideShowNotes, line => line.StartsWith("The recorder tapped \"Pause slides\" to stop it while its slides were " +

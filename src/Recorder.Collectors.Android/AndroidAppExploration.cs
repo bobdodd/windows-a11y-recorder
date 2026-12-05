@@ -345,7 +345,8 @@ public sealed partial class AndroidInteractionExploration
             return resume ? visit : visit with { InputUnavailable = plan.Coverage + " No phone input was sent." };
         }
         var report = await InvestigateFromAsync(current, (_, _) => Task.FromResult(plan), marker, progress, token,
-            touchOnly: resume, host: navigator).ConfigureAwait(false);
+            touchOnly: resume, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null)
+            .ConfigureAwait(false);
         if (restart)
         {
             report = report with { Interruption = visit.Interrupted?.Appeared };
@@ -1018,7 +1019,8 @@ public sealed partial class AndroidInteractionExploration
                     "signature, so no return input was needed.")
                 {
                     Way = "sent no return input",
-                    Then = "No return input was needed"
+                    Then = "No return input was needed",
+                    Same = true
                 };
             }
             if (arrival is { Relation: AndroidScreenRelation.Tab } && to.Relation == AndroidScreenRelation.Tab &&

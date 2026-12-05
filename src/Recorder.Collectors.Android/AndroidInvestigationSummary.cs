@@ -188,7 +188,11 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
                 (closedPanel == 0 ? "." : $", and {closedPanel} closed the panel {(closedPanel == 1 ? "it was" : "they were")} on."),
             $"{LookAlikeGroup}: {lookAlikes.Count} of {total} had no Android touch action and no response to a tap."
         };
-        if (input?.QuietWatch is { } watch && counts.Length > 0)
+        if (input?.QuietWatch is { InheritedFrom: { } from } && counts.Length > 0)
+        {
+            counts = [.. counts, $"{ChangesGroup}: not watched again; what changes by itself here is reported once, on {from}."];
+        }
+        else if (input?.QuietWatch is { } watch && counts.Length > 0)
         {
             counts = [.. counts, $"{ChangesGroup}: the quiet watch found {Items(watch.Items.Count)} that changed by " +
                 $"{(watch.Items.Count == 1 ? "itself" : "themselves")} in {AndroidWindowAppearance.Seconds(watch.Seconds)}; " +
@@ -229,6 +233,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         AndroidTouchOutcome.Click => "Click",
         AndroidTouchOutcome.ClickElsewhere => "Click on another control",
         AndroidTouchOutcome.PictureOnly => "Picture change only",
+        AndroidTouchOutcome.AppMessage => "App message only",
         AndroidTouchOutcome.LeftScreen => "Opened another screen or app",
         AndroidTouchOutcome.ClosedPanel => "Closed its panel",
         AndroidTouchOutcome.Unclear => "Unclear",

@@ -12,8 +12,13 @@ namespace Recorder.Collectors.Android;
 public sealed partial class AndroidInteractionExploration
 {
     /// <summary>A slide show of a screen whose slides are investigated as children.</summary>
-    private sealed class SlideShowRun(int number, AndroidSelfChange item, AndroidSlideShowReport show, AndroidNodeBounds region)
+    private sealed class SlideShowRun(int number, AndroidSelfChange item, AndroidSlideShowReport show, AndroidNodeBounds region,
+        AndroidQuietWatch? watch = null, string parent = "")
     {
+        /// <summary>The parent screen's quiet watch, which each slide takes instead of watching again.</summary>
+        public AndroidQuietWatch? Watch { get; } = watch;
+        public string Parent { get; } = parent;
+        public InheritedWatch? Inherited => Watch is null ? null : new(Watch, Parent, Paused ? Region : null);
         public int Number { get; } = number;
         public AndroidSelfChange Item { get; } = item;
         public AndroidSlideShowReport Show { get; } = show;
@@ -31,6 +36,48 @@ public sealed partial class AndroidInteractionExploration
     }
 
     private readonly Dictionary<AndroidScreenNode, SlideShowRun> _slideRuns = [];
+
+    /// <summary>The quiet watch of the last screen investigated with its own watch, for its slides to take.</summary>
+    private AndroidQuietWatch? _lastWatch;
+
+    /// <summary>
+    /// A parent screen's quiet watch taken by a child slide instead of watching again: the slide is shown in the same
+    /// window, with the same content changing by itself round it, so watching again would only find the same show
+    /// again, from a shorter look, and say again what the parent's report says. <paramref name="Held"/> is the show's
+    /// area while the recorder's tap holds it still; picture changes there are then the slide's own responses, so the
+    /// area is not left out of picture comparisons.
+    /// </summary>
+    internal sealed record InheritedWatch(AndroidQuietWatch Watch, string From, AndroidNodeBounds? Held);
+
+    /// <summary>Takes a parent's quiet watch for a child slide, and follows its slide shows as the parent did.</summary>
+    private void Inherit(InvestigationViewport viewport, AndroidInteractionSnapshot start, InheritedWatch inherited)
+    {
+        viewport.SetWatch(inherited.Watch, inherited.Held);
+        if (start.Frame is { } frame)
+        {
+            _preview.TrackSlides(inherited.Watch.SlideItems(frame.Width, frame.Height,
+                start.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)));
+        }
+    }
+
+    private AndroidQuietWatchReport InheritedReport(InheritedWatch inherited)
+    {
+        _preview.StopSlides();
+        return new(inherited.Watch.Length.TotalSeconds, [],
+            $"Not watched again: this slide is shown on {inherited.From}, whose quiet watch applies here. What changes by itself " +
+            $"there, including this slide show and whether it can be stopped, is reported once, on {inherited.From}.")
+        {
+            InheritedFrom = inherited.From
+        };
+    }
+
+    /// <summary>Whether at least half of <paramref name="area"/> lies inside <paramref name="region"/>.</summary>
+    internal static bool HeldInside(AndroidNodeBounds area, AndroidNodeBounds region)
+    {
+        var size = (long)Math.Max(0, area.Right - area.Left) * Math.Max(0, area.Bottom - area.Top);
+        return size > 0 && AndroidInteractionInventory.Intersection(area, region) is { } inside &&
+            2L * (inside.Right - inside.Left) * (inside.Bottom - inside.Top) >= size;
+    }
 
     /// <summary>How long a step control's tap is given to change the show's area, in seconds.</summary>
     private const double StepResponseSeconds = 1.5;
@@ -63,12 +110,13 @@ public sealed partial class AndroidInteractionExploration
             return (null, null);
         }
         var notes = new List<string>();
+        var watch = _lastWatch;
         try
         {
             for (var at = 0; at < shows.Count; at++)
             {
                 var (item, show, region) = shows[at];
-                var run = new SlideShowRun(at + 1, item, show, region);
+                var run = new SlideShowRun(at + 1, item, show, region, watch, parent.Name);
                 var slides = show.Slides.Select(slide => graph.Slide(parent, run.Number, region, slide.Number, slide.Picture)).ToArray();
                 foreach (var slide in slides)
                 {
@@ -170,8 +218,8 @@ public sealed partial class AndroidInteractionExploration
                     continue;
                 }
                 var navigator = new Navigator(this, graph, stack, slide, package, tag, marker);
-                var report = await InvestigateFromAsync(shown, (_, _) => Task.FromResult(plan), marker, progress, token, host: navigator)
-                    .ConfigureAwait(false);
+                var report = await InvestigateFromAsync(shown, (_, _) => Task.FromResult(plan), marker, progress, token, host: navigator,
+                    inherited: run.Inherited).ConfigureAwait(false);
                 visits[slide] = slideVisit with { Input = report };
                 var finished = report.Status == "Investigation finished on the selected viewport.";
                 if (report.Appeared is not null)
@@ -295,6 +343,13 @@ public sealed partial class AndroidInteractionExploration
             }
             _lastAction = $"the tap on {Quoted(step.Label)}, to show {slide.Name}";
             taps++;
+            await _settle(token).ConfigureAwait(false);
+            if (OtherClick(before, reply.Started, step) is { } other)
+            {
+                run.Steps.RemoveAt(0);
+                run.Notes.Add(OtherClickNote(step, other) + " It was not used again to step the slides.");
+                continue;
+            }
             if (!await ChangedAsync(run, crop, StepResponseSeconds, token).ConfigureAwait(false))
             {
                 run.Steps.RemoveAt(0);
@@ -473,7 +528,44 @@ public sealed partial class AndroidInteractionExploration
         }
         _lastAction = $"the tap on {Quoted(control.Label)}, for the slide show";
         await _settle(token).ConfigureAwait(false);
+        if (OtherClick(snapshot, reply.Started, control) is { } other)
+        {
+            run.Notes.Add(OtherClickNote(control, other));
+            return false;
+        }
         return true;
+    }
+
+    /// <summary>
+    /// The app's Android click after <paramref name="started"/> on a node other than <paramref name="control"/>, when no
+    /// click on the control itself came: the tap meant for the control went to another one. A click counts as the
+    /// control's when its node has the control's box, or its text or description is the control's text, description or
+    /// label, since a pause control's words may change with the tap. Null when no click came or one was the control's.
+    /// </summary>
+    private AndroidAccessibilityEvent? OtherClick(AndroidInteractionSnapshot before, long started, AndroidNavigationControl control)
+    {
+        var clicks = _signals.After(before.Cursor).Events.OfType<AndroidAccessibilityEvent>().Where(entry =>
+            entry.EventTypeName == "TYPE_VIEW_CLICKED" && entry.PackageName == before.PackageName && entry.ReceivedPhoneNanoseconds >= started)
+            .ToArray();
+        return clicks.Length == 0 || clicks.Any(entry => IsControl(entry, control, before.App.Window.Bounds)) ? null : clicks[0];
+    }
+
+    internal static bool IsControl(AndroidAccessibilityEvent click, AndroidNavigationControl control, AndroidNodeBounds window)
+    {
+        bool Same(string? words) => words is { Length: > 0 } && new[] { control.Text, control.Description, control.Label }
+            .Any(known => string.Equals(known?.Trim(), words.Trim(), StringComparison.OrdinalIgnoreCase));
+        var source = click.Source;
+        return (source is not null && AndroidInteractionInventory.Intersection(source.Bounds, window) == control.Box) ||
+            Same(source?.Text) || Same(source?.ContentDescription) || Same(string.Join(" ", click.Text)) || Same(click.ContentDescription);
+    }
+
+    internal static string OtherClickNote(AndroidNavigationControl control, AndroidAccessibilityEvent other)
+    {
+        var words = other.Source?.Text ?? other.Source?.ContentDescription ?? (other.Text.Count > 0 ? string.Join(" ", other.Text) : null) ??
+            other.ContentDescription;
+        var name = words is { Length: > 0 } ? $"\"{words.Trim()}\"" : "another control";
+        return $"The tap meant for {Quoted(control.Label)} was sent, but Android reported a click on {name} (event {other.Index}), " +
+            "not on that control, so it was not taken as a tap on it (observation from Android's click event).";
     }
 
     /// <summary>Taps the pause control again, as the screen was found, and checks by the picture that the show moves again.</summary>

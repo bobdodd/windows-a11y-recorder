@@ -1,0 +1,84 @@
+using Recorder.Collectors.Android;
+using Recorder.Contracts;
+
+namespace Recorder.Tests;
+
+/// <summary>
+/// Checks behind a slide show's control taps and its child slides: a click Android reports on another control is not
+/// taken as the tap meant for the show's control, and a child slide's inherited watch keeps only the areas outside the
+/// held slide area.
+/// </summary>
+public sealed partial class AndroidInteractionExplorationTests
+{
+    private static AndroidAccessibilityEvent Click(AndroidAccessibilityNode source, long index = 9) => new()
+    {
+        Index = index, EventType = 1, EventTypeName = "TYPE_VIEW_CLICKED", EventTimeMilliseconds = 1, ReceivedPhoneNanoseconds = 1,
+        HandledPhoneNanoseconds = 1, WindowId = App.Id, Source = source
+    };
+
+    [Fact]
+    public void AClickOnAnotherControlIsNotTheShowControlsTapButAPauseControlWhoseWordsChangedIs()
+    {
+        var pause = new AndroidNavigationControl("Pause slides", new(100, 400, 200, 440)) { Text = "Pause slides" };
+        // The node index the control was found at points at a different control in a later tree, so the tap went there.
+        var next = Click(Node(4, new(210, 400, 290, 440)) with { Text = "Next slide" });
+        Assert.False(AndroidInteractionExploration.IsControl(next, pause, App.Bounds));
+        Assert.Equal("The tap meant for \"Pause slides\" was sent, but Android reported a click on \"Next slide\" (event 9), not on " +
+            "that control, so it was not taken as a tap on it (observation from Android's click event).",
+            AndroidInteractionExploration.OtherClickNote(pause, next));
+        // A toggle's click carries its new words; the control's box still identifies it.
+        Assert.True(AndroidInteractionExploration.IsControl(Click(Node(2, pause.Box) with { Text = "Play slides" }), pause, App.Bounds));
+        // Its words identify it when its box moved, in any case.
+        Assert.True(AndroidInteractionExploration.IsControl(Click(Node(2, new(100, 300, 200, 340)) with { Text = "PAUSE SLIDES" }),
+            pause, App.Bounds));
+        Assert.False(AndroidInteractionExploration.IsControl(Click(Node(2, new(100, 300, 200, 340)) with { Text = "Play slides" }),
+            pause, App.Bounds));
+    }
+
+    [Fact]
+    public void AnAreaIsHeldByTheSlideRegionOnlyWhenAtLeastHalfOfItIsInside()
+    {
+        var region = new AndroidNodeBounds(15, 260, 285, 390);
+        Assert.True(AndroidInteractionExploration.HeldInside(new(15, 260, 285, 390), region));
+        Assert.True(AndroidInteractionExploration.HeldInside(new(15, 300, 285, 420), region));
+        Assert.False(AndroidInteractionExploration.HeldInside(new(15, 350, 285, 480), region));
+        Assert.False(AndroidInteractionExploration.HeldInside(new(15, 400, 285, 440), region));
+        Assert.False(AndroidInteractionExploration.HeldInside(new(15, 300, 15, 340), region));
+    }
+
+    [Fact]
+    public void AnAppMessageOutcomeIsNamedAndNotCountedAsAClick()
+    {
+        Assert.Equal("App message only", AndroidInvestigationSummary.Word(AndroidTouchOutcome.AppMessage));
+    }
+
+    [Fact]
+    public async Task ATapFollowedOnlyByTheAppsToastIsAnAppMessageForReviewNotNoResponse()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var drawn = Node(1, new(15, 35, 285, 75)) with { Text = "Fixture picture" };
+        rig.Publish(2, nodes: [root, drawn]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        // A control drawn in a picture, with no Android node of its own: the tap is answered by a toast and no click.
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal("Fixture join", new(100, 200, 200, 240))],
+            new("Fixture tree", [NoMatch]));
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event(AndroidTalkBackSignals.Notification, null, Started + 10_000_000, className: "android.widget.Toast",
+                    text: ["Fixture joined"]);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started));
+        }, () => modes, _ => Task.CompletedTask);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        var finding = Assert.Single(report.Findings);
+        Assert.Equal(AndroidTouchOutcome.AppMessage, finding.TouchOutcome);
+        Assert.Contains(finding.DirectTouch, line => line.Contains("A toast from the app followed the tap: \"Fixture joined\"",
+            StringComparison.Ordinal));
+    }
+}
