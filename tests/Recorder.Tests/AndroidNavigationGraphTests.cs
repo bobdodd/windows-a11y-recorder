@@ -100,12 +100,13 @@ public sealed class AndroidNavigationGraphTests
 
     /// <summary>
     /// A pager keeps its visible page's text node in one place while the picture round it moves, and keeps its other
-    /// pages next to it in the tree off the screen, each with what it holds. The text node's area and the picture region beside it
-    /// do not hold the pager, so a button on a hidden page is still in the shape on one page and not on another; the
-    /// area of the one moving thing holds the whole pager.
+    /// pages next to it in the tree off the screen, marked not visible, each with what it holds. The text node's area
+    /// and the picture region beside it do not hold the pager's hidden pages, but the pager holds nodes inside them and
+    /// nodes Android reports as not visible, and nothing visible outside them, so it is left out whole, as it is when the
+    /// area of the one moving thing holds the whole pager. A change outside the pager is still another screen.
     /// </summary>
     [Fact]
-    public void AScreenOnAnotherPagerPageIsTheSameScreenOnlyWithThePagersWholeMovingArea()
+    public void AScreenOnAnotherPagerPageIsTheSameScreenWithThePagersPartsOrItsWholeMovingArea()
     {
         var pager = new AndroidNodeBounds(39, 1219, 1041, 1487);
         var text = new AndroidNodeBounds(39, 1248, 1041, 1307);
@@ -125,7 +126,13 @@ public sealed class AndroidNavigationGraphTests
 
         var parts = new AndroidNavigationGraph(Signature(Page(1)), "Dynamic fixture");
         parts.Moving(parts.Home, [text, new(0, 1352, 1080, 1502)]);
-        Assert.Null(parts.Find(Signature(Page(2))));
+        Assert.Same(parts.Home, parts.Find(Signature(Page(2))));
+        Assert.Same(parts.Home, parts.Find(Signature(Page(3))));
+        var more = Page(2);
+        Assert.Null(parts.Find(Signature(more with
+        {
+            Items = more.Items! with { Nodes = [.. more.Items.Nodes, Button(40, "More") with { Bounds = new(0, 1700, 1080, 1790) }] }
+        })));
 
         var whole = new AndroidNavigationGraph(Signature(Page(1)), "Dynamic fixture");
         whole.Moving(whole.Home, [new(0, 1202, 1080, 1502)]);

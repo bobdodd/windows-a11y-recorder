@@ -56,7 +56,15 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
     /// </summary>
     internal string ShapeWithout(IReadOnlyList<AndroidNodeBounds> areas) => ShapeOf(Kept(areas));
 
-    /// <summary>The nodes <see cref="ShapeWithout"/> keeps: those not inside one of the areas, nor below one that is.</summary>
+    /// <summary>
+    /// The nodes <see cref="ShapeWithout"/> keeps: those not inside one of the areas, nor below one that is. A container
+    /// below the root is left out whole, with everything below it, when it holds a node inside one of the areas and a
+    /// node Android reports as not visible to the user, and every node below it that Android reports as visible is a
+    /// container or is left out already. A slide show or pager that keeps its other slides in the tree off the screen
+    /// gives them bounds that change as it turns, such as bounds of no width at its edges, outside every moving area,
+    /// so without this which of its nodes are left out, and so the shape, changes each time it turns. A visible item
+    /// outside the areas keeps its container in the shape, so a change round the moving content is still a change.
+    /// </summary>
     internal IReadOnlyList<AndroidTreeNode> Kept(IReadOnlyList<AndroidNodeBounds> areas)
     {
         static bool Inside(AndroidNodeBounds node, AndroidNodeBounds area)
@@ -81,6 +89,31 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
             }
             return false;
         }
+        var below = Nodes.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
+        var wholes = new List<int>();
+        foreach (var container in Nodes.Where(node => node.Parent is not null && below.Contains(node.Index)))
+        {
+            var held = new List<AndroidTreeNode>();
+            var seen = new HashSet<int> { container.Index };
+            for (var stack = new Stack<AndroidTreeNode>(below[container.Index]); stack.Count > 0;)
+            {
+                var node = stack.Pop();
+                if (seen.Add(node.Index))
+                {
+                    held.Add(node);
+                    foreach (var child in below[node.Index])
+                    {
+                        stack.Push(child);
+                    }
+                }
+            }
+            if (held.Any(node => Out(node.Index)) && held.Any(node => !node.VisibleToUser) &&
+                held.All(node => !node.VisibleToUser || Out(node.Index) || below.Contains(node.Index)))
+            {
+                wholes.Add(container.Index);
+            }
+        }
+        left.UnionWith(wholes);
         return Nodes.Where(node => !Out(node.Index)).ToArray();
     }
 

@@ -1003,6 +1003,34 @@ Changes on `main` since 1.1.0, not yet released.
   tap after which the screen under test is found again by its
   signature, as when a show moved on during the tap, is no longer
   counted as opening another screen.
+- Two fixes from the next Dynamic Fixture run, each a general rule.
+  A tap on a screen with a pager that keeps its hidden pages in the
+  tree was taken as leaving the screen, as Show notice and Join now
+  were, when the pager turned during the tap. The quiet watch had
+  found the pager's page text and the picture round its button as two
+  moving areas, and the shape was compared with only the nodes inside
+  them left out. The hidden pages, which Android reports as not
+  visible and gives bounds of no width at the pager's edges, lay
+  outside both, and which one sat at which edge changed as the pager
+  turned. Of the run's 943 trees of that window, 213 matched the
+  starting shape that way. Now a container is left out whole, with
+  everything below it, when it holds a node inside a moving area and
+  a node Android reports as not visible, and nothing below it that
+  Android reports as visible is outside the areas. All 943 trees then
+  match, and a visible item outside the moving areas, even inside the
+  pager, is still a change. This applies to every comparison with
+  moving areas left out: the in-window change check after a tap, the
+  check that the starting screen is back, and matching a known screen
+  in the navigation graph. The navigation graph test that a pager's
+  separate text and picture areas do not find the screen on another
+  page now asserts that they do.
+  After a tap taken as leaving the screen whose return was not
+  confirmed, watching stays paused to the end, and the report said
+  the carousel "stopped changing after the direct tap" when it went on
+  changing every 4 s. Now time when the screen was away from the front
+  is not counted as quiet, and when watching did not start again
+  before testing ended, the report says the content's changes were
+  not watched after that tap, so whether it stopped is unknown.
 - On a panel, targets on the screen behind it are listed under
   "Reached behind the panel" with what each pass did while the panel
   was open, and are no longer counted as needing review. A stop behind

@@ -105,6 +105,58 @@ public sealed class AndroidInWindowArrivalTests
         Assert.False(AndroidInWindow.Changed(before, slide, [moving]));
     }
 
+    /// <summary>
+    /// A pager that keeps its other pages in the tree, marked not visible, with bounds of no width at its left and right
+    /// edges, and turns by itself. The moving areas are its visible page's text and the picture region round its
+    /// button, apart, as a quiet watch can find them. Which hidden page sits at which edge depends on the page shown, so
+    /// with only the nodes inside the areas left out the shape changed at each turn and a tap that turned it was taken
+    /// as leaving the screen. The pager is left out whole; a change outside it is still a change.
+    /// </summary>
+    [Fact]
+    public void APagerThatKeepsItsHiddenPagesInTheTreeIsNotAnInWindowChangeWhenItTurns()
+    {
+        var pager = new AndroidNodeBounds(24, 520, 336, 700);
+        AndroidTreeNode[] Turned(int shown, bool extra = false)
+        {
+            var nodes = new List<AndroidTreeNode>
+            {
+                Node(0, null, "android.widget.FrameLayout") with { Bounds = Window },
+                Node(1, 0, "android.widget.TextView") with { Text = "Synthetic screen", Heading = true },
+                Node(2, 0, "android.widget.FrameLayout") with { Bounds = pager }
+            };
+            for (var page = 0; page < 3; page++)
+            {
+                // The page after the one shown waits at the right edge, the one before it at the left edge.
+                int? edge = page == shown ? null : page == (shown + 1) % 3 ? pager.Right : pager.Left;
+                AndroidNodeBounds At(AndroidNodeBounds box) => edge is { } x ? new(x, box.Top, x, box.Bottom) : box;
+                nodes.Add(Node(3 + page * 3, 2, "android.widget.FrameLayout") with { Bounds = At(pager), VisibleToUser = edge is null });
+                nodes.Add(Node(4 + page * 3, 3 + page * 3, "android.widget.TextView") with
+                {
+                    Bounds = At(new(24, 530, 336, 560)), Text = $"Page {page + 1} of 3", VisibleToUser = edge is null
+                });
+                nodes.Add(Button(5 + page * 3, $"Open page {page + 1}", 3 + page * 3) with
+                {
+                    Bounds = At(new(100, 620, 260, 690)), VisibleToUser = edge is null
+                });
+            }
+            if (extra)
+            {
+                nodes.Add(Button(20, "More", 0) with { Bounds = new(24, 720, 336, 780) });
+            }
+            return nodes.ToArray();
+        }
+        AndroidNodeBounds[] moving = [new(24, 530, 336, 560), new(0, 610, 360, 700)];
+        var before = Snapshot(Turned(2), Plain(200));
+        foreach (var shown in new[] { 0, 1 })
+        {
+            Assert.False(AndroidInWindow.Changed(before, Snapshot(Turned(shown), Plain(200)), moving));
+        }
+        Assert.True(AndroidInWindow.Changed(before, Snapshot(Turned(0, extra: true), Plain(200)), moving));
+        // A visible item in the pager outside the moving areas keeps the pager in the shape, so its arrival is a change.
+        Assert.True(AndroidInWindow.Changed(before,
+            Snapshot([.. Turned(2), Node(21, 2, "android.widget.ImageView") with { Bounds = new(24, 565, 336, 605) }], Plain(200)), moving));
+    }
+
     [Fact]
     public void ANodeThatDeclaresExpandingOrCollapsingDisclosesContentInPlace()
     {

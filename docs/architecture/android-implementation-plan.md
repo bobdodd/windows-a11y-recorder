@@ -1069,6 +1069,16 @@ slice's full test goes into a validation plan,
   stop before it once its slide shows. `AndroidReopenResult.Same`
   restores a tap's result when the screen is found again by
   signature.
+  Two more general fixes followed the next run.
+  `AndroidScreenSignature.Kept` also leaves out whole any container
+  below the root that holds a node inside a moving area and a node
+  Android reports as not visible, with no visible leaf outside the
+  areas, so a pager's hidden pages at its edges do not change the
+  shape as it turns; `AndroidInWindow.Changed`, `ReturnMismatch` and
+  `AndroidNavigationGraph.Find` all use it. `AndroidQuietWatch
+  .StoppedSentence` takes the away spans from `Left` and `Returned`:
+  time away is not quiet, and an away span still open at the end of
+  testing is reported as changes not watched after that tap.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

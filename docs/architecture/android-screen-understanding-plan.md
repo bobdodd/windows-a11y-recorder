@@ -1200,14 +1200,32 @@ from the plan listed at the end.
   its slide shows. A show that cannot be stopped, such as one that
   plays by itself with no controls, is still a slide show and its
   slides are still children.
+- **Fixes after run 103915 (2026-12-05).** With the six fixes not
+  yet in the build, all 7 slides were child screens, but taps on Show
+  notice and on a slide's Join now were taken as leaving the screen:
+  the offer pager turned during each tap, and its hidden pages, kept
+  in the tree with bounds of no width at its edges, changed the shape
+  outside its two separate moving areas. Now a container that holds a
+  node inside a moving area and a node Android reports as not
+  visible, with nothing visible outside the areas, is left out whole
+  when shapes are compared. Watching also stayed paused after the
+  unconfirmed return, and the report said the carousel stopped
+  changing when it did not; time away from the screen is now not
+  counted as quiet, and an unfinished pause is reported as changes not
+  watched after that tap. Both were confirmed against the run: the
+  carousel's change events went on every 4 s after the tap, and with
+  the new rule all 943 of the window's trees match its starting
+  shape, against 213 before.
 - **Tests.** `AndroidNavigationGraphTests` covers slide nodes, their
   names, routes through Show and Leave steps and the report lines.
   An exploration test walks a show of three slides with Previous,
   Pause and Next, whose one slide has a button opening a screen, end
   to end, and checks each slide inherits the watch. Unit tests cover
   the area filter, the slide matcher, a pause control whose words
-  change, a click on another control, the held area and a tap
-  answered only by a toast.
+  change, a click on another control, the held area, a tap
+  answered only by a toast, a pager with hidden pages at its edges
+  turning between two trees, and whether content stopped changing
+  when watching was paused after a tap.
 
 ### Fixture
 

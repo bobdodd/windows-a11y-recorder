@@ -213,7 +213,7 @@ Exploration walked the whole fixture, and the Session ending dialog, which came 
 - **Real findings, unchanged:** New messages changes without being announced; carousel slide 2 has no text in the tree; the pager moved on while TalkBack's focus was on it and Pause slides does not stop it; swipe and Tab reached the hidden pages' buttons (**observed**). TalkBack's focus stayed on the carousel for at most 1.4 s, so whether it stops under the focus was not known in this run (**observed**).
 - **Wording, since changed:** the check's swipe line read as if the pass reached See discount; the dialog's summary read "All 1 vision target were reached"; and hidden buttons' bounds, such as 1403,1370 to 1041,1487, were given without saying they mark no place on the screen.
 
-### Slide child screens, stage 2 (built, not yet run on the phone)
+### Slide child screens, stage 2 (built, phone run below)
 
 Change 5 is built (`AndroidSlideChildren.cs`). After the fixture's screen is investigated, every slide the recorder kept of each carousel is expected to be a child screen of it, named "Screen 1, slide show S, slide K", with K in the order the recorder first saw the slides, not the fixture's own order. This is **inference** from the code and the unit tests until a phone run shows it:
 
@@ -224,6 +224,15 @@ Change 5 is built (`AndroidSlideChildren.cs`). After the fixture's screen is inv
 - **Not built.** Swiping across a slide to step it is not tried, because the recorder has no swipe input. If the Session ending dialog interrupts a slide, the slides after it are listed as not investigated, with the reason, and are not tried again.
 
 The run is expected to finish on the screen with every control tested. The only items for review are the unannounced New messages line, any proposed look-alike card, and the Session ending dialog as a change without input.
+
+### Phone run with change 5, before its fixes
+
+The build was change 5 at 886dcc4, without the six fixes in 5e194e0 (**inference**: the report gives no build). All 7 slides, 4 of the carousel and 3 of the pager, were child screens of Screen 1 (**observed** in the report). See events was not tested by every method: swipe was unavailable and Tab did not reach it (**observed**), as fixes 4 and 5 address. Two faults were new:
+
+- **Show notice and Join now taken as leaving the screen.** Show notice's only response is its toast, yet its tap was reported as opening another screen, the return was not confirmed and testing of Screen 1 stopped there, before Pause slides was tapped (**observed**). Join now's toast on its slide was reported the same way. The offer pager turned during each tap (**observed** in the trees). Its two hidden pages are kept in the tree, not visible, with bounds of no width at the pager's left and right edges, and which page sits at which edge depends on the page shown (**observed**). The quiet watch had found the page text and the picture round its button as two moving areas, and neither held the hidden pages, so the shape outside the moving areas changed as the pager turned: 213 of the window's 943 trees matched the starting shape (**Checked** by replaying the recording's trees). Fixed as a general rule: a container that holds a node inside a moving area and a node Android reports as not visible, with nothing visible outside the areas, is left out whole when shapes are compared. With it all 943 trees match (**Checked** the same way), and unit tests of a pager built that way fail without the fix and pass with it (**Checked**).
+- **The carousel "stopped changing" when it had not.** After the unconfirmed return, watching stayed paused to the end, and the report said the carousel stopped changing after the Show notice tap, while Android's change events show it going on every 4 s (**observed**). Fixed as a general rule: time away from the screen under test is not counted as quiet, and when watching did not start again, the report says the changes were not watched after that tap (**Checked** in unit tests).
+
+Expected next run, with the six fixes and these two (**inference**): Show notice's tap is App message only and testing of Screen 1 goes on to Pause slides, so the carousel's pause check runs and its slides are shown with it paused; the slides inherit the screen's quiet watch and WCAG 2.2.2 is reported once, for the pager.
 
 The button was first labelled Show message. "Message" is one of the words that mark a consequential action (`SensitiveAction` in `AndroidScreenInvestigation.cs`, **Checked**), so the recorder did not tap it, and it was renamed Show notice on 2026-12-01 so its tap and toast are tested.
 

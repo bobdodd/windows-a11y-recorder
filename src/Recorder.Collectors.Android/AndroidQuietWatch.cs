@@ -797,7 +797,7 @@ internal sealed class AndroidQuietWatch
                     PauseControl = pauseControls.Count == 0 ? "The model proposed no control whose label suggests it pauses or stops this content (inference from the labels)." :
                         $"The model proposed {string.Join(" and ", pauseControls.Select(label => $"\"{label}\""))}, matched to the Android tree, " +
                         "whose label suggests it pauses or stops moving content (inference from the label).",
-                    Stopped = StoppedSentence(times, every, endPhone, taps)
+                    Stopped = StoppedSentence(times, every, endPhone, taps, _away)
                 };
             }
             if (item.Moving && Unfollowed.TryGetValue(index, out var unfollowed))
@@ -919,22 +919,41 @@ internal sealed class AndroidQuietWatch
             "No announcement event from the app carried its new text (observation).";
     }
 
-    private static string? StoppedSentence(IReadOnlyList<long> times, double period, long endPhone,
-        IReadOnlyList<(long Time, string Target, int X, int Y)> taps)
+    /// <summary>
+    /// Whether the item stopped changing, by timing. Time after its last change when the screen under test was away from
+    /// the front, <paramref name="awaySpans"/>, from <see cref="Left"/> to <see cref="Returned"/>, was not watched and
+    /// does not count as quiet. When the screen left the front after its last change and watching did not start again
+    /// before testing ended, the sentence says its changes were not watched from that tap on, not that it stopped.
+    /// </summary>
+    internal static string? StoppedSentence(IReadOnlyList<long> times, double period, long endPhone,
+        IReadOnlyList<(long Time, string Target, int X, int Y)> taps, IReadOnlyList<(long From, long? Until)> awaySpans)
     {
         if (times.Count == 0)
         {
             return null;
         }
         var last = times.Max();
-        var quiet = (endPhone - last) / 1e9;
+        var unwatched = awaySpans.Sum(span => Math.Max(0, Math.Min(span.Until ?? endPhone, endPhone) - Math.Max(span.From, last)));
+        var quiet = (endPhone - last - unwatched) / 1e9;
         if (quiet < 2 * period + 1)
         {
+            if (awaySpans.Where(span => span.Until is null && span.From >= last && span.From < endPhone).Select(span => (long?)span.From)
+                .FirstOrDefault() is { } from)
+            {
+                var away = taps.Where(tap => tap.Time <= from).OrderByDescending(tap => tap.Time).FirstOrDefault();
+                var by = away.Target is not null ? $"the direct tap at ({away.X}, {away.Y}) on {away.Target}" : "a tap";
+                return $"Its changes were not watched after {by}, which was taken as leaving the screen under test, because " +
+                    "watching did not start again before testing ended, so whether it stopped changing is unknown (observation of " +
+                    "the recorder's watch, not of the content).";
+            }
             return null;
         }
+        var later = unwatched > 0 ? $"in {AndroidWindowAppearance.Seconds(quiet)} of watching when testing ended; the " +
+            $"{AndroidWindowAppearance.Seconds(unwatched / 1e9)} while the phone was away from the screen under test after a tap " +
+            "were not watched and are not counted" : $"{AndroidWindowAppearance.Seconds(quiet)} later when testing ended";
         return taps.Where(tap => tap.Time > last).OrderBy(tap => tap.Time).FirstOrDefault() is { Target: not null } tap ?
             $"It stopped changing after the direct tap at ({tap.X}, {tap.Y}) on {tap.Target}, and had not changed again " +
-            $"{AndroidWindowAppearance.Seconds(quiet)} later when testing ended (timing, not proof that the tap stopped it)." :
+            $"{later} (timing, not proof that the tap stopped it)." :
             null;
     }
 
