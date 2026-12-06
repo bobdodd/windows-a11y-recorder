@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Slide show step controls
+
+- A control now counts as stepping a slide show only when the recorder's
+  own tap moves the show to a different slide. The show's area must start
+  to change within 1 s of the tap, the same limit as on the parent screen.
+  The show's own timing must not explain the change, and this must be
+  known: if the show's last move has not been seen yet, the result is
+  unclear and the control is tried again with no credit. A change that
+  leaves the same slide shown, such as a press or a focus highlight, is
+  not a step, and the control is not used again.
+- A focus highlight or press drawn inside a show's area, and its clearing,
+  is no longer taken as the show moving, so it does not make a tap look
+  like a step or change the show's timing.
+- The report's step controls line is written when the exploration ends,
+  from what the recorder's own taps showed, including taps on later routes
+  back to a slide. A control the parent screen suggested but the slide
+  run dropped gets one line with both observations. In the 2026-12-05
+  run the report said Show notice stepped the offer pager, then that it
+  changed nothing.
+
 ### Free space before recording
 
 - **Start** now reads the free space on the drive that holds the

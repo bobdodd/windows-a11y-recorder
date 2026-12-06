@@ -1112,6 +1112,20 @@ slice's full test goes into a validation plan,
   holds the touched point. `TabToShownAsync` sends `TabKeyAsync` one
   key at a time until `Focused` is the stop before the target, up to
   twice the order's length, counting stops not in the order.
+  Three more followed run 211916. `AndroidSlideTracker` holds a
+  counted motion as `RunPending` and `EndRun` adds its start only when
+  the area's picture after it is not `Same` as before it, so a
+  highlight, a press or its clearing is not in `Starts` and not in the
+  rhythm. `ShowSlidePictureAsync` watches the area from the tap's
+  start for `StepResponse` (`AndroidInvestigationPicture.InputLead`,
+  1 s), before the settle wait; a change with `run.LastMove` still
+  zero on a show free to move is unclear and the control is tried
+  again; a change is a step only when `StillSlideAsync` then shows a
+  kept slide other than the one before the tap, and one that shows
+  the same slide drops the control. `RewriteSlideShowNotes` writes
+  each parent's `SlideShowNotes` again from `_noted` when the
+  exploration ends, and `ShowNotes` says which suggested controls the
+  slide run confirmed, dropped or did not try.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
   screen understanding and form fields is planned in

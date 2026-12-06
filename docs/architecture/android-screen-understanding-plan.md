@@ -1145,9 +1145,11 @@ from the plan listed at the end.
   kept slide whose crop differs in at most a fifth of its samples,
   sampling every second pixel, and clearly less than the next best
   (`AndroidSlideShow.ShownSlide`). It must stay on the slide for two
-  pictures at least 0.3 s apart. Step controls are tapped first, each
-  checked to change the area within 1.5 s; one that changes nothing is
-  dropped. Without one, the recorder waits for the show to come round,
+  pictures at least 0.3 s apart. Step controls are tapped first. A tap
+  steps the show only when the area starts to change within 1 s of the
+  tap, the show's own timing does not explain the change, and the area
+  then shows a different kept slide; one whose tap changes nothing
+  within 1 s, or leaves the same slide, is dropped. Without one, the recorder waits for the show to come round,
   starting a stopped show again and stopping it once the slide shows.
 - **Step controls, by evidence.** A control outside the show's area
   whose direct tap on the parent was followed within 1 s by the start
@@ -1263,6 +1265,27 @@ from the plan listed at the end.
   a time, reads focus after each, goes on past unknown stops and from
   wherever focus lands, sends at most two rounds of the order, and
   counts the unknown stops in the report.
+- **Fixes after run 211916 (2026-12-05).** The report said Show
+  notice stepped the offer pager, then that it changed nothing; three
+  faults, each fixed as a general rule. On the parent, a focus
+  highlight drawn inside the pager's area, and its clearing by the
+  Show notice tap, each repainted a quarter of the area and were
+  taken as starts of the show's motion. The tracker now counts a
+  motion as a start only when the area then shows a different picture
+  from before it, by its own same-slide test (most tiles repainted),
+  so a highlight, a press or its clearing is neither a start nor part
+  of the show's timing. In the slide run, the tap's change was the
+  pager's own move, 1.9 s after the tap, before the recorder had seen
+  when the pager last moved, and the timing guard needs that move.
+  Now a tap steps the show only when the area starts to change within
+  1 s of the tap, timed from the tap as on the parent, and ends on a
+  different kept slide; when the show's last move has not been seen,
+  the result is unclear and the control is tried again with no
+  credit. Last, the step controls line was written when the run first
+  returned, from the parent's suggestion; it is now written when the
+  exploration ends, from the run's final state, including taps on
+  later routes back to a slide, and a control the parent suggested
+  but the slide run dropped is said so.
 - **Tests.** `AndroidNavigationGraphTests` covers slide nodes, their
   names, routes through Show and Leave steps and the report lines.
   An exploration test walks a show of three slides with Previous,

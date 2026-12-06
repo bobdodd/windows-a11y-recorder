@@ -46,9 +46,13 @@ internal sealed record AndroidSlideTrackState(int Item, AndroidNodeBounds Region
 
     /// <summary>
     /// Every start of motion in the area after it had been still for at least <see cref="AndroidSlideTracker.MotionStill"/>,
-    /// once the motion repainted more than a tenth of its tiles, oldest first. Two page turns close together can end on
-    /// the slide they started from with no slide taken between them; each is still a start here, so a tap can be
-    /// credited with the motion that followed it. These are not slide changes.
+    /// once the motion repainted more than a tenth of its tiles, that took the area to a different slide: when the motion
+    /// stopped, the area did not look the same as before it (see <see cref="AndroidSlideTracker.Same"/>). Oldest first.
+    /// A motion still under way counts once it already looks different. Two page turns close together can end on the
+    /// slide they started from with no slide taken between them; each went to a different slide, so each is a start here,
+    /// and a tap can be credited with the motion that followed it. A focus highlight drawn inside the area, a press or
+    /// its clearing can repaint more than a tenth of the tiles, but leaves the same slide, so it is not a start. These are
+    /// not slide changes.
     /// </summary>
     public IReadOnlyList<long> Starts { get; init; } = [];
     /// <summary>The phone times at which the recorder sent input while the item was followed, oldest first.</summary>
@@ -110,11 +114,29 @@ internal sealed class AndroidSlideTracker
         public List<byte[]> Signatures { get; } = [];
         public List<AndroidLivePreviewFrame?> Pictures { get; } = [];
         public List<AndroidSlideCapture> Captures { get; } = [];
-        /// <summary>The motion under way: when it started, the area before it, and whether it is already a start.</summary>
+        /// <summary>
+        /// The motion under way: when it started, the area before it, whether it repainted enough to be a start, and
+        /// whether it is still to be judged by where it ends.
+        /// </summary>
         public long RunStart { get; set; }
         public byte[]? RunBase { get; set; }
         public bool RunCounted { get; set; }
+        public bool RunPending { get; set; }
         public List<long> Starts { get; } = [];
+
+        /// <summary>
+        /// Judges the motion under way by where it ended, the area as last accepted: a start when it left a different
+        /// slide from the one before it.
+        /// </summary>
+        public void EndRun()
+        {
+            if (RunPending && RunBase is { } before && Baseline is { } after && !Same(before, after, Comparable) &&
+                Starts.Count < StartLimit)
+            {
+                Starts.Add(RunStart);
+            }
+            RunPending = false;
+        }
     }
 
     private readonly List<Track> _tracks = [];
@@ -192,6 +214,8 @@ internal sealed class AndroidSlideTracker
             // it began, so two page turns close together are two starts even when the area never settles between them.
             if (track.Settled || time - track.LastChange >= MotionStill)
             {
+                // The motion before ended when the area went still; the baseline is still the picture it ended on.
+                track.EndRun();
                 track.RunStart = time;
                 track.RunBase = track.Baseline.ToArray();
                 track.RunCounted = false;
@@ -199,10 +223,7 @@ internal sealed class AndroidSlideTracker
             if (!track.RunCounted && track.RunBase is { } before && Repainted(before, signature) * 10 > track.Comparable)
             {
                 track.RunCounted = true;
-                if (track.Starts.Count < StartLimit)
-                {
-                    track.Starts.Add(track.RunStart);
-                }
+                track.RunPending = true;
             }
             // Compare with the last accepted state, so a slow fade adds up to a change.
             track.Baseline = signature;
@@ -281,6 +302,7 @@ internal sealed class AndroidSlideTracker
             {
                 track.ClosedAt = null;
             }
+            track.EndRun();
             track.Starts.RemoveAll(start => start >= since);
             track.RunBase = null;
             track.RunCounted = true;
@@ -309,6 +331,7 @@ internal sealed class AndroidSlideTracker
             track.LongestGap = 0;
             track.RunBase = null;
             track.RunCounted = true;
+            track.RunPending = false;
         }
     }
 
@@ -324,7 +347,8 @@ internal sealed class AndroidSlideTracker
         LongestSettle = track.LongestSettle / 1e9,
         ClosedAt = track.ClosedAt,
         Paused = _paused,
-        Starts = track.Starts.ToArray(),
+        Starts = track.RunPending && track.RunBase is { } runBase && track.Baseline is { } now && !Same(runBase, now, track.Comparable) &&
+            track.Starts.Count < StartLimit ? [.. track.Starts, track.RunStart] : track.Starts.ToArray(),
         Inputs = _inputs.Order().ToArray(),
         PendingChange = !_paused && !track.Settled && track.Baseline is { } baseline && track.Captures.Count > 0 &&
             !Same(track.Signatures[track.Captures[^1].Slide], baseline, track.Comparable) ? track.TransitionStart : null
@@ -348,6 +372,7 @@ internal sealed class AndroidSlideTracker
                 continue;
             }
             track.Settled = true;
+            track.EndRun();
             var resumed = track.Resumed;
             track.Resumed = false;
             if (!same)

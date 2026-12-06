@@ -48,6 +48,25 @@ public sealed partial class AndroidInteractionExploration
 
     private readonly Dictionary<AndroidScreenNode, SlideShowRun> _slideRuns = [];
 
+    /// <summary>
+    /// Each show run whose notes were written, in order, with its parent screen, its slides and the parent's
+    /// investigation: a later route onto one of its slides goes on with the same run, so its notes are written again from
+    /// the run's final state when the exploration ends.
+    /// </summary>
+    private readonly List<(AndroidScreenNode Parent, SlideShowRun Run, AndroidScreenNode[] Slides, AndroidInvestigationReport Input)> _noted = [];
+
+    /// <summary>
+    /// Writes each parent screen's slide show notes again from its runs' final state, once no further tap of the
+    /// exploration's can change them (fix after run 211916: a step control's later taps were left out of the report).
+    /// </summary>
+    private void RewriteSlideShowNotes()
+    {
+        foreach (var group in _noted.GroupBy(entry => entry.Parent))
+        {
+            group.Key.SlideShowNotes = group.SelectMany(entry => ShowNotes(entry.Parent, entry.Run, entry.Slides, entry.Input)).ToArray();
+        }
+    }
+
     /// <summary>The quiet watch of the last screen investigated with its own watch, for its slides to take.</summary>
     private AndroidQuietWatch? _lastWatch;
 
@@ -99,8 +118,11 @@ public sealed partial class AndroidInteractionExploration
             2L * (inside.Right - inside.Left) * (inside.Bottom - inside.Top) >= size;
     }
 
-    /// <summary>How long a step control's tap is given to change the show's area, in seconds.</summary>
-    private const double StepResponseSeconds = 1.5;
+    /// <summary>
+    /// How soon after a tap on a step control the show's area must start to change for the change to be the tap's, as
+    /// on the parent screen (<see cref="AndroidInvestigationPicture.InputLead"/>).
+    /// </summary>
+    private const long StepResponse = AndroidInvestigationPicture.InputLead;
 
     /// <summary>
     /// The slide shows of a screen's investigation whose slides can be investigated as children: two or more different
@@ -145,6 +167,7 @@ public sealed partial class AndroidInteractionExploration
                 var outcome = await ShowRunAsync(graph, parent, run, slides, visit, stack, visits, order, modes, discover, package,
                     marker, progress, tag, touched, token).ConfigureAwait(false);
                 notes.AddRange(ShowNotes(parent, run, slides, visit.Input!));
+                _noted.Add((parent, run, slides, visit.Input!));
                 if (outcome.Appeared is not null || outcome.Unconfirmed is not null || outcome.Left)
                 {
                     return (outcome.Appeared, outcome.Unconfirmed);
@@ -339,8 +362,9 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// Shows <paramref name="slide"/> in its show's area and returns the screen once the area is still on it, or null
-    /// when it could not be shown. Step controls are tapped first, each checked by the picture: one whose tap changes
-    /// nothing in the area within 1.5 s is dropped. Without one, the recorder waits for the show to come round to the
+    /// when it could not be shown. Step controls are tapped first, each checked by the picture: a tap steps the show only
+    /// when the area starts to change within 1 s of it, the show's own timing does not explain the change, and the area
+    /// then shows a different kept slide; one whose tap changes nothing within 1 s, or leaves the same slide, is dropped. Without one, the recorder waits for the show to come round to the
     /// slide, starting it again with its pause control first when the recorder had stopped it, and stopping it again there.
     /// </summary>
     private async Task<AndroidInteractionSnapshot?> ShowSlideAsync(SlideShowRun run, AndroidScreenNode slide, CancellationToken token)
@@ -389,6 +413,7 @@ public sealed partial class AndroidInteractionExploration
                 continue;
             }
             var crop = AndroidInvestigationPictures.Pixels(frame, run.Region);
+            var was = shown;
             var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
             if (reply.Status != "dispatched" || reply.Started <= 0)
             {
@@ -398,24 +423,40 @@ public sealed partial class AndroidInteractionExploration
             }
             _lastAction = $"the tap on {Quoted(step.Label)}, to show {slide.Name}";
             taps++;
+            // A tap's change starts soon after the tap, as on the parent screen, so the area is watched from the tap
+            // itself, before the settle wait, which is longer than that.
+            var since = run.LastMove;
+            var changed = await ChangeTimeAsync(run, crop, reply.Started, StepResponse, token).ConfigureAwait(false);
             await _settle(token).ConfigureAwait(false);
             if (OtherClick(before, reply.Started, step) is { } other)
             {
                 run.Steps.RemoveAt(0);
                 run.Notes.Add(OtherClickNote(step, other) + " It was not used again to step the slides.");
+                if (changed is not null)
+                {
+                    // The other control's tap changed the area, so the slide shown before it may no longer be shown.
+                    (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
+                    if (shown == target)
+                    {
+                        return snapshot;
+                    }
+                }
                 continue;
             }
-            var since = run.LastMove;
-            var changed = await ChangeTimeAsync(run, crop, StepResponseSeconds, token).ConfigureAwait(false);
-            if (changed is { } at && !run.Paused && run.Show.Rhythm is { } rhythm && since > 0 && (at - since) / 1e9 >= rhythm.TooSoon)
+            if (changed is { } at && !run.Paused && run.Show.Rhythm is { } rhythm && (since <= 0 || (at - since) / 1e9 >= rhythm.TooSoon))
             {
-                // The show was free to move and was due to by its own timing, so the change may be its own move, not the
-                // tap's: the control is neither dropped nor counted as working, and is tried again.
+                // The show was free to move, and either it was due to by its own timing or when it last moved is not
+                // known, so the change may be its own move, not the tap's: the control is neither dropped nor counted as
+                // working, and is tried again, by then with the show's last move known.
                 if (run.Unclear.Add(step.Label))
                 {
-                    run.Notes.Add($"After a tap on {Quoted(step.Label)}, its area changed {AndroidWindowAppearance.Seconds((at - since) / 1e9)} " +
-                        $"after the show last moved, when its own timing (about every {AndroidWindowAppearance.Seconds(rhythm.Period)}) would move " +
-                        "it anyway, so that change was not taken as the tap's (inference from the timing).");
+                    run.Notes.Add(since <= 0 ?
+                        $"After a tap on {Quoted(step.Label)}, its area changed before the recorder had seen when the show last moved, " +
+                            $"so whether its own timing (about every {AndroidWindowAppearance.Seconds(rhythm.Period)}) moved it is not known, " +
+                            "and that change was not taken as the tap's." :
+                        $"After a tap on {Quoted(step.Label)}, its area changed {AndroidWindowAppearance.Seconds((at - since) / 1e9)} " +
+                            $"after the show last moved, when its own timing (about every {AndroidWindowAppearance.Seconds(rhythm.Period)}) would move " +
+                            "it anyway, so that change was not taken as the tap's (inference from the timing).");
                 }
                 (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
                 if (shown == target)
@@ -427,12 +468,29 @@ public sealed partial class AndroidInteractionExploration
             if (changed is null)
             {
                 run.Steps.RemoveAt(0);
-                run.Notes.Add($"A tap on {Quoted(step.Label)} changed nothing in its area within {AndroidWindowAppearance.Seconds(StepResponseSeconds)}, " +
-                    "so it was not used again to step the slides (observation from the picture).");
+                run.Notes.Add($"A tap on {Quoted(step.Label)} changed nothing in its area within {AndroidWindowAppearance.Seconds(StepResponse / 1e9)} " +
+                    "after the tap, so it was not used again to step the slides (observation from the picture).");
                 continue;
             }
-            run.Used.Add(step.Label);
+            // Stepping the show is showing a different slide: a change that leaves the slide shown before, such as a
+            // press or a focus highlight inside the area, is not a step.
             (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
+            if (was is { } from && shown is { } to && to != from)
+            {
+                run.Used.Add(step.Label);
+            }
+            else if (was is not null && shown == was)
+            {
+                run.Steps.RemoveAt(0);
+                run.Notes.Add($"After a tap on {Quoted(step.Label)}, its area changed but then showed the same slide as before, so it was " +
+                    "not used again to step the slides (observation from the picture).");
+            }
+            else if (run.Unclear.Add(step.Label))
+            {
+                run.Notes.Add($"After a tap on {Quoted(step.Label)}, its area changed, but it did not show one of the kept slides clearly " +
+                    (was is null ? "before the tap" : "after it") + ", so whether the tap moved it to another slide is not known, and that " +
+                    "change was not taken as the tap's (observation from the picture).");
+            }
             if (shown == target)
             {
                 return snapshot;
@@ -542,20 +600,28 @@ public sealed partial class AndroidInteractionExploration
     /// The phone time of the first picture whose show area differs from <paramref name="crop"/>, within
     /// <paramref name="seconds"/> of phone time, or null when none did.
     /// </summary>
-    private async Task<long?> ChangeTimeAsync(SlideShowRun run, AndroidLivePreviewFrame crop, double seconds, CancellationToken token)
+    private Task<long?> ChangeTimeAsync(SlideShowRun run, AndroidLivePreviewFrame crop, double seconds, CancellationToken token) =>
+        ChangeTimeAsync(run, crop, 0, (long)(seconds * 1e9), token);
+
+    /// <summary>
+    /// The phone time of the first picture shown after <paramref name="from"/> (phone time; zero for the first picture
+    /// seen) whose show area differs from <paramref name="crop"/>, within <paramref name="span"/> nanoseconds of phone
+    /// time from then, or null when none did.
+    /// </summary>
+    private async Task<long?> ChangeTimeAsync(SlideShowRun run, AndroidLivePreviewFrame crop, long from, long span, CancellationToken token)
     {
-        long start = 0;
-        for (var poll = 0; poll < (int)(seconds * 8) + 8; poll++)
+        var start = from;
+        for (var poll = 0; poll < (int)(span / 125_000_000) + 8; poll++)
         {
-            if (_preview.Current.Frame is { ShownPhoneNanoseconds: { } time } frame)
+            if (_preview.Current.Frame is { ShownPhoneNanoseconds: { } time } frame && time > from)
             {
                 start = start == 0 ? time : start;
-                if (AndroidSlideShow.Differs(crop, AndroidInvestigationPictures.Pixels(frame, run.Region)) is > 0.1)
+                if (time - start <= span && AndroidSlideShow.Differs(crop, AndroidInvestigationPictures.Pixels(frame, run.Region)) is > 0.1)
                 {
                     run.LastMove = Math.Max(run.LastMove, time);
                     return time;
                 }
-                if ((time - start) / 1e9 >= seconds)
+                if (time - start >= span)
                 {
                     return null;
                 }
@@ -733,8 +799,31 @@ public sealed partial class AndroidInteractionExploration
                 return Quoted(step.Label) + reach;
             });
             lines.Add($"Controls taken to step its slides, because {parent.Name}'s direct tap on each was followed within 1 s by a slide " +
-                $"change (observation; inference that they step it): {string.Join("; ", steps)}." +
-                (run.Used.Count > 0 ? $" The recorder showed slides with {string.Join(" and ", run.Used.Select(Quoted))}." : ""));
+                $"change (observation; inference that they step it): {string.Join("; ", steps)}.");
+            // What the recorder's own taps showed, once all its slides were shown: a control is said to step the slides only
+            // when a tap of the recorder's moved the show to another slide.
+            var labels = run.Show.Steps.Select(step => step.Label).Distinct().ToArray();
+            var kept = run.Steps.Select(step => step.Label).ToHashSet();
+            string Names(IEnumerable<string> names) => string.Join(" and ", names.Select(Quoted));
+            var stepped = labels.Where(run.Used.Contains).ToArray();
+            var then = stepped.Where(label => !kept.Contains(label)).ToArray();
+            var dropped = labels.Where(label => !run.Used.Contains(label) && !kept.Contains(label)).ToArray();
+            var open = labels.Where(label => !run.Used.Contains(label) && kept.Contains(label)).ToArray();
+            if (stepped.Length > 0)
+            {
+                lines.Add($"When the recorder showed its slides, a tap on {Names(stepped)} moved it to another slide (observation from the " +
+                    "picture)" + (then.Length > 0 ? $"; a later tap on {Names(then)} did not, as noted below." : "."));
+            }
+            if (dropped.Length > 0)
+            {
+                lines.Add($"When the recorder showed its slides, {Names(dropped)} {(dropped.Length == 1 ? "was" : "were")} not seen to move " +
+                    "it to another slide, so not taken to step it, as noted below.");
+            }
+            if (open.Length > 0)
+            {
+                lines.Add($"Whether {Names(open)} {(open.Length == 1 ? "steps" : "step")} its slides was not confirmed by a tap of the " +
+                    "recorder's while its slides were shown.");
+            }
         }
         else
         {

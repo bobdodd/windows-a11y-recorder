@@ -547,6 +547,61 @@ public sealed class AndroidSlideTrackerTests
         Assert.Equal(["Previous offer", "Next offer"], show.Steps.Select(step => step.Label));
     }
 
+    /// <summary>The card in <paramref name="shade"/> with a grey block over about a quarter of it, as a focus highlight on a button in it.</summary>
+    private static AndroidLivePreviewFrame Highlighted(long time, byte[] shade)
+    {
+        var frame = Frame(time, shade);
+        var rgb = frame.Rgb.ToArray();
+        for (var row = Card.Top; row < Card.Top + 65; row++)
+        {
+            for (var col = Card.Left; col < Card.Left + 135; col++)
+            {
+                var at = (row * 300 + col) * 3;
+                (rgb[at], rgb[at + 1], rgb[at + 2]) = (128, 128, 128);
+            }
+        }
+        return new(++_sequence, 300, 500, rgb) { PhoneNanoseconds = time };
+    }
+
+    /// <summary>
+    /// Run 211916: Tab put keyboard focus on a button inside the show, whose highlight repainted a quarter of the show's
+    /// area, and a tap on a control elsewhere cleared it 0.13 s after the tap. Both were taken as the show starting to
+    /// move, the second soon after the first, so too soon for the show's own move, and the tap was credited with stepping
+    /// the show. Neither leaves the slide it was on, so neither is a start, and only the tap that stepped the show is a
+    /// step control.
+    /// </summary>
+    [Fact]
+    public void AFocusHighlightInsideTheAreaAndItsClearingByATapAreNotStartsOfMotion()
+    {
+        var tracker = Tracker(0, Shades[0]);
+        var time = 4 * Second;
+        foreach (var slide in new[] { 1, 2, 3 })
+        {
+            time = Hold(tracker, time, 4, Shades[slide]);
+        }
+        // Own moves at 4, 8 and 12 s. Tab at 13.48 s highlights a button inside the area from 13.67 s; a tap on a control
+        // elsewhere at 14.72 s clears it at 14.85 s; the show moves by itself at 16 s, and a tap on Next at 17 s steps it.
+        Hold(tracker, time, 1.67, Shades[3]);
+        tracker.Input(At(13.48));
+        var highlight = Highlighted(At(13.67), Shades[3]);
+        tracker.Frame(highlight, At(13.67));
+        for (var at = At(13.92); at < At(14.85); at += Second / 4)
+        {
+            tracker.Repeat(highlight, at);
+        }
+        tracker.Input(At(14.72));
+        Hold(tracker, At(14.85), 1.15, Shades[3]);
+        Hold(tracker, At(16), 1, Shades[0]);
+        tracker.Input(At(17));
+        time = Hold(tracker, At(17.02), 3, Shades[1]);
+        var state = Assert.Single(tracker.States());
+        Assert.Equal([At(4), At(8), At(12), At(16), At(17.02)], state.Starts);
+        var show = AndroidSlideShow.Describe(new(AndroidSelfChangeKind.Picture, Card), state, 0, time, [], [], [],
+            [(At(14.72), Control("Show notice", 20)), (At(17), Control("Next slide", 200))]);
+        Assert.Equal(4.0, show.Rhythm!.Period, 2);
+        Assert.Equal(["Next slide"], show.Steps.Select(step => step.Label));
+    }
+
     [Fact]
     public void TheShowsOwnTimingLeavesOutGapsWithInputNearThemAndAllowsForItsSpread()
     {

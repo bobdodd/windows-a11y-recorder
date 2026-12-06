@@ -108,6 +108,7 @@ public sealed partial class AndroidInteractionExploration
         var token = cancellation;
         var package = home.PackageName;
         _slideRuns.Clear();
+        _noted.Clear();
         var graph = new AndroidNavigationGraph(Sign(home, package), AndroidScreenSignature.LabelOf(home.App));
         var visits = new Dictionary<AndroidScreenNode, AndroidScreenVisit>();
         var order = new List<AndroidScreenNode>();
@@ -258,6 +259,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 status = ManuallyStopped;
             }
+            RewriteSlideShowNotes();
             try
             {
                 if (modes is not null && modesTouched)

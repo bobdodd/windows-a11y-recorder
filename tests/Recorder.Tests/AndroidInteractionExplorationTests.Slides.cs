@@ -88,6 +88,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Null(report.Screens[0].Input?.QuietWatch?.InheritedFrom);
         Assert.Contains(home.SlideShowNotes, line => line.StartsWith("Controls taken to step its slides, because Screen 1's direct tap " +
             "on each was followed within 1 s by a slide change", StringComparison.Ordinal) && line.Contains("\"Next slide\"", StringComparison.Ordinal));
+        Assert.Contains(home.SlideShowNotes, line => line.StartsWith("When the recorder showed its slides, a tap on \"Next slide\" moved it to " +
+            "another slide (observation from the picture)", StringComparison.Ordinal));
         Assert.Contains(home.SlideShowNotes, line => line.StartsWith("The recorder tapped \"Pause slides\" to stop it while its slides were " +
             "investigated, and its area then stayed still", StringComparison.Ordinal));
         Assert.Contains(home.SlideShowNotes, line => line.StartsWith("Once its slides were investigated, the recorder tapped \"Pause slides\" " +
@@ -252,6 +254,115 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.False(app.Paused, status);
     }
 
+    /// <summary>
+    /// Runs Explore app on <paramref name="app"/>, with <paramref name="slides"/> called as the slides of its show start
+    /// to be investigated, and returns the report and a status line for failures.
+    /// </summary>
+    private static async Task<(AndroidAppExplorationReport Report, string Status)> ExploreSlideAppAsync(SlideApp app, Action slides)
+    {
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Publish };
+        modes.Switched = _ => app.Publish();
+        var service = app.Rig.Service(() => throw new InvalidOperationException());
+        var testing = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            testing = true;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                app.Tap(point);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                app.Phone + 10_000_000));
+        }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", app.Phone + 5_000_000)));
+        // Before any input, phone time moves 500 ms for each of the first 26 waits only, 13 s, enough for the show's own
+        // timing to be learned. Those waits do not hold real time, and the watch lasts 1.5 s, so all 26 fit however busy
+        // the machine is, and what the show did before Screen 1 was tested is the same in every run.
+        var watched = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(1500), async token =>
+        {
+            if (!testing && watched < 26)
+            {
+                watched++;
+                app.Advance(500_000_000);
+                await Task.Yield();
+                return;
+            }
+            app.Advance(testing ? 250_000_000 : 0);
+            await Task.Delay(15, token);
+        });
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
+            (_, _) => Task.FromResult(true), marker =>
+            {
+                if (marker.Contains("investigating the 3 slides of", StringComparison.Ordinal))
+                {
+                    slides();
+                }
+                return app.Rig.Marker(marker);
+            }, null, TestContext.Current.CancellationToken);
+        var status = $"{report.Status} | {string.Join(" | ", report.Graph!.Home.SlideShowNotes)} ## {string.Join(" | ", app.Taps)}";
+        return (report, status);
+    }
+
+    /// <summary>
+    /// Run 211916: on Screen 1 a control's tap was followed by a change in the show's area, so it was taken to step the
+    /// show, but in the slide run it did not step it. The show could not be paused and moved by itself; the first tap's
+    /// change was the show's own move, 1.9 s after the tap, before the recorder had seen when the show last moved, and it
+    /// was credited to the tap. Here the show has no pause control and moves by itself every 2 s, and once its slides are
+    /// shown the step controls no longer step it: no tap is credited with its moves, the report does not say the controls
+    /// stepped it, and taps sent on a later route back to a slide are in the report too.
+    /// </summary>
+    [Fact]
+    public async Task AShowsOwnMoveAfterATapInTheSlideRunIsNotCreditedToTheTap()
+    {
+        var app = new SlideApp(pause: false);
+        // As the slide run starts, the show has just moved by itself to its second slide, unseen, so its next own move
+        // comes within 1 s of the recorder's first tap to bring back the first slide.
+        var (report, status) = await ExploreSlideAppAsync(app, () =>
+        {
+            app.StepsIgnored = true;
+            app.MovedBefore(1, 1_000_000_000);
+        });
+
+        var notes = report.Graph!.Home.SlideShowNotes;
+        Assert.True(notes.Any(line => line.StartsWith("Controls taken to step its slides, because Screen 1's direct tap on each was " +
+            "followed within 1 s by a slide change", StringComparison.Ordinal)), status);
+        Assert.False(notes.Any(line => line.Contains("moved it to another slide (observation", StringComparison.Ordinal)), status);
+        Assert.False(notes.Any(line => line.Contains("The recorder showed slides with", StringComparison.Ordinal)), status);
+        // The first tap's change came before the recorder had seen the show move, so it is unclear, not the tap's.
+        Assert.True(notes.Any(line => line.StartsWith("After a tap on \"Previous slide\", its area changed before the recorder had seen " +
+            "when the show last moved", StringComparison.Ordinal)), status);
+        Assert.True(report.Graph.Slides.All(slide => slide.Progress == AndroidScreenProgress.Investigated), status);
+        // The last tap on "Next slide" was sent on the route back to a slide, after the run had first ended; the report
+        // is written from the run's final state, so that tap is in it and both controls are said not to step the show.
+        Assert.Contains("A tap on \"Next slide\" changed nothing in its area within 1.0 s after the tap, so it was not used again to step " +
+            "the slides (observation from the picture).", notes);
+        Assert.Contains("When the recorder showed its slides, \"Previous slide\" and \"Next slide\" were not seen to move it to another " +
+            "slide, so not taken to step it, as noted below.", notes);
+    }
+
+    /// <summary>
+    /// Run 211916: a focus highlight inside the show's area, and its clearing by a tap, repainted a quarter of the area,
+    /// which was taken as the show moving. Here, once the slides are shown, a tap on a step control only tints part of the
+    /// area for 0.5 s, as a press or focus highlight, and the show, held by its pause control, stays on its slide: the
+    /// change is not a step, the control is not used again, and the report does not say it stepped the show.
+    /// </summary>
+    [Fact]
+    public async Task ATapThatOnlyTintsTheShowsAreaIsNotAStep()
+    {
+        var app = new SlideApp();
+        var (report, status) = await ExploreSlideAppAsync(app, () => app.StepsTint = true);
+
+        var notes = report.Graph!.Home.SlideShowNotes;
+        Assert.True(notes.Any(line => line.Contains("its area changed but then showed the same slide as before, so it was not used " +
+            "again to step the slides", StringComparison.Ordinal)), status);
+        Assert.False(notes.Any(line => line.Contains("moved it to another slide (observation", StringComparison.Ordinal)), status);
+        Assert.True(notes.Any(line => line.Contains("not seen to move it to another slide, so not taken to step it", StringComparison.Ordinal)),
+            status);
+        Assert.True(report.Graph.Slides.All(slide => slide.Progress == AndroidScreenProgress.Investigated), status);
+    }
+
     [Fact]
     public void OnlyTheProposalsWhoseCentreIsInsideTheSlideAreaAreKeptForASlide()
     {
@@ -337,9 +448,11 @@ public sealed partial class AndroidInteractionExplorationTests
         private long _tree = 1;
 
         /// <param name="stepButtons">When false, the show has no previous and next controls, as a show that only moves on by itself.</param>
-        public SlideApp(bool stepButtons = true)
+        /// <param name="pause">When false, the show has no pause control, as a show that cannot be stopped.</param>
+        public SlideApp(bool stepButtons = true, bool pause = true)
         {
             StepButtons = stepButtons;
+            NoPause = !pause;
             Publish();
         }
 
@@ -371,7 +484,8 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 AndroidTreeNode[] nodes = [Node(0, Viewport), _card with { Text = $"Slide {Slide + 1} of 3: {Names[Slide]}" },
                     .. Slide == 1 ? [_join] : Array.Empty<AndroidTreeNode>(), .. StepButtons ? [_previous] : Array.Empty<AndroidTreeNode>(),
-                    _pause with { Text = Paused ? "Play slides" : "Pause slides" }, .. StepButtons ? [_next] : Array.Empty<AndroidTreeNode>()];
+                    .. NoPause ? Array.Empty<AndroidTreeNode>() : [_pause with { Text = Paused ? "Play slides" : "Pause slides" }],
+                    .. StepButtons ? [_next] : Array.Empty<AndroidTreeNode>()];
                 Rig.Publish(++_tree, nodes: nodes, at: Phone);
             }
             else
@@ -394,7 +508,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 _pending = null;
                 Step(to);
             }
-            else if (!Paused && Phone - _lastSlide >= 2_000_000_000)
+            else if (!Paused && Phone - _lastSlide >= Period)
             {
                 Step((Slide + 1) % 3);
             }
@@ -420,6 +534,17 @@ public sealed partial class AndroidInteractionExplorationTests
 
         public List<string> Taps { get; } = [];
 
+        /// <summary>
+        /// Puts the show on <paramref name="to"/> as if it had moved there by itself <paramref name="ago"/> phone
+        /// nanoseconds before, unseen, so its own timing next moves it that much sooner than a full period from now.
+        /// </summary>
+        public void MovedBefore(int to, long ago)
+        {
+            Step(to);
+            _lastSlide = Phone - ago;
+            Show();
+        }
+
         /// <summary>When set, a slide's turn sends no tree, as a pager whose turn ends with no Android event.</summary>
         public bool StaleTrees { get; init; }
 
@@ -428,9 +553,25 @@ public sealed partial class AndroidInteractionExplorationTests
         public int Joins { get; private set; }
 
         /// <summary>When set, the pause control's tap is clicked but does not stop the show, as a show that cannot be paused.</summary>
-        public bool PauseIgnored { get; init; }
+        public bool PauseIgnored { get; set; }
+
+        /// <summary>True when the show has no pause control, as a show that cannot be stopped.</summary>
+        public bool NoPause { get; }
+
+        /// <summary>How often the show moves by itself, in phone nanoseconds.</summary>
+        public long Period { get; init; } = 2_000_000_000;
 
         private bool StepButtons { get; }
+
+        /// <summary>When set, a tap on previous or next is clicked but does not step the show, as a control that does not step it.</summary>
+        public bool StepsIgnored { get; set; }
+
+        /// <summary>
+        /// When set, a tap on previous or next does not step the show but tints part of its area for 0.5 s, as a press
+        /// or focus highlight drawn inside the area.
+        /// </summary>
+        public bool StepsTint { get; set; }
+        private long _tintUntil;
 
         public void Tap(AndroidInteractionPoint point)
         {
@@ -441,6 +582,10 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             bool Hit(AndroidTreeNode node) => point.X >= node.Bounds.Left && point.X < node.Bounds.Right &&
                 point.Y >= node.Bounds.Top && point.Y < node.Bounds.Bottom;
+            if (NoPause && Hit(_pause))
+            {
+                return;
+            }
             if (Hit(_pause) && PauseIgnored)
             {
                 Rig.Event("TYPE_VIEW_CLICKED", _pause, Phone + 20_000_000);
@@ -453,6 +598,13 @@ public sealed partial class AndroidInteractionExplorationTests
                 // As Android does, the click is sent after the control's click handler ran, so it carries its new words.
                 Rig.Event("TYPE_VIEW_CLICKED", PauseClickSource ?? (_pause with { Text = Paused ? "Play slides" : "Pause slides" }),
                     Phone + 20_000_000);
+            }
+            else if ((Hit(_previous) || Hit(_next)) && (StepsIgnored || StepsTint))
+            {
+                // Clicked, but the show is not stepped: at most the area is tinted for a moment, as a press or focus highlight.
+                _tintUntil = StepsTint ? Phone + 500_000_000 : _tintUntil;
+                Rig.Event("TYPE_VIEW_CLICKED", Hit(_previous) ? _previous : _next, Phone + 20_000_000);
+                Show();
             }
             else if (Hit(_previous))
             {
@@ -491,6 +643,10 @@ public sealed partial class AndroidInteractionExplorationTests
                 if (Slide == 1)
                 {
                     Colour(picture, _join.Bounds, 250, 250, 250);
+                }
+                if (Phone < _tintUntil)
+                {
+                    Colour(picture, new(CardBox.Left, CardBox.Top, CardBox.Left + 130, CardBox.Top + 60), 120, 120, 120);
                 }
             }
             else
