@@ -50,6 +50,12 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(map.Steps, step => step.Method == "scroll action forward" && step.Outcome == AndroidScrollOutcome.AcceptedNotMoved);
         Assert.Contains(map.Steps, step => step.Method == "slow drag up" && step.Outcome == AndroidScrollOutcome.Scrolled);
         Assert.Contains(map.Steps, step => step.Method == "slow drag down" && step.Outcome == AndroidScrollOutcome.Scrolled);
+        // The drag up moves the content up, and the drag down moves it down.
+        Assert.Contains(map.Lines(), line => line.Contains("slow drag up.", StringComparison.Ordinal) &&
+            line.Contains("matched items shifted 190 pixels up.", StringComparison.Ordinal));
+        Assert.Contains(map.Lines(), line => line.Contains("slow drag down.", StringComparison.Ordinal) &&
+            line.Contains("matched items shifted 190 pixels down.", StringComparison.Ordinal));
+        Assert.DoesNotContain(map.Lines(), line => line.Contains("-", StringComparison.Ordinal));
         // The drag runs from three quarters to one quarter of the box, beside the button that sits in the middle.
         var (from, to) = list.Drags.First(drag => drag.From.Y > drag.To.Y);
         Assert.Equal((345, 155), (from.Y, to.Y));
@@ -177,6 +183,22 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.False(visit.MappingStopped);
         Assert.Contains("Item 1", Assert.Single(discovered));
         Assert.Contains(list.Rig.Markers, marker => marker.Contains("not test evidence", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0, -1793, 5, 0, "The content moved: 5 matched items shifted 1793 pixels up.")]
+    [InlineData(0, 1793, 1, 0, "The content moved: 1 matched item shifted 1793 pixels down.")]
+    [InlineData(-240, 0, 2, 0, "The content moved: 2 matched items shifted 240 pixels left.")]
+    [InlineData(1, -3, 3, 0, "The content moved: 3 matched items shifted 1 pixel right and 3 pixels up.")]
+    [InlineData(0, 0, 0, 1, "The content moved: 1 new item appeared and none of the earlier ones stayed.")]
+    [InlineData(0, 0, 0, 18, "The content moved: 18 new items appeared and none of the earlier ones stayed.")]
+    public void AStepSaysHowFarAndWhichWayTheContentMovedInPlainWords(int shiftX, int shiftY, int matched, int arrived, string expected)
+    {
+        var step = new AndroidMapStep("forward", "scroll action forward", "accepted", AndroidScrollOutcome.Scrolled,
+            shiftX, shiftY, matched, arrived, 4, 5, true);
+        var map = new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the main scrolling container (ScrollView)", [], [step]);
+
+        Assert.Contains(expected, Assert.Single(map.Lines()));
     }
 
     private static IReadOnlyList<string> Texts(AndroidInteractionSnapshot snapshot) =>

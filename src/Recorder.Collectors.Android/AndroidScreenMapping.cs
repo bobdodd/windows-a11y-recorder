@@ -155,16 +155,24 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     {
         AndroidScrollOutcome.NotSent => "",
         AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused => (step.Matched > 0 ?
-            $"The content moved: {step.Matched} matched items shifted by {Shift(step)}" :
-            step.Arrived > 0 ? $"The content moved: {step.Arrived} new items appeared and none of the earlier ones stayed" :
+            $"The content moved: {Items(step.Matched, "matched item")} shifted {Shift(step)}" :
+            step.Arrived > 0 ? $"The content moved: {Items(step.Arrived, "new item")} appeared and none of the earlier ones stayed" :
             "The content moved in the picture; the tree has no items with words to match") +
             (step.Outcome == AndroidScrollOutcome.MovedThoughRefused ? ", though Android refused the action." : "."),
         _ => "Nothing was seen to move.",
     };
 
-    private static string Shift(AndroidMapStep step) =>
-        step.ShiftX == 0 ? $"{step.ShiftY} pixels down" : step.ShiftY == 0 ? $"{step.ShiftX} pixels across" :
-        $"{step.ShiftX} pixels across and {step.ShiftY} down";
+    /// <summary>The shift in words, by its size and direction: positive is right or down, negative left or up.</summary>
+    private static string Shift(AndroidMapStep step)
+    {
+        var across = step.ShiftX switch { > 0 => Pixels(step.ShiftX, "right"), < 0 => Pixels(-step.ShiftX, "left"), _ => null };
+        var along = step.ShiftY switch { > 0 => Pixels(step.ShiftY, "down"), < 0 => Pixels(-step.ShiftY, "up"), _ => null };
+        return across is null ? along ?? "0 pixels" : along is null ? across : $"{across} and {along}";
+
+        static string Pixels(int size, string way) => size == 1 ? $"1 pixel {way}" : $"{size} pixels {way}";
+    }
+
+    private static string Items(int count, string kind) => count == 1 ? $"1 {kind}" : $"{count} {kind}s";
 
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 }

@@ -27,6 +27,9 @@ Changes on `main` since 1.1.0, not yet released.
   runs only when TalkBack's touch exploration is off. The single-screen
   Investigate window does not map. Not yet tested on a phone; the phone
   app must be protocol 13, which the installer bundles.
+- Each mapping step line says how far and which way the content moved,
+  as "1793 pixels up" rather than a negative number "down", and counts
+  one item in the singular.
 
 ### Stage 3 slice 1: scroll actions and the movement check
 
