@@ -131,6 +131,39 @@ public sealed class AndroidSlideTrackerTests
             "(observation from the picture). 2 more slides were first seen after that and are counted too", show.Lines[0]);
     }
 
+    /// <summary>
+    /// A pause tap is checked against every moving item on the screen, as a label does not say which content a control
+    /// pauses. When the tap that did not stop this show stopped another item, the WCAG 2.2.2 item names that item, so
+    /// the tap is not taken for this show's own control; a check of the same control at another tap does not count.
+    /// </summary>
+    [Fact]
+    public void APauseTapThatStoppedOtherMovingContentButNotThisShowIsSaidToHaveStoppedTheOther()
+    {
+        var tracker = Tracker(0, Shades[0]);
+        var time = 4 * Second;
+        foreach (var slide in new[] { 1, 2, 0, 1 })
+        {
+            time = Hold(tracker, time, 4, Shades[slide]);
+        }
+        var state = Assert.Single(tracker.States());
+        var item = Item(0, ("Slide 1 of 3", 0), ("Slide 2 of 3", 4), ("Slide 3 of 3", 8), ("Slide 1 of 3", 12), ("Slide 2 of 3", 16));
+        AndroidPauseCheck[] checks = [new(0, "\"Pause\"", 9 * Second, 9, 3)];
+        const string Other = "Text last read as \"Offer 1 of 3\"";
+
+        var alone = AndroidSlideShow.Describe(item, state, 0, time, [], checks, []);
+        Assert.Equal(["it moved by itself for more than 5 seconds, and the tap on \"Pause\" did not stop it; review it against WCAG 2.2.2 " +
+            "Pause, Stop, Hide"], alone.Reviews);
+        var otherTap = AndroidSlideShow.Describe(item, state, 0, time, [], checks, [], null,
+            [(new(1, "\"Pause\"", 2 * Second, 9, null), Other)]);
+        Assert.Equal(alone.Reviews, otherTap.Reviews);
+
+        var stoppedOther = AndroidSlideShow.Describe(item, state, 0, time, [], checks, [], null,
+            [(new(1, "\"Pause\"", 9 * Second, 9, null), Other)]);
+        Assert.Equal(["it moved by itself for more than 5 seconds, and the tap on \"Pause\" stopped other moving content on the screen " +
+            $"({Other}) but not this one, and no other control was seen to stop it; review it against WCAG 2.2.2 Pause, Stop, Hide"],
+            stoppedOther.Reviews);
+    }
+
     [Fact]
     public void ASlideWithNoTextAndSlidesThatShareTextAreListedAsNotInTheTree()
     {

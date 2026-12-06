@@ -91,7 +91,8 @@ internal static class AndroidSlideShow
 
     internal static AndroidSlideShowReport Describe(AndroidQuietWatch.Item item, AndroidSlideTrackState state, long arrival,
         long now, IReadOnlyList<(long Time, string Target, int X, int Y)> taps, IReadOnlyList<AndroidPauseCheck> checks,
-        IReadOnlyList<(long From, long Until)> focus, IReadOnlyList<(long Time, AndroidNavigationControl Control)>? controls = null)
+        IReadOnlyList<(long From, long Until)> focus, IReadOnlyList<(long Time, AndroidNavigationControl Control)>? controls = null,
+        IReadOnlyList<(AndroidPauseCheck Check, string Name)>? others = null)
     {
         now = Math.Max(now, state.LastSeen);
         var lines = new List<string>();
@@ -277,9 +278,17 @@ internal static class AndroidSlideShow
         var times = item.Times.Concat(slideChanges).Order().ToArray();
         if (times.Length >= 2 && (times[^1] - times[0]) / 1e9 > 5 && !stoppedByControl)
         {
-            var notStopped = checks.FirstOrDefault(check => check.ChangedAfter is not null);
-            reviews.Add("it moved by itself for more than 5 seconds" + (notStopped is not null ? $", and the tap on {notStopped.Target} did not stop it" :
-                ", and no control was seen to stop it") + "; review it against WCAG 2.2.2 Pause, Stop, Hide");
+            // A pause check's tap is checked against every moving item on the screen, as a label does not say which
+            // content a control pauses: when the same tap stopped other moving content, the item says so, so the tap is
+            // not taken for a control of this item's own.
+            var notStopped = checks.Where(check => check.ChangedAfter is not null).Select(check => (Check: check,
+                    Stopped: (others ?? []).Where(other => other.Check.ChangedAfter is null &&
+                        other.Check.Tap == check.Tap && other.Check.Target == check.Target).Select(other => other.Name).Distinct().ToArray()))
+                .OrderByDescending(entry => entry.Stopped.Length > 0).FirstOrDefault();
+            reviews.Add("it moved by itself for more than 5 seconds" + (notStopped.Check is not { } tapped ? ", and no control was seen to stop it" :
+                notStopped.Stopped.Length > 0 ? $", and the tap on {tapped.Target} stopped other moving content on the screen " +
+                    $"({string.Join(" and ", notStopped.Stopped)}) but not this one, and no other control was seen to stop it" :
+                $", and the tap on {tapped.Target} did not stop it") + "; review it against WCAG 2.2.2 Pause, Stop, Hide");
         }
         var pause = checks.FirstOrDefault(check => check.ChangedAfter is null && check.Again is not null && check.AgainProblem is null)?.Control;
         return new(slides, lines, reviews)

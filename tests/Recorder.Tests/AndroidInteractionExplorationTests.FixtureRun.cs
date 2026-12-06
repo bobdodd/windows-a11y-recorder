@@ -293,7 +293,8 @@ public sealed partial class AndroidInteractionExplorationTests
     /// Fixes 1 and 2 of the aca4aa9 phone run: each slide's words are taken from the tree reads made while it was shown,
     /// so different words are not reported as the same, and the 2 px strip at the pager's edge is too small to follow,
     /// so it is not reported as stopped by Pause slides. The carousel is still found stopped by the control, and the
-    /// pager is still reported against WCAG 2.2.2.
+    /// pager is still reported against WCAG 2.2.2, with the tap that stopped the carousel named as stopping other
+    /// moving content but not the pager.
     /// </summary>
     [Fact]
     public async Task TheFixtureRunsCarouselTakesEachSlidesWordsFromTheTreeAndThePagerEdgeIsNotFollowed()
@@ -353,7 +354,11 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(3, pager.SlideShow!.Count);
         Assert.Contains(pager.SlideShow.Lines, line => line.StartsWith("After the direct tap on \"Pause slides\", it changed again ",
             StringComparison.Ordinal));
-        Assert.Contains(pager.SlideShow.Reviews, review => review.EndsWith("review it against WCAG 2.2.2 Pause, Stop, Hide", StringComparison.Ordinal));
+        // The tap stopped the carousel but not the pager, so the pager's item says so rather than naming the tap as if
+        // it were the pager's own control.
+        Assert.Contains("it moved by itself for more than 5 seconds, and the tap on \"Pause slides\" stopped other moving content " +
+            $"on the screen ({card.Name}) but not this one, and no other control was seen to stop it; review it against WCAG 2.2.2 " +
+            "Pause, Stop, Hide", pager.SlideShow.Reviews);
         Assert.Equal(2, screen.Taps);
     }
 

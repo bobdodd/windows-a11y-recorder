@@ -749,7 +749,7 @@ internal sealed class AndroidQuietWatch
             var times = item.Times;
             var period = Period(times);
             var later = times.Count(time => time > EndPhone);
-            var label = item.Kind == AndroidSelfChangeKind.Text ? item.Values.LastOrDefault() : null;
+            var label = LabelOf(item);
             var change = new AndroidSelfChange(item.Kind, item.Bounds, item.WatchChanges)
             {
                 Label = label,
@@ -807,8 +807,12 @@ internal sealed class AndroidQuietWatch
             else if (item.Moving && slides?.FirstOrDefault(state => state.Item == index) is { } state)
             {
                 var checks = PauseChecks.Where(check => check.Item == index).ToArray();
+                // The pause checks that stopped other moving items, by those items' names, so a tap that stopped another
+                // show but not this one is reported as such.
+                var others = PauseChecks.Where(check => check.Item != index && check.ChangedAfter is null)
+                    .Select(check => (check, NameOf(Items[check.Item]))).ToArray();
                 var show = AndroidSlideShow.Describe(item, state, StartPhone, endPhone, taps, checks,
-                    FocusSpans(item, focus ?? [], talkBackOn, endPhone), controls);
+                    FocusSpans(item, focus ?? [], talkBackOn, endPhone), controls, others);
                 change = change with
                 {
                     SlideShow = show,
@@ -839,6 +843,12 @@ internal sealed class AndroidQuietWatch
             MovingAreas = MovingAreas()
         };
     }
+
+    /// <summary>The text an item was last read as, or null for a picture region.</summary>
+    private static string? LabelOf(Item item) => item.Kind == AndroidSelfChangeKind.Text ? item.Values.LastOrDefault() : null;
+
+    /// <summary>An item's name for the report, as <see cref="AndroidSelfChange.Name"/> gives it.</summary>
+    private static string NameOf(Item item) => new AndroidSelfChange(item.Kind, item.Bounds, item.WatchChanges) { Label = LabelOf(item) }.Name;
 
     /// <summary>
     /// The times TalkBack's focus was on a node inside the item: from a focus event on it to the next focus or focus

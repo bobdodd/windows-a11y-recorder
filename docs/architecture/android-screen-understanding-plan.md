@@ -297,7 +297,12 @@ a timeout in case it stops?"
    twice the period plus 1 second, up to 12 seconds, with no input. No
    slide change in that time is reported as the control stopping it
    (**observation**). The recorder then taps the same point again to
-   start it moving again, and says whether it moved again.
+   start it moving again, and says whether it moved again. A label does
+   not say which content a control pauses, so the check covers every
+   moving item on the screen. When the tap stopped another item but not
+   this one, the item's Pause, Stop, Hide review says so and names the
+   other item, and adds that no other control was seen to stop this one,
+   so the tap is not read as this item's own control.
 7. **Content not in the tree.** A slide with no text in the tree, or two
    slides that look different but have the same text in the tree, are
    listed for review: what the slide shows is not in the tree for

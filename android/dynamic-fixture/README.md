@@ -260,6 +260,12 @@ Run 130522 on 2026-12-05 met the expected results above. Four faults showed, eac
 
 Expected next run (**inference**): the swipe pass starts on every slide that has a target, after a wait when needed; the Explore pass waits for each pager slide's page and reaches its button; and the Tab check reaches the pager's buttons once shown.
 
+### Phone run at ccdc14e
+
+Run 111122 on 2026-12-06. Show notice was no longer taken to step the offer pager (**observed** in the report). The pager's Pause, Stop, Hide item said "the tap on "PAUSE SLIDES" did not stop it", as in runs 145522 and 211916, although the pager has no pause control (**observed** in the reports). This is how the pause check works, not a fault of the check: after a tap on a control whose label suggests pausing, every moving item on the screen is watched, as a label does not say which content a control pauses, and the same tap stopped the carousel (**Checked** in `PauseCheckAsync`). The wording was the fault. The item now says the tap stopped the other moving content, named as in the report, but not this one, and that no other control was seen to stop it (**Checked** in unit and exploration tests).
+
+Expected next run (**inference**): the pager's item reads "the tap on "PAUSE SLIDES" stopped other moving content on the screen (Text last read as "Slide N of 4: ...") but not this one, and no other control was seen to stop it".
+
 ### Phone run at 7bc210d
 
 Run 211916 on 2026-12-05. The report said Show notice stepped the offer pager and that the recorder showed its slides with it, then that a tap on Show notice changed nothing in its area (**observed** in the report). Three faults caused this, each fixed since as a general rule:

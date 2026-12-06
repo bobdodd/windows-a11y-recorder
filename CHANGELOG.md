@@ -8,6 +8,16 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Pause check wording
+
+- A pause check's tap is checked against every moving item on the
+  screen, as a label does not say which content a control pauses. When
+  the tap stopped another item but not this one, the item's WCAG 2.2.2
+  Pause, Stop, Hide review now says the tap stopped that other item,
+  named as in the report, but not this one, and that no other control
+  was seen to stop it. Before, it said only that the tap did not stop
+  it, which read as if the control were this item's own.
+
 ### Slide show step controls
 
 - A control now counts as stepping a slide show only when the recorder's
