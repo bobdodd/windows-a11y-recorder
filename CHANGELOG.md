@@ -24,6 +24,10 @@ Changes on `main` since 1.1.0, not yet released.
   asked again only once the map has doubled. When it says yes, mapping
   stops there; otherwise mapping goes on and both answers are reported.
   Content it sees after the list is listed for review by hand.
+- Items cut by the container's edge, where it can still scroll that way,
+  are no longer judged new, counted as a kind, or taken for an item that
+  gave way. On the f5aac07 phone run a radio group cut by the bottom of
+  the screen was reported as giving way once all of it came into view.
 - Testing still covers the first segment only, and the tree's placement
   of content after the list is not checked yet. Not yet tested on a
   phone.

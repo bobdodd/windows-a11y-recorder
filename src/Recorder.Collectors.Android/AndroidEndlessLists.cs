@@ -5,9 +5,10 @@ namespace Recorder.Collectors.Android;
 
 /// <summary>
 /// One item of a container's content as the Android tree gives it: its shape (class, view id, and the classes and
-/// order of its children) and its words.
+/// order of its children) and its words. <paramref name="Cut"/> says the container's edge may cut it, so its shape and
+/// words may be only the part in view.
 /// </summary>
-internal sealed record AndroidListItem(string Shape, string Text, AndroidNodeBounds Bounds)
+internal sealed record AndroidListItem(string Shape, string Text, AndroidNodeBounds Bounds, bool Cut = false)
 {
     public string Key => Shape + "\n" + Text;
 }
@@ -188,6 +189,7 @@ internal sealed class AndroidListWatch
     private readonly HashSet<string> _shapes = [];
     private readonly List<string> _growth = [];
     private IReadOnlyList<AndroidListItem> _view = [];
+    private IReadOnlyList<AndroidListItem> _viewAll = [];
     private int _rows;
     private int _itemCount;
     private int _maxScroll;
@@ -217,6 +219,10 @@ internal sealed class AndroidListWatch
     internal Finding Step(IReadOnlyList<AndroidListItem> items, int? rows, IEnumerable<AndroidAccessibilityEvent> scrolls,
         bool arrivedInPlace, int segment)
     {
+        // An item the container's edge may cut shows only part of its shape and words, so it would look like a new
+        // item once the rest of it comes into view: only whole items are judged new, and only their shapes are kinds.
+        var all = items;
+        items = Whole(items);
         var fresh = items.Where(item => !_keys.Contains(item.Key)).ToArray();
         var newKinds = fresh.Select(item => item.Shape).Where(shape => !_shapes.Contains(shape)).Distinct().Count();
         var finding = new Finding(fresh.Length, newKinds, fresh.Length == 0 ? CameRound(items) : null);
@@ -257,7 +263,7 @@ internal sealed class AndroidListWatch
                 _maxScroll = Math.Max(_maxScroll, scroll.MaxScrollY);
             }
         }
-        if (GaveWay(items) is { } gone)
+        if (GaveWay(all) is { } gone)
         {
             _growth.Add($"{at}, the item at the end, {Quoted(gone)}, gave way to new items, as a loading indicator does");
         }
@@ -265,7 +271,7 @@ internal sealed class AndroidListWatch
         {
             _growth.Add($"{at}, new items arrived at the end of the content while the items before them stayed put");
         }
-        Add(items);
+        Add(all);
         return finding;
     }
 
@@ -275,6 +281,7 @@ internal sealed class AndroidListWatch
         Answers = answers, CameRoundAt = cameRound, HasWords = _hasWords, NotAsked = notAsked
     };
 
+    /// <summary>Records every item as seen, cut or whole, in the order first seen; only whole items' shapes are kinds.</summary>
     private void Add(IReadOnlyList<AndroidListItem> items)
     {
         foreach (var item in items)
@@ -283,42 +290,46 @@ internal sealed class AndroidListWatch
             {
                 _order.Add(item.Key);
             }
-            _shapes.Add(item.Shape);
+            if (!item.Cut)
+            {
+                _shapes.Add(item.Shape);
+            }
             _hasWords |= item.Text.Length > 0;
         }
-        _view = items;
+        _viewAll = items;
+        _view = Whole(items);
     }
 
+    private static IReadOnlyList<AndroidListItem> Whole(IReadOnlyList<AndroidListItem> items) => items.Where(item => !item.Cut).ToArray();
+
     /// <summary>
-    /// The words of the first item when every item after the step was mapped already, some were not in view before it,
-    /// and they come in the order they were first mapped, counting on from the last back to the first: the list came
-    /// round. Null otherwise, as at the end of a list that bounces, where the same items are still in view.
+    /// The words of the first item when every whole item after the step was mapped already, some were not in view
+    /// before it, and they come in the order they were first mapped, counting on from the last back to the first: the
+    /// list came round. Items seen only cut by the edge may lie between them in that order. Null otherwise, as at the
+    /// end of a list that bounces, where the same items are still in view.
     /// </summary>
     private string? CameRound(IReadOnlyList<AndroidListItem> items)
     {
-        var before = _view.Select(item => item.Key).ToHashSet();
-        if (items.Count == 0 || items.All(item => before.Contains(item.Key)) || _order.Count == 0)
+        var before = _viewAll.Select(item => item.Key).ToHashSet();
+        if (items.Count == 0 || items.All(item => before.Contains(item.Key)))
         {
             return null;
         }
-        for (var start = 0; start < _order.Count; start++)
+        var places = items.Select(item => _order.IndexOf(item.Key)).ToArray();
+        if (places.Any(place => place < 0))
         {
-            if (_order[start] != items[0].Key)
-            {
-                continue;
-            }
-            var place = start;
-            if (items.Skip(1).All(item => _order[place = (place + 1) % _order.Count] == item.Key))
-            {
-                return items[0].Text.Length > 0 ? items[0].Text : items[0].Shape;
-            }
+            return null;
         }
-        return null;
+        // In order with at most one wrap from the last mapped back to the first, and not past where the run began.
+        var wraps = places.Zip(places.Skip(1)).Count(pair => pair.Second <= pair.First);
+        return wraps == 0 || (wraps == 1 && places[^1] < places[0]) ?
+            (items[0].Text.Length > 0 ? items[0].Text : items[0].Shape) : null;
     }
 
     /// <summary>
-    /// The last item in view before the step, when after it the item that came just before it is still in view, now
-    /// followed by a new item, and the last item is gone: it gave way to more items.
+    /// The last whole item in view before the step, when after it the item that came just before it is still in view,
+    /// now followed by a new item, whole or cut by the edge, and the last item is gone: it gave way to more items. An
+    /// item cut by the edge before the step is never the last, since the rest of it coming into view is not giving way.
     /// </summary>
     private string? GaveWay(IReadOnlyList<AndroidListItem> items)
     {
@@ -357,8 +368,17 @@ internal sealed class AndroidListWatch
         {
             level = inside;
         }
+        // Android gives a node only the part of its bounds in view, so an item the edge cuts touches it. The edge cuts
+        // only where there is more content past it, which Android shows by offering to scroll that way; a container
+        // that offers no scroll action at all may be cut at either edge.
+        var ids = container.Actions.Select(action => action.Id).ToHashSet();
+        var offersAny = ids.Overlaps([AndroidScrollContainers.ScrollForwardId, AndroidScrollContainers.ScrollBackwardId,
+            AndroidScrollContainers.ScrollDownId, AndroidScrollContainers.ScrollUpId]);
+        var more = !offersAny || ids.Overlaps([AndroidScrollContainers.ScrollForwardId, AndroidScrollContainers.ScrollDownId]);
+        var less = !offersAny || ids.Overlaps([AndroidScrollContainers.ScrollBackwardId, AndroidScrollContainers.ScrollUpId]);
+        bool Cut(AndroidTreeNode node) => (less && node.Bounds.Top <= container.Bounds.Top) || (more && node.Bounds.Bottom >= container.Bounds.Bottom);
         return level.OrderBy(node => node.Bounds.Top).ThenBy(node => node.Bounds.Left)
-            .Select(node => new AndroidListItem(Shape(node), string.Join(" ", Words(node)), node.Bounds)).ToArray();
+            .Select(node => new AndroidListItem(Shape(node), string.Join(" ", Words(node)), node.Bounds, Cut(node))).ToArray();
 
         string Shape(AndroidTreeNode node) =>
             $"{Short(node.ClassName)}#{node.ViewId}({string.Join(",", Shown(node.Index).Select(Shape))})";

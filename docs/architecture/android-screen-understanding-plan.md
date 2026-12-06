@@ -1662,6 +1662,17 @@ two new ways: the list came round, or it was judged to load more.
   children. A single card in view is an item, not a wrapper. Each item
   has a shape (short class, view id, and the shapes of its children in
   order) and its words (text and content descriptions in the item).
+- **Items cut by the edge.** Android gives a node only the part of its
+  bounds in view, so an item cut by the container's edge touches it,
+  and its shape and words are only the part in view. An item touching
+  the top or bottom edge is taken as cut where the container offers to
+  scroll that way, as Android does only while there is more content
+  past that edge; where it offers no scroll action at all, either edge
+  may cut. Cut items are recorded as seen, but they are never judged
+  new, never counted as a kind, and never the item that gives way. This
+  is the fix for the f5aac07 phone run, where a radio group cut by the
+  bottom of the screen showed one choice, and once a step brought all
+  of it into view the cut one was reported as an item that gave way.
 - **More of the same kinds.** A step whose new items all have shapes
   mapped already, with different words, brings more of the same kinds;
   a step with a new shape brings a new kind. Both are counted and
@@ -1679,8 +1690,9 @@ two new ways: the list came round, or it was judged to load more.
   brings was mapped already, some of them not in view before the step,
   in the order they were first mapped, counted on from the last back to
   the first, the list has come round. The map ends as such, with the
-  item where it came round. A list that bounces at its end, showing the
-  same items again, does not count.
+  item where it came round. Items seen only cut may lie between them in
+  that order. A list that bounces at its end, showing the same items
+  again, does not count.
 - **Model question.** The model is asked only when the tree shows a
   step of the same kinds and growth has been seen, or when the items
   have no words, as in a canvas, web content or a list of pictures. It
@@ -1723,7 +1735,10 @@ two new ways: the list came round, or it was judged to load more.
   not asked, items with no words for which it is asked at 2, 4 and 8
   segments, a model question that fails, an endless feed with no model
   stopped by the tester, and a list that comes round; and the sheet,
-  the items through a wrapper, and reading the model's answer. Not yet
+  the items through a wrapper, reading the model's answer, a group cut
+  by the edge, and which edges cut where the container can or cannot
+  scroll. The simulated list offers its scroll actions only the ways it
+  can still scroll, as Android does. Not yet
   tested on a phone.
 
 ### Fixture

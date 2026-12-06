@@ -384,6 +384,79 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(Math.Max(large.Sheet.Width, large.Sheet.Height) <= 1280);
     }
 
+    // Fix for the f5aac07 phone run: a radio group cut by the bottom of the screen showed one choice, and once the step
+    // brought all of it into view it was taken for a new item and the cut one for an item that gave way.
+    [Fact]
+    public void AGroupCutByTheEdgeIsNotTakenForAnItemThatGaveWay()
+    {
+        AndroidTreeNode[] Page(int shift, bool atEnd, params (string? Text, int Top, int Bottom, int Parent)[] rows)
+        {
+            var page = new AndroidNodeBounds(0, 0, 300, 500);
+            var nodes = new List<AndroidTreeNode>
+            {
+                Node(0, Viewport),
+                Node(1, page) with
+                {
+                    Parent = 0, ClassName = "android.widget.ScrollView", Scrollable = true,
+                    Actions = [.. atEnd ? Array.Empty<AndroidNodeAction>() : [new AndroidNodeAction(AndroidScrollContainers.ScrollForwardId, null)],
+                        new AndroidNodeAction(AndroidScrollContainers.ScrollBackwardId, null)]
+                },
+                Node(2, page) with { Parent = 1, ClassName = "android.widget.LinearLayout" },
+            };
+            foreach (var (text, top, bottom, parent) in rows)
+            {
+                var bounds = new AndroidNodeBounds(0, Math.Max(0, top - shift), 300, Math.Min(500, bottom - shift));
+                nodes.Add(Node(nodes.Count, bounds) with
+                {
+                    Parent = parent, Text = text,
+                    ClassName = text is null ? "android.widget.RadioGroup" : parent == 2 ? "android.widget.TextView" : "android.widget.RadioButton"
+                });
+            }
+            return [.. nodes];
+        }
+        // Before the step only the first choice of the group is in view; after it the whole group is.
+        var before = Page(0, false, ("Recent orders", 300, 380, 2), ("Delivery", 400, 440, 2), (null, 440, 590, 2),
+            ("Standard delivery", 440, 490, 5));
+        var after = Page(300, true, ("Recent orders", 300, 380, 2), ("Delivery", 400, 440, 2), (null, 440, 590, 2),
+            ("Standard delivery", 440, 490, 5),
+            ("Express delivery", 490, 540, 5), ("Collect in store", 540, 590, 5), ("Text size", 590, 640, 2));
+        var target = AndroidScrollContainers.TargetOf(before, 1);
+        var watch = new AndroidListWatch();
+
+        var first = AndroidListWatch.Items(before, target);
+        watch.Start(first, null);
+        var finding = watch.Step(AndroidListWatch.Items(after, target), null, [], false, 2);
+
+        Assert.True(first[^1].Cut);
+        Assert.Equal("Standard delivery", first[^1].Text);
+        // The list is at its end, so nothing is cut at the bottom; the heading that the top edge cuts is left out.
+        Assert.Equal([true, false, false, false], AndroidListWatch.Items(after, target).Select(item => item.Cut));
+        Assert.False(watch.Grew);
+        Assert.Equal(2, finding.Fresh);
+        Assert.Empty(watch.Findings([], null, null).Growth);
+    }
+
+    [Fact]
+    public void AnItemAtTheEdgeIsWholeWhereTheContainerCannotScrollThatWay()
+    {
+        var box = new AndroidNodeBounds(0, 0, 300, 500);
+        AndroidTreeNode[] Nodes(params int[] actions) =>
+        [
+            Node(0, Viewport),
+            Node(1, box) with { Parent = 0, ClassName = "android.widget.ListView", Scrollable = true, Actions = [.. actions.Select(id => new AndroidNodeAction(id, null))] },
+            Node(2, new(0, 0, 300, 100)) with { Parent = 1, Text = "First" },
+            Node(3, new(0, 200, 300, 300)) with { Parent = 1, Text = "Middle" },
+            Node(4, new(0, 400, 300, 500)) with { Parent = 1, Text = "Loading more" },
+        ];
+        bool[] Cuts(AndroidTreeNode[] nodes) => [.. AndroidListWatch.Items(nodes, AndroidScrollContainers.TargetOf(nodes, 1)).Select(item => item.Cut)];
+
+        // With no scroll action offered, either edge may cut.
+        Assert.Equal([true, false, true], Cuts(Nodes()));
+        Assert.Equal([false, false, true], Cuts(Nodes(AndroidScrollContainers.ScrollForwardId)));
+        Assert.Equal([true, false, false], Cuts(Nodes(AndroidScrollContainers.ScrollBackwardId)));
+        Assert.Equal([true, false, false], Cuts(Nodes(AndroidScrollContainers.ScrollUpId)));
+    }
+
     [Fact]
     public void ItemsAreTheContainersChildrenOrThoseOfTheWrapperItHolds()
     {
@@ -561,7 +634,9 @@ public sealed partial class AndroidInteractionExplorationTests
                     ? Node(1, ListBox) with
                     {
                         Parent = 0, ClassName = "android.widget.ListView", Scrollable = true,
-                        Actions = [new(AndroidScrollContainers.ScrollForwardId, null), new(AndroidScrollContainers.ScrollBackwardId, null)],
+                        // As Android does, the list offers to scroll only the ways it still can.
+                        Actions = [.. Offset < End ? [new AndroidNodeAction(AndroidScrollContainers.ScrollForwardId, null)] : Array.Empty<AndroidNodeAction>(),
+                            .. Offset > 0 ? [new AndroidNodeAction(AndroidScrollContainers.ScrollBackwardId, null)] : Array.Empty<AndroidNodeAction>()],
                         CollectionInfo = Rows ? new(Shown, 1, false, 0) : null
                     }
                     : Node(1, ListBox) with { Parent = 0, ClassName = "android.widget.LinearLayout" },
