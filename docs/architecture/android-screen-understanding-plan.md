@@ -1542,6 +1542,52 @@ them, and the first carousel is moving again at the end.
 9. **Screen identity.** Mapping never makes new screen nodes. The
    stitched tree's shape becomes the screen's shape.
 
+### As built: slice 1, scroll actions and the movement check (2026-12-06)
+
+Stage 3 is built in slices. Slice 1 is the foundation for steps 1 and 2
+and changes no run: nothing calls it yet.
+
+- **Phone app, protocol 13.** An `interaction-scroll` request sends one
+  accessibility action to one node: scroll forward, backward, up, down,
+  left or right, or Show on screen. The recorder names the node by its
+  child positions from the window's root, with its class, view id and
+  bounds. The phone app reads the window afresh and acts only when the
+  node there still has all three, so a request made from an older tree
+  never acts on another node. It returns Android's answer, accepted or
+  refused, which says only whether the app took the action. An
+  `interaction-drag` request drags one finger slowly between two points
+  in the app's window and holds it still for 300 ms before lifting, so
+  a list follows the finger and is not flung. It runs only without
+  TalkBack's touch exploration, where one finger drags rather than
+  explores. Protocol 13 refuses older phone apps, as each protocol
+  change has; the installer bundles the new one.
+- **Recorder, step 1** (`AndroidScrollContainers.cs`). A container is
+  any node on screen that Android marks scrollable or that offers a
+  scroll action. Each is listed with the nearest container it is inside,
+  its scroll actions and its collection size where Android gives one.
+  Its axis comes first from directed actions (up, down, left, right),
+  then from the collection's shape, then from how its children are laid
+  out, and is unknown when none of these says. The main container is
+  the largest on screen that is inside no other and does not scroll only
+  sideways.
+- **Recorder, step 2's check** (`AndroidScrollMovement`,
+  `AndroidScrollStep`). A step is judged from the trees before and after
+  it, not from Android's answer. Items in the container with words of
+  their own are matched by class, view id, text and description; words
+  held by more than one item, such as repeated "Read story" buttons, are
+  left out, since they cannot say which moved where. Matched items
+  must keep their size, so an item cut at the container's edge is not
+  paired across a step. The content moved when at least half the
+  matched items share the median shift and that shift is more than one
+  pixel, or when nothing matched and new items arrived. New words beside
+  items that stayed put, as when a slide changes, are a change, not a
+  scroll. The picture decides only when the container is found but has
+  no items to match, as in a canvas. Each step is reported as scrolled,
+  moved though refused, accepted but not moved, refused, or not sent.
+- **Not yet tested on a phone.** The phone app code is compiled and the
+  recorder's side is covered by unit tests; no phone run uses it until
+  the mapping slice.
+
 ### Fixture
 
 A Long Screen Fixture with:

@@ -26,12 +26,15 @@ public static class CompanionProtocol
     /// for the selected active app's text rendering evidence; 10 adds
     /// explicitly requested TalkBack navigation swipes; 11 adds a
     /// separately confirmed single-point interaction probe and logical display size;
-    /// 12 adds TalkBack Explore by Touch and a guard for real keyboard input.
+    /// 12 adds TalkBack Explore by Touch and a guard for real keyboard input;
+    /// 13 adds one accessibility scroll action, or Show on screen, sent to a
+    /// named node, and one slow drag inside the app's window.
     /// </summary>
-    public const int Version = 12;
+    public const int Version = 13;
     internal const int NavigationVersion = 10;
     internal const int InteractionProbeVersion = 11;
     internal const int InvestigationVersion = 12;
+    internal const int ScrollVersion = 13;
 
     /// <summary>The companion app's socket, in Linux's abstract namespace.</summary>
     public const string SocketName = "a11yrecorder_companion";
@@ -98,6 +101,46 @@ public static class CompanionProtocol
             id, windowId = scope.Window.Id, packageName = scope.PackageName,
             bounds = scope.Window.Bounds, point.X, point.Y, point.Width, point.Height, point.Rotation
         }, EventOptions) + "\n";
+
+    /// <summary>
+    /// Asks the app to send one accessibility action to the node at the
+    /// target's path, once its class, view id and bounds still match; see
+    /// <see cref="AndroidScrollAction"/> for the actions.
+    /// </summary>
+    internal static string InteractionScrollRequest(long id, AndroidTalkBackScope scope, AndroidScrollTarget target,
+        AndroidScrollAction action) =>
+        JsonSerializer.Serialize(new
+        {
+            type = "interaction-scroll", id, windowId = scope.Window.Id, packageName = scope.PackageName,
+            bounds = scope.Window.Bounds, path = target.Path, className = target.ClassName ?? "",
+            viewId = target.ViewId ?? "", nodeBounds = target.Bounds, action = ActionName(action)
+        }, EventOptions) + "\n";
+
+    /// <summary>
+    /// Asks the app to drag one finger slowly from one point to another inside
+    /// the app's window and hold it still before lifting, without TalkBack's
+    /// touch exploration.
+    /// </summary>
+    internal static string InteractionDragRequest(long id, AndroidTalkBackScope scope, AndroidInteractionPoint from,
+        AndroidInteractionPoint to, TimeSpan duration) =>
+        JsonSerializer.Serialize(new
+        {
+            type = "interaction-drag", id, windowId = scope.Window.Id, packageName = scope.PackageName,
+            bounds = scope.Window.Bounds, x1 = from.X, y1 = from.Y, x2 = to.X, y2 = to.Y,
+            from.Width, from.Height, from.Rotation, durationMs = (long)duration.TotalMilliseconds
+        }, EventOptions) + "\n";
+
+    internal static string ActionName(AndroidScrollAction action) => action switch
+    {
+        AndroidScrollAction.Forward => "forward",
+        AndroidScrollAction.Backward => "backward",
+        AndroidScrollAction.Down => "down",
+        AndroidScrollAction.Up => "up",
+        AndroidScrollAction.Left => "left",
+        AndroidScrollAction.Right => "right",
+        AndroidScrollAction.ShowOnScreen => "show-on-screen",
+        _ => throw new ArgumentOutOfRangeException(nameof(action)),
+    };
 
     /// <summary>
     /// Asks the app for a screenshot of the display now, and another each
@@ -205,7 +248,8 @@ public static class CompanionProtocol
                 // are timed as they are read.
                 "accessibility-tree" => new CompanionAccessibilityTreeLine(line),
                 "text-rendering" => ReadTextRendering(root),
-                "talkback-navigation" or "interaction-probe" or "interaction-explore" or "interaction-tab-guard" => new CompanionNavigationReply(
+                "talkback-navigation" or "interaction-probe" or "interaction-explore" or "interaction-tab-guard" or
+                    "interaction-scroll" or "interaction-drag" => new CompanionNavigationReply(
                     Long(root, "id"), String(root, "status"), Long(root, "started")),
                 // Read later, off the connection's reading, by
                 // ReadScreenshot, as for a snapshot: a screenshot is large.

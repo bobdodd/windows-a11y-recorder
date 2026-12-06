@@ -17,16 +17,24 @@ import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
+import android.os.Bundle;
+
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
-/** Serializes scoped companion touch requests and checks ordinary keyboard routing. */
+/**
+ * Serializes scoped companion touch requests, checks ordinary keyboard
+ * routing, and, from protocol 13, sends one accessibility scroll action to a
+ * container the recorder names, or one slow drag inside it.
+ */
 final class TalkBackNavigation {
     private static final String TALKBACK = "com.google.android.marvin.talkback";
     private static final String TALKBACK_CLASS = TALKBACK + ".TalkBackService";
     private static final long MAX_REQUEST_AGE_NS = 750_000_000L;
     private static final long SWIPE_MS = 180;
+    // Long enough for the list's velocity to fall to nothing before the finger lifts.
+    private static final long HOLD_MS = 300;
     private final AccessibilityService service;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean inFlight;
@@ -114,6 +122,215 @@ final class TalkBackNavigation {
                 finish.accept("gesture-refused", 0L);
             }
         });
+    }
+
+    /**
+     * Sends one accessibility action to the node at {@code path}, the child
+     * positions from the window's root, once its class, view id and bounds
+     * are those the recorder saw, so a request made from an older tree never
+     * acts on another node. The status is "accepted" or "refused" from
+     * Android's answer, which says only whether the app took the action, not
+     * whether anything moved; the recorder checks that from the next tree.
+     */
+    void scroll(int windowId, String packageName, Rect bounds, int[] path, String className, String viewId,
+            Rect nodeBounds, String action, long received, BooleanSupplier connected,
+            BiConsumer<String, Long> finish) {
+        main.post(() -> {
+            if (!connected.getAsBoolean() || System.nanoTime() - received > MAX_REQUEST_AGE_NS || inFlight) {
+                finish.accept("expired-or-busy", 0L);
+                return;
+            }
+            int id = scrollAction(action);
+            if (id == 0) {
+                finish.accept("unsupported-action", 0L);
+                return;
+            }
+            AccessibilityNodeInfo node = null;
+            try {
+                if (!unmagnified() || !activeAppMatches(windowId, packageName) ||
+                        // An action is not a touch: windows above the app do not
+                        // stand in its way, so the path checked is empty.
+                        !clearPath(windowId, bounds, new Rect(), false, false)) {
+                    finish.accept("scope-changed", 0L);
+                    return;
+                }
+                node = find(windowId, path);
+                if (node == null || !matches(node, className, viewId, nodeBounds)) {
+                    finish.accept("node-changed", 0L);
+                    return;
+                }
+                long started = System.nanoTime();
+                boolean taken = node.performAction(id, (Bundle) null);
+                finish.accept(taken ? "accepted" : "refused", started);
+            } catch (RuntimeException exception) {
+                finish.accept("gesture-refused", 0L);
+            } finally {
+                if (node != null) {
+                    node.recycle();
+                }
+            }
+        });
+    }
+
+    /**
+     * Drags one finger slowly from (x1, y1) to (x2, y2), then holds it still
+     * for a moment before lifting, so the list follows the finger and is not
+     * flung. Only without TalkBack's touch exploration, where one finger
+     * drags rather than explores.
+     */
+    void drag(int windowId, String packageName, Rect bounds, int x1, int y1, int x2, int y2,
+            int width, int height, int rotation, long durationMs, long received, BooleanSupplier connected,
+            BiConsumer<String, Long> finish) {
+        main.post(() -> {
+            if (!connected.getAsBoolean() || System.nanoTime() - received > MAX_REQUEST_AGE_NS || inFlight) {
+                finish.accept("expired-or-busy", 0L);
+                return;
+            }
+            try {
+                AccessibilityManager manager = service.getSystemService(AccessibilityManager.class);
+                if (manager == null || !unmagnified() || manager.isTouchExplorationEnabled()) {
+                    finish.accept("direct-touch-unavailable", 0L);
+                    return;
+                }
+                DisplayManager displays = service.getSystemService(DisplayManager.class);
+                Display display = displays == null ? null : displays.getDisplay(Display.DEFAULT_DISPLAY);
+                Point size = new Point();
+                if (display != null) {
+                    display.getRealSize(size);
+                }
+                Rect swept = new Rect(Math.min(x1, x2) - 1, Math.min(y1, y2) - 1, Math.max(x1, x2) + 2, Math.max(y1, y2) + 2);
+                if (display == null || display.getRotation() * 90 != rotation || size.x != width || size.y != height ||
+                        durationMs < 100 || durationMs > 10_000 || !inside(x1, y1, width, height) ||
+                        !inside(x2, y2, width, height) || !bounds.contains(swept) ||
+                        !activeAppMatches(windowId, packageName) ||
+                        !clearPath(windowId, bounds, swept, false, false)) {
+                    finish.accept("scope-changed", 0L);
+                    return;
+                }
+                Path move = new Path();
+                move.moveTo(x1, y1);
+                move.lineTo(x2, y2);
+                GestureDescription.StrokeDescription stroke =
+                        new GestureDescription.StrokeDescription(move, 0, durationMs, true);
+                long started = System.nanoTime();
+                inFlight = service.dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
+                        new AccessibilityService.GestureResultCallback() {
+                            @Override
+                            public void onCompleted(GestureDescription ignored) {
+                                hold(stroke, x2, y2, started, finish);
+                            }
+
+                            @Override
+                            public void onCancelled(GestureDescription ignored) {
+                                inFlight = false;
+                                finish.accept("gesture-cancelled", started);
+                            }
+                        }, main);
+                if (!inFlight) {
+                    finish.accept("gesture-refused", 0L);
+                }
+            } catch (RuntimeException exception) {
+                inFlight = false;
+                finish.accept("gesture-refused", 0L);
+            }
+        });
+    }
+
+    private void hold(GestureDescription.StrokeDescription previous, int x, int y, long started,
+            BiConsumer<String, Long> finish) {
+        try {
+            Path still = new Path();
+            still.moveTo(x, y);
+            GestureDescription.StrokeDescription stroke = previous.continueStroke(still, 0, HOLD_MS, false);
+            inFlight = service.dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
+                    new AccessibilityService.GestureResultCallback() {
+                        @Override
+                        public void onCompleted(GestureDescription ignored) {
+                            inFlight = false;
+                            finish.accept("dispatched", started);
+                        }
+
+                        @Override
+                        public void onCancelled(GestureDescription ignored) {
+                            inFlight = false;
+                            finish.accept("gesture-cancelled", started);
+                        }
+                    }, main);
+            if (!inFlight) {
+                finish.accept("gesture-cancelled", started);
+            }
+        } catch (RuntimeException exception) {
+            inFlight = false;
+            finish.accept("gesture-cancelled", started);
+        }
+    }
+
+    private static boolean inside(int x, int y, int width, int height) {
+        return x >= 2 && y >= 2 && x < width - 2 && y < height - 2;
+    }
+
+    private static int scrollAction(String action) {
+        switch (action) {
+            case "forward":
+                return AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+            case "backward":
+                return AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+            case "down":
+                return AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.getId();
+            case "up":
+                return AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.getId();
+            case "left":
+                return AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId();
+            case "right":
+                return AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId();
+            case "show-on-screen":
+                return AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId();
+            default:
+                return 0;
+        }
+    }
+
+    private AccessibilityNodeInfo find(int windowId, int[] path) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            // From the app, not the cache, as each tree snapshot is read.
+            service.clearCache();
+        }
+        List<AccessibilityWindowInfo> windows = service.getWindows();
+        AccessibilityNodeInfo node = null;
+        try {
+            for (AccessibilityWindowInfo window : windows) {
+                if (window.getId() == windowId) {
+                    node = window.getRoot();
+                    break;
+                }
+            }
+        } finally {
+            for (AccessibilityWindowInfo window : windows) {
+                window.recycle();
+            }
+        }
+        for (int position : path) {
+            if (node == null) {
+                return null;
+            }
+            AccessibilityNodeInfo child = position >= 0 && position < node.getChildCount() ? node.getChild(position) : null;
+            node.recycle();
+            node = child;
+        }
+        if (node != null) {
+            node.refresh();
+        }
+        return node;
+    }
+
+    private static boolean matches(AccessibilityNodeInfo node, String className, String viewId, Rect expected) {
+        CharSequence actualClass = node.getClassName();
+        String actualId = node.getViewIdResourceName();
+        Rect actual = new Rect();
+        node.getBoundsInScreen(actual);
+        return className.contentEquals(actualClass == null ? "" : actualClass) &&
+                (viewId.isEmpty() ? actualId == null || actualId.isEmpty() : viewId.equals(actualId)) &&
+                actual.equals(expected);
     }
 
     private boolean unmagnified() {

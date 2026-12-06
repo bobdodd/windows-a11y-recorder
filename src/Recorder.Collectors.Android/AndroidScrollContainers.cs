@@ -1,0 +1,361 @@
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>An accessibility action the companion can send to a node (protocol 13).</summary>
+internal enum AndroidScrollAction { Forward, Backward, Down, Up, Left, Right, ShowOnScreen }
+
+/// <summary>Which way a container's content moves, as far as the tree shows it.</summary>
+internal enum AndroidScrollAxis { Unknown, Vertical, Horizontal, Both }
+
+/// <summary>
+/// A node the companion can find again: the child positions from its
+/// window's root, and the class, view id and bounds it must still have.
+/// </summary>
+internal sealed record AndroidScrollTarget(IReadOnlyList<int> Path, string? ClassName, string? ViewId, AndroidNodeBounds Bounds);
+
+/// <summary>
+/// A node that scrolls or offers scroll actions (stage 3, step 1 of
+/// docs/architecture/android-screen-understanding-plan.md).
+/// </summary>
+/// <param name="Node">Its place in the window's list.</param>
+/// <param name="Parent">The place of the nearest container it is inside, or null for one inside none.</param>
+/// <param name="Main">True for the screen's main vertical container, mapped first.</param>
+/// <param name="Actions">The scroll actions it offers.</param>
+/// <param name="Rows">The collection's row count where Android gives one; reported, never taken as the end.</param>
+internal sealed record AndroidScrollContainer(
+    int Node, AndroidScrollTarget Target, AndroidScrollAxis Axis, int? Parent, bool Main,
+    IReadOnlyList<AndroidScrollAction> Actions, bool MarkedScrollable, int? Rows, int? Columns)
+{
+    /// <summary>The action that steps forward along the container's axis, preferring the plain forward action.</summary>
+    public AndroidScrollAction? Forward => Actions.Contains(AndroidScrollAction.Forward) ? AndroidScrollAction.Forward :
+        Axis == AndroidScrollAxis.Horizontal && Actions.Contains(AndroidScrollAction.Right) ? AndroidScrollAction.Right :
+        Actions.Contains(AndroidScrollAction.Down) ? AndroidScrollAction.Down :
+        Actions.Contains(AndroidScrollAction.Right) ? AndroidScrollAction.Right : null;
+
+    /// <summary>The action that steps back along the container's axis.</summary>
+    public AndroidScrollAction? Backward => Actions.Contains(AndroidScrollAction.Backward) ? AndroidScrollAction.Backward :
+        Axis == AndroidScrollAxis.Horizontal && Actions.Contains(AndroidScrollAction.Left) ? AndroidScrollAction.Left :
+        Actions.Contains(AndroidScrollAction.Up) ? AndroidScrollAction.Up :
+        Actions.Contains(AndroidScrollAction.Left) ? AndroidScrollAction.Left : null;
+}
+
+internal static class AndroidScrollContainers
+{
+    internal const int ScrollForwardId = 4096;
+    internal const int ScrollBackwardId = 8192;
+    internal const int ShowOnScreenId = 16908342;
+    internal const int ScrollToPositionId = 16908343;
+    internal const int ScrollUpId = 16908344;
+    internal const int ScrollLeftId = 16908345;
+    internal const int ScrollDownId = 16908346;
+    internal const int ScrollRightId = 16908347;
+
+    private static readonly Dictionary<int, AndroidScrollAction> ScrollActions = new()
+    {
+        [ScrollForwardId] = AndroidScrollAction.Forward, [ScrollBackwardId] = AndroidScrollAction.Backward,
+        [ScrollUpId] = AndroidScrollAction.Up, [ScrollDownId] = AndroidScrollAction.Down,
+        [ScrollLeftId] = AndroidScrollAction.Left, [ScrollRightId] = AndroidScrollAction.Right,
+    };
+
+    /// <summary>
+    /// The window's containers, in the window's order: every node on screen
+    /// that Android marks scrollable or that offers a scroll action. The main
+    /// container is the largest on screen that is inside no other and does not
+    /// scroll only sideways; the others are mapped separately.
+    /// </summary>
+    internal static IReadOnlyList<AndroidScrollContainer> Find(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var byIndex = nodes.ToDictionary(node => node.Index);
+        var children = Children(nodes);
+        var found = new List<(AndroidTreeNode Node, AndroidScrollAxis Axis, int? Parent, AndroidScrollAction[] Actions)>();
+        var places = new HashSet<int>();
+        foreach (var node in nodes.OrderBy(node => node.Index))
+        {
+            var actions = node.Actions.Select(action => ScrollActions.TryGetValue(action.Id, out var known) ? known : (AndroidScrollAction?)null)
+                .OfType<AndroidScrollAction>().Distinct().ToArray();
+            if ((!node.Scrollable && actions.Length == 0 && !node.Actions.Any(action => action.Id == ScrollToPositionId)) ||
+                !node.VisibleToUser || Area(node.Bounds) == 0)
+            {
+                continue;
+            }
+            int? parent = null;
+            for (var up = node.Parent; up is { } place && byIndex.TryGetValue(place, out var above); up = above.Parent)
+            {
+                if (places.Contains(place))
+                {
+                    parent = place;
+                    break;
+                }
+            }
+            places.Add(node.Index);
+            found.Add((node, AxisOf(node, actions, children, byIndex), parent, actions));
+        }
+        var main = found.Where(entry => entry.Parent is null && entry.Axis != AndroidScrollAxis.Horizontal)
+            .OrderByDescending(entry => Area(entry.Node.Bounds)).ThenBy(entry => entry.Node.Index)
+            .Select(entry => (int?)entry.Node.Index).FirstOrDefault();
+        return found.Select(entry => new AndroidScrollContainer(entry.Node.Index, TargetOf(nodes, entry.Node.Index, children, byIndex),
+            entry.Axis, entry.Parent, entry.Node.Index == main, entry.Actions, entry.Node.Scrollable,
+            entry.Node.CollectionInfo is { RowCount: >= 0 } rows ? rows.RowCount : null,
+            entry.Node.CollectionInfo is { ColumnCount: >= 0 } columns ? columns.ColumnCount : null)).ToArray();
+    }
+
+    /// <summary>The child positions from the window's root to the node, with what the companion checks before it acts.</summary>
+    internal static AndroidScrollTarget TargetOf(IReadOnlyList<AndroidTreeNode> nodes, int index) =>
+        TargetOf(nodes, index, Children(nodes), nodes.ToDictionary(node => node.Index));
+
+    private static AndroidScrollTarget TargetOf(IReadOnlyList<AndroidTreeNode> nodes, int index,
+        IReadOnlyDictionary<int, List<int>> children, IReadOnlyDictionary<int, AndroidTreeNode> byIndex)
+    {
+        var node = byIndex[index];
+        var path = new List<int>();
+        for (var current = node; current.Parent is { } parent && byIndex.ContainsKey(parent); current = byIndex[parent])
+        {
+            path.Add(children[parent].IndexOf(current.Index));
+        }
+        path.Reverse();
+        return new(path, node.ClassName, node.ViewId, node.Bounds);
+    }
+
+    /// <summary>The node at the target's path, when it still has the target's class, view id and bounds.</summary>
+    internal static AndroidTreeNode? Locate(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target)
+    {
+        var children = Children(nodes);
+        var node = nodes.FirstOrDefault(node => node.Parent is null);
+        foreach (var position in target.Path)
+        {
+            if (node is null || !children.TryGetValue(node.Index, out var list) || position < 0 || position >= list.Count)
+            {
+                return null;
+            }
+            var place = list[position];
+            node = nodes.FirstOrDefault(candidate => candidate.Index == place);
+        }
+        return node is not null && node.ClassName == target.ClassName &&
+            string.IsNullOrEmpty(node.ViewId) == string.IsNullOrEmpty(target.ViewId) &&
+            (string.IsNullOrEmpty(target.ViewId) || node.ViewId == target.ViewId) && node.Bounds == target.Bounds
+            ? node : null;
+    }
+
+    private static Dictionary<int, List<int>> Children(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var children = new Dictionary<int, List<int>>();
+        foreach (var node in nodes.OrderBy(node => node.Index))
+        {
+            if (node.Parent is { } parent)
+            {
+                if (!children.TryGetValue(parent, out var list))
+                {
+                    children[parent] = list = [];
+                }
+                list.Add(node.Index);
+            }
+        }
+        return children;
+    }
+
+    /// <summary>
+    /// The axis from the directed scroll actions where Android gives them,
+    /// then from the collection's shape, then from how the container's
+    /// children are laid out: side by side or one above another.
+    /// </summary>
+    private static AndroidScrollAxis AxisOf(AndroidTreeNode node, AndroidScrollAction[] actions,
+        IReadOnlyDictionary<int, List<int>> children, IReadOnlyDictionary<int, AndroidTreeNode> byIndex)
+    {
+        var vertical = actions.Contains(AndroidScrollAction.Up) || actions.Contains(AndroidScrollAction.Down);
+        var horizontal = actions.Contains(AndroidScrollAction.Left) || actions.Contains(AndroidScrollAction.Right);
+        if (vertical || horizontal)
+        {
+            return vertical && horizontal ? AndroidScrollAxis.Both : vertical ? AndroidScrollAxis.Vertical : AndroidScrollAxis.Horizontal;
+        }
+        if (node.CollectionInfo is { } collection)
+        {
+            if (collection.RowCount > 1 && collection.ColumnCount <= 1)
+            {
+                return AndroidScrollAxis.Vertical;
+            }
+            if (collection.ColumnCount > 1 && collection.RowCount <= 1)
+            {
+                return AndroidScrollAxis.Horizontal;
+            }
+        }
+        // A single child, as a scroll view's one content view, is followed down
+        // to the first level with more than one child.
+        var level = node.Index;
+        while (children.TryGetValue(level, out var list) && list.Count == 1)
+        {
+            level = list[0];
+        }
+        if (!children.TryGetValue(level, out var items) || items.Count < 2)
+        {
+            return AndroidScrollAxis.Unknown;
+        }
+        var boxes = items.Select(item => byIndex[item].Bounds).Where(box => Area(box) > 0).ToArray();
+        int across = 0, down = 0;
+        for (var i = 1; i < boxes.Length; i++)
+        {
+            var (before, after) = (boxes[i - 1], boxes[i]);
+            if (after.Left >= before.Right - 1 && Overlap(before.Top, before.Bottom, after.Top, after.Bottom))
+            {
+                across++;
+            }
+            else if (after.Top >= before.Bottom - 1)
+            {
+                down++;
+            }
+        }
+        return across > down ? AndroidScrollAxis.Horizontal : down > across ? AndroidScrollAxis.Vertical : AndroidScrollAxis.Unknown;
+    }
+
+    private static bool Overlap(int start1, int end1, int start2, int end2) => Math.Min(end1, end2) > Math.Max(start1, start2);
+
+    internal static long Area(AndroidNodeBounds box) =>
+        Math.Max(0L, box.Right - box.Left) * Math.Max(0L, box.Bottom - box.Top);
+}
+
+/// <summary>
+/// What the trees before and after a scroll step show inside the container:
+/// how far the items found in both moved, and how many items came or went.
+/// Android's answer to the action is not part of it.
+/// </summary>
+/// <param name="Found">False when the container itself could not be found again after the step.</param>
+/// <param name="Matched">Items with words of their own, unique on both sides, found before and after, wholly inside the container both times.</param>
+/// <param name="Agreeing">Matched items that moved by the shift, give or take 2 pixels.</param>
+/// <param name="Arrived">Items with words of their own after the step that were not there before.</param>
+/// <param name="Left">Items with words of their own before the step that are gone after it.</param>
+internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreeing, int ShiftX, int ShiftY, int Arrived, int Left)
+{
+    /// <summary>The matched items moved together, by more than a pixel.</summary>
+    public bool Shifted => Agreeing > 0 && Agreeing * 2 >= Matched && (Math.Abs(ShiftX) > 1 || Math.Abs(ShiftY) > 1);
+
+    /// <summary>
+    /// The tree shows the content moved: the matched items shifted, or, with
+    /// no item found on both sides, as after a step of a whole page, new items
+    /// appeared. New items beside matched items that stayed put are a change
+    /// of content, as a slide show's is, not a scroll.
+    /// </summary>
+    public bool Moved => Found && (Shifted || (Matched == 0 && Arrived > 0));
+
+    internal static AndroidScrollMovement Compare(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after,
+        AndroidScrollTarget container)
+    {
+        var first = AndroidScrollContainers.Locate(before, container);
+        var second = AndroidScrollContainers.Locate(after, container);
+        if (first is null || second is null)
+        {
+            return new(false, 0, 0, 0, 0, 0, 0);
+        }
+        var earlier = Items(before, first);
+        var later = Items(after, second);
+        var pairs = earlier.Where(entry => later.ContainsKey(entry.Key))
+            .Select(entry => (Before: entry.Value, After: later[entry.Key]))
+            .Where(pair => Inside(pair.Before.Bounds, first.Bounds) && Inside(pair.After.Bounds, second.Bounds) &&
+                Height(pair.Before.Bounds) == Height(pair.After.Bounds) && Width(pair.Before.Bounds) == Width(pair.After.Bounds))
+            .ToArray();
+        var arrived = later.Keys.Count(key => !earlier.ContainsKey(key));
+        var left = earlier.Keys.Count(key => !later.ContainsKey(key));
+        if (pairs.Length == 0)
+        {
+            return new(true, 0, 0, 0, 0, arrived, left);
+        }
+        var shiftX = Median(pairs.Select(pair => pair.After.Bounds.Left - pair.Before.Bounds.Left));
+        var shiftY = Median(pairs.Select(pair => pair.After.Bounds.Top - pair.Before.Bounds.Top));
+        var agreeing = pairs.Count(pair => Math.Abs(pair.After.Bounds.Left - pair.Before.Bounds.Left - shiftX) <= 2 &&
+            Math.Abs(pair.After.Bounds.Top - pair.Before.Bounds.Top - shiftY) <= 2);
+        return new(true, pairs.Length, agreeing, shiftX, shiftY, arrived, left);
+    }
+
+    /// <summary>
+    /// The container's items on screen that have words of their own, keyed by
+    /// class, view id, text and description. A key held by more than one item,
+    /// as repeated "Read story" buttons are, cannot say which moved where, so it
+    /// is left out.
+    /// </summary>
+    private static Dictionary<(string?, string?, string?, string?), AndroidTreeNode> Items(
+        IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode container)
+    {
+        var inside = new HashSet<int> { container.Index };
+        var keyed = new Dictionary<(string?, string?, string?, string?), AndroidTreeNode>();
+        var repeated = new HashSet<(string?, string?, string?, string?)>();
+        foreach (var node in nodes.OrderBy(node => node.Index))
+        {
+            if (node.Parent is not { } parent || !inside.Contains(parent))
+            {
+                continue;
+            }
+            inside.Add(node.Index);
+            if (!node.VisibleToUser || (string.IsNullOrWhiteSpace(node.Text) && string.IsNullOrWhiteSpace(node.ContentDescription)))
+            {
+                continue;
+            }
+            var key = (node.ClassName, node.ViewId, node.Text, node.ContentDescription);
+            if (!keyed.TryAdd(key, node))
+            {
+                repeated.Add(key);
+            }
+        }
+        foreach (var key in repeated)
+        {
+            keyed.Remove(key);
+        }
+        return keyed;
+    }
+
+    // Android clips an item's bounds to what is on screen, so an item cut at
+    // the container's edge ends on that edge; the same-size test above, not
+    // this one, keeps a cut item from being paired across a scroll.
+    private static bool Inside(AndroidNodeBounds item, AndroidNodeBounds container) =>
+        item.Left >= container.Left && item.Top >= container.Top && item.Right <= container.Right && item.Bottom <= container.Bottom &&
+        item.Right > item.Left && item.Bottom > item.Top;
+
+    private static int Height(AndroidNodeBounds box) => box.Bottom - box.Top;
+
+    private static int Width(AndroidNodeBounds box) => box.Right - box.Left;
+
+    private static int Median(IEnumerable<int> values)
+    {
+        var sorted = values.Order().ToArray();
+        return sorted[sorted.Length / 2];
+    }
+}
+
+/// <summary>What a scroll step did, from Android's answer and from what the trees and picture show.</summary>
+internal enum AndroidScrollOutcome
+{
+    /// <summary>The companion did not send the action, so there is nothing to judge.</summary>
+    NotSent,
+    /// <summary>The app took the action and the content moved.</summary>
+    Scrolled,
+    /// <summary>The app refused the action but the content moved anyway; it counts as a scroll, with the refusal reported.</summary>
+    MovedThoughRefused,
+    /// <summary>The app took the action but nothing was seen to move.</summary>
+    AcceptedNotMoved,
+    /// <summary>The app refused the action and nothing moved.</summary>
+    Refused,
+}
+
+internal static class AndroidScrollStep
+{
+    /// <summary>
+    /// Judges a step by what was seen, not by Android's answer. The picture
+    /// counts where the tree cannot say, as when the container's items are not
+    /// in the tree: <paramref name="pictureMoved"/> is whether the container's
+    /// area in the picture changed, or null when no picture was compared.
+    /// </summary>
+    internal static AndroidScrollOutcome Judge(string status, AndroidScrollMovement movement, bool? pictureMoved = null)
+    {
+        var sent = status is "accepted" or "refused" or "dispatched";
+        if (!sent)
+        {
+            return AndroidScrollOutcome.NotSent;
+        }
+        var moved = movement.Moved || (movement.Found && movement.Matched == 0 && pictureMoved == true);
+        return (status == "refused", moved) switch
+        {
+            (false, true) => AndroidScrollOutcome.Scrolled,
+            (true, true) => AndroidScrollOutcome.MovedThoughRefused,
+            (false, false) => AndroidScrollOutcome.AcceptedNotMoved,
+            (true, false) => AndroidScrollOutcome.Refused,
+        };
+    }
+}

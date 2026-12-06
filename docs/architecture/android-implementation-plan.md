@@ -1185,6 +1185,12 @@ slice's full test goes into a validation plan,
   long under fixed bars with a sideways row of cards and a slide show
   cut by the first screen, and screens with a recycling list, a feed
   that loads more without end and a list that comes round.
+  Its first recorder slice adds companion protocol 13, one accessibility
+  scroll action or Show on screen sent to a node named by its child
+  positions, class, view id and bounds, and one slow drag held before
+  lifting, with the recorder's search for scrolling containers and its
+  check, from the trees, that a step moved the content
+  (`AndroidScrollContainers.cs`); no run uses them yet.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

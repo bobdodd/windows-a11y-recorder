@@ -8,6 +8,23 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3 slice 1: scroll actions and the movement check
+
+- Companion protocol 13. The phone app can send one accessibility
+  scroll action, or Show on screen, to a node the recorder names by its
+  child positions, class, view id and bounds, acting only when the node
+  in a fresh read of the window still matches. It can also drag one
+  finger slowly inside the app's window and hold it before lifting, so
+  content follows without a fling, only when TalkBack's touch
+  exploration is off. Older phone apps are refused; the installer
+  bundles the new one.
+- The recorder finds the containers on screen that scroll or offer
+  scroll actions, with their axis, the main vertical container, nesting
+  and collection size, and judges a scroll step by whether the trees
+  show the content moved, not by Android's answer.
+- No run uses these yet, so runs are unchanged. The phone app side is
+  compiled but not yet tested on a phone.
+
 ### Long Screen Fixture
 
 - A new fixture app for stage 3, scrolling, built before any stage 3

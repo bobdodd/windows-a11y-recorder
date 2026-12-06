@@ -582,6 +582,32 @@ public sealed class AndroidCompanionCollector :
             : Task.FromResult(new CompanionNavigationReply(0, "companion-update-required", 0));
     }
 
+    internal Task<CompanionNavigationReply> ScrollAsync(AndroidTalkBackScope scope, AndroidScrollTarget target,
+        AndroidScrollAction action, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (_connection is not { Closed.IsCompleted: false } connection || _stopping)
+        {
+            return Task.FromResult(new CompanionNavigationReply(0, "connection-lost", 0));
+        }
+        return connection.Hello.Protocol >= CompanionProtocol.ScrollVersion
+            ? connection.ScrollAsync(scope, target, action, cancellation)
+            : Task.FromResult(new CompanionNavigationReply(0, "companion-update-required", 0));
+    }
+
+    internal Task<CompanionNavigationReply> DragAsync(AndroidTalkBackScope scope, AndroidInteractionPoint from,
+        AndroidInteractionPoint to, TimeSpan duration, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (_connection is not { Closed.IsCompleted: false } connection || _stopping)
+        {
+            return Task.FromResult(new CompanionNavigationReply(0, "connection-lost", 0));
+        }
+        return connection.Hello.Protocol >= CompanionProtocol.ScrollVersion
+            ? connection.DragAsync(scope, from, to, duration, cancellation)
+            : Task.FromResult(new CompanionNavigationReply(0, "companion-update-required", 0));
+    }
+
     internal bool SupportsScreenInvestigation => !_stopping &&
         _connection is { Closed.IsCompleted: false, Hello.Protocol: >= CompanionProtocol.InvestigationVersion };
 

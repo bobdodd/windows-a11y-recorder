@@ -87,6 +87,12 @@ import java.util.concurrent.RejectedExecutionException;
  * {@link TextLinks}).
  * From protocol 9 a "text-rendering" request reads only size evidence in
  * the selected package's active window (see {@link TextRendering}).
+ * From protocol 13 an "interaction-scroll" request sends one accessibility
+ * scroll action, or Show on screen, to the node at a path of child
+ * positions, once its class, view id and bounds still match, and an
+ * "interaction-drag" request drags one finger slowly inside the app's
+ * window without TalkBack's touch exploration (see
+ * {@link TalkBackNavigation}).
  * See docs/architecture/android-implementation-plan.md, slices 2, 4, 7
  * and 8, docs/architecture/android-checks.md, steps 4a, 15 and 29, and
  * src/Recorder.Collectors.Android/CompanionProtocol.cs, which must agree
@@ -94,7 +100,7 @@ import java.util.concurrent.RejectedExecutionException;
  */
 final class RecorderLink {
     static final String SOCKET_NAME = "a11yrecorder_companion";
-    static final int PROTOCOL = 12;
+    static final int PROTOCOL = 13;
     private static final String TAG = "A11yRecorderCompanion";
 
     private final Context context;
@@ -648,6 +654,40 @@ final class RecorderLink {
                             received, () -> !closed && !stopping,
                             (status, started) -> navigationReply(type, id, status, started));
                 }
+            } else if ("interaction-scroll".equals(type) || "interaction-drag".equals(type)) {
+                long id = request.optLong("id");
+                Object target = request.opt("packageName");
+                JSONObject bounds = request.optJSONObject("bounds");
+                TalkBackNavigation navigation = talkBackNavigation;
+                if (navigation == null || !eventsWanted || !treesWanted || id <= 0 ||
+                        !TextRendering.validPackage(target) || bounds == null) {
+                    navigationReply(type, id, "gesture-refused", 0);
+                    return;
+                }
+                android.graphics.Rect rect = rect(bounds);
+                int windowId = request.getInt("windowId");
+                if ("interaction-scroll".equals(type)) {
+                    JSONArray steps = request.optJSONArray("path");
+                    JSONObject nodeBounds = request.optJSONObject("nodeBounds");
+                    if (steps == null || nodeBounds == null) {
+                        navigationReply(type, id, "gesture-refused", 0);
+                        return;
+                    }
+                    int[] path = new int[steps.length()];
+                    for (int i = 0; i < path.length; i++) {
+                        path[i] = steps.getInt(i);
+                    }
+                    navigation.scroll(windowId, (String) target, rect, path, request.optString("className"),
+                            request.optString("viewId"), rect(nodeBounds), request.optString("action"),
+                            received, () -> !closed && !stopping,
+                            (status, started) -> navigationReply(type, id, status, started));
+                } else {
+                    navigation.drag(windowId, (String) target, rect, request.getInt("x1"), request.getInt("y1"),
+                            request.getInt("x2"), request.getInt("y2"), request.getInt("width"),
+                            request.getInt("height"), request.getInt("rotation"), request.getLong("durationMs"),
+                            received, () -> !closed && !stopping,
+                            (status, started) -> navigationReply(type, id, status, started));
+                }
             } else if ("screenshots".equals(type)) {
                 screenshotsWanted = true;
                 Runnable requests = screenshotRequests;
@@ -673,6 +713,11 @@ final class RecorderLink {
             } else {
                 sendError("unknown type: " + type);
             }
+        }
+
+        private android.graphics.Rect rect(JSONObject box) throws JSONException {
+            return new android.graphics.Rect(box.getInt("left"), box.getInt("top"),
+                    box.getInt("right"), box.getInt("bottom"));
         }
 
         private void navigationReply(String type, long id, String status, long started) {

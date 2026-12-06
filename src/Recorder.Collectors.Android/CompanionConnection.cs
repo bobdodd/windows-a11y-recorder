@@ -345,6 +345,14 @@ public sealed class CompanionConnection : IAsyncDisposable
         AndroidTalkBackScope scope, AndroidInteractionPoint point, AndroidInvestigationInput input, CancellationToken cancellation) =>
         SendGestureAsync(id => CompanionProtocol.InteractionProbeRequest(id, scope, point, input), cancellation);
 
+    internal Task<CompanionNavigationReply> ScrollAsync(AndroidTalkBackScope scope, AndroidScrollTarget target,
+        AndroidScrollAction action, CancellationToken cancellation) =>
+        SendGestureAsync(id => CompanionProtocol.InteractionScrollRequest(id, scope, target, action), cancellation);
+
+    internal Task<CompanionNavigationReply> DragAsync(AndroidTalkBackScope scope, AndroidInteractionPoint from,
+        AndroidInteractionPoint to, TimeSpan duration, CancellationToken cancellation) =>
+        SendGestureAsync(id => CompanionProtocol.InteractionDragRequest(id, scope, from, to, duration), cancellation);
+
     private async Task<CompanionNavigationReply> SendGestureAsync(Func<long, string> request, CancellationToken cancellation)
     {
         var id = Interlocked.Increment(ref _nextId);

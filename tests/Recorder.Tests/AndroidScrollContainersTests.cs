@@ -1,0 +1,231 @@
+using System.Text.Json;
+using Recorder.Collectors.Android;
+using Recorder.Contracts;
+
+namespace Recorder.Tests;
+
+// Stage 3, steps 1 and 2 of docs/architecture/android-screen-understanding-plan.md:
+// finding the containers that scroll, naming one so the companion can act on
+// it, and judging a scroll step by what the trees show, not by Android's answer.
+public sealed class AndroidScrollContainersTests
+{
+    private const string PackageName = "org.example.synthetic";
+    private static readonly AndroidAccessibilityWindow App = new()
+    {
+        Id = 11, DisplayId = 0, Type = 1, TypeName = "TYPE_APPLICATION", Active = true, Bounds = new(0, 0, 300, 1000)
+    };
+    private static readonly AndroidNodeBounds Page = new(0, 100, 300, 900);
+
+    [Fact]
+    public void ContainersAreFoundWithTheirAxisTheMainOneAndWhatTheyAreInside()
+    {
+        var containers = AndroidScrollContainers.Find(LongPage());
+
+        Assert.Equal(new[] { 1, 4, 7 }, containers.Select(container => container.Node));
+        var page = containers[0];
+        Assert.True(page.Main);
+        Assert.Equal(AndroidScrollAxis.Vertical, page.Axis);
+        Assert.Null(page.Parent);
+        Assert.Equal(AndroidScrollAction.Forward, page.Forward);
+        Assert.Equal(AndroidScrollAction.Up, page.Backward);
+        // The cards offer only forward and backward; their layout says sideways.
+        var cards = containers[1];
+        Assert.False(cards.Main);
+        Assert.Equal(AndroidScrollAxis.Horizontal, cards.Axis);
+        Assert.Equal(1, cards.Parent);
+        var list = containers[2];
+        Assert.Equal((50, 1), (list.Rows, list.Columns));
+        Assert.Equal(AndroidScrollAxis.Vertical, list.Axis);
+        Assert.Equal(1, list.Parent);
+    }
+
+    [Fact]
+    public void AContainerOffTheScreenIsNotFound()
+    {
+        var nodes = LongPage().Select(node => node.Index == 4 ? node with { VisibleToUser = false } : node).ToArray();
+
+        Assert.DoesNotContain(4, AndroidScrollContainers.Find(nodes).Select(container => container.Node));
+    }
+
+    [Fact]
+    public void AContainerIsNamedByItsChildPositionsAndFoundAgainOnlyUnchanged()
+    {
+        var nodes = LongPage();
+        var target = AndroidScrollContainers.TargetOf(nodes, 4);
+
+        Assert.Equal(new[] { 0, 0, 1 }, target.Path);
+        Assert.Equal(4, AndroidScrollContainers.Locate(nodes, target)?.Index);
+        var moved = nodes.Select(node => node.Index == 4 ? node with { Bounds = new(0, 400, 300, 600) } : node).ToArray();
+        Assert.Null(AndroidScrollContainers.Locate(moved, target));
+        var renamed = nodes.Select(node => node.Index == 4 ? node with { ViewId = "other:id/cards" } : node).ToArray();
+        Assert.Null(AndroidScrollContainers.Locate(renamed, target));
+    }
+
+    [Fact]
+    public void MatchedItemsThatMoveTogetherAreAScroll()
+    {
+        var before = List(("Alpha", 200), ("Beta", 300), ("Gamma", 400), ("Delta", 500));
+        var after = List(("Beta", 200), ("Gamma", 300), ("Delta", 400), ("Epsilon", 500));
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.True(movement.Found);
+        Assert.Equal((3, 3, 0, -100), (movement.Matched, movement.Agreeing, movement.ShiftX, movement.ShiftY));
+        Assert.Equal((1, 1), (movement.Arrived, movement.Left));
+        Assert.True(movement.Moved);
+    }
+
+    [Fact]
+    public void RepeatedWordsAndItemsCutByTheContainerAreNotMatched()
+    {
+        // Two "Read story" buttons cannot say which moved where, and an item
+        // cut by the container's top has a different height on each side.
+        var before = List(("Read story", 200), ("Read story", 400), ("Cut", 98));
+        var after = List(("Read story", 150), ("Read story", 350), ("Cut", 120));
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal(0, movement.Matched);
+        Assert.False(movement.Moved);
+    }
+
+    [Fact]
+    public void NewWordsBesideItemsThatStayedPutAreAChangeNotAScroll()
+    {
+        var before = List(("Alpha", 200), ("Highlight 1 of 4", 300));
+        var after = List(("Alpha", 200), ("Highlight 2 of 4", 300));
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((1, 1), (movement.Arrived, movement.Matched));
+        Assert.False(movement.Moved);
+        Assert.Equal(AndroidScrollOutcome.AcceptedNotMoved, AndroidScrollStep.Judge("accepted", movement));
+    }
+
+    [Fact]
+    public void AWholePageOfNewItemsIsAScroll()
+    {
+        var before = List(("Alpha", 200), ("Beta", 300));
+        var after = List(("Gamma", 200), ("Delta", 300));
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((0, 2), (movement.Matched, movement.Arrived));
+        Assert.True(movement.Moved);
+    }
+
+    [Theory]
+    [InlineData("accepted", true, null, "Scrolled")]
+    [InlineData("refused", true, null, "MovedThoughRefused")]
+    [InlineData("accepted", false, null, "AcceptedNotMoved")]
+    [InlineData("refused", false, null, "Refused")]
+    [InlineData("node-changed", true, null, "NotSent")]
+    [InlineData("dispatched", true, null, "Scrolled")]
+    // With no items in the tree, as in a canvas, the picture says.
+    [InlineData("accepted", false, true, "Scrolled")]
+    [InlineData("accepted", false, false, "AcceptedNotMoved")]
+    public void AStepIsJudgedByWhatMovedNotByAndroidsAnswer(string status, bool treeMoved, bool? pictureMoved,
+        string expected)
+    {
+        var before = List(("Alpha", 200), ("Beta", 300));
+        var after = treeMoved ? List(("Alpha", 150), ("Beta", 250)) : before;
+        if (pictureMoved is not null)
+        {
+            before = List();
+            after = List();
+        }
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal(Enum.Parse<AndroidScrollOutcome>(expected), AndroidScrollStep.Judge(status, movement, pictureMoved));
+    }
+
+    [Fact]
+    public void AContainerThatCannotBeFoundAgainIsNotAScroll()
+    {
+        var before = List(("Alpha", 200));
+        var after = before.Select(node => node.Index == 1 ? node with { Bounds = new(0, 0, 300, 900) } : node).ToArray();
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.False(movement.Found);
+        Assert.Equal(AndroidScrollOutcome.AcceptedNotMoved, AndroidScrollStep.Judge("accepted", movement));
+    }
+
+    [Fact]
+    public void TheScrollAndDragRequestsNameTheirTargetAndScope()
+    {
+        var target = new AndroidScrollTarget([0, 2], "android.widget.ScrollView", null, Page);
+        using var scroll = JsonDocument.Parse(CompanionProtocol.InteractionScrollRequest(7, new(App, PackageName), target,
+            AndroidScrollAction.ShowOnScreen));
+        var root = scroll.RootElement;
+        Assert.Equal("interaction-scroll", root.GetProperty("type").GetString());
+        Assert.Equal(7, root.GetProperty("id").GetInt64());
+        Assert.Equal(11, root.GetProperty("windowId").GetInt32());
+        Assert.Equal(new[] { 0, 2 }, root.GetProperty("path").EnumerateArray().Select(step => step.GetInt32()));
+        Assert.Equal("android.widget.ScrollView", root.GetProperty("className").GetString());
+        Assert.Equal("", root.GetProperty("viewId").GetString());
+        Assert.Equal(900, root.GetProperty("nodeBounds").GetProperty("bottom").GetInt32());
+        Assert.Equal("show-on-screen", root.GetProperty("action").GetString());
+
+        using var drag = JsonDocument.Parse(CompanionProtocol.InteractionDragRequest(8, new(App, PackageName),
+            new(150, 700, 300, 1000, 0), new(150, 300, 300, 1000, 0), TimeSpan.FromMilliseconds(900)));
+        root = drag.RootElement;
+        Assert.Equal("interaction-drag", root.GetProperty("type").GetString());
+        Assert.Equal((150, 700, 150, 300), (root.GetProperty("x1").GetInt32(), root.GetProperty("y1").GetInt32(),
+            root.GetProperty("x2").GetInt32(), root.GetProperty("y2").GetInt32()));
+        Assert.Equal(900, root.GetProperty("durationMs").GetInt64());
+
+        foreach (var type in new[] { "interaction-scroll", "interaction-drag" })
+        {
+            Assert.Equal(new CompanionNavigationReply(7, "accepted", 2),
+                CompanionProtocol.Parse(JsonSerializer.Serialize(new { type, id = 7, status = "accepted", started = 2 })));
+        }
+    }
+
+    // A window root, a page that scrolls down, its column, a heading, a row of
+    // cards side by side, and a list of 50, with a hidden scrolling view.
+    private static AndroidTreeNode[] LongPage() =>
+    [
+        Node(0, null, new(0, 0, 300, 1000)),
+        Node(1, 0, Page) with
+        {
+            ClassName = "android.widget.ScrollView", Scrollable = true,
+            Actions = [new(AndroidScrollContainers.ScrollForwardId, null), new(AndroidScrollContainers.ScrollDownId, null),
+                new(AndroidScrollContainers.ScrollUpId, null)]
+        },
+        Node(2, 1, new(0, 100, 300, 900)) with { ClassName = "android.widget.LinearLayout" },
+        Node(3, 2, new(0, 100, 300, 150)) with { Text = "Account", Heading = true },
+        Node(4, 2, new(0, 200, 300, 400)) with
+        {
+            ClassName = "android.widget.HorizontalScrollView", Scrollable = true,
+            Actions = [new(AndroidScrollContainers.ScrollForwardId, null)]
+        },
+        Node(5, 4, new(0, 200, 300, 400)) with { ClassName = "android.widget.LinearLayout" },
+        Node(6, 5, new(0, 200, 160, 400)) with { Text = "Card 1 of 8" },
+        Node(8, 5, new(172, 200, 300, 400)) with { Text = "Card 2 of 8" },
+        Node(7, 2, new(0, 450, 300, 900)) with
+        {
+            ClassName = "android.widget.ListView", Scrollable = true,
+            Actions = [new(AndroidScrollContainers.ScrollForwardId, null)], CollectionInfo = new(50, 1, false, 0)
+        },
+        Node(9, 2, new(0, 0, 0, 0)) with { ClassName = "android.widget.ScrollView", Scrollable = true, VisibleToUser = false },
+    ];
+
+    // A list at 100 to 900 with rows of text 50 pixels tall at the tops given.
+    private static AndroidTreeNode[] List(params (string Text, int Top)[] rows) =>
+    [
+        Node(0, null, new(0, 0, 300, 1000)),
+        Node(1, 0, Page) with { ClassName = "android.widget.ListView", Scrollable = true },
+        .. rows.Select((row, place) => Node(place + 2, 1, new(0, row.Top, 300, row.Top + 50)) with
+        {
+            ClassName = "android.widget.TextView", Text = row.Text
+        })
+    ];
+
+    private static AndroidTreeNode Node(int index, int? parent, AndroidNodeBounds bounds) => new()
+    {
+        Index = index, Parent = parent, WindowId = App.Id, Bounds = bounds, PackageName = PackageName,
+        VisibleToUser = true, Checked = "unchecked", Enabled = true
+    };
+}
