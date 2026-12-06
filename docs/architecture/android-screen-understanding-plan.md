@@ -1398,21 +1398,38 @@ them, and the first carousel is moving again at the end.
 2. **Map the whole screen before testing.**
    - The recorder steps through the container one page at a time with
      the accessibility scroll action, sent by the phone app. It does
-     not fling, and Android reports whether it worked. A slow swipe
-     inside the container, away from proposed targets, is the
-     fallback.
+     not fling. A slow swipe inside the container, away from proposed
+     targets, is the fallback.
    - After each step, the tree and a picture are taken once scrolling
      has settled. Each step is a segment.
-   - Mapping stops when the action is refused, nothing new appears,
-     the collection's last item is shown, or the page limit is reached
-     (10 pages by default). A screen stopped by the limit, such as an
-     endless feed, is reported as partly mapped.
+   - Android's answer to the scroll action is recorded but not trusted:
+     an app can accept the action and not move, or refuse it and move
+     anyway. A step counts as a scroll only when its tree and picture
+     show the container's content moved: items matched across the step
+     shifted, new items appeared, or the container's area in the
+     picture changed. An accepted action with no movement seen is
+     reported as such (observation), and the fallback swipe is tried
+     with the same check. A refused action that moved the content
+     counts as a scroll, with the refusal reported.
+   - Mapping has no page limit, as a run has had no count limits
+     since 2026-12-04: no count can be right for every app. It stops
+     only when it makes no progress: neither the scroll action nor the
+     fallback swipe moved the content, or a step moved it but brought
+     nothing new into the tree or the picture, as at the end of a list
+     that bounces. The collection's size, where Android gives one, is
+     reported, but is not taken as the end of the content on its own.
+   - A list that keeps loading more items, such as an endless feed, is
+     mapped until Stop exploration is selected. The report gives what
+     was mapped and tested, with the screen marked partly mapped and
+     stopped manually.
    - Mapping inputs are setup, not test evidence.
 3. **Stitch.**
    - Items are matched across segments by window, class, resource name,
      text, description and order in the container.
-   - The offset comes from the reported scroll distance or, when
-     Android gives none, from the shift of matched items.
+   - The offset comes from the shift of matched items. Android's
+     reported scroll distance is checked against it, and used only
+     when no item matches across the step; the segment is then marked
+     as placed by Android's report (inference).
    - Pictures are joined at the same offset for a full-screen image.
      The image is labelled as stitched, and each target's crop comes
      from the segment it was seen in.
@@ -1424,8 +1441,10 @@ them, and the first carousel is moving again at the end.
 5. **Testing the complete screen.**
    - **TalkBack swipe and Tab:** these move into content that is off
      screen, and the app scrolls. The stop guard allows scrolling in
-     the mapped container, and the step limits scale with the mapped
-     item count. A target reached after scrolling is reported as such.
+     the mapped container. The passes have no step limits (removed
+     2026-12-04): swipes and Tabs run until they wrap or end, with the
+     guards that end a pass making no progress. A target reached after
+     scrolling is reported as such.
    - **Explore by Touch and direct touch:** these reach only what is on
      screen. The recorder scrolls each segment into view, checks it
      against the map, and then tests that segment's targets; targets in
@@ -1677,6 +1696,6 @@ a return to the screen under test.
    slides are child screens" (stage 2). The slide's tree shape does not
    decide whether it is a child.
 
-The page limit for mapping (10 pages) and the use of the accessibility
-scroll action for mapping are set in this plan and can be changed by
-the owner.
+Mapping has no page limit (2026-12-06), as a run has had no count
+limits since 2026-12-04. The use of the accessibility scroll action for
+mapping is set in this plan and can be changed by the owner.

@@ -8,6 +8,25 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3 plan: scrolling limits and checks
+
+- Stage 3 of the screen understanding plan, scrolling, no longer has a
+  page limit for mapping a screen (10 pages before). As for the rest of
+  a run since 2026-12-04, mapping stops only when it makes no progress:
+  neither the scroll action nor the fallback swipe moved the content,
+  or a step brought nothing new. A list that keeps loading more is
+  mapped until Stop exploration is selected, and reported as partly
+  mapped and stopped manually.
+- The swipe and Tab step limits that were to scale with a screen's
+  mapped item count are removed from the plan; the passes have had no
+  step limits since 2026-12-04.
+- Android's answer to a scroll action is no longer taken as proof: a
+  step counts as a scroll only when the next tree and picture show the
+  content moved, and segments are placed by the shift of matched items,
+  with Android's reported scroll distance used only to check it or
+  when no item matches. A collection's size does not end mapping on its
+  own.
+
 ### Confirming slide show step controls
 
 - Once all a slide show's slides are investigated, each control taken
