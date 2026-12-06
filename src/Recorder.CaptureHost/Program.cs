@@ -87,6 +87,14 @@ catch (Exception exception)
 }
 
 await using var databaseLifetime = database;
+// The capture host cannot ask, so it warns and records (RecordingSpace).
+if (RecordingSpace.Warning(RecordingSpace.Read(
+    [new RecordingFolder(outputRoot, "the recordings folder"),
+     new RecordingFolder(RecorderDatabaseLocation.DataDirectory, "the recorder's database")])) is { } spaceWarning)
+{
+    Console.Error.WriteLine(spaceWarning);
+}
+
 await using var coordinator = new SessionCoordinator(WindowsCollectorFactory.Create, database);
 try
 {

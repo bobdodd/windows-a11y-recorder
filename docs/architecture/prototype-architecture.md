@@ -128,13 +128,14 @@ Every accepted control command receives one acknowledgement containing the comma
 ### Start
 
 1. The app presents the selected channels, capture surface, raw-input scope, destination, estimated storage, and known privacy limitations.
-2. The user explicitly confirms recording.
-3. The app launches the capture host with a per-launch authentication secret inherited through a protected local mechanism.
-4. The capture host creates the session directory and writes the initial manifest and recovery journal.
-5. Collectors initialize and report capabilities.
-6. The coordinator refuses to start if a policy-required collector is unavailable.
-7. The coordinator may start with optional collectors unavailable only after the app presents the limitation and obtains confirmation.
-8. A session-start boundary is written before ordinary evidence is accepted.
+2. Before recording, the app reads the free space on the volume of the recordings folder and on the volume of the recorder's database. Folders on one volume are read once. When a volume has less than 20 GB free, or its free space cannot be read, the app says which and asks whether to record anyway, with No as the default. A recording has no length limit, so the space it needs cannot be known in advance. 20 GB is about half an hour of an Android recording with the phone's video, frames and sound: a ten-minute one used 6.65 GB on 2026-12-05. The capture host cannot ask, so it writes the same warning to its error output and records. Space is not checked again during a recording.
+3. The user explicitly confirms recording.
+4. The app launches the capture host with a per-launch authentication secret inherited through a protected local mechanism.
+5. The capture host creates the session directory and writes the initial manifest and recovery journal.
+6. Collectors initialize and report capabilities.
+7. The coordinator refuses to start if a policy-required collector is unavailable.
+8. The coordinator may start with optional collectors unavailable only after the app presents the limitation and obtains confirmation.
+9. A session-start boundary is written before ordinary evidence is accepted.
 
 ### Pause and resume
 

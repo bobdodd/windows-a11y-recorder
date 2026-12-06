@@ -250,6 +250,14 @@ public partial class MainWindow : Window
             return;
         }
 
+        // The drives a recording writes to are checked before it starts, and
+        // the user decides whether to record when one is low or cannot be
+        // read (owner, 2026-12-05; RecordingSpace).
+        if (!await ConfirmFreeSpaceAsync())
+        {
+            return;
+        }
+
         // The recording's readable name, asked for each time (owner,
         // 2026-11-14: "Prompt on Start"); it may be left empty, and one
         // another recording in the project has is refused before it starts
@@ -329,6 +337,41 @@ public partial class MainWindow : Window
             busy.Dispose();
             _transitioning = false;
         }
+    }
+
+    private async Task<bool> ConfirmFreeSpaceAsync()
+    {
+        var folders = new[]
+        {
+            new RecordingFolder(OutputRootTextBox.Text, "the recordings folder"),
+            new RecordingFolder(RecorderDatabaseLocation.DataDirectory, "the recorder's database")
+        };
+        // A network share can be slow to answer; Start cannot be pressed
+        // again while it is read.
+        _transitioning = true;
+        IReadOnlyList<RecordingVolume> volumes;
+        try
+        {
+            volumes = await Task.Run(() => RecordingSpace.Read(folders));
+        }
+        finally
+        {
+            _transitioning = false;
+        }
+
+        if (RecordingSpace.Warning(volumes) is not { } warning)
+        {
+            return true;
+        }
+
+        StatusTextBlock.Text = "Free space is low or could not be read.";
+        return MessageBox.Show(
+            this,
+            warning + Environment.NewLine + Environment.NewLine + "Record anyway?",
+            "Low free space",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 
     // The companion collector is first, so it is started first and stopped

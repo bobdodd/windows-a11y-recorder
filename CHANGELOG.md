@@ -8,6 +8,20 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Free space before recording
+
+- **Start** now reads the free space on the drive that holds the
+  recordings folder and on the drive that holds the recorder's database.
+  When either has less than 20 GB free, or its free space cannot be read,
+  a warning names the drive, its free space and what it holds, and asks
+  whether to record anyway. No is the default. A drive mounted in a folder
+  and a network share are read as their own volumes.
+- The capture host writes the same warning to its error output and
+  records, as it cannot ask.
+- Free space is not checked again while recording. In the 2026-12-05
+  Android run the PC's drive filled ten minutes in, so frames, screenshots
+  and sound stopped being saved and the live investigation stopped.
+
 ### Live Android preview
 
 - During an Android recording, open **Live Android preview...** beside
