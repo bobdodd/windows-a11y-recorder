@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3 slice 3: endless lists by content pattern
+
+- While a screen is mapped, each step's items are compared with those
+  mapped already by shape (class, view id and children) and words, and
+  growth is read from Android's row count, its scroll events, an item
+  at the end that gives way to more, and new items that arrive while
+  the items before them stay put.
+- A list whose items come again in the same order has come round; the
+  map ends there and says where.
+- When the tree shows more of the same kinds and growth, or the items
+  have no words, the complex vision model is shown every segment
+  picture so far in one sheet and asked whether the list keeps loading
+  more, which kinds of item it holds, and what follows the list. It is
+  asked again only once the map has doubled. When it says yes, mapping
+  stops there; otherwise mapping goes on and both answers are reported.
+  Content it sees after the list is listed for review by hand.
+- Testing still covers the first segment only, and the tree's placement
+  of content after the list is not checked yet. Not yet tested on a
+  phone.
+
 ### Stage 3 slice 2: mapping the whole screen
 
 - Explore app now maps each screen on its first visit, before any

@@ -113,6 +113,23 @@ public partial class AndroidInteractionWindow : Window
 
         async Task ExploreAsync(IProgress<string> progress)
         {
+            // While a screen is mapped, the model is asked whether its list keeps loading more (stage 3, step 3).
+            exploration?.AskAboutListsWith(async (question, token) =>
+            {
+                var tag = Guid.NewGuid().ToString("N")[..8];
+                if (!marker($"Recorder model list question {tag}: started; {question.Views} segment pictures."))
+                {
+                    return new("the recording no longer accepts annotations", null);
+                }
+                try
+                {
+                    return await AndroidInteractionScan.AskListAsync(question, vision, progress, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    marker($"Recorder model list question {tag}: ended.");
+                }
+            });
             var task = exploration is null
                 ? Task.FromResult(new AndroidAppExplorationReport("No live app viewport was available. No input was sent.", null, [], null))
                 : exploration.ExploreAppAsync(start, (snapshot, token) => DiscoverAsync(snapshot, progress, token), RematchAsync, AskTesterAsync, marker, progress, _closed.Token);

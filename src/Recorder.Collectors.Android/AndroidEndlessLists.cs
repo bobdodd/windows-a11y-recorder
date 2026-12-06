@@ -1,0 +1,443 @@
+using System.Text.Json;
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>
+/// One item of a container's content as the Android tree gives it: its shape (class, view id, and the classes and
+/// order of its children) and its words.
+/// </summary>
+internal sealed record AndroidListItem(string Shape, string Text, AndroidNodeBounds Bounds)
+{
+    public string Key => Shape + "\n" + Text;
+}
+
+/// <summary>
+/// The question the model is asked about a list (stage 3, step 3 of docs/architecture/android-screen-understanding-plan.md):
+/// the container's segment pictures so far, in order, laid out in one sheet left to right and then top to bottom.
+/// </summary>
+/// <param name="Views">How many segment pictures the sheet holds.</param>
+/// <param name="Columns">How many pictures each row of the sheet holds.</param>
+public sealed record AndroidListQuestion(AndroidLivePreviewFrame Sheet, int Views, int Columns);
+
+/// <summary>The model's answer about a list, which is inference, or why there is none.</summary>
+/// <param name="Problem">Why the model gave no usable answer, or null when it did.</param>
+public sealed record AndroidListAnswer(string? Problem, string? Model)
+{
+    /// <summary>Whether the model judged that the list keeps loading more items of the same kinds; null when it could not tell.</summary>
+    public bool? LoadsMore { get; init; }
+
+    /// <summary>The kinds of item the model saw, in its words.</summary>
+    public IReadOnlyList<string> Kinds { get; init; } = [];
+
+    /// <summary>Content of another kind the model saw after the list, such as a footer, in its words.</summary>
+    public string? After { get; init; }
+
+    /// <summary>How many segments had been mapped when the model was asked.</summary>
+    public int Segments { get; init; }
+
+    /// <summary>The most kinds of item, and the longest words for one, taken from an answer.</summary>
+    public const int KindLimit = 12;
+    public const int WordsLimit = 120;
+
+    /// <summary>
+    /// Reads the model's JSON answer: <c>{"loads_more":"yes"|"no"|"unclear","kinds":[...],"after_list":"..."}</c>. An answer
+    /// of any other form is not used, and the problem says so.
+    /// </summary>
+    public static AndroidListAnswer Parse(string content, string? model)
+    {
+        var unusable = new AndroidListAnswer("the model did not return a usable answer", model);
+        try
+        {
+            using var json = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 4 });
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3 ||
+                !root.TryGetProperty("loads_more", out var said) || said.ValueKind != JsonValueKind.String ||
+                !root.TryGetProperty("kinds", out var kinds) || kinds.ValueKind != JsonValueKind.Array || kinds.GetArrayLength() > KindLimit ||
+                !root.TryGetProperty("after_list", out var after) || after.ValueKind != JsonValueKind.String)
+            {
+                return unusable;
+            }
+            if (said.GetString() is not ("yes" or "no" or "unclear") || said.GetString() is not { } word)
+            {
+                return unusable;
+            }
+            bool? loadsMore = word switch { "yes" => true, "no" => false, _ => null };
+            var names = new List<string>();
+            foreach (var kind in kinds.EnumerateArray())
+            {
+                if (kind.ValueKind != JsonValueKind.String || Clean(kind.GetString()) is not { } name)
+                {
+                    return unusable;
+                }
+                names.Add(name);
+            }
+            var footer = after.GetString()!.Trim();
+            if (footer.Length > WordsLimit || footer.Any(char.IsControl))
+            {
+                return unusable;
+            }
+            return new(null, model) { LoadsMore = loadsMore, Kinds = names, After = footer.Length > 0 ? footer : null };
+        }
+        catch (JsonException)
+        {
+            return unusable;
+        }
+
+        static string? Clean(string? text) =>
+            text?.Trim() is { Length: > 0 and <= WordsLimit } trimmed && !trimmed.Any(char.IsControl) && trimmed.Any(char.IsLetterOrDigit) ?
+                trimmed : null;
+    }
+}
+
+/// <summary>What the tree and the model showed about the list while a screen was mapped.</summary>
+public sealed record AndroidListFindings
+{
+    /// <summary>How many kinds of item, by their shape in the tree, were mapped.</summary>
+    public int Kinds { get; init; }
+
+    /// <summary>Steps forward whose new items all had shapes mapped already, with different words.</summary>
+    public int SameKindSteps { get; init; }
+
+    /// <summary>Steps forward that brought an item of a shape not mapped before.</summary>
+    public int NewKindSteps { get; init; }
+
+    /// <summary>Each sign that the list grew as it was scrolled, in words, as observed.</summary>
+    public IReadOnlyList<string> Growth { get; init; } = [];
+
+    /// <summary>Each time the model was asked, with its answer.</summary>
+    public IReadOnlyList<AndroidListAnswer> Answers { get; init; } = [];
+
+    /// <summary>The words of the item mapped already that a step brought again first, when the list came round.</summary>
+    public string? CameRoundAt { get; init; }
+
+    /// <summary>True when the container's items had words in the tree; false for a canvas, web content or images alone.</summary>
+    public bool HasWords { get; init; }
+
+    /// <summary>Why the model was not asked when the tree called for it, or null.</summary>
+    public string? NotAsked { get; init; }
+
+    /// <summary>True when there is anything to report about the list beyond its segments.</summary>
+    public bool Any => Growth.Count > 0 || Answers.Count > 0 || CameRoundAt is not null || NotAsked is not null ||
+        SameKindSteps > 0;
+
+    /// <summary>The findings in words, for the report, each with its evidence status.</summary>
+    public IReadOnlyList<string> Lines()
+    {
+        var lines = new List<string>();
+        if (HasWords)
+        {
+            lines.Add($"Kinds of item: {Plural(Kinds, "kind")} of item by their shape in the Android tree (class, view id, and the " +
+                "classes and order of their children) were mapped (observation from the tree).");
+            if (SameKindSteps > 0 || NewKindSteps > 0)
+            {
+                lines.Add($"Of the steps forward, {Plural(SameKindSteps, "step")} brought only more items of kinds mapped already, with new " +
+                    $"words, and {Plural(NewKindSteps, "step")} brought an item of a kind not mapped before (observation from the tree).");
+            }
+        }
+        else
+        {
+            lines.Add("The container's items have no words in the Android tree, as in a canvas, web content or a list of pictures, so " +
+                "only the pictures could say whether it keeps loading more (observation from the tree).");
+        }
+        lines.AddRange(Growth.Select(growth => $"Growth: {growth} (observation).").ToArray());
+        if (CameRoundAt is { } round)
+        {
+            lines.Add($"The list came round: a step brought again, in the same order, items mapped already, starting with \"{round}\" " +
+                "(observation from the tree).");
+        }
+        if (NotAsked is { } reason)
+        {
+            lines.Add($"The model was not asked whether the list keeps loading more: {reason}.");
+        }
+        foreach (var answer in Answers)
+        {
+            var when = $"After {Plural(answer.Segments, "segment")}";
+            if (answer.Problem is { } problem)
+            {
+                lines.Add($"{when}, the model was asked whether the list keeps loading more, but gave no usable answer: {problem}");
+                continue;
+            }
+            var said = answer.LoadsMore switch
+            {
+                true => "it keeps loading more items of the same kinds",
+                false => "it does not keep loading more; it comes to an end",
+                null => "it could not tell whether the list keeps loading more",
+            };
+            var kinds = answer.Kinds.Count > 0 ? $" It named these kinds of item: {string.Join("; ", answer.Kinds.Select(kind => $"\"{kind}\""))}." : "";
+            var after = answer.After is { Length: > 0 } footer ?
+                $" It saw content of another kind after the list: \"{footer}\". A user who scrolls may not reach it while more items " +
+                    "keep loading first; review it by hand (inference from the model)." : "";
+            lines.Add($"{when}, the model{(answer.Model is { } name ? $", {name}," : "")} judged from the segment pictures that " +
+                $"{said} (inference from the model).{kinds}{after}");
+        }
+        return lines;
+    }
+
+    private static string Plural(int count, string word) => count == 1 ? $"1 {word}" : $"{count} {word}s";
+}
+
+/// <summary>
+/// Follows a list's items step by step while a screen is mapped: which steps bring more of the same kinds of item,
+/// which bring a new kind, whether the list grows as it is scrolled, and whether it comes round to items mapped already.
+/// </summary>
+internal sealed class AndroidListWatch
+{
+    private readonly List<string> _order = [];
+    private readonly HashSet<string> _keys = [];
+    private readonly HashSet<string> _shapes = [];
+    private readonly List<string> _growth = [];
+    private IReadOnlyList<AndroidListItem> _view = [];
+    private int _rows;
+    private int _itemCount;
+    private int _maxScroll;
+    private int _sameKindSteps;
+    private int _newKindSteps;
+    private bool _hasWords;
+
+    internal bool HasWords => _hasWords;
+    internal bool Grew => _growth.Count > 0;
+
+    internal sealed record Finding(int Fresh, int NewKinds, string? CameRound)
+    {
+        /// <summary>The step brought new items, every one of a kind mapped already.</summary>
+        public bool SameKinds => Fresh > 0 && NewKinds == 0;
+    }
+
+    internal void Start(IReadOnlyList<AndroidListItem> items, int? rows)
+    {
+        Add(items);
+        _rows = rows ?? 0;
+    }
+
+    /// <summary>
+    /// Takes the items after a step forward. <paramref name="scrolls"/> are Android's scroll events from the container
+    /// during the step, and <paramref name="arrivedInPlace"/> says new items arrived while the items before them stayed put.
+    /// </summary>
+    internal Finding Step(IReadOnlyList<AndroidListItem> items, int? rows, IEnumerable<AndroidAccessibilityEvent> scrolls,
+        bool arrivedInPlace, int segment)
+    {
+        var fresh = items.Where(item => !_keys.Contains(item.Key)).ToArray();
+        var newKinds = fresh.Select(item => item.Shape).Where(shape => !_shapes.Contains(shape)).Distinct().Count();
+        var finding = new Finding(fresh.Length, newKinds, fresh.Length == 0 ? CameRound(items) : null);
+        if (finding.SameKinds)
+        {
+            _sameKindSteps++;
+        }
+        else if (newKinds > 0)
+        {
+            _newKindSteps++;
+        }
+        var at = $"on the step to segment {segment}";
+        if (rows is > 0 and var count)
+        {
+            if (_rows > 0 && count > _rows)
+            {
+                _growth.Add($"{at}, Android's collection information for the container rose from {_rows} to {count} rows");
+            }
+            _rows = Math.Max(_rows, count);
+        }
+        foreach (var scroll in scrolls)
+        {
+            if (scroll.ItemCount > 0)
+            {
+                if (_itemCount > 0 && scroll.ItemCount > _itemCount)
+                {
+                    _growth.Add($"{at}, Android's scroll event {scroll.Index} gave the container {scroll.ItemCount} items, up from {_itemCount}");
+                }
+                _itemCount = Math.Max(_itemCount, scroll.ItemCount);
+            }
+            if (scroll.MaxScrollY > 0)
+            {
+                if (_maxScroll > 0 && scroll.MaxScrollY > _maxScroll)
+                {
+                    _growth.Add($"{at}, Android's scroll event {scroll.Index} gave the container a scroll range of {scroll.MaxScrollY} pixels, " +
+                        $"up from {_maxScroll}");
+                }
+                _maxScroll = Math.Max(_maxScroll, scroll.MaxScrollY);
+            }
+        }
+        if (GaveWay(items) is { } gone)
+        {
+            _growth.Add($"{at}, the item at the end, {Quoted(gone)}, gave way to new items, as a loading indicator does");
+        }
+        if (arrivedInPlace)
+        {
+            _growth.Add($"{at}, new items arrived at the end of the content while the items before them stayed put");
+        }
+        Add(items);
+        return finding;
+    }
+
+    internal AndroidListFindings Findings(IReadOnlyList<AndroidListAnswer> answers, string? cameRound, string? notAsked) => new()
+    {
+        Kinds = _shapes.Count, SameKindSteps = _sameKindSteps, NewKindSteps = _newKindSteps, Growth = _growth.ToArray(),
+        Answers = answers, CameRoundAt = cameRound, HasWords = _hasWords, NotAsked = notAsked
+    };
+
+    private void Add(IReadOnlyList<AndroidListItem> items)
+    {
+        foreach (var item in items)
+        {
+            if (_keys.Add(item.Key))
+            {
+                _order.Add(item.Key);
+            }
+            _shapes.Add(item.Shape);
+            _hasWords |= item.Text.Length > 0;
+        }
+        _view = items;
+    }
+
+    /// <summary>
+    /// The words of the first item when every item after the step was mapped already, some were not in view before it,
+    /// and they come in the order they were first mapped, counting on from the last back to the first: the list came
+    /// round. Null otherwise, as at the end of a list that bounces, where the same items are still in view.
+    /// </summary>
+    private string? CameRound(IReadOnlyList<AndroidListItem> items)
+    {
+        var before = _view.Select(item => item.Key).ToHashSet();
+        if (items.Count == 0 || items.All(item => before.Contains(item.Key)) || _order.Count == 0)
+        {
+            return null;
+        }
+        for (var start = 0; start < _order.Count; start++)
+        {
+            if (_order[start] != items[0].Key)
+            {
+                continue;
+            }
+            var place = start;
+            if (items.Skip(1).All(item => _order[place = (place + 1) % _order.Count] == item.Key))
+            {
+                return items[0].Text.Length > 0 ? items[0].Text : items[0].Shape;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The last item in view before the step, when after it the item that came just before it is still in view, now
+    /// followed by a new item, and the last item is gone: it gave way to more items.
+    /// </summary>
+    private string? GaveWay(IReadOnlyList<AndroidListItem> items)
+    {
+        if (_view.Count < 2)
+        {
+            return null;
+        }
+        var (previous, last) = (_view[^2], _view[^1]);
+        var place = items.ToList().FindIndex(item => item.Key == previous.Key);
+        return place >= 0 && place + 1 < items.Count && !_keys.Contains(items[place + 1].Key) &&
+            items.All(item => item.Key != last.Key) ? (last.Text.Length > 0 ? last.Text : last.Shape) : null;
+    }
+
+    private static string Quoted(string text) => $"\"{text}\"";
+
+    /// <summary>
+    /// The container's items: its children on screen, or, where it holds only a wrapper that covers it and has no words
+    /// or actions of its own, as a scroll view holds its column, that wrapper's children, in order down the screen.
+    /// </summary>
+    internal static IReadOnlyList<AndroidListItem> Items(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target)
+    {
+        if (AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is not { } container)
+        {
+            return [];
+        }
+        var children = nodes.Where(node => node.Parent is not null).GroupBy(node => node.Parent!.Value)
+            .ToDictionary(group => group.Key, group => group.OrderBy(node => node.Index).ToArray());
+        AndroidTreeNode[] Shown(int index) => children.TryGetValue(index, out var list) ?
+            list.Where(node => node.VisibleToUser && AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(node.Bounds, container.Bounds)) > 0)
+                .ToArray() : [];
+        var level = Shown(container.Index);
+        // Only a wrapper that covers the whole container, as a scroll view's column does, is looked through: one card
+        // alone in view is an item.
+        while (level is [var only] && Wrapper(only) && AndroidScrollContainers.Intersect(only.Bounds, container.Bounds) == container.Bounds &&
+            Shown(only.Index) is { Length: > 0 } inside)
+        {
+            level = inside;
+        }
+        return level.OrderBy(node => node.Bounds.Top).ThenBy(node => node.Bounds.Left)
+            .Select(node => new AndroidListItem(Shape(node), string.Join(" ", Words(node)), node.Bounds)).ToArray();
+
+        string Shape(AndroidTreeNode node) =>
+            $"{Short(node.ClassName)}#{node.ViewId}({string.Join(",", Shown(node.Index).Select(Shape))})";
+
+        IEnumerable<string> Words(AndroidTreeNode node) =>
+            new[] { node.Text, node.ContentDescription }.OfType<string>().Where(text => text.Trim().Length > 0)
+                .Select(text => text.Trim()).Concat(Shown(node.Index).SelectMany(Words));
+    }
+
+    private static bool Wrapper(AndroidTreeNode node) =>
+        string.IsNullOrWhiteSpace(node.Text) && string.IsNullOrWhiteSpace(node.ContentDescription) && !node.Clickable &&
+        !node.LongClickable && !node.Focusable && !node.ScreenReaderFocusable;
+
+    private static string Short(string? name) => name is { Length: > 0 } ? name[(name.LastIndexOf('.') + 1)..] : "";
+
+    /// <summary>
+    /// The sheet the model is shown: the segment pictures, each scaled to <paramref name="tile"/> pixels wide, in order
+    /// left to right and then top to bottom with grey gaps, laid out near square, and scaled down as a whole when its
+    /// longer side would pass <paramref name="longest"/>. Every picture so far is in it, however many there are.
+    /// </summary>
+    internal static AndroidListQuestion Sheet(IReadOnlyList<AndroidLivePreviewFrame> views, int tile = 160, int longest = 1280)
+    {
+        const int gap = 8;
+        var height = views.Max(view => Math.Max(1, view.Height * tile / Math.Max(1, view.Width)));
+        var columns = Math.Clamp((int)Math.Ceiling(Math.Sqrt(views.Count * (double)height / tile)), 1, views.Count);
+        var rows = (views.Count + columns - 1) / columns;
+        var (fullWidth, fullHeight) = (columns * tile + (columns + 1) * gap, rows * height + (rows + 1) * gap);
+        var scale = Math.Min(1d, longest / (double)Math.Max(fullWidth, fullHeight));
+        var (width, sheetHeight) = (Math.Max(1, (int)(fullWidth * scale)), Math.Max(1, (int)(fullHeight * scale)));
+        var rgb = new byte[width * sheetHeight * 3];
+        Array.Fill(rgb, (byte)128);
+        for (var at = 0; at < views.Count; at++)
+        {
+            var view = views[at];
+            var source = view.Rgb.Span;
+            var (left, top) = (gap + at % columns * (tile + gap), gap + at / columns * (height + gap));
+            var shownHeight = Math.Max(1, view.Height * tile / Math.Max(1, view.Width));
+            var (x0, y0) = ((int)(left * scale), (int)(top * scale));
+            var (x1, y1) = ((int)((left + tile) * scale), (int)((top + shownHeight) * scale));
+            for (var y = y0; y < Math.Min(y1, sheetHeight); y++)
+            {
+                var sy = Math.Min(view.Height - 1, (int)((y - y0) / (double)Math.Max(1, y1 - y0) * view.Height));
+                for (var x = x0; x < Math.Min(x1, width); x++)
+                {
+                    var sx = Math.Min(view.Width - 1, (int)((x - x0) / (double)Math.Max(1, x1 - x0) * view.Width));
+                    var from = (sy * view.Width + sx) * 3;
+                    var to = (y * width + x) * 3;
+                    rgb[to] = source[from];
+                    rgb[to + 1] = source[from + 1];
+                    rgb[to + 2] = source[from + 2];
+                }
+            }
+        }
+        return new(new AndroidLivePreviewFrame(views[^1].Sequence, width, sheetHeight, rgb), views.Count, columns);
+    }
+
+    /// <summary>A picture scaled to <paramref name="width"/> pixels wide, kept for the sheet so a long map holds little.</summary>
+    internal static AndroidLivePreviewFrame Thumbnail(AndroidLivePreviewFrame picture, int width = 160)
+    {
+        if (picture.Width <= width)
+        {
+            return picture;
+        }
+        var height = Math.Max(1, picture.Height * width / picture.Width);
+        var source = picture.Rgb.Span;
+        var rgb = new byte[width * height * 3];
+        for (var y = 0; y < height; y++)
+        {
+            var sy = Math.Min(picture.Height - 1, y * picture.Height / height);
+            for (var x = 0; x < width; x++)
+            {
+                var sx = Math.Min(picture.Width - 1, x * picture.Width / width);
+                var from = (sy * picture.Width + sx) * 3;
+                var to = (y * width + x) * 3;
+                rgb[to] = source[from];
+                rgb[to + 1] = source[from + 1];
+                rgb[to + 2] = source[from + 2];
+            }
+        }
+        return new(picture.Sequence, width, height, rgb);
+    }
+}

@@ -13,6 +13,14 @@ public enum AndroidMapEnd
     ReachedEnd,
     /// <summary>A step moved the content but brought nothing new into the tree or the picture.</summary>
     NothingNew,
+    /// <summary>A step brought again, in the same order, items mapped already: the list came round to its start.</summary>
+    CameRound,
+    /// <summary>
+    /// The tree and the model agreed the list keeps loading more items of the same kinds, or the model said so where the
+    /// tree has no items, and the last step brought no kind of item not mapped already: further steps would bring nothing
+    /// new to test.
+    /// </summary>
+    LoadsMore,
     /// <summary>The container was not found again in the tree after a step.</summary>
     ContainerLost,
     /// <summary>After a step the phone was no longer on the screen being mapped.</summary>
@@ -72,6 +80,9 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>More about why mapping ended, when there is more to say.</summary>
     public string? Detail { get; init; }
 
+    /// <summary>What the tree and the model showed about the container's items, when it scrolled.</summary>
+    public AndroidListFindings? List { get; init; }
+
     /// <summary>True when any step moved the content.</summary>
     public bool Scrolls => Steps.Any(step => step.Moved);
 
@@ -93,6 +104,17 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 AndroidMapEnd.NothingNew => $"Mapped in {count}, stepping {Container} until a step moved its content but brought " +
                     "nothing new into the tree or the picture, as at the end of a list that bounces or of one that comes round to " +
                     "its start (observation from the trees and pictures).",
+                AndroidMapEnd.CameRound => $"Mapped in {count}, stepping {Container} until a step brought again, in the same order, " +
+                    $"items mapped already{(List?.CameRoundAt is { } round ? $", starting with \"{round}\"" : "")}: the list comes round to " +
+                    "its start, so every item in it was mapped once (observation from the tree).",
+                AndroidMapEnd.LoadsMore => $"Mapped in {count}, stepping {Container} until it was judged a list that loads more as it is " +
+                    "scrolled: " + (List is { HasWords: false } ?
+                        "its items have no words in the Android tree, and the model judged from the segment pictures that it keeps " +
+                            "loading more (inference from the model)." :
+                        "the tree showed steps bringing only more items of kinds mapped already, and the list growing (observation), and " +
+                            "the model, asked about the segment pictures, judged that it keeps loading more (inference from the model).") +
+                    " Mapping stopped there, because further steps would bring only more of the kinds of item mapped already; items " +
+                    "past the mapped part are not mapped or tested.",
                 AndroidMapEnd.ContainerLost => $"Mapping stopped after {count}: {Container} was not found again in the Android tree " +
                     "after a step, so testing starts from where the phone was left.",
                 AndroidMapEnd.LeftScreen => $"Mapping stopped after {count}: after a step the phone was no longer on this screen" +
@@ -201,6 +223,39 @@ public sealed partial class AndroidInteractionExploration
         _drag = drag;
     }
 
+    private Func<AndroidListQuestion, CancellationToken, Task<AndroidListAnswer>>? _askList;
+
+    /// <summary>
+    /// How the recorder asks the model about a list while mapping (stage 3, step 3): with the container's segment
+    /// pictures so far. Without it, the model is never asked, and a list that keeps loading is mapped until Stop.
+    /// </summary>
+    public void AskAboutListsWith(Func<AndroidListQuestion, CancellationToken, Task<AndroidListAnswer>>? ask) => _askList = ask;
+
+    private async Task<AndroidListAnswer> AskListAsync(IReadOnlyList<AndroidLivePreviewFrame> views, CancellationToken token)
+    {
+        if (views.Count == 0)
+        {
+            return new("no picture of the container could be aligned to the phone", null);
+        }
+        try
+        {
+            return await _askList!(AndroidListWatch.Sheet(views), token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+        {
+            return new("the model question failed", null);
+        }
+    }
+
+    /// <summary>Android's scroll events from the container since <paramref name="cursor"/>.</summary>
+    private IEnumerable<AndroidAccessibilityEvent> Scrolls(long cursor, AndroidScrollTarget target) =>
+        _signals.After(cursor).Events.OfType<AndroidAccessibilityEvent>().Where(entry => entry.EventTypeName == "TYPE_VIEW_SCROLLED" &&
+            entry.Source is { } source && source.ClassName == target.ClassName &&
+            AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(source.Bounds, target.Bounds)) > 0).ToArray();
+
+    private static int? RowsOf(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target) =>
+        AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is { CollectionInfo: { RowCount: > 0 } rows } ? rows.RowCount : null;
+
     private sealed class MapStop(AndroidMapEnd end, string? detail) : Exception(detail)
     {
         public AndroidMapEnd End { get; } = end;
@@ -238,6 +293,18 @@ public sealed partial class AndroidInteractionExploration
         bool? back = null;
         var rewound = 0;
         var repeating = false;
+        var watch = new AndroidListWatch();
+        var answers = new List<AndroidListAnswer>();
+        var views = new List<AndroidLivePreviewFrame>();
+        string? cameRound = null;
+        string? notAsked = null;
+        void Keep(AndroidLivePreviewFrame? picture)
+        {
+            if (picture is not null)
+            {
+                views.Add(AndroidListWatch.Thumbnail(picture));
+            }
+        }
         try
         {
             // To the start first: the screen may have been first seen part way down. Each step back must bring
@@ -255,10 +322,15 @@ public sealed partial class AndroidInteractionExploration
             var seen = AndroidScrollMovement.Words(top, target);
             var lastPicture = topPicture;
             segments.Add(new(1, current.App.Items.SnapshotIndex, current.Frame?.Sequence, seen.Count));
+            watch.Start(AndroidListWatch.Items(top, target), RowsOf(top, target));
+            Keep(topPicture);
             var forwardMoves = 0;
+            var nextAsk = 0;
             while (true)
             {
                 progress?.Report($"Mapping {name} by scrolling: {Count(segments.Count)} so far. Select Stop exploration to end the run.");
+                var cursor = _signals.Cursor;
+                var stepsBefore = steps.Count;
                 var step = await StepAsync(current, target, main.Axis, forward: true, steps, "forward", start, token).ConfigureAwait(false);
                 if (step is null)
                 {
@@ -266,25 +338,53 @@ public sealed partial class AndroidInteractionExploration
                     break;
                 }
                 (current, target) = (step.Current, step.Target);
-                if (!step.Moved)
+                // New items that arrived while the items before them stayed put: the list grew at its end, which is
+                // progress, so mapping goes on though the step did not move the content.
+                var arrivedInPlace = steps.Skip(stepsBefore).Any(entry => !entry.Moved && entry.Matched > 0 && entry.Arrived > 0);
+                if (!step.Moved && !arrivedInPlace)
                 {
                     end = AndroidMapEnd.ReachedEnd;
                     break;
                 }
-                forwardMoves++;
-                var words = AndroidScrollMovement.Words(current.App.Items!.Nodes, target);
+                if (step.Moved)
+                {
+                    forwardMoves++;
+                }
+                var nodes = current.App.Items!.Nodes;
+                var finding = watch.Step(AndroidListWatch.Items(nodes, target), RowsOf(nodes, target), Scrolls(cursor, target),
+                    arrivedInPlace, segments.Count + 1);
+                var words = AndroidScrollMovement.Words(nodes, target);
                 var fresh = words.Count(word => !seen.Contains(word));
                 var picture = Picture(current, target);
                 // With no items with words in the tree, as in a canvas, the picture says whether anything new came.
                 var pictureNew = words.Count == 0 && seen.Count == 0 && Changed(lastPicture, picture) == true;
                 if (fresh == 0 && !pictureNew)
                 {
-                    end = AndroidMapEnd.NothingNew;
+                    (end, cameRound) = finding.CameRound is { } round ? (AndroidMapEnd.CameRound, round) : (AndroidMapEnd.NothingNew, null);
                     break;
                 }
                 seen.UnionWith(words);
                 lastPicture = picture;
                 segments.Add(new(segments.Count + 1, current.App.Items.SnapshotIndex, current.Frame?.Sequence, fresh));
+                Keep(picture);
+                // Step 3: more of the same kinds and growth in the tree, or no items with words at all, call for the model.
+                // It is asked again only once the map has doubled since it was last asked.
+                if (((watch.Grew && finding.SameKinds) || !watch.HasWords) && segments.Count >= nextAsk)
+                {
+                    nextAsk = segments.Count * 2;
+                    if (_askList is null)
+                    {
+                        notAsked = "no model question was available in this run";
+                        continue;
+                    }
+                    var answer = await AskListAsync(views, token).ConfigureAwait(false) with { Segments = segments.Count };
+                    answers.Add(answer);
+                    if (answer.LoadsMore == true)
+                    {
+                        end = AndroidMapEnd.LoadsMore;
+                        break;
+                    }
+                }
             }
             if (end != AndroidMapEnd.ContainerLost && forwardMoves > 0)
             {
@@ -332,7 +432,7 @@ public sealed partial class AndroidInteractionExploration
             return (new(end, described, segments, steps)
             {
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, Detail = detail, Rewound = rewound,
-                NoStart = repeating
+                NoStart = repeating, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null
             }, current);
         }
     }

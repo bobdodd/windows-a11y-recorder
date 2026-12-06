@@ -154,7 +154,13 @@ internal static class AndroidInteractionReportDocument
 
     /// <summary>For the summary: how far the screen was mapped by scrolling, when it scrolled.</summary>
     private static string MapNote(AndroidScreenVisit visit) => visit.Map is { Scrolls: true } map ?
-        $" Mapped by scrolling in {(map.Segments.Count == 1 ? "1 segment" : $"{map.Segments.Count} segments")}; only the first screen was tested." : "";
+        $" Mapped by scrolling in {(map.Segments.Count == 1 ? "1 segment" : $"{map.Segments.Count} segments")}; only the first screen was tested." +
+        map.End switch
+        {
+            AndroidMapEnd.LoadsMore => " It was judged a list that keeps loading more.",
+            AndroidMapEnd.CameRound => " Its list comes round to its start.",
+            _ => "",
+        } : "";
 
     /// <summary>One screen's or slide's section in an exploration report, with its heading at the given level.</summary>
     private static void ComposeVisit(InvestigationReport blocks, AndroidScreenVisit visit, int level)
@@ -187,6 +193,11 @@ internal static class AndroidInteractionReportDocument
                 // Mapping came before the model read the screen, so its section comes first.
                 blocks.Heading(level + 1, "Screen map");
                 blocks.Paragraph(map.Summary);
+                if (map.List is { Any: true } list)
+                {
+                    blocks.Paragraph("What the mapping showed about the list's items:");
+                    blocks.List(list.Lines());
+                }
                 if (map.Steps.Count > 0)
                 {
                     blocks.List(map.Lines());

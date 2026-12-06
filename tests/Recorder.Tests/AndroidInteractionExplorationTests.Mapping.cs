@@ -63,14 +63,17 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
-    public async Task AListThatComesRoundEndsWhenAStepBringsNothingNew()
+    public async Task AListThatComesRoundEndsWhenAStepBringsItsItemsAgainInOrder()
     {
         var list = new ScrollingList(items: 1_000_000, labels: 12) { Offset = 12 * 50 * 1000 };
 
         var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
 
         Assert.NotNull(map);
-        Assert.Equal(AndroidMapEnd.NothingNew, map.End);
+        Assert.Equal(AndroidMapEnd.CameRound, map.End);
+        Assert.NotNull(map.List?.CameRoundAt);
+        Assert.Contains("the list comes round to its start", map.Summary);
+        Assert.Contains(map.List!.Lines(), line => line.StartsWith("The list came round", StringComparison.Ordinal));
         Assert.True(map.NoStart);
         Assert.Contains("no start was found", map.Summary);
         Assert.InRange(map.Steps.Count, 3, 20);
@@ -201,6 +204,204 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(expected, Assert.Single(map.Lines()));
     }
 
+    // Stage 3, step 3: endless lists, by content pattern.
+    private static readonly Func<int, string?> FeedKinds = item => (item % 3) switch { 0 => "story", 1 => "photo", _ => "tip" };
+
+    [Fact]
+    public async Task AFeedThatKeepsLoadingIsMappedUntilTheTreeAndTheModelAgree()
+    {
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "About this feed" }
+        };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map.End);
+        Assert.NotNull(map.List);
+        Assert.True(map.List.HasWords);
+        Assert.NotEmpty(map.List.Growth);
+        Assert.Contains(map.List.Growth, growth => growth.Contains("collection information for the container rose", StringComparison.Ordinal));
+        var answer = Assert.Single(map.List.Answers);
+        Assert.Equal(map.Segments.Count, answer.Segments);
+        var question = Assert.Single(list.Questions);
+        Assert.Equal(map.Segments.Count, question.Views);
+        Assert.Contains("judged a list that loads more", map.Summary);
+        Assert.Contains("(inference from the model)", map.Summary);
+        Assert.Contains(map.List.Lines(), line => line.Contains("\"About this feed\"", StringComparison.Ordinal) &&
+            line.Contains("review it by hand", StringComparison.Ordinal));
+        Assert.True(map.BackAtStart);
+        Assert.Equal(0, list.Offset);
+    }
+
+    [Fact]
+    public async Task WhenTheModelSaysAGrowingListEndsMappingGoesOnAndBothAreReported()
+    {
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Limit = 52, Kinds = FeedKinds, Rows = true, ScrollEvents = true,
+            Ask = _ => new(null, "test model") { LoadsMore = false }
+        };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.True(map.Segments.Count > 4);
+        // Asked again only once the map has doubled since the last question.
+        Assert.Equal(list.Questions.Select(question => question.Views), map.List!.Answers.Select(answer => answer.Segments));
+        Assert.True(list.Questions.Count >= 2);
+        Assert.All(list.Questions.Zip(list.Questions.Skip(1)), pair => Assert.True(pair.Second.Views >= pair.First.Views * 2));
+        Assert.Contains(map.List.Growth, growth => growth.Contains("scroll event", StringComparison.Ordinal));
+        Assert.Contains(map.List.Lines(), line => line.Contains("it comes to an end (inference from the model)", StringComparison.Ordinal));
+        Assert.True(map.BackAtStart);
+    }
+
+    [Fact]
+    public async Task ALoadingRowThatGivesWayInPlaceIsGrowthAndMappingGoesOn()
+    {
+        var list = new ScrollingList(items: 12) { More = 10, Limit = 32, Kinds = FeedKinds };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.Contains(map.List!.Growth, growth => growth.Contains("\"Loading more\", gave way to new items", StringComparison.Ordinal));
+        Assert.Contains(map.List.Lines(), line => line.Contains("no model question was available in this run", StringComparison.Ordinal));
+        Assert.True(map.BackAtStart);
+        Assert.Equal(0, list.Offset);
+    }
+
+    [Fact]
+    public async Task AFixedListOfOneKindIsMappedToItsEndWithoutAskingTheModel()
+    {
+        var list = new ScrollingList(items: 30) { Ask = _ => throw new InvalidOperationException("The model is not asked.") };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.Empty(list.Questions);
+        Assert.Empty(map.List!.Growth);
+        Assert.Equal(1, map.List.Kinds);
+        Assert.Equal(3, map.List.SameKindSteps);
+        Assert.Contains(map.List.Lines(), line => line.Contains("3 steps brought only more items of kinds mapped already", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ItemsWithNoWordsCallForTheModelWhichIsAskedAgainEachTimeTheMapDoubles()
+    {
+        var list = new ScrollingList(items: 60) { Words = false, Ask = _ => new(null, null) { LoadsMore = null } };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.False(map.List!.HasWords);
+        Assert.Equal([2, 4, 8], list.Questions.Select(question => question.Views));
+        Assert.Contains(map.List.Lines(), line => line.Contains("have no words in the Android tree", StringComparison.Ordinal));
+        Assert.Contains(map.List.Lines(), line => line.Contains("could not tell", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AModelQuestionThatFailsIsReportedAndMappingGoesOn()
+    {
+        var list = new ScrollingList(items: 30) { Words = false, Ask = _ => throw new HttpRequestException("no server") };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.Contains(map.List!.Lines(), line => line.Contains("gave no usable answer: the model question failed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnEndlessFeedWithNoModelIsMappedUntilStopAndSaysWhy()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var list = new ScrollingList(items: 12) { More = 10, Kinds = FeedKinds, Rows = true, Before = (_, count) => { if (count == 12) stop.Cancel(); } };
+
+        var (map, _) = await list.MapAsync(stop.Token);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.StoppedManually, map.End);
+        Assert.Contains(map.List!.Lines(), line => line.Contains("no model question was available in this run", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("""{"loads_more":"yes","kinds":["story","photo post"],"after_list":"About this feed"}""", true, "story|photo post", "About this feed")]
+    [InlineData("""{"loads_more":"no","kinds":[],"after_list":""}""", false, "", null)]
+    [InlineData("""{"loads_more":"unclear","kinds":["card"],"after_list":"  "}""", null, "card", null)]
+    public void TheModelsAnswerAboutAListIsRead(string content, bool? loadsMore, string kinds, string? after)
+    {
+        var answer = AndroidListAnswer.Parse(content, "test model");
+
+        Assert.Null(answer.Problem);
+        Assert.Equal(loadsMore, answer.LoadsMore);
+        Assert.Equal(kinds.Length == 0 ? [] : kinds.Split('|'), answer.Kinds);
+        Assert.Equal(after, answer.After);
+        Assert.Equal("test model", answer.Model);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("""{"loads_more":"maybe","kinds":[],"after_list":""}""")]
+    [InlineData("""{"loads_more":true,"kinds":[],"after_list":""}""")]
+    [InlineData("""{"loads_more":"yes","kinds":[""],"after_list":""}""")]
+    [InlineData("""{"loads_more":"yes","kinds":[],"after_list":"","extra":1}""")]
+    [InlineData("""{"loads_more":"yes","kinds":[]}""")]
+    public void AnAnswerAboutAListOfAnyOtherFormIsNotUsed(string content)
+    {
+        var answer = AndroidListAnswer.Parse(content, "test model");
+
+        Assert.Equal("the model did not return a usable answer", answer.Problem);
+        Assert.Null(answer.LoadsMore);
+    }
+
+    [Fact]
+    public void TheModelIsShownEverySegmentInOrderInOneSheet()
+    {
+        var views = Enumerable.Range(0, 5).Select(at =>
+        {
+            var rgb = new byte[160 * 120 * 3];
+            Array.Fill(rgb, (byte)(at * 50));
+            return new AndroidLivePreviewFrame((ulong)at, 160, 120, rgb);
+        }).ToArray();
+
+        var sheet = AndroidListWatch.Sheet(views);
+
+        // Near square: 2 columns of 3 rows, left to right and then top to bottom, with grey gaps.
+        Assert.Equal((5, 2), (sheet.Views, sheet.Columns));
+        Assert.Equal((2 * 160 + 3 * 8, 3 * 120 + 4 * 8), (sheet.Sheet.Width, sheet.Sheet.Height));
+        byte At(int x, int y) => sheet.Sheet.Rgb.Span[(y * sheet.Sheet.Width + x) * 3];
+        Assert.Equal(128, At(0, 0));
+        Assert.Equal([0, 50, 100, 150, 200], new[] { At(8, 8), At(176, 8), At(8, 136), At(176, 136), At(8, 264) });
+        Assert.Equal(128, At(176, 264));
+        var large = AndroidListWatch.Sheet(Enumerable.Repeat(views[0], 200).ToArray());
+        Assert.Equal(200, large.Views);
+        Assert.True(Math.Max(large.Sheet.Width, large.Sheet.Height) <= 1280);
+    }
+
+    [Fact]
+    public void ItemsAreTheContainersChildrenOrThoseOfTheWrapperItHolds()
+    {
+        var container = Node(1, ListBox) with { Parent = 0, ClassName = "android.widget.ScrollView", Scrollable = true };
+        var column = Node(2, new(0, 60, 300, 900)) with { Parent = 1, ClassName = "android.widget.LinearLayout" };
+        var card = Node(3, new(0, 60, 300, 160)) with { Parent = 2, ClassName = "android.widget.FrameLayout", ViewId = "app:id/card" };
+        var title = Node(4, new(0, 60, 300, 100)) with { Parent = 3, ClassName = "android.widget.TextView", Text = "Story one" };
+        var gone = Node(5, new(0, 500, 300, 560)) with { Parent = 2, ClassName = "android.widget.TextView", Text = "Below the box" };
+        AndroidTreeNode[] nodes = [Node(0, Viewport), container, column, card, title, gone];
+
+        var items = AndroidListWatch.Items(nodes, AndroidScrollContainers.TargetOf(nodes, 1));
+
+        // The column covers the scroll view and is looked through; the card alone in view does not cover it and is the item.
+        var item = Assert.Single(items);
+        Assert.Equal("FrameLayout#app:id/card(TextView#())", item.Shape);
+        Assert.Equal("Story one", item.Text);
+    }
+
     private static IReadOnlyList<string> Texts(AndroidInteractionSnapshot snapshot) =>
         snapshot.App.Items!.Nodes.Select(node => node.Text).OfType<string>().ToArray();
 
@@ -213,10 +414,13 @@ public sealed partial class AndroidInteractionExplorationTests
     {
         internal readonly Rig Rig = new();
         internal readonly List<(AndroidInteractionPoint From, AndroidInteractionPoint To)> Drags = [];
-        private readonly int _items;
+        internal readonly List<AndroidListQuestion> Questions = [];
+        private int _items;
         private readonly int _labels;
         private long _tree = 2;
+        private ulong _frame = 1;
         private bool _left;
+        private bool _loaderShown;
 
         internal ScrollingList(int items, int labels = 0)
         {
@@ -236,8 +440,35 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>Called before each action or drag with how many have been sent.</summary>
         internal Action<ScrollingList, int>? Before { get; init; }
 
+        /// <summary>
+        /// How many items load each time the loading row at the end has been shown, as a feed does; 0 for a list that
+        /// does not grow. The loading row is a row of its own kind, and the new items take its place.
+        /// </summary>
+        internal int More { get; init; }
+
+        /// <summary>The most items a growing list loads; null for one that never ends.</summary>
+        internal int? Limit { get; init; }
+
+        /// <summary>When true, the list gives its row count in Android's collection information.</summary>
+        internal bool Rows { get; init; }
+
+        /// <summary>When true, each accepted scroll action sends Android's scroll event with the item count.</summary>
+        internal bool ScrollEvents { get; init; }
+
+        /// <summary>When false, the items have no words in the tree, as in a canvas: only the picture shows them.</summary>
+        internal bool Words { get; init; } = true;
+
+        /// <summary>The view id of each item, which gives its kind by shape; null for one kind.</summary>
+        internal Func<int, string?>? Kinds { get; init; }
+
+        /// <summary>The model's answer about the list; null when no model question is configured.</summary>
+        internal Func<AndroidListQuestion, AndroidListAnswer>? Ask { get; init; }
+
+        private bool Growing => More > 0 && (Limit is null || _items < Limit);
+        private int Shown => _items + (Growing ? 1 : 0);
+
         private int Length => ListBox.Bottom - ListBox.Top;
-        private int End => Math.Max(0, _items * 50 - Length);
+        private int End => Math.Max(0, Shown * 50 - Length);
 
         internal void Leave()
         {
@@ -255,6 +486,14 @@ public sealed partial class AndroidInteractionExplorationTests
             if (scrolling)
             {
                 service.ConfigureScrolling(Scroll, Drag);
+            }
+            if (Ask is { } ask)
+            {
+                service.AskAboutListsWith((question, _) =>
+                {
+                    Questions.Add(question);
+                    return Task.FromResult(ask(question));
+                });
             }
             return service;
         }
@@ -283,6 +522,10 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             Offset = to;
             Show();
+            if (ScrollEvents)
+            {
+                Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: Shown);
+            }
             return Reply("accepted");
         }
 
@@ -306,6 +549,11 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 return;
             }
+            // A loading row that was shown gives way to the next items, as a feed's does once they have loaded.
+            if (_loaderShown && Growing)
+            {
+                _items = Limit is { } limit ? Math.Min(limit, _items + More) : _items + More;
+            }
             var nodes = new List<AndroidTreeNode>
             {
                 Node(0, Viewport),
@@ -313,23 +561,41 @@ public sealed partial class AndroidInteractionExplorationTests
                     ? Node(1, ListBox) with
                     {
                         Parent = 0, ClassName = "android.widget.ListView", Scrollable = true,
-                        Actions = [new(AndroidScrollContainers.ScrollForwardId, null), new(AndroidScrollContainers.ScrollBackwardId, null)]
+                        Actions = [new(AndroidScrollContainers.ScrollForwardId, null), new(AndroidScrollContainers.ScrollBackwardId, null)],
+                        CollectionInfo = Rows ? new(Shown, 1, false, 0) : null
                     }
                     : Node(1, ListBox) with { Parent = 0, ClassName = "android.widget.LinearLayout" },
                 Node(2, new(0, 0, 300, 60)) with { Parent = 0, Text = "Products", Heading = true },
                 Node(3, new(100, 320, 200, 470)) with { Parent = 0, Text = "Compare", Clickable = true, ClassName = "android.widget.Button" },
             };
+            var picture = Paint();
+            _loaderShown = false;
             var first = Offset / 50;
-            for (var item = first; item < _items && item * 50 - Offset < Length; item++)
+            for (var item = first; item < Shown && item * 50 - Offset < Length; item++)
             {
                 var top = ListBox.Top + item * 50 - Offset;
+                var box = new AndroidNodeBounds(0, Math.Max(ListBox.Top, top), 300, Math.Min(ListBox.Bottom, top + 50));
                 var label = _labels > 0 ? item % _labels : item;
-                nodes.Add(Node(nodes.Count, new(0, Math.Max(ListBox.Top, top), 300, Math.Min(ListBox.Bottom, top + 50))) with
+                if (item == _items)
                 {
-                    Parent = 1, Text = $"Item {label + 1}", Clickable = true
+                    _loaderShown = true;
+                    nodes.Add(Node(nodes.Count, box) with { Parent = 1, Text = Words ? "Loading more" : null, ViewId = "loading" });
+                    continue;
+                }
+                nodes.Add(Node(nodes.Count, box) with
+                {
+                    Parent = 1, Text = Words ? $"Item {label + 1}" : null, Clickable = true, ViewId = Kinds?.Invoke(item)
                 });
+                // Each item is drawn in a shade of its own, with a dark line at its top, so the picture shows the content move.
+                var shade = (byte)(40 + label * 37 % 200);
+                Colour(picture, box, shade, (byte)(255 - shade), 128);
+                if (top >= ListBox.Top)
+                {
+                    Colour(picture, new(0, top, 300, Math.Min(ListBox.Bottom, top + 2)), 0, 0, 0);
+                }
             }
             Rig.Publish(++_tree, nodes: nodes);
+            Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Started - 40_000_000);
         }
     }
 }

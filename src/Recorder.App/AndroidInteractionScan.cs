@@ -99,6 +99,64 @@ internal static class AndroidInteractionScan
         return new(status, profile.Name, source.Sequence, picture, proposals);
     }
 
+    /// <summary>
+    /// Asks the complex vision model whether a list keeps loading more, shown its segment pictures (stage 3, step 3). Any
+    /// failure is an answer with a problem, so mapping goes on without the model's view.
+    /// </summary>
+    public static async Task<AndroidListAnswer> AskListAsync(AndroidListQuestion question,
+        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
+        IProgress<string>? progress, CancellationToken token)
+    {
+        string? model = null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(VisionBudget);
+        try
+        {
+            var (profile, server, problem, _, answerCap) = await selection(timeout.Token).ConfigureAwait(false);
+            if (profile is null)
+            {
+                return new((problem ?? "No model is selected for complex vision-based checks.").TrimEnd('.'), null);
+            }
+            model = profile.Name;
+            progress?.Report($"Asking the complex vision model, {model}, whether the list keeps loading more, from {question.Views} segment pictures.");
+            return await Task.Run(async () =>
+            {
+                using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
+                using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                var endpoint = new HttpModelEndpoint(client, new CurrentUserApiKeyProtector());
+                await using var host = profile.Local is null ? null :
+                    new LocalServerHost(new AnalysisSettings([profile], server, 1), AnalysisLocation.Directory, client, waitForLease: false);
+                if (host is not null)
+                {
+                    await host.EnsureStartedAsync(timeout.Token).ConfigureAwait(false);
+                    await endpoint.LoadAsync(profile, timeout.Token).ConfigureAwait(false);
+                }
+                var body = AndroidListVision.Build(profile, Encode(question.Sheet), question.Views, question.Columns);
+                var answer = await endpoint.CompleteAsync(profile, body,
+                    content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
+                    timeout.Token).ConfigureAwait(false);
+                timeout.Token.ThrowIfCancellationRequested();
+                return AndroidInteractionVision.Usable(answer, answerCap) ? AndroidListAnswer.Parse(answer.Content!, profile.Name) :
+                    new AndroidListAnswer("the model did not return a usable answer within the project's answer cap", profile.Name);
+            }, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return new($"the model did not finish within {VisionBudget.TotalSeconds:0} seconds", model);
+        }
+        catch (ModelServerBusyException)
+        {
+            return new("the recorder's local model server was in use by analysis, and was not interrupted", model);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is (ModelEndpointException or
+            IOException or HttpRequestException or JsonException or InvalidOperationException or UnauthorizedAccessException or
+            System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException or Npgsql.NpgsqlException))
+        {
+            // Do not expose endpoint errors that may quote the image or credentials.
+            return new("the selected image model could not be used; check the project's vision model settings and availability", model);
+        }
+    }
+
     private static byte[] Encode(AndroidLivePreviewFrame source)
     {
         BitmapSource picture = BitmapSource.Create(source.Width, source.Height, 96, 96, PixelFormats.Rgb24, null,

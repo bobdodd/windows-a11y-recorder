@@ -1650,6 +1650,82 @@ report lists it under its own heading.
   input, Stop, and Explore app testing a mapped screen from its start.
   Not yet tested on a phone.
 
+### As built: slice 3, endless lists by content pattern (2026-12-06)
+
+Slice 3 is step 3. While a screen is mapped, `AndroidEndlessLists.cs`
+follows the main container's items step by step, and the map ends in
+two new ways: the list came round, or it was judged to load more.
+
+- **Items.** The container's items are its children on screen, or,
+  where it holds one wrapper that covers it and has no words or actions
+  of its own, as a scroll view holds its column, that wrapper's
+  children. A single card in view is an item, not a wrapper. Each item
+  has a shape (short class, view id, and the shapes of its children in
+  order) and its words (text and content descriptions in the item).
+- **More of the same kinds.** A step whose new items all have shapes
+  mapped already, with different words, brings more of the same kinds;
+  a step with a new shape brings a new kind. Both are counted and
+  reported (observation from the tree).
+- **Growth.** Any of these is recorded as growth, each with the step it
+  was seen on (observation): the container's row count in Android's
+  collection information rising; the item count or vertical scroll
+  range in Android's scroll events from the container rising; the last
+  item in view giving way, where the item before it is still in view
+  and is now followed by a new item; and new items arriving at the end
+  while the items before them stayed put. That last case is progress,
+  so mapping goes on although the step did not move the content. A rise
+  is recorded whenever it is seen, not only after the end was reached.
+- **Came round.** When a step brings no new words and every item it
+  brings was mapped already, some of them not in view before the step,
+  in the order they were first mapped, counted on from the last back to
+  the first, the list has come round. The map ends as such, with the
+  item where it came round. A list that bounces at its end, showing the
+  same items again, does not count.
+- **Model question.** The model is asked only when the tree shows a
+  step of the same kinds and growth has been seen, or when the items
+  have no words, as in a canvas, web content or a list of pictures. It
+  is shown every segment picture so far, each scaled to 160 pixels
+  wide, in order left to right and then top to bottom in one near square
+  sheet with grey gaps, scaled down as a whole to 1,280 pixels at most;
+  there is no cap on how many segments it holds. It answers whether the
+  list keeps loading more items of the same kinds (yes, no or unclear),
+  the kinds it sees, and any content of another kind after the list,
+  such as a footer. It is asked again only once the map has doubled
+  since it was last asked: at 2, 4, 8 segments and so on. The question
+  uses the project's complex vision model, with the live budget of 55
+  seconds, and markers before and after it. A failed or unusable answer
+  is reported, and mapping goes on.
+- **What follows.** When the model says the list keeps loading more,
+  mapping ends there as a no-progress stop: the tree's agreement is the
+  condition for asking, or there are no words for the tree to judge.
+  When the model says no or cannot tell, mapping goes on as for any
+  list, and the report gives both the tree's evidence and the model's
+  answer. With no model selected, the report says the model was not
+  asked, and an endless list is mapped until Stop exploration.
+- **Report.** The Screen map section lists what the mapping showed
+  about the items: the kinds by shape, the steps of the same kinds and
+  of a new kind, each sign of growth, where the list came round, and
+  each model answer with when it was asked, all with their evidence
+  status. Content the model saw after the list is listed for review by
+  hand, as a user who scrolls may not reach it while more items keep
+  loading (inference from the model). The run summary says when a
+  screen was judged a list that keeps loading more or comes round.
+- **Limits of this slice.** Only the model is asked about content after
+  the list; the tree's placement of such content is not checked yet.
+  Testing still covers only the first segment, so the kinds of item
+  past it are mapped but not yet tested. Items are compared within the
+  main container only. Growth from new items arriving with no input at
+  all, while the recorder waits, is not watched for separately; it is
+  seen only in the next step's tree.
+- **Tests.** Unit tests drive the simulated list as a feed that loads
+  more, with the model agreeing and disagreeing, a loading row that
+  gives way in place, a fixed list of one kind for which the model is
+  not asked, items with no words for which it is asked at 2, 4 and 8
+  segments, a model question that fails, an endless feed with no model
+  stopped by the tester, and a list that comes round; and the sheet,
+  the items through a wrapper, and reading the model's answer. Not yet
+  tested on a phone.
+
 ### Fixture
 
 A Long Screen Fixture with:

@@ -1198,6 +1198,14 @@ slice's full test goes into a validation plan,
   move it, and the screen is then tested from its start
   (`AndroidScreenMapping.cs`). Mapping input is setup, not test
   evidence; only the first segment is tested so far.
+  Its third slice tells endless lists apart by what keeps arriving, not
+  by length: each step's items are compared by shape and words with
+  those mapped already, growth is read from the tree and Android's
+  scroll events, a list whose items come again in the same order has
+  come round, and the complex vision model is asked about the segment
+  pictures only when the tree shows more of the same kinds and growth,
+  or the items have no words (`AndroidEndlessLists.cs`,
+  `AndroidListVision.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
