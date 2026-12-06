@@ -258,10 +258,15 @@ public sealed partial class AndroidInteractionExplorationTests
     /// Runs Explore app on <paramref name="app"/>, with <paramref name="slides"/> called as the slides of its show start
     /// to be investigated, and returns the report and a status line for failures.
     /// </summary>
-    private static async Task<(AndroidAppExplorationReport Report, string Status)> ExploreSlideAppAsync(SlideApp app, Action slides)
+    private static async Task<(AndroidAppExplorationReport Report, string Status)> ExploreSlideAppAsync(SlideApp app, Action slides,
+        Action<string>? marked = null, Action<bool>? switched = null)
     {
         var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Publish };
-        modes.Switched = _ => app.Publish();
+        modes.Switched = on =>
+        {
+            switched?.Invoke(on);
+            app.Publish();
+        };
         var service = app.Rig.Service(() => throw new InvalidOperationException());
         var testing = false;
         service.ConfigureInvestigation((_, point, kind, _) =>
@@ -299,6 +304,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 {
                     slides();
                 }
+                marked?.Invoke(marker);
                 return app.Rig.Marker(marker);
             }, null, TestContext.Current.CancellationToken);
         var status = $"{report.Status} | {string.Join(" | ", report.Graph!.Home.SlideShowNotes)} ## {string.Join(" | ", app.Taps)}";
@@ -311,7 +317,7 @@ public sealed partial class AndroidInteractionExplorationTests
     /// change was the show's own move, 1.9 s after the tap, before the recorder had seen when the show last moved, and it
     /// was credited to the tap. Here the show has no pause control and moves by itself every 2 s, and once its slides are
     /// shown the step controls no longer step it: no tap is credited with its moves, the report does not say the controls
-    /// stepped it, and taps sent on a later route back to a slide are in the report too.
+    /// stepped it, and a control left unclear is tapped again once the slides are investigated.
     /// </summary>
     [Fact]
     public async Task AShowsOwnMoveAfterATapInTheSlideRunIsNotCreditedToTheTap()
@@ -334,12 +340,56 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(notes.Any(line => line.StartsWith("After a tap on \"Previous slide\", its area changed before the recorder had seen " +
             "when the show last moved", StringComparison.Ordinal)), status);
         Assert.True(report.Graph.Slides.All(slide => slide.Progress == AndroidScreenProgress.Investigated), status);
-        // The last tap on "Next slide" was sent on the route back to a slide, after the run had first ended; the report
-        // is written from the run's final state, so that tap is in it and both controls are said not to step the show.
+        // "Next slide" was left unclear while the slides were shown, so once they were investigated it was tapped again,
+        // just after the show's own move; that tap changed nothing, and both controls are said not to step the show.
         Assert.Contains("A tap on \"Next slide\" changed nothing in its area within 1.0 s after the tap, so it was not used again to step " +
             "the slides (observation from the picture).", notes);
-        Assert.Contains("When the recorder showed its slides, \"Previous slide\" and \"Next slide\" were not seen to move it to another " +
-            "slide, so not taken to step it, as noted below.", notes);
+        Assert.True(notes.Any(line => line.StartsWith("Once its slides were investigated, the recorder tapped \"Next slide\"",
+            StringComparison.Ordinal)), status);
+        Assert.Contains("When the recorder showed its slides, or tapped its step controls once they were investigated, \"Previous slide\" " +
+            "and \"Next slide\" were not seen to move it to another slide, so not taken to step it, as noted below.", notes);
+    }
+
+    /// <summary>
+    /// Run 111122: a pager that could not be paused came round by itself to each slide while the recorder got ready to
+    /// look at it, so no slide needed a step tap, and whether its previous and next controls step it was left unconfirmed.
+    /// Here the show has no pause control and, as each slide's turn comes, has just moved by itself to that slide, so no
+    /// step tap is sent while the slides are shown. Once they are investigated, each step control is tapped just after
+    /// the show's own move, and the report says both moved it to another slide.
+    /// </summary>
+    [Fact]
+    public async Task StepControlsThatNoSlideOfAFreeMovingShowNeededAreTappedOnceItsSlidesAreInvestigated()
+    {
+        var app = new SlideApp(pause: false);
+        var next = 0;
+        var armed = false;
+        var (report, status) = await ExploreSlideAppAsync(app, () => app.MovedBefore(next++, 0), marker =>
+            {
+                // Between one slide's testing and the next slide's showing, the show is due to move.
+                armed = next > 0 && (marker.Contains(": investigating Screen 1, slide show 1, slide ", StringComparison.Ordinal) ||
+                    (marker.StartsWith("Recorder screen investigation ", StringComparison.Ordinal) ?
+                        marker.Contains(": ended.", StringComparison.Ordinal) : armed));
+            },
+            on =>
+            {
+                // As TalkBack is turned off before the next slide is shown, the show moves by itself to that slide.
+                if (!on && armed && next < 3)
+                {
+                    armed = false;
+                    app.MovedBefore(next++, 0);
+                }
+            });
+
+        var notes = report.Graph!.Home.SlideShowNotes;
+        Assert.True(report.Graph.Slides.All(slide => slide.Progress == AndroidScreenProgress.Investigated), status);
+        Assert.True(notes.Any(line => line.StartsWith("Once its slides were investigated, the recorder tapped \"Previous slide\" to check " +
+            "whether it steps them", StringComparison.Ordinal)), status);
+        Assert.True(notes.Any(line => line.StartsWith("Once its slides were investigated, the recorder tapped \"Next slide\" to check " +
+            "whether it steps them", StringComparison.Ordinal)), status);
+        Assert.Contains("When the recorder showed its slides, or tapped its step controls once they were investigated, a tap on " +
+            "\"Previous slide\" and \"Next slide\" moved it to another slide (observation from the picture).", notes);
+        Assert.False(notes.Any(line => line.Contains("was not confirmed", StringComparison.Ordinal)), status);
+        Assert.False(notes.Any(line => line.Contains("would move it anyway", StringComparison.Ordinal)), status);
     }
 
     /// <summary>

@@ -8,6 +8,23 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Confirming slide show step controls
+
+- Once all a slide show's slides are investigated, each control taken
+  to step the show that no tap of the recorder's has yet been seen to
+  step it with is tapped on its own, with the same rules as a tap to
+  show a slide: it steps the show only when the area starts to change
+  within 1 s of the tap, the show's own timing does not explain the
+  change, and the area ends on a different kept slide. A held show is
+  tapped before it is started again. A show free to move whose own
+  timing is known is tapped just after its own move, so a change
+  within 1 s of the tap comes too soon for its own timing. A control
+  is tapped at most twice, the second time only when the first left it
+  unclear. Before, a show free to move could come round by itself to
+  each slide while the recorder got ready to look, so no slide needed
+  a step tap and the report said only that the controls were not
+  confirmed.
+
 ### Pause check wording
 
 - A pause check's tap is checked against every moving item on the

@@ -1291,6 +1291,22 @@ from the plan listed at the end.
   exploration ends, from the run's final state, including taps on
   later routes back to a slide, and a control the parent suggested
   but the slide run dropped is said so.
+- **Confirming step controls (run 111122).** On the phone, the offer
+  pager, which has no pause control, came round by itself to each
+  slide while the recorder turned TalkBack off and waited for the
+  screen to settle, so no slide needed a step tap, and the report said
+  whether its step controls step it was not confirmed. Slides are
+  tested in the show's own order, so this can happen on any show free
+  to move. Now, once a show's slides are investigated, each step
+  control that no tap of the recorder's has yet been seen to step it
+  with gets a tap of its own, with the same rules as a tap to show a
+  slide. A held show is tapped before it is started again. A show free
+  to move whose own timing is known is tapped just after its own
+  move, once the area is still on a kept slide, so a change within 1
+  s of the tap comes too soon for its own timing. A control is tapped
+  at most twice, the second time only when the first left it unclear.
+  The report notes each such tap, and its step controls lines say the
+  result came from showing the slides or from these taps.
 - **Tests.** `AndroidNavigationGraphTests` covers slide nodes, their
   names, routes through Show and Leave steps and the report lines.
   An exploration test walks a show of three slides with Previous,
