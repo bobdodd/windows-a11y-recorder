@@ -144,7 +144,7 @@ public sealed class AndroidScrollContainersTests
     public void AContainerThatCannotBeFoundAgainIsNotAScroll()
     {
         var before = List(("Alpha", 200));
-        var after = before.Select(node => node.Index == 1 ? node with { Bounds = new(0, 0, 300, 900) } : node).ToArray();
+        var after = before.Select(node => node.Index == 1 ? node with { ClassName = "android.widget.GridView" } : node).ToArray();
 
         var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
 

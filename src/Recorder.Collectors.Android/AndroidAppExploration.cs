@@ -67,6 +67,15 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
     /// input was planned from; null when the screen was not investigated again.
     /// </summary>
     public AndroidProposalTreeReport? Rematch { get; init; }
+
+    /// <summary>
+    /// The screen's map, made by scrolling its main container to its end and back before the model read the screen;
+    /// null when the recorder could not scroll.
+    /// </summary>
+    public AndroidScreenMap? Map { get; init; }
+
+    /// <summary>True when mapping ended the visit before any testing input: the phone left the screen, was touched, or the run was stopped.</summary>
+    public bool MappingStopped => Map?.End is AndroidMapEnd.LeftScreen or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually;
 }
 
 public sealed record AndroidAppExplorationReport(string Status, AndroidNavigationGraph? Graph,
@@ -167,7 +176,7 @@ public sealed partial class AndroidInteractionExploration
                         navigator.Unconfirm(unconfirmedOnSlide);
                     }
                     if (screen.Relation == AndroidScreenRelation.Overlay && screen.OutsideTap is null && visit.Input?.Appeared is null &&
-                        navigator.Unconfirmed is null)
+                        navigator.Unconfirmed is null && !visit.MappingStopped)
                     {
                         await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: false,
                             token).ConfigureAwait(false);
@@ -298,6 +307,13 @@ public sealed partial class AndroidInteractionExploration
             restart ? " again from the start." : "."));
         AndroidScreenVisit visit;
         AndroidInvestigationInventory plan;
+        var within = screen.Relation == AndroidScreenRelation.Overlay ? screen.Panel : null;
+        if ((resume || restart) && earlier?.Map is { Scrolls: true })
+        {
+            // Testing starts from the start, where mapping left the screen; a route back can leave it part way down.
+            marker($"Recorder app exploration {tag}: scrolling {screen.Name} back to the start; this input is setup, not test evidence.");
+            current = await ToStartAsync(current, within, token).ConfigureAwait(false);
+        }
         if (restart)
         {
             // The model's proposals from the first visit are matched to the screen again; the model is not asked again.
@@ -315,8 +331,23 @@ public sealed partial class AndroidInteractionExploration
         }
         else if (!resume)
         {
+            // Mapped before the model reads it, so the model and the tests start from the top of its content.
+            marker($"Recorder app exploration {tag}: mapping {screen.Name} by scrolling; this input is setup, not test evidence.");
+            var (map, mapped) = await MapAsync(current, within, screen.Name, progress, token).ConfigureAwait(false);
+            current = mapped;
+            if (map is not null)
+            {
+                marker($"Recorder app exploration {tag}: mapped {screen.Name}, {map.Segments.Count} segments, {map.Steps.Count} inputs; " +
+                    $"ended: {map.End}.");
+            }
+            if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually })
+            {
+                graph.Finish(screen, partly: true, note: map.End == AndroidMapEnd.StoppedManually ?
+                    "exploration was stopped manually while the screen was being mapped" : "mapping it stopped early; see its section");
+                return new(screen, new AndroidScreenDiscovery(null, null, map.Summary)) { Map = map, InputUnavailable = map.Summary };
+            }
             var found = await discover(current, token).ConfigureAwait(false);
-            visit = new(screen, found with { Frame = current.Frame });
+            visit = new(screen, found with { Frame = current.Frame }) { Map = map };
             if (found.Proposals is not { Count: > 0 } proposals || found.Tree is null)
             {
                 graph.Finish(screen, partly: found.Problem is not null, note: found.Problem is null ? null : "model discovery did not complete");

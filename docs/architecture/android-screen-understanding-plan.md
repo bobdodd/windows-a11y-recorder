@@ -1588,6 +1588,68 @@ and changes no run: nothing calls it yet.
   recorder's side is covered by unit tests; no phone run uses it until
   the mapping slice.
 
+### As built: slice 2, mapping the whole screen (2026-12-06)
+
+Slice 2 is step 2. Explore app maps each screen on its first visit,
+before any testing input, in `AndroidScreenMapping.cs`. Mapping input is
+setup, not test evidence: a marker before and after it says so, and the
+report lists it under its own heading.
+
+- **Three phases.** The main container is first stepped back until a
+  step does not move it, because a screen can be first seen part way
+  down; where that ends is the screen's start. It is then stepped
+  forward until a step does not move it, or moves it but brings no
+  words not seen before. Last, it is stepped back until the first
+  segment's items are where they were. Finding the start first means a
+  list that comes round is never stepped back for ever: a step back must
+  also bring something new, or the stepping back ends there and the map
+  says no start was found.
+- **One step.** The step sends the container's own forward or backward
+  action, or the plain one when it lists neither, since an app can act
+  on an action it does not declare. The recorder waits for the
+  container's picture to settle and reads a tree taken after that
+  picture. When the picture keeps changing, as with a slide show inside
+  the container, it reads the tree after the motion settle time and the
+  step says so. The step is judged by slice 1's check, not by Android's
+  answer. When it is not seen to move, the slow drag is tried: from
+  three quarters to one quarter of the container's length, at the place
+  across it that crosses the fewest touchable controls not inside it,
+  avoiding anything drawn over it. The container is named afresh from
+  each tree, so a bar that collapses as the list scrolls does not lose
+  it.
+- **No limits, only guards.** There is no page limit. Forward mapping
+  ends at the end of the content, at a step that brings nothing new, or
+  at Stop exploration. The way back ends at the start, at a step that
+  does not move, or once it has taken more steps than the way there.
+  Mapping stops, with no testing input, when another window or app comes
+  to the front, on physical phone input, when the container is lost, or
+  when the phone app does not answer within 5 seconds.
+- **Testing.** The screen is tested from its start, from a tree read
+  after mapping. A later visit to the same screen steps its container
+  back to the start the same way before its input. The report gives
+  the map's summary and every step: its purpose, the input, Android's
+  answer, what the trees showed, and the tree and frame it was judged
+  on. The summary for the run says how many segments each screen was
+  mapped in.
+- **Limits of this slice.** Only the main container is mapped; sideways
+  rows and containers inside others are counted in the map but not
+  mapped yet. Testing still covers only the first segment, at the start;
+  the segments below it are mapped but not tested. An endless list,
+  and a canvas whose picture keeps changing as it scrolls, are mapped
+  until the tester selects Stop exploration; recognising an endless
+  list by its content is slice 3. The slow drag runs only when
+  TalkBack's touch exploration is off; otherwise the step reports why
+  it was not sent. A drag down at the top of a list can start a pull to
+  refresh in some apps; the steps record what the trees showed, and no
+  refresh is detected yet. The single-screen Investigate window does not
+  map; only Explore app does.
+- **Tests.** Unit tests drive a simulated list through the whole map:
+  a long list to its end and back, a container that accepts the action
+  but moves only by the drag, a list that comes round, a screen first
+  seen part way down, no container, another app in front, physical
+  input, Stop, and Explore app testing a mapped screen from its start.
+  Not yet tested on a phone.
+
 ### Fixture
 
 A Long Screen Fixture with:

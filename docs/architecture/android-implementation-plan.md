@@ -1190,7 +1190,14 @@ slice's full test goes into a validation plan,
   positions, class, view id and bounds, and one slow drag held before
   lifting, with the recorder's search for scrolling containers and its
   check, from the trees, that a step moved the content
-  (`AndroidScrollContainers.cs`); no run uses them yet.
+  (`AndroidScrollContainers.cs`).
+  Its second slice maps each screen on Explore app's first visit before
+  any testing input: the main container is stepped back to its start,
+  forward until a step does not move it or brings nothing new, and back
+  to the start, with the slow drag tried when the action is not seen to
+  move it, and the screen is then tested from its start
+  (`AndroidScreenMapping.cs`). Mapping input is setup, not test
+  evidence; only the first segment is tested so far.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

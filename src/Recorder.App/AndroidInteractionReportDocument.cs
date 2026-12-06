@@ -108,7 +108,7 @@ internal static class AndroidInteractionReportDocument
             var headline = summary.Headline.EndsWith(AndroidInvestigationSummary.ListedBelow, StringComparison.Ordinal) ?
                 summary.Headline[..^AndroidInvestigationSummary.ListedBelow.Length] + "See its section for which methods did not verify them." :
                 summary.Headline;
-            lines.Add($"{name}: {headline}" + (visit.Interrupted is null ? "" :
+            lines.Add($"{name}: {headline}" + MapNote(visit) + (visit.Interrupted is null ? "" :
                 " A window that appeared without input interrupted the first investigation, so the screen was investigated again from the start."));
         }
         if (lines.Count > 0)
@@ -152,6 +152,10 @@ internal static class AndroidInteractionReportDocument
         return blocks;
     }
 
+    /// <summary>For the summary: how far the screen was mapped by scrolling, when it scrolled.</summary>
+    private static string MapNote(AndroidScreenVisit visit) => visit.Map is { Scrolls: true } map ?
+        $" Mapped by scrolling in {(map.Segments.Count == 1 ? "1 segment" : $"{map.Segments.Count} segments")}; only the first screen was tested." : "";
+
     /// <summary>One screen's or slide's section in an exploration report, with its heading at the given level.</summary>
     private static void ComposeVisit(InvestigationReport blocks, AndroidScreenVisit visit, int level)
     {
@@ -177,6 +181,16 @@ internal static class AndroidInteractionReportDocument
             else
             {
                 blocks.Heading(level, $"{visit.Screen.Name}: {visit.Screen.Label}");
+            }
+            if (visit.Map is { } map)
+            {
+                // Mapping came before the model read the screen, so its section comes first.
+                blocks.Heading(level + 1, "Screen map");
+                blocks.Paragraph(map.Summary);
+                if (map.Steps.Count > 0)
+                {
+                    blocks.List(map.Lines());
+                }
             }
             if (visit.Interrupted is { } first)
             {

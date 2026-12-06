@@ -62,9 +62,12 @@ internal static class AndroidScrollContainers
     /// The window's containers, in the window's order: every node on screen
     /// that Android marks scrollable or that offers a scroll action. The main
     /// container is the largest on screen that is inside no other and does not
-    /// scroll only sideways; the others are mapped separately.
+    /// scroll only sideways; the others are mapped separately. With
+    /// <paramref name="within"/>, as a panel drawn over another screen, only
+    /// containers mostly inside it are counted: the others belong to the
+    /// screen behind.
     /// </summary>
-    internal static IReadOnlyList<AndroidScrollContainer> Find(IReadOnlyList<AndroidTreeNode> nodes)
+    internal static IReadOnlyList<AndroidScrollContainer> Find(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds? within = null)
     {
         var byIndex = nodes.ToDictionary(node => node.Index);
         var children = Children(nodes);
@@ -75,7 +78,8 @@ internal static class AndroidScrollContainers
             var actions = node.Actions.Select(action => ScrollActions.TryGetValue(action.Id, out var known) ? known : (AndroidScrollAction?)null)
                 .OfType<AndroidScrollAction>().Distinct().ToArray();
             if ((!node.Scrollable && actions.Length == 0 && !node.Actions.Any(action => action.Id == ScrollToPositionId)) ||
-                !node.VisibleToUser || Area(node.Bounds) == 0)
+                !node.VisibleToUser || Area(node.Bounds) == 0 ||
+                within is { } area && Area(Intersect(node.Bounds, area)) * 2 < Area(node.Bounds))
             {
                 continue;
             }
@@ -117,8 +121,13 @@ internal static class AndroidScrollContainers
         return new(path, node.ClassName, node.ViewId, node.Bounds);
     }
 
-    /// <summary>The node at the target's path, when it still has the target's class, view id and bounds.</summary>
-    internal static AndroidTreeNode? Locate(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target)
+    /// <summary>
+    /// The node at the target's path, when it still has the target's class,
+    /// view id and bounds. Without <paramref name="exactBounds"/>, its bounds
+    /// may differ, as a list's do when a bar above it collapses as it scrolls;
+    /// the companion still acts only on a node with the bounds it is sent.
+    /// </summary>
+    internal static AndroidTreeNode? Locate(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target, bool exactBounds = true)
     {
         var children = Children(nodes);
         var node = nodes.FirstOrDefault(node => node.Parent is null);
@@ -133,7 +142,7 @@ internal static class AndroidScrollContainers
         }
         return node is not null && node.ClassName == target.ClassName &&
             string.IsNullOrEmpty(node.ViewId) == string.IsNullOrEmpty(target.ViewId) &&
-            (string.IsNullOrEmpty(target.ViewId) || node.ViewId == target.ViewId) && node.Bounds == target.Bounds
+            (string.IsNullOrEmpty(target.ViewId) || node.ViewId == target.ViewId) && (!exactBounds || node.Bounds == target.Bounds)
             ? node : null;
     }
 
@@ -209,6 +218,9 @@ internal static class AndroidScrollContainers
 
     private static bool Overlap(int start1, int end1, int start2, int end2) => Math.Min(end1, end2) > Math.Max(start1, start2);
 
+    internal static AndroidNodeBounds Intersect(AndroidNodeBounds a, AndroidNodeBounds b) =>
+        new(Math.Max(a.Left, b.Left), Math.Max(a.Top, b.Top), Math.Min(a.Right, b.Right), Math.Min(a.Bottom, b.Bottom));
+
     internal static long Area(AndroidNodeBounds box) =>
         Math.Max(0L, box.Right - box.Left) * Math.Max(0L, box.Bottom - box.Top);
 }
@@ -239,8 +251,8 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     internal static AndroidScrollMovement Compare(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after,
         AndroidScrollTarget container)
     {
-        var first = AndroidScrollContainers.Locate(before, container);
-        var second = AndroidScrollContainers.Locate(after, container);
+        var first = AndroidScrollContainers.Locate(before, container, exactBounds: false);
+        var second = AndroidScrollContainers.Locate(after, container, exactBounds: false);
         if (first is null || second is null)
         {
             return new(false, 0, 0, 0, 0, 0, 0);
@@ -263,6 +275,36 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         var agreeing = pairs.Count(pair => Math.Abs(pair.After.Bounds.Left - pair.Before.Bounds.Left - shiftX) <= 2 &&
             Math.Abs(pair.After.Bounds.Top - pair.Before.Bounds.Top - shiftY) <= 2);
         return new(true, pairs.Length, agreeing, shiftX, shiftY, arrived, left);
+    }
+
+    /// <summary>
+    /// Every item with words of its own wholly inside the container on screen,
+    /// repeated words included, keyed by class, view id, text and description:
+    /// what a step must add to for it to bring anything new. Empty when the
+    /// container is not found.
+    /// </summary>
+    internal static HashSet<(string?, string?, string?, string?)> Words(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget container)
+    {
+        var words = new HashSet<(string?, string?, string?, string?)>();
+        if (AndroidScrollContainers.Locate(nodes, container, exactBounds: false) is not { } found)
+        {
+            return words;
+        }
+        var inside = new HashSet<int> { found.Index };
+        foreach (var node in nodes.OrderBy(node => node.Index))
+        {
+            if (node.Parent is not { } parent || !inside.Contains(parent))
+            {
+                continue;
+            }
+            inside.Add(node.Index);
+            if (node.VisibleToUser && Inside(node.Bounds, found.Bounds) &&
+                !(string.IsNullOrWhiteSpace(node.Text) && string.IsNullOrWhiteSpace(node.ContentDescription)))
+            {
+                words.Add((node.ClassName, node.ViewId, node.Text, node.ContentDescription));
+            }
+        }
+        return words;
     }
 
     /// <summary>
@@ -320,7 +362,7 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
 }
 
 /// <summary>What a scroll step did, from Android's answer and from what the trees and picture show.</summary>
-internal enum AndroidScrollOutcome
+public enum AndroidScrollOutcome
 {
     /// <summary>The companion did not send the action, so there is nothing to judge.</summary>
     NotSent,

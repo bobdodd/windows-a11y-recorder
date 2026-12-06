@@ -89,6 +89,8 @@ public sealed partial class AndroidInteractionExploration
         _quietWatch = TimeSpan.FromSeconds(5);
         _speech = talkBack is null ? null : talkBack.RecentSpeech;
         _requestTrees = async cancellation => await companion.RequestAccessibilityTreesAsync(cancellation).ConfigureAwait(false);
+        _scroll = companion.ScrollAsync;
+        _drag = companion.DragAsync;
     }
 
     internal AndroidInteractionExploration(AndroidLivePreview preview, AndroidLiveTree tree, AndroidTalkBackSignals signals,

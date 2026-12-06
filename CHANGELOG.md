@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3 slice 2: mapping the whole screen
+
+- Explore app now maps each screen on its first visit, before any
+  testing input. The main scrolling container is stepped back to its
+  start, since a screen can be first seen part way down, then forward
+  until a step does not move it or brings nothing new, then back to the
+  start. Each step sends the container's scroll action and, when the
+  trees and pictures do not show the content moving, a slow drag. There
+  is no page limit; an endless list is mapped until Stop exploration.
+- Mapping stops with no testing input when another window or app comes
+  to the front, on physical phone input, or when the phone app does not
+  answer. Markers and the report say mapping input is setup, not test
+  evidence. The report gives a Screen map section for each mapped screen
+  with every step and what the trees showed.
+- The screen is then tested from its start. Only the first segment is
+  tested so far, only the main container is mapped, and the slow drag
+  runs only when TalkBack's touch exploration is off. The single-screen
+  Investigate window does not map. Not yet tested on a phone; the phone
+  app must be protocol 13, which the installer bundles.
+
 ### Stage 3 slice 1: scroll actions and the movement check
 
 - Companion protocol 13. The phone app can send one accessibility
