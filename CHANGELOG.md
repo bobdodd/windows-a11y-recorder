@@ -26,6 +26,20 @@ Changes on `main` since 1.1.0, not yet released.
   with Android's reported scroll distance used only to check it or
   when no item matches. A collection's size does not end mapping on its
   own.
+- An endless list is told apart by what keeps arriving, not by its
+  length: each step brings items of shapes mapped already with new
+  text, and the list grows as its end is reached. The model is asked
+  about the segment pictures only when the tree shows that, or when the
+  list's items are not in the tree. A list judged endless stops being
+  mapped once a step brings no new kind of item, every kind mapped is
+  tested, and content after it, such as a footer, is listed for review.
+  A list that comes round to its start is mapped once.
+- A slide show or other moving content on a long screen is found by
+  watching each segment. When the screen's edge or a fixed bar cuts it
+  off, the screen is scrolled so its whole area, and its controls where
+  they fit, are on the screen, checked by the tree and the picture,
+  before it is watched and its slides are tested. The scroll position
+  becomes part of the route to each slide.
 
 ### Confirming slide show step controls
 

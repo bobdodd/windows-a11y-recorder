@@ -1419,11 +1419,54 @@ them, and the first carousel is moving again at the end.
      that bounces. The collection's size, where Android gives one, is
      reported, but is not taken as the end of the content on its own.
    - A list that keeps loading more items, such as an endless feed, is
-     mapped until Stop exploration is selected. The report gives what
-     was mapped and tested, with the screen marked partly mapped and
-     stopped manually.
+     told apart by what keeps arriving, not by its length (step 3).
+     One that is not told apart is mapped until Stop exploration is
+     selected. The report then gives what was mapped and tested, with
+     the screen marked partly mapped and stopped manually.
    - Mapping inputs are setup, not test evidence.
-3. **Stitch.**
+3. **Endless lists, by content pattern.** No length marks a list as
+   endless: a long catalogue ends, and an endless feed can be short
+   when it starts. What marks it is that each step brings more of the
+   same kinds of item, and that the list grows as its end is reached.
+   - **Evidence from the tree.** After a step, the items it brought
+     are compared with the items mapped already: each item's shape
+     (class, view id, and the classes and order of its children, as in
+     the screen's shape) and its text. A step whose new items all have
+     shapes seen before, with different text, brings more of the same
+     kinds. Growth is any of: the container's reported item count or
+     scroll range rising after it had reached its end, an item that
+     appears at the end and gives way to more items, as a loading
+     indicator does, or new items arriving with no input after a step
+     ends.
+   - **A list that comes round again.** When the items a step brings
+     have the shapes and the text of items mapped already, in the same
+     order, the list has come back to its start, as a looping list
+     does. Mapping is then complete; it is reported as a list that
+     repeats, with where it came round (observation from the tree).
+   - **Model help.** When the tree shows more of the same kinds and
+     growth, or when the container's items are not in the tree, as in
+     web content, Flutter or a canvas, the model is asked about the
+     segment pictures mapped so far: whether the list keeps loading
+     more items of the same kinds, which kinds of item it holds, and
+     whether any segment shows content of another kind after the list,
+     such as a footer. It is asked only then, not on every screen, and
+     its answer is inference, reported as the model's.
+   - **What follows.** A list judged endless, by the tree and the model
+     agreeing, or by the model where the tree has no items, stops
+     being mapped once a step brings no kind of item not mapped
+     already: further steps would bring nothing new to test, so this
+     is a no-progress stop, not a length limit. Every kind of item
+     mapped is tested; items past the mapped part are not, and the
+     report says why. When the tree and the model disagree, mapping
+     goes on as for any list, with both answers reported.
+   - **Report.** The list is named as loading more as it is scrolled,
+     with the evidence for it and its status: the shapes and growth
+     seen (observation), the model's judgement (inference), and the
+     kinds of item mapped. Content the model saw after the list, or
+     that the tree places after it, which a user who scrolls may not
+     reach while more items keep loading first, is listed for review
+     (inference).
+4. **Stitch.**
    - Items are matched across segments by window, class, resource name,
      text, description and order in the container.
    - The offset comes from the shift of matched items. Android's
@@ -1435,15 +1478,18 @@ them, and the first carousel is moving again at the end.
      from the segment it was seen in.
    - Nodes that do not move across segments, such as a top bar or a
      bottom bar, are kept once and marked fixed.
-4. **Vision.** The model runs once per segment, because each is a
+5. **Vision.** The model runs once per segment, because each is a
    phone-sized picture. Proposals are then matched to the stitched tree
    and duplicates in overlaps are merged.
-5. **Testing the complete screen.**
+6. **Testing the complete screen.**
    - **TalkBack swipe and Tab:** these move into content that is off
      screen, and the app scrolls. The stop guard allows scrolling in
      the mapped container. The passes have no step limits (removed
      2026-12-04): swipes and Tabs run until they wrap or end, with the
-     guards that end a pass making no progress. A target reached after
+     guards that end a pass making no progress. In a list judged
+     endless (step 3), a pass that has gone past the mapped part
+     reaches only more of the kinds of item tested already, which is
+     no progress, so it ends there, with a note. A target reached after
      scrolling is reported as such.
    - **Explore by Touch and direct touch:** these reach only what is on
      screen. The recorder scrolls each segment into view, checks it
@@ -1452,14 +1498,48 @@ them, and the first carousel is moving again at the end.
    - **Returning to the start:** before each method and at the end, the
      recorder scrolls back to the start and checks the first segment
      against the map. Back is never used for this.
-6. **New checks, from bounds and the tree:**
+7. **Moving content on a long screen.** A slide show, carousel or other
+   moving content can sit anywhere on a long screen, and can be cut by
+   the top or bottom of the screen, or by a fixed bar, at the place
+   the screen was first seen or at any step of the map.
+   - **Finding it.** Each segment, once settled, is watched as the first
+     screen is, for the quiet watch's 5 s, so moving content past the
+     first screen is found, and its pictures are not taken as scrolling
+     or as a failed stitch. Moving areas are left out of the picture
+     match that places a segment.
+   - **Cut off.** An area is cut off when its tree bounds, or its moving
+     area in the picture, meet the edge of the screen or a fixed bar,
+     or when Android reports part of its content not visible on screen.
+     Its controls, such as pause, previous and next, are found as in
+     stage 1a, and may be off the screen too.
+   - **Bringing it into view.** Before the show is watched, its pause
+     check is made and its slides are shown and tested, the recorder
+     scrolls the screen so the show's whole area, and its controls
+     where they fit with it, are on the screen and clear of fixed bars.
+     It asks Android to show the show's node on screen first, then
+     scrolls by the distance needed, measured from the map, with the
+     slow swipe as the fallback. As for any scroll, Android's answer is
+     not trusted: the tree bounds and the picture must show the whole
+     area on screen before testing goes on.
+   - **When it cannot all be shown.** When the show and its controls do
+     not fit on the screen together, the show's area is shown whole and
+     the screen is scrolled to each control in turn when it is tapped,
+     then back, with the show checked by its picture each time. When
+     the area itself does not fit, it is tested in the best place found
+     and the report says which part was off the screen (observation
+     from the bounds and the picture).
+   - **Routes.** The scroll position the show was tested at is part of
+     the route to each of its slides, so a return to a slide scrolls
+     there before showing it. Slides keep their stage 2 identity as
+     children of the long screen.
+8. **New checks, from bounds and the tree:**
    - TalkBack or Tab focus on an item mostly covered by a fixed bar
      (focus hidden behind a fixed bar);
    - content reached by scrolling and touch but never by swipe or Tab;
    - a scrolling container with no scroll actions;
    - a list with no collection information, so TalkBack cannot say an
      item's position in the list.
-7. **Screen identity.** Mapping never makes new screen nodes. The
+9. **Screen identity.** Mapping never makes new screen nodes. The
    stitched tree's shape becomes the screen's shape.
 
 ### Fixture
@@ -1470,13 +1550,23 @@ A Long Screen Fixture with:
 - a recycling list of 50 items;
 - a top bar and a bottom bar that can cover focused items;
 - a sideways carousel;
-- a list that loads more items at its end.
+- a list that loads more items at its end, with content after it, such
+  as a footer, that more items keep pushing away;
+- a list that comes round to its start again;
+- a slide show with pause, previous and next controls, placed so the
+  first screen shows only part of it and its controls are below the
+  first screen.
 
 ### Done when
 
 Every target on the fixture is found. Each method's result is given
 for every target, focus hidden behind a bar is reported where the
-fixture has it, and every method ends back at the start.
+fixture has it, and every method ends back at the start. The list that
+loads more is reported as such, with its evidence, and the content
+after it is listed for review; the list that comes round is mapped
+once. The slide show cut by the first screen is scrolled whole into
+view before it is watched, its pause check is made and each of its
+slides is tested.
 
 ## Stage 4: project description and screen understanding
 
