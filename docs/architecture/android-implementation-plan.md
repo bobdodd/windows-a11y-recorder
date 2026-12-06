@@ -1179,6 +1179,12 @@ slice's full test goes into a validation plan,
   stops on nodes Android reports as not visible on screen count as
   stops and are listed for review (`AndroidQuietWatch.cs`,
   `AndroidSwipeInvestigation.cs`, `AndroidInvestigationSummary.cs`).
+  Stage 3 of that plan, scrolling, has its fixture built ahead of any
+  recorder code: the separate long screen fixture app
+  (`android/long-screen-fixture/README.md`), a page several screens
+  long under fixed bars with a sideways row of cards and a slide show
+  cut by the first screen, and screens with a recycling list, a feed
+  that loads more without end and a list that comes round.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

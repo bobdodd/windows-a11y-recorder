@@ -1557,6 +1557,24 @@ A Long Screen Fixture with:
   first screen shows only part of it and its controls are below the
   first screen.
 
+Built as the separate Long Screen Fixture app
+(`android/long-screen-fixture/README.md`, 2026-12-06), before any stage
+3 recorder code. Its long page holds 34 controls under fixed top and
+bottom bars that the content scrolls behind, a row of eight cards that
+scrolls sideways, and a slide show sized and placed from the space
+between the bars, so on any phone the first screen shows only the top
+of its card and none of its controls, yet the whole show fits once
+scrolled into view. It adds three faults for the new checks: a drawn
+control reached by touch only, hidden from accessibility services and
+keyboard focus; a box that scrolls by touch with no scroll actions; and
+a list of plain rows with no collection information. Its other screens
+are a recycling list of 50 products, a feed of three item kinds in a
+repeating order that loads 10 more after a 1.5 second loading row,
+without end, ahead of a footer, and a list of seven colour cards that
+repeat without end. The lists are framework `ListView`s, because the
+fixture build has no androidx libraries; a `RecyclerView` or Compose
+list is not covered.
+
 ### Done when
 
 Every target on the fixture is found. Each method's result is given

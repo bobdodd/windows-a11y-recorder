@@ -8,6 +8,31 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Long Screen Fixture
+
+- A new fixture app for stage 3, scrolling, built before any stage 3
+  recorder code: `android/long-screen-fixture`, built with
+  `scripts/Build-CompanionApp.ps1 -App long-screen-fixture`. It
+  contains synthetic data only, requests no permissions and is separate
+  from the other fixture apps, so their expected results are unchanged.
+- Its long page holds 34 controls of mixed kinds under fixed top and
+  bottom bars that the content scrolls behind, so a focused item can be
+  covered; a row of eight cards that scrolls sideways; and a slide show
+  that moves by itself, sized and placed from the space between the bars
+  so the first screen shows only the top of its card and none of its
+  pause, previous and next controls, while the whole show fits once
+  scrolled into view.
+- Deliberate faults for the new checks: a drawn control reached only by
+  touch, hidden from accessibility services and keyboard focus; a box
+  that scrolls by touch with no scroll actions; and a list of plain rows
+  with no collection information.
+- Three more screens: a recycling list of 50 products; a feed of three
+  item kinds in a repeating order that loads 10 more after a 1.5 second
+  loading row, without end, ahead of a footer it keeps pushing away; and
+  a list of seven colour cards that repeat without end. The lists are
+  framework `ListView`s, because the fixture build has no androidx
+  libraries.
+
 ### Stage 3 plan: scrolling limits and checks
 
 - Stage 3 of the screen understanding plan, scrolling, no longer has a

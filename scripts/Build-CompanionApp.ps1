@@ -54,6 +54,12 @@
     from android\dynamic-fixture, with the same pinned tools and its own
     key.
 
+    -App long-screen-fixture builds the long screen fixture app, a page
+    several screens long under fixed bars, with a row of cards that scrolls
+    sideways, a slide show low on the first screen and three list screens,
+    from android\long-screen-fixture, with the same pinned tools and its
+    own key.
+
     Runs on Windows PowerShell 5.1 and on PowerShell 7 on Windows or Linux.
 
     See docs\architecture\android-implementation-plan.md, part 0.
@@ -61,7 +67,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture", "navigation-fixture", "dynamic-fixture")] [string] $App = "companion",
+    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture", "navigation-fixture", "dynamic-fixture", "long-screen-fixture")] [string] $App = "companion",
     [string] $WorkFolder = "",
     [string] $DownloadFolder = "",
     [string] $SigningFolder = "",
@@ -151,6 +157,17 @@ $apps = @{
         Key         = "dynamic-fixture"
         Title       = "dynamic fixture app"
         DisplayName = "Windows A11y Recorder dynamic fixture"
+        MakeR       = $false
+    }
+    "long-screen-fixture" = @{
+        Source      = "long-screen-fixture"
+        WorkFolder  = "long-screen-fixture-app"
+        Package     = "io.github.bobdodd.a11yrecorder.longscreenfixture"
+        Apk         = "a11yrecorder-long-screen-fixture.apk"
+        Info        = "long-screen-fixture-app.txt"
+        Key         = "long-screen-fixture"
+        Title       = "long screen fixture app"
+        DisplayName = "Windows A11y Recorder long screen fixture"
         MakeR       = $false
     }
 }
