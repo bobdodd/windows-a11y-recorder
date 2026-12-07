@@ -1,3 +1,5 @@
+using Recorder.Contracts;
+
 namespace Recorder.Collectors.Android;
 
 public enum AndroidLivePreviewState
@@ -201,14 +203,16 @@ public sealed class AndroidLivePreview
 
     /// <summary>
     /// Starts following the quiet watch's moving items, each by the motion tiles of its area, for slide shows; replaces
-    /// any items followed before. Nothing is followed when there is no picture or no item.
+    /// any items followed before. Nothing is followed when there is no picture or no item. <paramref name="moves"/> gives
+    /// the moves input may cause over an item, for telling them from its own changes (see <see cref="AndroidSlideTracker"/>).
     /// </summary>
-    internal void TrackSlides(IReadOnlyList<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> items)
+    internal void TrackSlides(IReadOnlyList<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> items,
+        Func<IReadOnlyList<(long Time, AndroidNodeBounds Area)>>? moves = null)
     {
         lock (_gate)
         {
             _slides = Accepting && items.Count > 0 && _current.Frame is { PhoneNanoseconds: > 0 } frame ?
-                new(frame.Width, frame.Height, frame, items) : null;
+                new(frame.Width, frame.Height, frame, items, moves) : null;
         }
     }
 

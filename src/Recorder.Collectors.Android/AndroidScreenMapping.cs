@@ -105,6 +105,12 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// </summary>
     public string? WrongWay { get; init; }
 
+    /// <summary>
+    /// When the list moved on by itself after the recorder's setup steps back to the start, in words for manual review
+    /// (see the screen investigation's lists that moved on after input).
+    /// </summary>
+    public IReadOnlyList<string> RanOn { get; init; } = [];
+
     /// <summary>More about why mapping ended, when there is more to say.</summary>
     public string? Detail { get; init; }
 
@@ -341,6 +347,7 @@ public sealed partial class AndroidInteractionExploration
         (int X, int Y)? backShift = null;
         var rewound = 0;
         var repeating = false;
+        var ranOnList = new List<string>();
         string? wrongWay = null;
         var watch = new AndroidListWatch();
         AndroidScrollTarget? startTarget = null;
@@ -368,6 +375,7 @@ public sealed partial class AndroidInteractionExploration
                 return Finish();
             }
             (current, target, rewound, repeating, wrongWay) = (atTop.Current, atTop.Target, rewinding, noStart, wentWrong);
+            _setupStep = null;
             // The start is read from the tree that shows it settled: after a step that reached the edge, the tree read
             // once the motion settled.
             startTarget = Retarget(reference, target) ?? target;
@@ -457,6 +465,7 @@ public sealed partial class AndroidInteractionExploration
                 // not move, reaches the edge or moves the other way, or the way back has taken more steps than the way
                 // there, which is no progress.
                 progress?.Report($"Mapping {name}: scrolling back to the start.");
+                _setupStep = null;
                 var moves = 0;
                 var edge = false;
                 while (!AtStart(top, topPicture, current, target) && moves <= forwardMoves)
@@ -499,6 +508,10 @@ public sealed partial class AndroidInteractionExploration
             // The screen as testing will start from: read once more after the scrolling has ended.
             await _motionSettle(token).ConfigureAwait(false);
             current = Checked(Capture(), start);
+            if (forwardMoves > 0 && SetupRanOn(target, "mapping") is { } setup)
+            {
+                ranOnList.Add(setup);
+            }
         }
         catch (MapStop stop)
         {
@@ -518,7 +531,7 @@ public sealed partial class AndroidInteractionExploration
             return (new(end, described, segments, steps)
             {
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
-                NoStart = repeating, WrongWay = wrongWay, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
+                NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped
             }, current);
         }
@@ -599,13 +612,16 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
-    /// During testing, after input scrolled the mapped list: steps it back, as mapping did, until the items at the start
-    /// of testing are where they were, a step does not move it, or a step moves it but brings no words not seen since the
-    /// return began, as in a list that comes round. Each check is against <paramref name="start"/>, the screen as testing
-    /// began: the same window, and no physical input since. Returns the screen as it was left, settled, whether it is back
-    /// at the start, and how many inputs were sent.
+    /// During testing, after input scrolled the mapped list: steps it towards the start of testing, as mapping did, until
+    /// the items at the start of testing are where they were, a step does not move it, moves it the other way or reaches
+    /// the edge, or a step moves it but brings no words not seen since the return began, as in a list that comes round.
+    /// The way is forward when Android's first item in view, from the list's last scroll event, is before the one it was at
+    /// when testing began, and back otherwise, as when Android gives no item positions; once the way turns, the steps went
+    /// past the start, which whole steps cannot reach, so the return stops there. Each check is against
+    /// <paramref name="start"/>, the screen as testing began: the same window, and no physical input since. Returns the
+    /// screen as it was left, settled, whether it is back at the start, and how many inputs were sent.
     /// </summary>
-    internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay)> ListToStartAsync(
+    internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn)> ListToStartAsync(
         AndroidInteractionSnapshot current, AndroidInteractionSnapshot start, AndroidScrollTarget target, AndroidScrollAxis axis,
         CancellationToken token)
     {
@@ -615,9 +631,19 @@ public sealed partial class AndroidInteractionExploration
         var located = Retarget(current, target) ?? target;
         var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
         string? wrongWay = null;
+        var startAt = FirstInView(located, start.EventIndex);
+        _setupStep = null;
+        bool? way = null;
         while (!AtStart(startNodes, startPicture, current, located))
         {
-            var step = await StepAsync(current, located, axis, forward: false, steps, "back to the start", start, token).ConfigureAwait(false);
+            var forward = startAt is { } at && FirstInView(located, null) is { } inView && inView < at;
+            if (way is { } before && before != forward)
+            {
+                break;
+            }
+            way = forward;
+            var step = await StepAsync(current, located, axis, forward, steps,
+                forward ? "forward to the start of testing" : "back to the start", start, token).ConfigureAwait(false);
             if (step is null)
             {
                 break;
@@ -645,8 +671,37 @@ public sealed partial class AndroidInteractionExploration
         var now = Retarget(current, located) ?? located;
         // Testing needs the items where they were, since input goes to the places planned from the start of testing: at
         // the edge with the items elsewhere is not back.
-        return (current, AtStart(startNodes, startPicture, current, now), steps.Count, wrongWay);
+        return (current, AtStart(startNodes, startPicture, current, now), steps.Count, wrongWay,
+            steps.Count > 0 ? SetupRanOn(located, "return") : null);
     }
+
+    // The last setup step back to a start: the event cursor before it, its way, its number and what it was for.
+    private (long Cursor, bool Forward, int Number, string Purpose)? _setupStep;
+
+    /// <summary>
+    /// After the recorder's setup steps back to a start, and once the motion settled: when Android's scroll events from
+    /// the last step on, through the settled tree, showed the list's first item in view moving the other way from that
+    /// step, the list moved on with no further input, in words for manual review; null otherwise. The step may have reached
+    /// the start before the list moved on. <paramref name="label"/> says which steps these were.
+    /// </summary>
+    private string? SetupRanOn(AndroidScrollTarget target, string label)
+    {
+        if (_setupStep is not { } step || AndroidListMotion.WrongWay(Scrolls(step.Cursor, target), step.Forward) is not { } wrong)
+        {
+            return null;
+        }
+        return $"After the recorder's setup scroll {step.Purpose} ({label} step {step.Number}), the list moved on: {wrong}. A TalkBack " +
+            "or keyboard user can lose their place when a list moves on like this. Listed for manual review (observation from the " +
+            "events; the input was the recorder's setup scroll, not test input, and what in the app moved the list is not known).";
+    }
+
+    /// <summary>
+    /// Android's first item in view in the container, from its last scroll event with item positions, up to event index
+    /// <paramref name="through"/> or the latest; null when none was kept.
+    /// </summary>
+    private int? FirstInView(AndroidScrollTarget target, long? through) => _signals.ScrollsAfter(0)
+        .Where(entry => (through is null || entry.Index <= through) && IsScroll(entry, target) && AndroidListMotion.Positions(entry))
+        .Select(entry => (int?)entry.FromIndex).LastOrDefault();
 
     /// <summary>
     /// One step: the scroll action, then, when it is not seen to move the content, the slow drag. Null when the
@@ -667,6 +722,10 @@ public sealed partial class AndroidInteractionExploration
         if (result is null || steps.Count == first)
         {
             return result;
+        }
+        if (purpose.Contains("to the start", StringComparison.Ordinal))
+        {
+            _setupStep = (cursor, forward, steps.Count, purpose);
         }
         var scrolls = Scrolls(cursor, target).ToArray();
         var pulled = RestsPastRange(cursor, target, axis) ? null : AndroidListMotion.Pulled(scrolls, axis);

@@ -97,7 +97,8 @@ public sealed partial class AndroidInteractionExploration
             viewport.FollowedFrom(_preview.Current.Frame?.ShownPhoneNanoseconds ?? frame.ShownPhoneNanoseconds ?? frame.PhoneNanoseconds ?? 0,
                 inherited.Held);
             _preview.TrackSlides(inherited.Watch.SlideItems(frame.Width, frame.Height,
-                start.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)));
+                start.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)),
+                () => InputMoves(inherited.Watch, frame.Width, frame.Height));
         }
     }
 

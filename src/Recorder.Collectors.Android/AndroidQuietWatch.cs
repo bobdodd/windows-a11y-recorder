@@ -148,6 +148,14 @@ internal sealed class AndroidQuietWatch
 
     private readonly bool[] _behind = new bool[Tiles];
 
+    private readonly bool[] _scrollbar = new bool[Tiles];
+
+    /// <summary>
+    /// The strips along scrolling lists' edges that changed during the watch only as a scrollbar does (see
+    /// <see cref="ScrollbarStrip"/>): not items, but left out of picture comparisons as moving items are.
+    /// </summary>
+    public List<AndroidNodeBounds> Scrollbars { get; } = [];
+
     /// <summary>The bounds of the tiles in <see cref="BehindTiles"/>, left out of picture comparisons as moving items are.</summary>
     public AndroidNodeBounds? BehindBounds { get; private set; }
 
@@ -235,7 +243,8 @@ internal sealed class AndroidQuietWatch
     private AndroidNodeBounds PictureArea(Item item) => _picture is not { } picture || item.TileTimes.Count == 0 ? item.Bounds :
         Join(item.TileTimes.Keys.Select(tile => TileBounds(tile, picture.Width, picture.Height)).Append(item.Bounds));
 
-    private IEnumerable<AndroidNodeBounds> Behind() => (BehindBounds is { } bounds ? [bounds] : Array.Empty<AndroidNodeBounds>()).Concat(Margins);
+    private IEnumerable<AndroidNodeBounds> Behind() => (BehindBounds is { } bounds ? [bounds] : Array.Empty<AndroidNodeBounds>()).Concat(Margins)
+        .Concat(Scrollbars);
 
     /// <summary>The areas of items still changing at the period the watch saw, at phone time <paramref name="now"/>.</summary>
     public IReadOnlyList<AndroidNodeBounds> LiveAreas(long now) => Items
@@ -244,6 +253,10 @@ internal sealed class AndroidQuietWatch
     public bool[] AllTiles()
     {
         var tiles = (bool[])_behind.Clone();
+        for (var tile = 0; tile < Tiles; tile++)
+        {
+            tiles[tile] |= _scrollbar[tile];
+        }
         foreach (var item in Items)
         {
             for (var tile = 0; tile < Tiles; tile++)
@@ -268,10 +281,13 @@ internal sealed class AndroidQuietWatch
 
     /// <summary>
     /// Builds the watch from the starting snapshot, the snapshot at the end of the watch, the changes Android reported
-    /// after the start and the picture tiles' change times.
+    /// after the start and the picture tiles' change times. <paramref name="scrolls"/> are Android's scroll events kept,
+    /// from before the watch too, for telling a list's scrollbar from content that changes by itself (see
+    /// <see cref="ScrollbarStrip"/>).
     /// </summary>
     internal static AndroidQuietWatch Build(TimeSpan length, AndroidInteractionSnapshot start, AndroidInteractionSnapshot end,
-        (AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles)
+        (AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles,
+        IReadOnlyList<AndroidAccessibilityEvent>? scrolls = null)
     {
         var startPhone = start.Frame?.PhoneNanoseconds ?? 0;
         var endPhone = Math.Max(startPhone, end.Frame?.PhoneNanoseconds ?? startPhone);
@@ -416,8 +432,20 @@ internal sealed class AndroidQuietWatch
                     times[tile] = seen;
                 }
             }
+            var containers = AndroidScrollContainers.Find(start.App.Items?.Nodes ?? []);
             foreach (var region in Regions(unassigned))
             {
+                if (ScrollbarStrip(region, picture, containers, scrolls ?? [], startPhone, endPhone) is { } strip)
+                {
+                    // A list's scrollbar showing and fading after the list scrolled or changed: left out of the picture
+                    // check, as it shows again whenever the list moves, but not a change of the screen's own.
+                    foreach (var tile in strip)
+                    {
+                        watch._scrollbar[tile] = true;
+                    }
+                    watch.Scrollbars.Add(Join(strip.Select(tile => TileBounds(tile, picture.Width, picture.Height))));
+                    continue;
+                }
                 var bounds = region.Select(tile => TileBounds(tile, picture.Width, picture.Height))
                     .Aggregate((a, b) => new(Math.Min(a.Left, b.Left), Math.Min(a.Top, b.Top), Math.Max(a.Right, b.Right), Math.Max(a.Bottom, b.Bottom)));
                 var item = new Item(AndroidSelfChangeKind.Picture, Clip(bounds, window.Bounds)) { Moving = true };
@@ -444,9 +472,12 @@ internal sealed class AndroidQuietWatch
 
     /// <summary>
     /// Follows the watched nodes and regions after the watch: their text changes by Android's events, and their picture
-    /// by the tiles' change times, through phone time <paramref name="until"/>. Toasts and announcements are kept too.
+    /// by the tiles' change times, through phone time <paramref name="until"/>. Toasts and announcements are kept too. A
+    /// tile change that came with one of <paramref name="moves"/> after one of <paramref name="inputs"/> is not kept (see
+    /// <see cref="AndroidSlideTracker.Caused"/>).
     /// </summary>
-    public void Refresh((AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles, long until)
+    public void Refresh((AndroidAccessibilityEvent[] Events, bool Complete) changes, (int Width, int Height, long[][] Times)? tiles, long until,
+        IReadOnlyList<(long Time, AndroidNodeBounds Area)>? moves = null, IReadOnlyList<long>? inputs = null)
     {
         EventsComplete &= changes.Complete;
         foreach (var entry in changes.Events.Where(entry => entry.Index > _eventSeen))
@@ -475,7 +506,11 @@ internal sealed class AndroidQuietWatch
                     {
                         continue;
                     }
-                    var seen = picture.Times[tile].Where(time => time > _pictureSeen && time <= until && !Away(time)).ToArray();
+                    // A change that came with a move caused by input over the tile, such as the list scrolling under it or
+                    // TalkBack's focus outline crossing it, is the input's, not one of the item's own changes.
+                    var box = TileBounds(tile, picture.Width, picture.Height);
+                    var seen = picture.Times[tile].Where(time => time > _pictureSeen && time <= until && !Away(time) &&
+                        !(moves is not null && inputs is not null && AndroidSlideTracker.Caused(time, box, moves, inputs))).ToArray();
                     if (seen.Length == 0)
                     {
                         continue;
@@ -597,6 +632,67 @@ internal sealed class AndroidQuietWatch
             }
             last = time;
         }
+    }
+
+    /// <summary>
+    /// The picture tiles of a scrolling container's scrollbar strip, when every tile of <paramref name="region"/> lies in
+    /// it and Android reported the container scrolled with each of the region's changes during the watch: a thin strip
+    /// along the container's end edge (right, left for a right-to-left layout, or bottom for a horizontal list, about
+    /// 2.8% of the shorter picture side wide), where Android draws the scrollbar that shows when a list scrolls or its
+    /// content changes and fades a little later. A change is explained when a scroll event from the container came after
+    /// the region's change before it, from the tiles' whole kept history, and no later than half a second after it; or,
+    /// with no change before it, within half a second of it. A fade comes a second or more after the scroll that showed
+    /// the bar, with no scroll event of its own. Null otherwise, and the region is followed as content that changes by
+    /// itself: a strip that changes with no scroll before it, as content drawn along a list's edge can, is not a
+    /// scrollbar by this rule. Content that a list moves by scrolling itself changes more than this strip.
+    /// </summary>
+    internal static int[]? ScrollbarStrip(IReadOnlyList<int> region, (int Width, int Height, long[][] Times) picture,
+        IReadOnlyList<AndroidScrollContainer> containers, IReadOnlyList<AndroidAccessibilityEvent> scrolls, long startPhone, long endPhone)
+    {
+        if (region.Count == 0 || scrolls.Count == 0)
+        {
+            return null;
+        }
+        var all = Clusters(region.SelectMany(tile => picture.Times[tile])).ToArray();
+        var watched = all.Where(time => time > startPhone && time <= endPhone).ToArray();
+        if (watched.Length == 0)
+        {
+            return null;
+        }
+        var band = Math.Max(16, Math.Min(picture.Width, picture.Height) / 36);
+        foreach (var container in containers)
+        {
+            var box = container.Target.Bounds;
+            if (box.Right - box.Left < 3 * band || box.Bottom - box.Top < 3 * band)
+            {
+                continue;
+            }
+            var own = scrolls.Where(entry => entry.EventTypeName == AndroidTalkBackSignals.Scrolled && entry.Source is { } source &&
+                    source.ClassName == container.Target.ClassName &&
+                    AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(source.Bounds, box)) > 0)
+                .Select(entry => entry.ReceivedPhoneNanoseconds).ToArray();
+            if (own.Length == 0 || !watched.All(time => Array.FindLast(all, earlier => earlier < time) is var before &&
+                    own.Any(scroll => before > 0 ? scroll > before && scroll <= time + Cluster : Math.Abs(scroll - time) <= Cluster)))
+            {
+                continue;
+            }
+            var vertical = container.Axis != AndroidScrollAxis.Horizontal;
+            var horizontal = container.Axis != AndroidScrollAxis.Vertical;
+            AndroidNodeBounds[] strips =
+            [
+                .. vertical ? new AndroidNodeBounds[] { new(box.Right - band, box.Top, box.Right, box.Bottom), new(box.Left, box.Top, box.Left + band, box.Bottom) } : [],
+                .. horizontal ? new AndroidNodeBounds[] { new(box.Left, box.Bottom - band, box.Right, box.Bottom) } : [],
+            ];
+            foreach (var strip in strips)
+            {
+                var tiles = Enumerable.Range(0, Tiles).Where(tile => Overlap(TileBounds(tile, picture.Width, picture.Height), strip) > 0).ToArray();
+                if (region.All(tiles.Contains))
+                {
+                    return tiles;
+                }
+            }
+        }
+        return null;
     }
 
     /// <summary>The middle gap between changes, in seconds, or null with fewer than two.</summary>
@@ -835,6 +931,10 @@ internal sealed class AndroidQuietWatch
                 "from the windows and the tree)." : "") +
             (Margins.Count > 0 ? " This window's edge round its content, where it has no node, is left out of the picture check " +
                 "too, as the screen below shows through it there (inference from the windows and the tree)." : "") +
+            string.Concat(Scrollbars.Select(strip => $" A thin strip along the edge of a scrolling list, from {strip.Left},{strip.Top} to " +
+                $"{strip.Right},{strip.Bottom}, changed during the watch only after Android reported that the list scrolled, so it is " +
+                "taken to be the list's scrollbar showing and fading, not content changing by itself, and the strip is left out of the " +
+                "picture check (observation from the picture and the events; that it is the scrollbar is inference).")) +
             (EventsComplete ? "" : " Some of Android's change events were missed, so the list may be incomplete.");
         return new(seconds, items, summary)
         {
@@ -1030,13 +1130,29 @@ public sealed partial class AndroidInteractionExploration
             current = VerifyScope(viewport, start.Cursor, false, null, null)!;
         }
         var watch = AndroidQuietWatch.Build(_quietWatch, start, current, _signals.ChangesAfter(start.EventIndex),
-            _preview.TileChanges(current.Preview));
+            _preview.TileChanges(current.Preview), _signals.ScrollsAfter(0));
         viewport.SetWatch(watch);
         if (current.Frame is { } frame)
         {
             _preview.TrackSlides(watch.SlideItems(frame.Width, frame.Height,
-                current.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)));
+                current.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)),
+                () => InputMoves(watch, frame.Width, frame.Height));
         }
+    }
+
+    /// <summary>
+    /// The moves input can cause over moving items after the watch began, each with when Android sent it: TalkBack's focus
+    /// arriving at or leaving a node of the window, as the band round it where the outline is drawn, and a container of
+    /// the window scrolling, as its bounds. Whether one followed the recorder's input is judged where it is used.
+    /// </summary>
+    private IReadOnlyList<(long Time, AndroidNodeBounds Area)> InputMoves(AndroidQuietWatch watch, int width, int height)
+    {
+        var window = watch.Start.App.Window.Id;
+        var focus = _signals.FocusAfter(watch.Start.EventIndex).Where(entry => entry.WindowId == window && entry.Source is not null)
+            .Select(entry => (entry.ReceivedPhoneNanoseconds, AndroidPictureExclusion.Band(entry.Source!.Bounds, width, height).Outer));
+        var scrolls = _signals.ScrollsAfter(watch.Start.EventIndex).Where(entry => entry.WindowId == window && entry.Source is not null)
+            .Select(entry => (entry.ReceivedPhoneNanoseconds, entry.Source!.Bounds));
+        return focus.Concat(scrolls).ToArray();
     }
 
     /// <summary>Brings the watch up to date and returns the areas still changing at its period, for the picture check.</summary>
@@ -1047,7 +1163,8 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var now = current.Frame?.PhoneNanoseconds ?? 0;
-        watch.Refresh(_signals.ChangesAfter(viewport.Start.EventIndex), _preview.TileChanges(current.Preview), now);
+        watch.Refresh(_signals.ChangesAfter(viewport.Start.EventIndex), _preview.TileChanges(current.Preview), now,
+            InputMoves(watch, current.Frame?.Width ?? 0, current.Frame?.Height ?? 0), InputTimes());
         return watch.LiveAreas(now);
     }
 
@@ -1223,7 +1340,8 @@ public sealed partial class AndroidInteractionExploration
     {
         var current = _preview.Current;
         var now = current.Frame?.PhoneNanoseconds ?? watch.EndPhone;
-        watch.Refresh(_signals.ChangesAfter(watch.Start.EventIndex), _preview.TileChanges(current), now);
+        watch.Refresh(_signals.ChangesAfter(watch.Start.EventIndex), _preview.TileChanges(current), now,
+            InputMoves(watch, current.Frame?.Width ?? 0, current.Frame?.Height ?? 0), InputTimes());
         var pause = rows.Where(row => row.Candidate.Item.NodeIndex is not null &&
                 PauseWords.Any(word => (row.Candidate.VisionLabel ?? row.Candidate.Item.Label ?? "")
                     .Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(part => part.Trim('.', ',', '"').Equals(word, StringComparison.OrdinalIgnoreCase))))

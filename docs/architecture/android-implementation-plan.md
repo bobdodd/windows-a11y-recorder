@@ -1227,6 +1227,14 @@ slice's full test goes into a validation plan,
   ends at the edge, and a toast shown less than 4 seconds after another
   from the app is reported without being tied to the tap
   (`AndroidScreenMapping.cs`, `AndroidQuietWatch.cs`).
+  After phone run 115300, a thin strip along a list's edge that changes
+  only after the list scrolled is taken as its scrollbar, not a moving
+  item; a moving area's change that comes with a TalkBack focus move or
+  a list scroll after input is the input's, not a slide; the return to
+  where testing began steps forward or back by Android's first item in
+  view; and a list that moves on after the recorder's setup scroll back
+  is listed for manual review (`AndroidQuietWatch.cs`,
+  `AndroidSlideTracker.cs`, `AndroidScreenMapping.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

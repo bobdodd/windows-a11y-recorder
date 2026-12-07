@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes from phone run 115300
+
+- A picture region in a thin strip along a scrolling list's end edge,
+  whose every change in the quiet watch came after Android reported the
+  list scrolled, is taken as the list's scrollbar: it is not a moving
+  item, and the strip is left out of the picture check.
+- During testing, a change in a moving area that comes with a TalkBack
+  focus move or a list scroll over it, just after the recorder's input,
+  is not counted as the area's own change, and no slide is taken for it.
+- The return to where testing began steps forward or back, by Android's
+  first item in view, and stops when the way turns or there is no
+  progress.
+- A list that moves on by itself after the recorder's setup scroll back
+  to the start, in mapping or a return, is listed for manual review
+  with Android's events.
+
 ### Stage 3: fixes from phone run 111207
 
 - A step counts as a pull past the edge only when the list's last

@@ -728,6 +728,64 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.False(map.BackAtStart);
         Assert.Contains($"Step {map.Steps.Count}, back to the start, moved the list the other way", map.Summary);
         Assert.Contains("so the way back stopped there.", map.Summary);
+        // The list moving on after the recorder's own setup scroll is listed for manual review, with the events.
+        var ranOn = Assert.Single(map.RanOn);
+        Assert.StartsWith($"After the recorder's setup scroll back to the start (mapping step {map.Steps.Count}), the list moved on: " +
+            "Android's scroll events ", ranOn);
+        Assert.Contains("going from position 14 to position 22 in its item order, the other way from the step.", ranOn);
+        Assert.Contains("the input was the recorder's setup scroll, not test input", ranOn);
+        Assert.Equal(ranOn, Assert.Single(AndroidTestedList.Of(map)!.RanOn));
+    }
+
+    [Fact]
+    public async Task AWayBackThatEndsWhereTheListWasAtItsStartAddsNoRunOn()
+    {
+        var list = new ScrollingList(items: 30) { ScrollEvents = true };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(map!.BackAtStart);
+        Assert.Empty(map.RanOn);
+    }
+
+    /// <summary>
+    /// Testing began with the list part way down, and input scrolled it back to its top: the recorder returns forward,
+    /// by Android's first item in view, to where testing began.
+    /// </summary>
+    [Fact]
+    public async Task WhenInputScrolledTheListBackPastWhereTestingBeganTheReturnGoesForward()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { ScrollEvents = true };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(0, list.Offset);
+        // Testing begins one page down, as when the way back after mapping did not reach the top.
+        list.Move(380);
+        var current = service.Capture()!;
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 1)
+                {
+                    list.Move(-380);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("Before direct touch, the recorder scrolled the mapped list back to the start with 1 input", Assert.Single(report.ListScrolling));
+        Assert.Equal(380, list.Offset);
+        Assert.Empty(report.ListRanOn);
     }
 
     [Fact]

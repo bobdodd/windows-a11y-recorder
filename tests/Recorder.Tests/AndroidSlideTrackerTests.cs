@@ -684,4 +684,49 @@ public sealed class AndroidSlideTrackerTests
         }
         return item;
     }
+    [Fact]
+    public void AChangeThatComesWithAMoveCausedByInputIsNotASlideButLaterChangesAre()
+    {
+        // TalkBack's focus outline or the list scrolling over the card, just after the recorder's input.
+        var moves = new List<(long Time, AndroidNodeBounds Area)>();
+        var tracker = new AndroidSlideTracker(300, 500, Frame(0, Shades[0]), [(0, CardTiles(), -3 * Second, null)], () => moves);
+        tracker.Input(4 * Second - Second / 5);
+        moves.Add((4 * Second + Second / 10, new(0, 240, 300, 400)));
+        var time = Hold(tracker, 4 * Second, 2, Shades[1]);
+        var state = Assert.Single(tracker.States());
+        Assert.False(state.InTransition);
+        Assert.Equal(1, state.Kept);
+        Assert.Empty(state.Changes);
+        Assert.Empty(state.Starts);
+        // The card then changes by itself, with no input before it: a slide change, judged from where the input left it.
+        time = Hold(tracker, time + Second, 2, Shades[2]);
+        state = Assert.Single(tracker.States());
+        Assert.Equal(2, state.Kept);
+        var change = Assert.Single(state.Changes);
+        Assert.Equal(1, change.Slide);
+        Assert.Single(state.Starts);
+    }
+
+    [Fact]
+    public void AMoveWithNoInputBeforeItLeavesTheChangeTheAreasOwn()
+    {
+        // A pager that turns its own pages sends scroll events too, with no input before them.
+        var moves = new List<(long Time, AndroidNodeBounds Area)> { (4 * Second + Second / 10, Card) };
+        var tracker = new AndroidSlideTracker(300, 500, Frame(0, Shades[0]), [(0, CardTiles(), -3 * Second, null)], () => moves);
+        tracker.Input(Second);
+        Hold(tracker, 4 * Second, 2, Shades[1]);
+        var state = Assert.Single(tracker.States());
+        Assert.Equal(2, state.Kept);
+        Assert.Single(state.Changes);
+    }
+
+    [Fact]
+    public void AMoveCausedByInputElsewhereLeavesTheChangeTheAreasOwn()
+    {
+        var moves = new List<(long Time, AndroidNodeBounds Area)> { (4 * Second + Second / 10, new(0, 420, 300, 480)) };
+        var tracker = new AndroidSlideTracker(300, 500, Frame(0, Shades[0]), [(0, CardTiles(), -3 * Second, null)], () => moves);
+        tracker.Input(4 * Second - Second / 5);
+        Hold(tracker, 4 * Second, 2, Shades[1]);
+        Assert.Single(Assert.Single(tracker.States()).Changes);
+    }
 }

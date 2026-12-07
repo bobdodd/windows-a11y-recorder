@@ -71,6 +71,20 @@ internal sealed class AndroidTalkBackSignals
         }
     }
 
+    // Android's scroll events, kept apart too, for the quiet watch's scrollbar rule, for telling picture changes caused by
+    // input from an area's own, and for finding where a list was: the main queue can lose them to busy focus traffic.
+    internal const string Scrolled = "TYPE_VIEW_SCROLLED";
+    private readonly Queue<AndroidAccessibilityEvent> _scrolls = new();
+
+    /// <summary>Scroll events with an event index after <paramref name="eventIndex"/>, oldest first.</summary>
+    public AndroidAccessibilityEvent[] ScrollsAfter(long eventIndex)
+    {
+        lock (_gate)
+        {
+            return _scrolls.Where(item => item.Index > eventIndex).ToArray();
+        }
+    }
+
     /// <summary>
     /// A list's selection moving, which is how a focused list answers Tab. Kept for the screen investigation's Tab pass;
     /// the TalkBack swipe pass below passes over it, as it did before these events were kept.
@@ -102,6 +116,14 @@ internal sealed class AndroidTalkBackSignals
                     _focus.Dequeue();
                 }
                 _focus.Enqueue(item);
+            }
+            if (item is not null && item.EventTypeName == Scrolled)
+            {
+                if (_scrolls.Count == ChangeCapacity)
+                {
+                    _scrolls.Dequeue();
+                }
+                _scrolls.Enqueue(item);
             }
             if (item is not null && (item.EventTypeName is Focus or "TYPE_VIEW_FOCUSED" or "TYPE_VIEW_HOVER_ENTER" or
                 "TYPE_TOUCH_EXPLORATION_GESTURE_START" or "TYPE_TOUCH_EXPLORATION_GESTURE_END" or "TYPE_VIEW_SCROLLED" or

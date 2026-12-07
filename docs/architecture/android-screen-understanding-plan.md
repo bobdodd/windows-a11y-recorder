@@ -1967,6 +1967,85 @@ Four fixes were built as general rules (2026-12-07):
   that is released or not, and two toasts 1 second apart. Each fails
   with its fix turned off (observation from a mutation run).
 
+
+### Run 115300 at 30f6c39 (2026-12-07)
+
+On the feed screen some passes did not test the whole screen, and one
+picture region was reported as a slide show. What the recording showed
+(observation from the video, the trees and Android's events unless
+marked):
+
+- **A false slide show.** The region was one column of picture tiles,
+  54 pixels wide, along the list's right edge. The only change in it
+  during the quiet watch was a grey bar, 10 pixels wide, that showed as
+  the list grew and Android reported it scrolled and changed, and faded
+  about 1.6 seconds later (that the bar is the list's scrollbar is
+  inference). The 21 later changes each came within 0.1 seconds of a
+  TalkBack focus event (8 checked against the video), and the second
+  "slide" shows the corner of TalkBack's focus outline and the edge of
+  a photo.
+- **Testing started part way down.** After mapping, the way back
+  reached the real start, and then the list ran forward to items 26 to
+  33 with no further step from the recorder. Testing began there, at
+  Story 27. What in the app moved the list is not known.
+- **A return that only went back.** When input scrolled the list to
+  items 18 to 26, before where testing began, the recorder stepped it
+  backward to the top, where it ran on again, and testing stopped.
+  Tab and direct touch never ran (observation from the events; checked
+  in the code).
+- **Newest.** Not reached by swipes, as before. No change was made for
+  this.
+
+Four fixes were built as general rules (2026-12-07):
+
+1. **Scrollbars.** A picture region whose tiles all lie in a thin strip
+   along a scrolling container's edge (right or left for a list that
+   scrolls up and down, bottom for one that scrolls sideways), and whose
+   every change during the watch came with a scroll event from that
+   container (after the region's change before it, from the tiles' whole
+   kept history, and no later than half a second after the change, or
+   within half a second of it when there was no change before), is
+   taken to be the container's scrollbar. It is not made a moving item;
+   the strip is left out of the picture check, and the watch summary
+   says so, with the timing as observation and the scrollbar as
+   inference (`AndroidQuietWatch.cs`). Android's scroll events are kept
+   in a queue of their own for this (`AndroidTalkBackExploration.cs`).
+2. **Changes caused by input.** During testing, a change in a moving
+   area that comes within half a second of a TalkBack focus event whose
+   outline band overlaps the area, or of a scroll event from a container
+   that overlaps it, sent within 1 second after the recorder's input, is
+   the input's. It is not counted as one of the area's own changes, no
+   slide is taken for it, and the next change is judged from where the
+   input left the area (`AndroidSlideTracker.cs`, `AndroidQuietWatch.cs`).
+   A list or pager that moves by itself sends such events with no input
+   before them, so its changes stay its own.
+3. **Return in either direction.** The return to where testing began
+   steps forward when Android's first item in view, from the list's
+   last scroll event, is before the one it was at when testing began,
+   and back otherwise, as before when Android gives no item positions.
+   It stops when a step does not move the list, moves it the other way,
+   reaches the edge, brings nothing new, or when the way turns, as whole
+   steps cannot reach a start they went past (`AndroidScreenMapping.cs`).
+4. **Run-ons after setup scrolls.** When Android's scroll events from
+   the last step of a way back, through the tree read once the motion
+   settled, show the list's first item moving the other way from that
+   step, the report lists it for manual review under "A list that moved
+   on after input", with the events, saying the input was the recorder's
+   setup scroll (`AndroidScreenMapping.cs`,
+   `AndroidScreenInvestigation.cs`).
+
+- **Limits.** A scrollbar strip that also changes with no scroll before
+  it is still followed as moving content. A real slide change that
+  begins within half a second of a focus move or scroll after input is
+  not counted. A return whose steps cannot land on where testing began
+  still stops testing. Why the feed runs on after its way back is not
+  known. Not yet tested on a phone.
+- **Tests.** Unit tests drive a scrollbar that shows with a scroll and
+  fades in the watch, strips that change with no scroll, wider regions
+  and other views' scrolls; slide changes with a move after input, with
+  no input and with a move elsewhere; a return forward to a start one
+  page down; and a run-on after a setup step back. Each fails with its
+  fix turned off (observation from a mutation run).
 ### Fixture
 
 A Long Screen Fixture with:

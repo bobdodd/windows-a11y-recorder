@@ -123,14 +123,23 @@ internal sealed class AndroidSlideTracker
         public bool RunCounted { get; set; }
         public bool RunPending { get; set; }
         public List<long> Starts { get; } = [];
+        /// <summary>
+        /// The area as a transition caused by input left it, such as a list scroll or TalkBack's focus outline crossing it:
+        /// compared with in place of the slide taken last, so the next change is judged from there. Null after a slide
+        /// is taken.
+        /// </summary>
+        public byte[]? Reference { get; set; }
+
+        /// <summary>The signature the next change is judged against: the area as input left it, or the slide taken last.</summary>
+        public byte[]? Last => Reference ?? (Captures.Count > 0 ? Signatures[Captures[^1].Slide] : null);
 
         /// <summary>
         /// Judges the motion under way by where it ended, the area as last accepted: a start when it left a different
         /// slide from the one before it.
         /// </summary>
-        public void EndRun()
+        public void EndRun(bool byInput = false)
         {
-            if (RunPending && RunBase is { } before && Baseline is { } after && !Same(before, after, Comparable) &&
+            if (RunPending && !byInput && RunBase is { } before && Baseline is { } after && !Same(before, after, Comparable) &&
                 Starts.Count < StartLimit)
             {
                 Starts.Add(RunStart);
@@ -141,6 +150,7 @@ internal sealed class AndroidSlideTracker
 
     private readonly List<Track> _tracks = [];
     private readonly List<long> _inputs = [];
+    private readonly Func<IReadOnlyList<(long Time, AndroidNodeBounds Area)>>? _moves;
     private bool _lost;
     private bool _paused;
 
@@ -149,8 +159,10 @@ internal sealed class AndroidSlideTracker
     /// <paramref name="width"/> by <paramref name="height"/>, from <paramref name="frame"/> on.
     /// </summary>
     public AndroidSlideTracker(int width, int height, AndroidLivePreviewFrame frame,
-        IEnumerable<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> items)
+        IEnumerable<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> items,
+        Func<IReadOnlyList<(long Time, AndroidNodeBounds Area)>>? moves = null)
     {
+        _moves = moves;
         Width = width;
         Height = height;
         var now = frame.ShownPhoneNanoseconds ?? 0;
@@ -201,7 +213,7 @@ internal sealed class AndroidSlideTracker
                 continue;
             }
             if (track.Settled && Repainted(track.Baseline, signature) * 10 <= track.Comparable &&
-                (track.Captures.Count == 0 || Repainted(track.Signatures[track.Captures[^1].Slide], signature) * 10 <= track.Comparable))
+                (track.Last is not { } last || Repainted(last, signature) * 10 <= track.Comparable))
             {
                 // A small change while the area is still, such as a focus outline: not a transition. Only the tiles that
                 // changed are taken in, so a slow fade elsewhere still adds up. A thin outline counts for nothing here,
@@ -278,6 +290,28 @@ internal sealed class AndroidSlideTracker
         }
     }
 
+    /// <summary>
+    /// True when the motion that began at <paramref name="start"/> came with a move caused by the recorder's input (see
+    /// <see cref="Caused"/>): a TalkBack focus outline arriving or leaving, or a list scrolling, over the item's area. A
+    /// list that scrolls by itself, or a pager that turns its own pages, sends such events with no input before them, so
+    /// its changes stay its own.
+    /// </summary>
+    private bool ByInput(Track track, long start) => _moves is not null && start > 0 && Caused(start, track.Region, _moves(), _inputs);
+
+    /// <summary>How close in time a move caused by input must be to a change for the change to be the move's.</summary>
+    internal const long ByInputWindow = 500_000_000;
+
+    /// <summary>
+    /// True when a change at <paramref name="time"/> in <paramref name="area"/> came with one of <paramref name="moves"/>
+    /// in an overlapping area within <see cref="ByInputWindow"/>, the move sent within
+    /// <see cref="AndroidInvestigationPicture.InputLead"/> after one of <paramref name="inputs"/>.
+    /// </summary>
+    internal static bool Caused(long time, AndroidNodeBounds area, IReadOnlyList<(long Time, AndroidNodeBounds Area)> moves,
+        IReadOnlyList<long> inputs) =>
+        moves.Any(move => Math.Abs(move.Time - time) <= ByInputWindow &&
+            move.Area.Left < area.Right && move.Area.Right > area.Left && move.Area.Top < area.Bottom && move.Area.Bottom > area.Top &&
+            inputs.Any(input => move.Time >= input && move.Time - input <= AndroidInvestigationPicture.InputLead));
+
     private bool AfterInput(long start) => _inputs.Any(time => start >= time && start - time <= AndroidInvestigationPicture.InputLead);
 
     /// <summary>
@@ -347,11 +381,11 @@ internal sealed class AndroidSlideTracker
         LongestSettle = track.LongestSettle / 1e9,
         ClosedAt = track.ClosedAt,
         Paused = _paused,
-        Starts = track.RunPending && track.RunBase is { } runBase && track.Baseline is { } now && !Same(runBase, now, track.Comparable) &&
+        Starts = track.RunPending && !ByInput(track, track.RunStart) && track.RunBase is { } runBase && track.Baseline is { } now && !Same(runBase, now, track.Comparable) &&
             track.Starts.Count < StartLimit ? [.. track.Starts, track.RunStart] : track.Starts.ToArray(),
         Inputs = _inputs.Order().ToArray(),
-        PendingChange = !_paused && !track.Settled && track.Baseline is { } baseline && track.Captures.Count > 0 &&
-            !Same(track.Signatures[track.Captures[^1].Slide], baseline, track.Comparable) ? track.TransitionStart : null
+        PendingChange = !_paused && !track.Settled && track.Baseline is { } baseline && track.Last is { } last &&
+            !Same(last, baseline, track.Comparable) && !ByInput(track, track.TransitionStart) ? track.TransitionStart : null
     }).ToArray();
 
     /// <summary>The time an area must stay still before its slide is taken, for a transition with this longest gap.</summary>
@@ -363,8 +397,7 @@ internal sealed class AndroidSlideTracker
         {
             // A change that still leaves the slide taken last, such as a focus outline or a press inside the area, ends
             // after the shortest settle time, so it does not lengthen the wait for the next slide.
-            var same = track.Baseline is { } now && track.Captures.Count > 0 &&
-                Same(track.Signatures[track.Captures[^1].Slide], now, track.Comparable);
+            var same = track.Baseline is { } now && track.Last is { } last && Same(last, now, track.Comparable);
             var settle = same ? MinimumSettle : SettleTime(track.LongestGap);
             if (time - track.LastChange < settle || track.Baseline is not { } baseline ||
                 Differing(baseline, Signature(sample, track)) > 0)
@@ -372,9 +405,23 @@ internal sealed class AndroidSlideTracker
                 continue;
             }
             track.Settled = true;
-            track.EndRun();
             var resumed = track.Resumed;
+            var byInput = !resumed && ByInput(track, track.TransitionStart);
+            track.EndRun(byInput || ByInput(track, track.RunStart));
             track.Resumed = false;
+            if (byInput)
+            {
+                // The input moved the area, as a list scroll or TalkBack's focus outline crossing it does: no slide is taken,
+                // and the next change is judged from where the input left it.
+                track.Reference = baseline.ToArray();
+                continue;
+            }
+            if (track.Reference is { } reference && Same(reference, baseline, track.Comparable))
+            {
+                // Back to the area as input left it after a small change: not a slide change.
+                continue;
+            }
+            track.Reference = null;
             if (!same)
             {
                 track.LongestSettle = Math.Max(track.LongestSettle, settle);

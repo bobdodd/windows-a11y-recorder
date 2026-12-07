@@ -2706,10 +2706,20 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>
         /// Inputs after which Android's scroll events showed the mapped list moving on past what one input moves it, in
-        /// words, for manual review: a TalkBack or keyboard user can lose their place.
+        /// words, for manual review: a TalkBack or keyboard user can lose their place. The recorder's own setup scrolls back
+        /// to the start, in mapping and in returns during testing, are among them when the list moved on after them.
         /// </summary>
-        public IReadOnlyList<string> RanOn => _ranOn;
+        public IReadOnlyList<string> RanOn => [.. List?.RanOn ?? [], .. _ranOn];
         private readonly List<string> _ranOn = [];
+
+        /// <summary>Notes a run-on after the recorder's own scroll back to the start of testing, for manual review.</summary>
+        public void SetupRanOn(string? note)
+        {
+            if (note is not null)
+            {
+                _ranOn.Add(note);
+            }
+        }
 
         // The current input's first scroll event with item positions, the items Android reported in view then, and where
         // its note is in the list once the list ran on.
@@ -3247,6 +3257,7 @@ public sealed partial class AndroidInteractionExploration
                 return $"{after} did not scroll the mapped list back to the start, because the live Android tree was still incomplete.";
             }
             var back = await ListToStartAsync(current, viewport.Start, list.Target, list.Axis, token).ConfigureAwait(false);
+            viewport.SetupRanOn(back.RanOn);
             var inputs = back.Inputs == 1 ? "1 input" : $"{back.Inputs} inputs";
             return back.AtStart ? back.Inputs == 0 ?
                     $"{after} found the items shown at the start of testing back where they were, so it sent no input to scroll the " +
@@ -3255,7 +3266,7 @@ public sealed partial class AndroidInteractionExploration
                         "where they were (observation from the tree). This input is setup, not test evidence." :
                 $"{after} tried to scroll the mapped list back to the start with {inputs}, but the items shown at the start of testing " +
                     "were not where they were (observation from the tree)" +
-                    (back.WrongWay is { } wrong ? $"; the last step back moved the list the other way: {wrong}" : "") +
+                    (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
                     ". The exploration looks for the screen from where the list was left.";
         }
         catch (MapStop stop)
@@ -3304,10 +3315,11 @@ public sealed partial class AndroidInteractionExploration
         viewport.Returning = true;
         try
         {
-            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay) back;
+            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn) back;
             try
             {
                 back = await ListToStartAsync(phase, viewport.Start, list.Target, list.Axis, token).ConfigureAwait(false);
+                viewport.SetupRanOn(back.RanOn);
             }
             catch (MapStop stop)
             {
@@ -3328,7 +3340,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 throw new ScopeStop($"Input scrolled the mapped list, and after {(back.Inputs == 1 ? "1 input" : $"{back.Inputs} inputs")} " +
                     "back the items shown at the start of testing were not where they were (observation from the tree)" +
-                    (back.WrongWay is { } wrong ? $"; the last step back moved the list the other way: {wrong}" : "") +
+                    (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
                     ", so the recorder could not return to the start. Remaining input was not sent.", false, false, phase.Cursor);
             }
             viewport.BackAtStart(next, back.Inputs);
@@ -3377,7 +3389,10 @@ public sealed partial class AndroidInteractionExploration
 /// </summary>
 internal sealed record AndroidTestedList(AndroidScrollTarget Target, AndroidScrollAxis Axis, bool LoadsMore, IReadOnlySet<string> Mapped)
 {
+    /// <summary>The map's notes of the list moving on after its setup scroll back to the start.</summary>
+    public IReadOnlyList<string> RanOn { get; init; } = [];
+
     /// <summary>The map's list, when its container scrolled; null otherwise.</summary>
     public static AndroidTestedList? Of(AndroidScreenMap? map) =>
-        map is { Scrolls: true, Target: { } target } ? new(target, map.Axis, map.End == AndroidMapEnd.LoadsMore, map.MappedItems) : null;
+        map is { Scrolls: true, Target: { } target } ? new(target, map.Axis, map.End == AndroidMapEnd.LoadsMore, map.MappedItems) { RanOn = map.RanOn } : null;
 }

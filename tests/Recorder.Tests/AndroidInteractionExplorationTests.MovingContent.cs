@@ -248,6 +248,68 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A list's scrollbar shows as the list scrolls, just before the quiet watch, and fades during it. The strip it is drawn
+    /// in changed only after Android reported the list scrolled, so it is not content that changes by itself: no moving
+    /// item is made of it, and the summary says why, with what is observed and what is inferred.
+    /// </summary>
+    [Fact]
+    public async Task AScrollbarThatFadesAfterTheListScrolledIsNotContentThatChangesByItself()
+    {
+        var rig = new Rig();
+        var listBox = new AndroidNodeBounds(0, 60, 300, 440);
+        var list = Node(1, listBox) with
+        {
+            Parent = 0, ClassName = "android.widget.ListView", Scrollable = true,
+            Actions = [new AndroidNodeAction(AndroidScrollContainers.ScrollForwardId, null)]
+        };
+        var ok = Node(2, new(100, 450, 200, 490)) with
+        {
+            Parent = 0, Text = "Continue", Clickable = true, ClassName = "android.widget.Button", ViewId = "fixture:id/continue"
+        };
+        rig.PublishWindows(2, [App with { Items = [Node(0, Viewport), list, ok] }]);
+        var bar = new AndroidNodeBounds(290, 100, 300, 300);
+        long phone = Started - 50_000_000;
+        ulong frame = 1;
+        void Show(bool shown)
+        {
+            var picture = Paint();
+            if (shown)
+            {
+                Colour(picture, bar, 120, 120, 120);
+            }
+            rig.Preview.Publish(1, ++frame, 300, 500, picture, phone);
+        }
+        Show(false);
+        phone += 500_000_000;
+        // The list scrolls: its bar shows, and Android's scroll event comes 30 ms later.
+        Show(true);
+        rig.Event("TYPE_VIEW_SCROLLED", list, phone + 30_000_000 - 61_000_000, itemCount: 20, toIndex: 7);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(ok.Text, ok.Bounds)], new("Fixture tree", [Match(ok)]));
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+                kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", phone + 10_000_000)),
+            () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", phone + 5_000_000)));
+        var waits = 0;
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(500), async token =>
+        {
+            phone += 500_000_000;
+            // The bar fades 1.5 s after it showed, with no scroll of its own.
+            Show(++waits < 3);
+            await Task.Delay(15, token);
+        });
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        var watch = report.QuietWatch!;
+        Assert.DoesNotContain(watch.Items, item => item.Kind == AndroidSelfChangeKind.Picture);
+        Assert.Contains("taken to be the list's scrollbar showing and fading, not content changing by itself", watch.Summary);
+        Assert.Contains("(observation from the picture and the events; that it is the scrollbar is inference)", watch.Summary);
+    }
+
+    /// <summary>
     /// A button on content that keeps moving while TalkBack or input focus is on it: each focus event names the button
     /// where it was, and the next tree read has it a little further on. It is the same stop, the only node with its
     /// window, class, resource name and text, so swipes, Explore by Touch and Tab reach it and the passes go on past it;
