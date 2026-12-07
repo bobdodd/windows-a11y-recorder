@@ -1191,7 +1191,8 @@ public sealed partial class AndroidInteractionExploration
             start?.App.Items?.SnapshotIndex, picture?.Frame?.Sequence)
         {
             Swipe = swipe,
-            ListScrolling = guardedViewport?.ListNotes.ToArray() ?? [],
+            ListScrolling = guardedViewport is null ? [] : guardedViewport.ListStillScrolls is { Count: > 0 } listStill ?
+                [.. guardedViewport.ListNotes, ListStillNote(listStill)] : guardedViewport.ListNotes.ToArray(),
             ListRanOn = guardedViewport?.RanOn.ToArray() ?? [],
             ListSeen = guardedViewport?.ListSeen.ToHashSet() ?? [],
             StillScrollNotice = guardedViewport?.StillScrolls is { Count: > 0 } still ?
@@ -1648,6 +1649,13 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private static string Events(IReadOnlyList<long> indexes) => indexes.Count == 1 ? $"event {indexes[0]}" :
         $"events {string.Join(", ", indexes.Take(indexes.Count - 1))} and {indexes[^1]}";
+
+    /// <summary>The report's words for scroll events from the mapped list that did not move it.</summary>
+    internal static string ListStillNote(IReadOnlyList<long> still) =>
+        (still.Count == 1 ? $"Android's scroll event {still[0]} came" : $"{still.Count} of Android's scroll events, event {still[0]} first, came") +
+        " from the mapped list with no scroll distance, and a tree read after " + (still.Count == 1 ? "it" : "each") +
+        " showed the list's items where they were, so " + (still.Count == 1 ? "it was" : "they were") +
+        " not taken as scrolls and the list's area stayed in the screen-change check (observation from the events and the tree).";
 
     internal static bool IsStillScroll(AndroidAccessibilityEvent entry) =>
         entry.Source is not null && entry.ScrollDeltaX == 0 && entry.ScrollDeltaY == 0 &&
@@ -2767,9 +2775,18 @@ public sealed partial class AndroidInteractionExploration
             {
                 return false;
             }
-            _listNow = located?.Bounds ?? entry.Source!.Bounds;
+            var listNow = located?.Bounds ?? entry.Source!.Bounds;
+            _listNow = listNow;
             if (!Returning)
             {
+                if (Unmoved(entry, items, listNow))
+                {
+                    if (!_listStill.Contains(entry.Index))
+                    {
+                        _listStill.Add(entry.Index);
+                    }
+                    return true;
+                }
                 Scrolled = true;
                 var input = action ?? "content that moved with no recorder input in flight";
                 _episode ??= (input, entry.Index, input, []);
@@ -2782,6 +2799,35 @@ public sealed partial class AndroidInteractionExploration
             }
             return true;
         }
+
+        /// <summary>
+        /// True when a scroll event from the mapped list did not move it. An Android list can send a scroll event whenever
+        /// it lays out its rows again, as when keyboard focus moves between them, so the event alone does not show
+        /// movement. The list counts as unmoved only when the event reports no scroll distance (0, or -1 for unknown), a
+        /// tree read after the event shows the list in the same place, and every node inside it is where it was, with the
+        /// same words, as in the tree the last check passed. A tree read before the event cannot show this, so the event
+        /// counts as a scroll then, as it does for any other doubt.
+        /// </summary>
+        private bool Unmoved(AndroidAccessibilityEvent entry, AndroidLiveTreeItems items, AndroidNodeBounds now)
+        {
+            if (List is not { } list || entry.ScrollDeltaX is not (0 or -1) || entry.ScrollDeltaY is not (0 or -1) ||
+                items.StartedPhoneNanoseconds <= 0 || items.StartedPhoneNanoseconds < entry.ReceivedPhoneNanoseconds ||
+                AndroidScrollContainers.Locate(_last.Nodes, list.Target, exactBounds: false) is not { } before ||
+                before.Bounds != now)
+            {
+                return false;
+            }
+            static NodeKey[] Inside(IEnumerable<AndroidTreeNode> nodes, AndroidNodeBounds area) => nodes
+                .Where(node => node.VisibleToUser && node.Bounds != area && AndroidInteractionInventory.Contains(area, node.Bounds))
+                .Select(NodeKey.Of).ToArray();
+            var then = Inside(_last.Nodes, now);
+            var shown = Inside(items.Nodes, now);
+            return then.Length > 0 && then.Length == shown.Length && then.ToHashSet().SetEquals(shown);
+        }
+
+        /// <summary>Scroll events from the mapped list that did not move it; see <see cref="Unmoved"/>.</summary>
+        public IReadOnlyList<long> ListStillScrolls => _listStill;
+        private readonly List<long> _listStill = [];
 
         private bool FromList(AndroidAccessibilityEvent entry, AndroidLiveTreeItems? items, out AndroidTreeNode? located)
         {

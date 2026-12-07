@@ -1265,6 +1265,12 @@ slice's full test goes into a validation plan,
   moving area up to date only where it compared it, so a list scrolled
   during testing and left out of the check is compared with how it
   looked at the start once it is back (`AndroidPreviewMotion.cs`).
+  After phone run 165657, a scroll event from the mapped list counts as
+  a scroll only when the list moved: one with no scroll distance whose
+  tree, read after it, shows the list's items where they were is
+  listed in the report and not taken as a scroll; and the list question
+  tells the model its limits, with the report naming the one an answer
+  broke (`AndroidScreenInvestigation.cs`, `AndroidEndlessLists.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

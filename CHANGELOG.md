@@ -8,6 +8,16 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes from phone run 165657
+
+- A scroll event from the mapped list counts as the list scrolling only
+  when it moved. An event with no scroll distance, after which a tree
+  shows the list's items where they were, is listed in the report, and
+  the list stays in the screen-change check.
+- The list question tells the model the limits its answer is held to,
+  and an answer that is not used says why, such as words longer than
+  the limit.
+
 ### Stage 3: fix from phone run 155832
 
 - The picture check brings the reference of a moving area up to date

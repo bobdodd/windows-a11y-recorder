@@ -217,6 +217,73 @@ button is now labelled Show notice, so its tap and toast are tested.
 Pause slides was tapped at the end of testing, so
 too little time was left to see the carousel stop.
 
+### Run 165657 at ee8ed34 (2026-12-07)
+
+The fix from run 155832 worked. The run finished, and direct touch
+gave an Android click on all 6 targets with no stop. Swipe made 61
+swipes with 59 stops, Explore by Touch reached 6 of 6 targets, Tab sent
+26 keys and verified 21 items, and the quiet watch found nothing.
+Newest, in the bottom bar after the endless feed, was again reached
+only by Explore by Touch and direct touch, and is rightly listed for
+review. What the recording showed (observation from the trees,
+Android's events and the report unless marked):
+
+- **Scroll events counted as scrolls when the list did not move.** The
+  report said all 26 Tab keys scrolled the mapped list. After each of
+  Tabs 1 to 6 the ListView sent a scroll event with the same items in
+  view (0 to 6), scroll position 0 and no scroll distance, and the
+  trees read after them showed the list's items where they were; the
+  first move came after Tab 7 (event 468, items 0 to 7). The same held
+  for swipe 28's event 243, the first of the swipe pass's scrolls, and
+  for the tap on Newest (event 657), which the report said scrolled
+  the list. Any scroll event from the mapped list was taken as a
+  scroll (checked in the code), so the list's area was left out of the
+  screen-change check from Tab 1 and a return was sent before direct
+  touch. That a list view sends a scroll event when it lays out its
+  rows again, as on a focus change, is inference from the events.
+- **The first list question gave no answer that could be used.** After
+  3 segments the model answered in about 5.5 s, but its answer was not
+  used, and the answer itself is not kept, so why is not observed. The
+  recorder takes at most 12 kinds of item and 120 characters for each
+  name and for the content after the list, and the model was not told
+  these limits (checked in the code); the answer after 6 segments used
+  107 characters for the content after the list. That the first answer
+  was past a limit is inference. The report line had no full stop and
+  said the same thing twice.
+
+Two fixes were built as general rules (2026-12-07):
+
+1. **A scroll event counts only when the list moved.** A scroll event
+   from the mapped list is taken as the list scrolling unless it
+   reports no scroll distance (0, or -1 for unknown), a tree read after
+   the event shows the list in the same place, and every node inside
+   it is where it was, with the same words, as in the tree the last
+   check passed. Such events are listed in the report, the list stays
+   in the screen-change check, and no return is sent for them. A tree
+   read before the event cannot show this, so the event counts as a
+   scroll then (`AndroidScreenInvestigation.cs`).
+2. **The list question states its limits, and the report names the one
+   broken.** The model is told to name at most 12 kinds and to keep
+   each name, and the content after the list, to 120 characters on one
+   line. An answer that is not used now says why, such as words for the
+   content after the list longer than the limit, and the report line
+   ends with a full stop (`AndroidListVision.cs`, `AndroidEndlessLists.cs`,
+   `AndroidInteractionScan.cs`).
+
+- **Limits.** A list that moves by less than a pixel, or whose rows
+  change only in state such as focus, counts as unmoved. The model's
+  answer is still not kept, so a problem past the named checks is not
+  observed. Not yet tested on a phone.
+- **Tests.** A unit test drives Tab keys that send scroll events
+  without moving the list, then keys that scroll it, with trees read
+  after the events and before them. Unit tests cover each problem an
+  answer can have, the limits and the question's words. A replay of
+  the item comparison on the run's trees found the list's items
+  unchanged through Tab 6 and changed after Tab 7 (inference from the
+  replay). The Tab test fails with the rule turned off, and with the
+  check for a tree read after the event removed (observation from
+  mutation runs).
+
 ### Fixture
 
 Built as the separate Dynamic Fixture app

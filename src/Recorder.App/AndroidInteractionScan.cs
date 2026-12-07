@@ -131,13 +131,14 @@ internal static class AndroidInteractionScan
                     await host.EnsureStartedAsync(timeout.Token).ConfigureAwait(false);
                     await endpoint.LoadAsync(profile, timeout.Token).ConfigureAwait(false);
                 }
-                var body = AndroidListVision.Build(profile, Encode(question.Sheet), question.Views, question.Columns);
+                var body = AndroidListVision.Build(profile, Encode(question.Sheet), question.Views, question.Columns,
+                    AndroidListAnswer.KindLimit, AndroidListAnswer.WordsLimit);
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
                 timeout.Token.ThrowIfCancellationRequested();
                 return AndroidInteractionVision.Usable(answer, answerCap) ? AndroidListAnswer.Parse(answer.Content!, profile.Name) :
-                    new AndroidListAnswer("the model did not return a usable answer within the project's answer cap", profile.Name);
+                    new AndroidListAnswer("its answer was empty, cut off, refused, or longer than the project's answer cap", profile.Name);
             }, timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)

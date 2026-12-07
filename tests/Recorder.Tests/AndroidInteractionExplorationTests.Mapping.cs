@@ -1,3 +1,4 @@
+using Recorder.Analysis;
 using Recorder.Collectors.Android;
 using Recorder.Contracts;
 
@@ -290,6 +291,51 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AScrollEventFromTheMappedListCountsAsAScrollOnlyWhenATreeReadAfterItShowsTheItemsMoved(bool treesBefore)
+    {
+        // Tab keys move focus through the items in view, and the list sends a scroll event each time though nothing moved,
+        // as Android's list view does when it lays out its rows again; later keys reach items past the bottom and scroll it.
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true, LaysOutOnFocus = true, TreesBeforeEvents = treesBefore,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        var tabs = 0;
+        var modes = new ModeRig { OnTab = () => list.FocusOn(tabs++) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        var episode = Assert.Single(report.ListScrolling, note => note.Contains("scrolled the mapped list (Android's scroll event"));
+        if (treesBefore)
+        {
+            // A tree read before the event cannot show the list unmoved, so the event counts as a scroll.
+            Assert.StartsWith("From Tab 1 to ", episode);
+            Assert.DoesNotContain(report.ListScrolling, note => note.Contains("not taken as scrolls"));
+        }
+        else
+        {
+            Assert.StartsWith("From Tab ", episode);
+            Assert.DoesNotContain("From Tab 1 to ", episode);
+            var still = Assert.Single(report.ListScrolling, note => note.Contains("not taken as scrolls"));
+            Assert.Matches(@"^\d+ of Android's scroll events, event \d+ first, came from the mapped list with no scroll distance, and a " +
+                "tree read after each showed the list's items where they were, so they were not taken as scrolls and the list's " +
+                @"area stayed in the screen-change check \(observation from the events and the tree\)\.$", still);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task TabStopsWithTheSameWordsInDifferentItemsOfAScrollingListAreToldApartByTheirItem(bool positions)
@@ -524,7 +570,7 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.NotNull(map);
         Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
-        Assert.Contains(map.List!.Lines(), line => line.Contains("gave no usable answer: the model question failed", StringComparison.Ordinal));
+        Assert.Contains(map.List!.Lines(), line => line.EndsWith("but no answer could be used: the model question failed.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -556,18 +602,50 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Theory]
-    [InlineData("not json")]
-    [InlineData("""{"loads_more":"maybe","kinds":[],"after_list":""}""")]
-    [InlineData("""{"loads_more":true,"kinds":[],"after_list":""}""")]
-    [InlineData("""{"loads_more":"yes","kinds":[""],"after_list":""}""")]
-    [InlineData("""{"loads_more":"yes","kinds":[],"after_list":"","extra":1}""")]
-    [InlineData("""{"loads_more":"yes","kinds":[]}""")]
-    public void AnAnswerAboutAListOfAnyOtherFormIsNotUsed(string content)
+    [InlineData("not json", "its answer was not JSON")]
+    [InlineData("""{"loads_more":"maybe","kinds":[],"after_list":""}""", "its answer gave loads_more as something other than yes, no or unclear")]
+    [InlineData("""{"loads_more":true,"kinds":[],"after_list":""}""", "its answer did not have the form asked for")]
+    [InlineData("""{"loads_more":"yes","kinds":[""],"after_list":""}""", "its answer gave a kind of item with no letters or digits")]
+    [InlineData("""{"loads_more":"yes","kinds":[1],"after_list":""}""", "its answer gave a kind of item that was not words")]
+    [InlineData("""{"loads_more":"yes","kinds":["two\nlines"],"after_list":""}""", "its answer gave a kind of item on more than one line")]
+    [InlineData("""{"loads_more":"yes","kinds":[],"after_list":"","extra":1}""", "its answer did not have the form asked for")]
+    [InlineData("""{"loads_more":"yes","kinds":[]}""", "its answer did not have the form asked for")]
+    [InlineData("""{"loads_more":"yes","kinds":[],"after_list":"a footer\nwith a button"}""",
+        "its words for the content after the list were on more than one line")]
+    public void AnAnswerAboutAListOfAnyOtherFormIsNotUsedAndTheProblemSaysWhatWasWrong(string content, string problem)
     {
         var answer = AndroidListAnswer.Parse(content, "test model");
 
-        Assert.Equal("the model did not return a usable answer", answer.Problem);
+        Assert.StartsWith(problem, answer.Problem);
         Assert.Null(answer.LoadsMore);
+    }
+
+    [Fact]
+    public void AnAnswerAboutAListPastTheLimitsItWasAskedForIsNotUsedAndTheProblemGivesTheLimit()
+    {
+        var kinds = string.Join(",", Enumerable.Range(1, AndroidListAnswer.KindLimit + 1).Select(kind => $"\"kind {kind}\""));
+        var many = AndroidListAnswer.Parse($$"""{"loads_more":"yes","kinds":[{{kinds}}],"after_list":""}""", "test model");
+        var footer = new string('w', AndroidListAnswer.WordsLimit + 1);
+        var longAfter = AndroidListAnswer.Parse($$"""{"loads_more":"yes","kinds":[],"after_list":"{{footer}}"}""", "test model");
+        var longKind = AndroidListAnswer.Parse($$"""{"loads_more":"yes","kinds":["{{footer}}"],"after_list":""}""", "test model");
+        var atLimit = AndroidListAnswer.Parse($$"""{"loads_more":"yes","kinds":[],"after_list":"{{footer[1..]}}"}""", "test model");
+
+        Assert.Equal("its answer named 13 kinds of item, more than the 12 it was asked for at most", many.Problem);
+        Assert.Equal("its words for the content after the list were 121 characters long, more than the 120 it was asked for at most",
+            longAfter.Problem);
+        Assert.Equal("its answer gave a kind of item 121 characters long, more than the 120 it was asked for at most", longKind.Problem);
+        Assert.Null(atLimit.Problem);
+        Assert.Equal(footer[1..], atLimit.After);
+    }
+
+    [Fact]
+    public void TheListQuestionTellsTheModelTheLimitsItsAnswerIsHeldTo()
+    {
+        var profile = AnthropicSettings.ProjectProfile(AnthropicSettings.Models[0], "fixture");
+        var request = AndroidListVision.Build(profile, [1, 2, 3], 3, 3, AndroidListAnswer.KindLimit, AndroidListAnswer.WordsLimit);
+
+        Assert.Contains("Name at most 12 kinds. Keep each name, and after_list, to 120 characters or fewer, on one line.",
+            System.Text.Json.Nodes.JsonNode.Parse(request)!.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
     }
 
     [Fact]
@@ -1336,7 +1414,7 @@ public sealed partial class AndroidInteractionExplorationTests
         internal void FocusOn(int item)
         {
             Focus = item;
-            At = Started + 100_000_000;
+            At = TreesBeforeEvents ? Started + 40_000_000 : Started + 100_000_000;
             var top = item * 50;
             if (top < Offset || top + 50 > Offset + Length - 20)
             {
@@ -1345,9 +1423,22 @@ public sealed partial class AndroidInteractionExplorationTests
             else
             {
                 Show();
+                if (LaysOutOnFocus)
+                {
+                    Scrolled();
+                }
             }
             Rig.Event(TalkBack ? AndroidTalkBackSignals.Focus : "TYPE_VIEW_FOCUSED", FocusedNode!, Started + 10_000_000);
         }
+
+        /// <summary>
+        /// When true, moving focus to an item in view sends Android's scroll event from the list though nothing moved, as a
+        /// list view does when it lays out its rows again.
+        /// </summary>
+        internal bool LaysOutOnFocus { get; init; }
+
+        /// <summary>When true, the trees taken after a focus move were read before the list's scroll event reached the recorder.</summary>
+        internal bool TreesBeforeEvents { get; init; }
 
         internal AndroidTreeNode? FocusedNode { get; private set; }
 

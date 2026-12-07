@@ -43,51 +43,70 @@ public sealed record AndroidListAnswer(string? Problem, string? Model)
 
     /// <summary>
     /// Reads the model's JSON answer: <c>{"loads_more":"yes"|"no"|"unclear","kinds":[...],"after_list":"..."}</c>. An answer
-    /// of any other form is not used, and the problem says so.
+    /// of any other form, or past the limits the model is told, is not used, and the problem names what was wrong with it.
     /// </summary>
     public static AndroidListAnswer Parse(string content, string? model)
     {
-        var unusable = new AndroidListAnswer("the model did not return a usable answer", model);
+        AndroidListAnswer Unusable(string why) => new(why, model);
+        JsonElement root;
         try
         {
             using var json = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 4 });
-            var root = json.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3 ||
-                !root.TryGetProperty("loads_more", out var said) || said.ValueKind != JsonValueKind.String ||
-                !root.TryGetProperty("kinds", out var kinds) || kinds.ValueKind != JsonValueKind.Array || kinds.GetArrayLength() > KindLimit ||
-                !root.TryGetProperty("after_list", out var after) || after.ValueKind != JsonValueKind.String)
-            {
-                return unusable;
-            }
-            if (said.GetString() is not ("yes" or "no" or "unclear") || said.GetString() is not { } word)
-            {
-                return unusable;
-            }
-            bool? loadsMore = word switch { "yes" => true, "no" => false, _ => null };
-            var names = new List<string>();
-            foreach (var kind in kinds.EnumerateArray())
-            {
-                if (kind.ValueKind != JsonValueKind.String || Clean(kind.GetString()) is not { } name)
-                {
-                    return unusable;
-                }
-                names.Add(name);
-            }
-            var footer = after.GetString()!.Trim();
-            if (footer.Length > WordsLimit || footer.Any(char.IsControl))
-            {
-                return unusable;
-            }
-            return new(null, model) { LoadsMore = loadsMore, Kinds = names, After = footer.Length > 0 ? footer : null };
+            root = json.RootElement.Clone();
         }
         catch (JsonException)
         {
-            return unusable;
+            return Unusable("its answer was not JSON");
         }
-
-        static string? Clean(string? text) =>
-            text?.Trim() is { Length: > 0 and <= WordsLimit } trimmed && !trimmed.Any(char.IsControl) && trimmed.Any(char.IsLetterOrDigit) ?
-                trimmed : null;
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3 ||
+            !root.TryGetProperty("loads_more", out var said) || said.ValueKind != JsonValueKind.String ||
+            !root.TryGetProperty("kinds", out var kinds) || kinds.ValueKind != JsonValueKind.Array ||
+            !root.TryGetProperty("after_list", out var after) || after.ValueKind != JsonValueKind.String)
+        {
+            return Unusable("its answer did not have the form asked for: loads_more, kinds and after_list, and nothing else");
+        }
+        if (said.GetString() is not ("yes" or "no" or "unclear") || said.GetString() is not { } word)
+        {
+            return Unusable("its answer gave loads_more as something other than yes, no or unclear");
+        }
+        if (kinds.GetArrayLength() > KindLimit)
+        {
+            return Unusable($"its answer named {kinds.GetArrayLength()} kinds of item, more than the {KindLimit} it was asked for at most");
+        }
+        bool? loadsMore = word switch { "yes" => true, "no" => false, _ => null };
+        var names = new List<string>();
+        foreach (var kind in kinds.EnumerateArray())
+        {
+            if (kind.ValueKind != JsonValueKind.String)
+            {
+                return Unusable("its answer gave a kind of item that was not words");
+            }
+            var name = kind.GetString()!.Trim();
+            if (name.Length > WordsLimit)
+            {
+                return Unusable($"its answer gave a kind of item {name.Length} characters long, more than the {WordsLimit} it was asked for at most");
+            }
+            if (name.Any(char.IsControl))
+            {
+                return Unusable("its answer gave a kind of item on more than one line or with control characters");
+            }
+            if (!name.Any(char.IsLetterOrDigit))
+            {
+                return Unusable("its answer gave a kind of item with no letters or digits");
+            }
+            names.Add(name);
+        }
+        var footer = after.GetString()!.Trim();
+        if (footer.Length > WordsLimit)
+        {
+            return Unusable($"its words for the content after the list were {footer.Length} characters long, more than the {WordsLimit} " +
+                "it was asked for at most");
+        }
+        if (footer.Any(char.IsControl))
+        {
+            return Unusable("its words for the content after the list were on more than one line or had control characters");
+        }
+        return new(null, model) { LoadsMore = loadsMore, Kinds = names, After = footer.Length > 0 ? footer : null };
     }
 }
 
@@ -156,7 +175,7 @@ public sealed record AndroidListFindings
             var when = $"After {Plural(answer.Segments, "segment")}";
             if (answer.Problem is { } problem)
             {
-                lines.Add($"{when}, the model was asked whether the list keeps loading more, but gave no usable answer: {problem}");
+                lines.Add($"{when}, the model was asked whether the list keeps loading more, but no answer could be used: {problem.TrimEnd('.')}.");
                 continue;
             }
             var said = answer.LoadsMore switch
