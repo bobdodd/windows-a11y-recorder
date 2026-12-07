@@ -1328,6 +1328,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.All(report.Findings, finding => Assert.Equal(AndroidReachOutcome.Reached, finding.TabOutcome));
         Assert.Contains("After Tab 3, input focus was on", report.Tab);
         Assert.Contains("was no longer shown", report.Tab);
+        // No quiet watch ran and the screen has no mapped list, so the note does not say why the button went.
+        Assert.Contains("Why it went is not known: no scroll of the mapped list and no content that changes by itself were seen.", report.Tab);
         Assert.Contains("A previous stop was revisited.", report.Tab);
         Assert.Equal(goneBeforeRead, report.Tab!.Contains("Tab 2 moved input focus to", StringComparison.Ordinal));
 

@@ -289,6 +289,41 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(0, list.Offset);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TabStopsWithTheSameWordsInDifferentItemsOfAScrollingListAreToldApartByTheirItem(bool positions)
+    {
+        // Each item holds a "Read story" button. The keys scroll the list, so later items' buttons come to the very place on
+        // screen an earlier one had: they are new stops, not one already reached. The items are told apart by Android's
+        // item positions or, where it gives none, by their own words.
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { Button = "Read story", ItemPositions = positions, ScrollEvents = true };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(0, list.Offset);
+        var tabs = 0;
+        var modes = new ModeRig { OnTab = () => list.FocusOn(tabs++ % 30) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        // Every item's button was a stop of its own: the first stop already reached was the first item's, once the keys
+        // came round to it.
+        Assert.Contains("30 items verified.", report.Tab);
+        var first = report.Tab!.IndexOf(", a stop already reached", StringComparison.Ordinal);
+        Assert.True(first < 0 || report.Tab[..first].EndsWith("After Tab 31, input focus was on Read story (Button)", StringComparison.Ordinal),
+            report.Tab);
+        Assert.Contains("A previous stop was revisited.", report.Tab);
+        // Coming round to the first item, the note says what was seen: the list had scrolled.
+        Assert.Contains("The mapped list had scrolled during testing (observation from Android's scroll events)", report.Tab);
+        Assert.DoesNotContain("changes by itself", report.Tab);
+    }
+
     [Fact]
     public async Task OnAFeedJudgedToKeepLoadingRightSwipesEndAtTheFirstItemMappingNeverSawAndLeftSwipesGoBack()
     {
@@ -959,6 +994,10 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal("slow drag down, as the list's first item was in view", map.Steps[0].Method);
         Assert.True(map.Steps[0].Moved);
         Assert.Equal(1, map.Rewound);
+        // The drag brought nothing new, but the list then showed it was at its start: that is the start found, not a list
+        // that comes round.
+        Assert.False(map.NoStart);
+        Assert.DoesNotContain(map.Lines(), line => line.Contains("comes round", StringComparison.Ordinal));
         Assert.Contains(map.MappedItems, key => key.EndsWith("\nItem 1", StringComparison.Ordinal));
         Assert.Empty(map.RanOn);
         Assert.True(map.BackAtStart);
@@ -1436,6 +1475,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, the list gives its row count in Android's collection information.</summary>
         internal bool Rows { get; init; }
 
+        /// <summary>
+        /// When set, each item holds a button with these words, at the same place in every item, and focus goes to the
+        /// button rather than the item, as a feed's "Read story" buttons do; null for none.
+        /// </summary>
+        internal string? Button { get; init; }
+
         /// <summary>When true, each accepted scroll action sends Android's scroll event with the item count.</summary>
         internal bool ScrollEvents { get; init; }
 
@@ -1625,15 +1670,29 @@ public sealed partial class AndroidInteractionExplorationTests
                     nodes.Add(Node(nodes.Count, box) with { Parent = 1, Text = Words ? "Loading more" : null, ViewId = "loading" });
                     continue;
                 }
+                var onItem = Button is null && item == Focus;
                 nodes.Add(Node(nodes.Count, box) with
                 {
-                    Parent = 1, Text = Words ? $"Item {label + 1}" : null, Clickable = true, ViewId = Kinds?.Invoke(item),
+                    Parent = 1, Text = Words ? $"Item {label + 1}" : null, Clickable = Button is null, ViewId = Kinds?.Invoke(item),
                     CollectionItemInfo = ItemPositions ? new(item, 1, 0, 1, false, null, null) : null,
-                    Focusable = item == Focus, Focused = !TalkBack && item == Focus, AccessibilityFocused = TalkBack && item == Focus
+                    Focusable = onItem, Focused = !TalkBack && onItem, AccessibilityFocused = TalkBack && onItem
                 });
-                if (item == Focus)
+                if (onItem)
                 {
                     FocusedNode = nodes[^1];
+                }
+                if (Button is { } button && top + 40 > ListBox.Top && top + 10 < ListBox.Bottom)
+                {
+                    var onButton = item == Focus;
+                    nodes.Add(Node(nodes.Count, new(200, Math.Max(ListBox.Top, top + 10), 290, Math.Min(ListBox.Bottom, top + 40))) with
+                    {
+                        Parent = nodes.Count - 1, Text = button, Clickable = true, ClassName = "android.widget.Button",
+                        Focusable = true, Focused = !TalkBack && onButton, AccessibilityFocused = TalkBack && onButton
+                    });
+                    if (onButton)
+                    {
+                        FocusedNode = nodes[^1];
+                    }
                 }
                 // Each item is drawn in a shade of its own, with a dark line at its top, so the picture shows the content move.
                 var shade = (byte)(40 + label * 37 % 200);

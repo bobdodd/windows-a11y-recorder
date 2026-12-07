@@ -619,6 +619,14 @@ public sealed partial class AndroidInteractionExploration
                 string HiddenTabs() => (hiddenTabs == 0 ? "" : $" {hiddenTabs} of them {(hiddenTabs == 1 ? "was" : "were")} on content " +
                     "Android reported as not visible on screen; see Reached but not shown on screen.") +
                     string.Concat(tabRecovered.Select(note => " " + note));
+                // Why the stop reached went, in words: only what was seen is said.
+                string GoneWhy() => viewport.Scrolled ?
+                    "The mapped list had scrolled during testing (observation from Android's scroll events), which can take the " +
+                        "focused item off the screen." :
+                    viewport.Watch is { Places.Count: > 0 } ?
+                        "Content that changes by itself, seen by the quiet watch, can take the focused item away (observation from " +
+                            "the watch)." :
+                        "Why it went is not known: no scroll of the mapped list and no content that changes by itself were seen.";
                 keyboard = touchOnly ? "Not run on this visit; see the first visit." : "No Tab key sent.";
                 _pass = TabPass;
                 for (var step = 1; !touchOnly; step++)
@@ -761,9 +769,9 @@ public sealed partial class AndroidInteractionExploration
                                 tabPassing = back < 0 ? [] : tabOrder.Skip(back + 1).ToHashSet();
                                 tabRecovered.Add($"After Tab {step}, input focus was on {AndroidTalkBackExploration.ItemLabel(stops[0].Node)}, " +
                                     $"a stop already reached, while {AndroidTalkBackExploration.ItemLabel(last.Node)}, reached on Tab {last.Step}, " +
-                                    $"was no longer shown (observation from tree {stops[0].Tree}). Content that changes by itself took the " +
-                                    "focused item away and Android put input focus back on an earlier item, so this was not taken as the " +
-                                    "end of the traversal and the Tab keys went on from there (inference).");
+                                    $"was no longer shown (observation from tree {stops[0].Tree}). {GoneWhy()} Android put input focus back " +
+                                    "on an earlier item, so this was not taken as the end of the traversal and the Tab keys went on from " +
+                                    "there (inference).");
                                 latest = (keys[0], stops[0].Node, step, true);
                                 consecutiveUnverified = 0;
                                 keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}";
@@ -2607,8 +2615,11 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>
         /// A focus stop's key for telling stops apart: its identity apart from position when no other node of its
-        /// tree has that identity, so a stop on moving content is the same stop wherever the content has moved it;
-        /// otherwise <see cref="Key"/>, with its bounds.
+        /// tree has that identity, so a stop on moving content is the same stop wherever the content has moved it.
+        /// Where others share it, as each item's "Read story" button in a list does, a node in an item of a scrolling
+        /// container is told apart by that item, when that alone tells it apart: a list reuses its rows as it scrolls,
+        /// so another item's button can come to the very place an earlier one was. Otherwise <see cref="Key"/>, with its
+        /// bounds.
         /// </summary>
         public NodeKey StopKey(AndroidAccessibilityNode node, IEnumerable<AndroidAccessibilityNode> tree)
         {
@@ -2618,7 +2629,83 @@ public sealed partial class AndroidInteractionExploration
                 return key;
             }
             var unplaced = Unplaced(node);
-            return tree.Count(other => Unplaced(other) == unplaced) == 1 ? unplaced : key;
+            var alike = tree.Where(other => Unplaced(other) == unplaced).Take(2).ToArray();
+            if (alike.Length < 2)
+            {
+                return unplaced;
+            }
+            if (node is AndroidTreeNode treeNode && InItem(treeNode, tree) is { } item &&
+                tree.OfType<AndroidTreeNode>().Count(other => Unplaced(other) == unplaced && InItem(other, tree) == item) == 1)
+            {
+                return unplaced with { Item = item };
+            }
+            return key;
+        }
+
+        private IEnumerable<AndroidAccessibilityNode>? _itemsTree;
+        private Dictionary<int, AndroidTreeNode> _itemsByIndex = [];
+
+        /// <summary>
+        /// The item of a scrolling container that holds <paramref name="node"/>, with the node's place in it, in words:
+        /// the item is the container's child it is in, or, where that child is a wrapper with no words or actions of its
+        /// own that covers the container, as a scroll view's column does, the wrapper's child. The item is named by its
+        /// place in the list where Android's collection item information gives it, otherwise by its own words, and the
+        /// node's place is which of the item's nodes with its identity it is, in tree order. Null when the node is in no
+        /// scrolling container, or the item has neither.
+        /// </summary>
+        private string? InItem(AndroidTreeNode node, IEnumerable<AndroidAccessibilityNode> tree)
+        {
+            if (!ReferenceEquals(tree, _itemsTree))
+            {
+                _itemsTree = tree;
+                _itemsByIndex = [];
+                foreach (var each in tree.OfType<AndroidTreeNode>())
+                {
+                    _itemsByIndex.TryAdd(each.Index, each);
+                }
+            }
+            var path = new List<AndroidTreeNode> { node };
+            AndroidTreeNode? container = null;
+            for (var at = node; at.Parent is { } parent && _itemsByIndex.TryGetValue(parent, out var up) && path.Count < 64; at = up)
+            {
+                if (up.Scrollable)
+                {
+                    container = up;
+                    break;
+                }
+                path.Add(up);
+            }
+            if (container is null)
+            {
+                return null;
+            }
+            // From the container's child down: wrappers that cover the container are looked through.
+            var level = path.Count - 1;
+            while (level > 0 && Covering(path[level], container))
+            {
+                level--;
+            }
+            var item = path[level];
+            var inside = Below(item).ToArray();
+            var name = item.CollectionItemInfo is { } place ? $"row {place.RowIndex}, column {place.ColumnIndex}" :
+                string.Join(" ", inside.Prepend(item).Where(each => each.VisibleToUser)
+                    .SelectMany(each => new[] { each.Text, each.ContentDescription }).OfType<string>()
+                    .Where(text => text.Trim().Length > 0).Select(text => text.Trim()));
+            if (name.Length == 0)
+            {
+                return null;
+            }
+            var unplaced = Unplaced(node);
+            var nth = inside.Prepend(item).Where(each => Unplaced(each) == unplaced).ToList().FindIndex(each => each.Index == node.Index);
+            return $"{name}; {nth + 1}";
+
+            IEnumerable<AndroidTreeNode> Below(AndroidTreeNode top) => _itemsByIndex.Values.Where(each => each.Parent == top.Index)
+                .OrderBy(each => each.Index).SelectMany(child => Below(child).Prepend(child));
+
+            static bool Covering(AndroidTreeNode wrapper, AndroidTreeNode box) =>
+                string.IsNullOrWhiteSpace(wrapper.Text) && string.IsNullOrWhiteSpace(wrapper.ContentDescription) && !wrapper.Clickable &&
+                !wrapper.LongClickable && !wrapper.Focusable && !wrapper.ScreenReaderFocusable &&
+                AndroidScrollContainers.Intersect(wrapper.Bounds, box.Bounds) == box.Bounds;
         }
 
         public bool Watched(AndroidAccessibilityNode? node) =>

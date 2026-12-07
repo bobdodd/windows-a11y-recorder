@@ -616,8 +616,12 @@ public sealed class AndroidTalkBackExploration
     private sealed record ReachedViewport(AndroidTalkBackScope Scope, int StreamSession, int Width, int Height,
         long InputVersion, NodeKey[] Fingerprint, IReadOnlyDictionary<NodeKey, AndroidTalkBackStop> Stops);
 
+    /// <param name="Item">
+    /// For a node told apart by the item of a scrolling list it is in, rather than by where it is on screen: that item and
+    /// the node's place in it; null otherwise.
+    /// </param>
     internal sealed record NodeKey(int WindowId, string? Package, string? Class, string? UniqueId, string? ViewId,
-        AndroidNodeBounds Bounds, string? Text, string? Description, string? Hint, bool Password)
+        AndroidNodeBounds Bounds, string? Text, string? Description, string? Hint, bool Password, string? Item = null)
     {
         public static NodeKey Of(AndroidAccessibilityNode node) => new(node.WindowId, node.PackageName, node.ClassName,
             node.UniqueId, node.ViewId, node.Bounds, node.Password ? null : node.Text,

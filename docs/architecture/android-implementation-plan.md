@@ -1254,6 +1254,13 @@ slice's full test goes into a validation plan,
   sent, and stops with the reason where it cannot; and the run-on note
   says when a list thrown back fits Android's list code
   (`AndroidScreenMapping.cs`, `AndroidScreenInvestigation.cs`).
+  After phone run 151419, a step back that leaves the list showing it
+  is at its start is the start found, not a list that comes round; and
+  focus stops with the same words as another node are told apart by
+  their item of a scrolling list, from its row or its words, not by
+  where they are on screen, with the Tab recovery note saying what was
+  seen (`AndroidScreenMapping.cs`, `AndroidScreenInvestigation.cs`,
+  `AndroidTalkBackExploration.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

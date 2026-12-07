@@ -2217,6 +2217,88 @@ Four fixes were built as general rules (2026-12-07):
   off, and the run-on note for a list thrown back. Each fails with its
   fix turned off (observation from a mutation run).
 
+### Run 151419 at 91b29e2 (2026-12-07)
+
+The four fixes from run 134303 worked. The list was first seen 112
+pixels down and offering to scroll back; the first step was the slow
+drag, as its first item was in view, and the next tree showed the list
+at its top. The way back after mapping was a near drag and then a
+measured drag, and left the list as the first map began. The returns
+before keyboard testing and before direct taps came after TalkBack was
+switched off and left the items where they were, with no run-on. What
+the recording showed (observation from the trees, Android's events and
+the report unless marked):
+
+- **The start was called not found.** The report said a step moved
+  the content but brought nothing new, as in a list that comes round,
+  so no start was found. The step was the slow drag to the list's own
+  top: the list's first item had been in view, so the drag brought no
+  new words, and after it the list showed it was at its start. The
+  search for the start took a step that brought nothing new as a sign
+  of a list that comes round before asking whether the list showed it
+  was at its start (checked in the code). Only the summary's wording
+  depends on it (checked in the code).
+- **A new stop taken for one already reached.** After Tab 13, input
+  focus was on story 13's "Read story" button, and the report said it
+  was a stop already reached. The earlier stop was story 9's "Read
+  story" button. The Tab keys had scrolled the list, and the two
+  buttons were at the same place on screen in different trees. Stops
+  with the same words, class and view ID as another node of the tree
+  were told apart by their bounds (checked in the code), and a list
+  view reuses its rows as it scrolls, so another item's button can come
+  to the very place an earlier one had.
+- **The note gave the wrong cause.** The recovery note said content
+  that changes by itself took the focused item away. The quiet watch
+  saw no such content; the Tab keys scrolled the list.
+- **The risk (inference from the code).** After the recovery limit, a
+  coincidence like this ends the Tab pass early with "A previous stop
+  was revisited".
+- **Not issues.** Newest, in the bottom bar after the endless feed, was
+  not reached by swipe or Tab, and is rightly listed for review.
+  TalkBack's starting focus was Newest, from the last Explore by Touch
+  point. In one tree, focus was on a "Read story" button under the
+  bottom bar; the check for focus hidden behind a fixed bar is planned
+  (stage 3 step 8) and not built. Why the list was first seen 112
+  pixels down is not known.
+
+Two fixes were built as general rules (2026-12-07):
+
+1. **The start found after a step back.** In the search for the start,
+   a step that moved the list and leaves it showing it is at its start,
+   with its first item in view and offering to scroll forward but not
+   back, is the start reached, whether or not it brought new words. A
+   step that brought nothing new is still taken as a list that comes
+   round only when the list does not show it is at its start
+   (`AndroidScreenMapping.cs`).
+2. **Stops told apart by their item.** Where a focus stop has the same
+   words, class and view ID as another node of its tree, and it is in
+   an item of a scrolling container, it is told apart by that item and
+   its place in it, when that alone tells it apart. The item is the
+   container's child it is in, or, where that child is a wrapper with
+   no words or actions of its own that covers the container, the
+   wrapper's child. The item is named by its row and column where
+   Android's collection item information gives them, otherwise by its
+   own words, and the stop's place is which of the item's nodes with
+   its identity it is. Otherwise the stop is told apart by its bounds,
+   as before. This holds for swipes, Tab keys and the checks again
+   after a pass. The Tab recovery note says what was seen: that the
+   mapped list had scrolled during testing, or that the quiet watch saw
+   content that changes by itself, or that why the stop went is not
+   known (`AndroidScreenInvestigation.cs`,
+   `AndroidTalkBackExploration.cs`).
+
+- **Limits.** Items with neither collection item information nor words
+  of their own are still told apart by bounds. Two items with the same
+  words and no item positions are taken as the same item, so their
+  stops are told apart by bounds. Not yet tested on a phone.
+- **Tests.** Unit tests drive a list first seen with its first item in
+  view whose drag to the start brings no new words, and Tab keys
+  through a scrolling list whose items each hold a "Read story" button
+  that comes to the same place on screen, with and without item
+  positions; the Tab recovery notes are checked for a scrolled list and
+  for a screen with neither a scroll nor a quiet watch. Each fails with
+  its fix turned off (observation from a mutation run).
+
 ### Fixture
 
 A Long Screen Fixture with:

@@ -587,8 +587,8 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
-    /// Steps the container back until a step does not move it, reaches the edge, moves it the other way, or moves it but
-    /// brings no words not seen since the first view, as in a list that comes round. Returns the last step's result, null
+    /// Steps the container back until a step does not move it, reaches the edge, moves it the other way, leaves it showing
+    /// it is at its start, or moves it but brings no words not seen since the first view, as in a list that comes round. Returns the last step's result, null
     /// when the container was lost; the screen that is the start, which after a step that reached the edge is the tree
     /// read once the motion settled; how many steps moved; whether the last one moved but brought nothing new; and
     /// Android's events in words when a step moved the other way.
@@ -626,6 +626,12 @@ public sealed partial class AndroidInteractionExploration
                 return (last, last.Current, moves, false, null);
             }
             moves++;
+            if (AtStartEdge(step.Current, step.Target, axis) is not null)
+            {
+                // The list shows it is at its start, so a step that brought nothing new reached the start; it is not a
+                // list that comes round.
+                return (last, last.Current, moves, false, null);
+            }
             if (nothingNew)
             {
                 return (last, last.Current, moves, true, null);

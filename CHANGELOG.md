@@ -8,6 +8,20 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes from phone run 151419
+
+- In the search for a list's start, a step back that leaves the list
+  showing it is at its start is the start found, even when it brought
+  no new words, not a list that comes round.
+- Focus stops with the same words as another node, such as each item's
+  "Read story" button, are told apart by their item of a scrolling
+  list, from Android's row or the item's words, not by where they are
+  on screen, so a list that reuses its rows does not make a new stop
+  look like one already reached.
+- The Tab recovery note says what was seen: a scroll of the mapped
+  list, content that changes by itself seen by the quiet watch, or
+  neither.
+
 ### Stage 3: fixes from phone run 134303
 
 - No step is sent towards a list's start when its first item is in view
