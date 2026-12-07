@@ -142,4 +142,101 @@ public sealed partial class AndroidInteractionExplorationTests
             StringComparison.Ordinal) && line.Contains("The app had shown another toast 1.0 s before it", StringComparison.Ordinal) &&
             line.Contains("It is not tied to this tap (inference from the times).", StringComparison.Ordinal));
     }
+    // Fix after run 182222: taps sent while the app's last toast was still showing had their own toasts held back by
+    // Android, so those toasts could not be tied to them.
+    [Fact]
+    public async Task EachDirectTapWaitsForTheAppsLastToastToGoSoItsOwnToastIsTiedToIt()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var drawn = Node(1, new(15, 35, 285, 75)) with { Text = "Fixture picture" };
+        rig.Publish(2, nodes: [root, drawn]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        // Three controls drawn in a picture, each answered by a toast and no click.
+        var plan = AndroidProposalInputPlan.Build(start,
+            [Proposal("Fixture join", new(20, 200, 90, 240)), Proposal("Fixture leave", new(110, 200, 180, 240)),
+                Proposal("Fixture stay", new(200, 200, 270, 240))],
+            new("Fixture tree", [NoMatch, NoMatch, NoMatch]));
+        var modes = new ModeRig();
+        // Phone time: each tap takes 1.2 s, and the recorder's waits move it on. Android shows the app's toasts one at a
+        // time, 2.6 s apart, holding each until the one before has gone.
+        long now = Started;
+        long? shown = null;
+        var waits = new List<TimeSpan>();
+        service.ConfigureToastWait((wait, _) =>
+        {
+            waits.Add(wait);
+            now += wait.Ticks * 100;
+            return Task.CompletedTask;
+        });
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            var at = now;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                var toast = Math.Max(at + 10_000_000, (shown ?? long.MinValue / 2) + 2_600_000_000);
+                shown = toast;
+                rig.Event(AndroidTalkBackSignals.Notification, null, toast, className: "android.widget.Toast",
+                    text: [$"Toast at {point.X}"]);
+                now += 1_200_000_000;
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", at));
+        }, () => modes, _ => Task.CompletedTask);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Equal(3, report.Findings.Count);
+        Assert.All(report.Findings, finding =>
+        {
+            Assert.Equal(AndroidTouchOutcome.AppMessage, finding.TouchOutcome);
+            Assert.Contains(finding.DirectTouch, line => line.Contains("A toast from the app followed the tap", StringComparison.Ordinal));
+        });
+        Assert.Equal(2, waits.Count);
+        Assert.Contains("Before 2 taps the recorder waited, with no input, for the app's last toast to have time to go",
+            report.DirectTouch, StringComparison.Ordinal);
+    }
+
+    // An app that shows toasts with no input shows more toasts than taps; waiting cannot tell them apart, so it stops.
+    [Fact]
+    public async Task TheRecorderStopsWaitingForToastsWhenTheAppShowsMoreToastsThanTaps()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var drawn = Node(1, new(15, 35, 285, 75)) with { Text = "Fixture picture" };
+        rig.Publish(2, nodes: [root, drawn]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start,
+            [Proposal("Fixture join", new(20, 200, 90, 240)), Proposal("Fixture leave", new(110, 200, 180, 240)),
+                Proposal("Fixture stay", new(200, 200, 270, 240))],
+            new("Fixture tree", [NoMatch, NoMatch, NoMatch]));
+        var modes = new ModeRig();
+        long now = Started;
+        var waits = 0;
+        service.ConfigureToastWait((wait, _) =>
+        {
+            // The app shows a toast of its own during every wait.
+            waits++;
+            now += wait.Ticks * 100;
+            rig.Event(AndroidTalkBackSignals.Notification, null, now, className: "android.widget.Toast", text: ["Fixture tip"]);
+            return Task.CompletedTask;
+        });
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            var at = now;
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event(AndroidTalkBackSignals.Notification, null, at + 10_000_000, className: "android.widget.Toast",
+                    text: [$"Toast at {point.X}"]);
+                now += 1_200_000_000;
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", at));
+        }, () => modes, _ => Task.CompletedTask);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        Assert.Equal(3, report.Findings.Count);
+        Assert.True(waits <= 2, $"waits {waits}");
+        Assert.Contains("The app showed more toasts than the taps sent, so it shows toasts without input", report.DirectTouch,
+            StringComparison.Ordinal);
+    }
 }

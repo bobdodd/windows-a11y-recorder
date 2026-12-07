@@ -173,6 +173,8 @@ public sealed partial class AndroidInteractionExploration
     // The quiet watch (android-screen-understanding-plan.md, stage 1): 5 seconds on the phone, none in tests unless set.
     private TimeSpan _quietWatch;
     private Func<CancellationToken, Task> _watchWait = token => Task.Delay(250, token);
+    // The wait before a direct tap for the app's last toast to go (see ToastGoneAsync).
+    private Func<TimeSpan, CancellationToken, Task> _toastWait = Task.Delay;
     private Func<IReadOnlyList<AndroidTalkBackFragment>>? _speech;
     // A tap, a return or a route that can open a window, from when it is sent until the check after it passes.
     private bool _activating;
@@ -202,6 +204,8 @@ public sealed partial class AndroidInteractionExploration
         }
         _speech = speech ?? _speech;
     }
+
+    internal void ConfigureToastWait(Func<TimeSpan, CancellationToken, Task> wait) => _toastWait = wait;
 
     internal void ConfigureInvestigation(
         Func<AndroidTalkBackScope, AndroidInteractionPoint, AndroidInvestigationInput, CancellationToken, Task<CompanionNavigationReply>> dispatch,
@@ -816,6 +820,16 @@ public sealed partial class AndroidInteractionExploration
 
                 progress?.Report($"Testing apparent controls with direct taps at {tapPoints.Length} points. The app can react.");
                 int tapped = 0, clicks = 0, visual = 0, skipped = 0, returns = 0, backReturns = 0;
+                // Taps sent after waiting for the app's last toast to go, from the events after this pass began.
+                int toastWaits = 0;
+                var toastsFrom = _signals.EventIndex;
+                var toastsUnexplained = false;
+                string ToastWaits() =>
+                    (toastWaits == 0 ? "" : $" Before {(toastWaits == 1 ? "1 tap" : $"{toastWaits} taps")} the recorder waited, with no " +
+                        "input, for the app's last toast to have time to go, as Android shows an app's toasts one at a time, so a " +
+                        "toast the tap brought could be shown at once.") +
+                    (toastsUnexplained ? " The app showed more toasts than the taps sent, so it shows toasts without input, and " +
+                        "the recorder did not wait for them after that (observation from the events)." : "");
                 var resumesLater = false;
                 string Returns(bool stopped)
                 {
@@ -841,7 +855,7 @@ public sealed partial class AndroidInteractionExploration
                     $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click)." +
                     (skipped > 0 ? $" {skipped} points skipped." : "") +
                     (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "") +
-                    Returns(stopped);
+                    ToastWaits() + Returns(stopped);
                 direct = "No direct-tap points were available.";
                 _pass = TouchPass;
                 foreach (var (box, targets) in tapPoints)
@@ -849,6 +863,12 @@ public sealed partial class AndroidInteractionExploration
                     if (CountDue())
                     {
                         progress?.Report($"Direct touch: {tapped} completed, {skipped} skipped, {tapPoints.Length} planned.");
+                    }
+                    var toastWaited = false;
+                    if (!toastsUnexplained)
+                    {
+                        (toastWaited, toastsUnexplained) = await ToastGoneAsync(viewport.Start.PackageName, toastsFrom, tapped, token)
+                            .ConfigureAwait(false);
                     }
                     phase = await ListBackAsync(viewport, phase, "the next direct tap", token).ConfigureAwait(false);
                     // Inside an area that moves by itself, the tree is read again while the area is still first.
@@ -943,6 +963,7 @@ public sealed partial class AndroidInteractionExploration
                     _taps.Add((reply.Started, TargetName(targets[0]), point.X, point.Y));
                     _tapControls.Add((reply.Started, ControlOf(targets[0], original, box)));
                     tapped++;
+                    toastWaits += toastWaited ? 1 : 0;
                     direct = $"{tapped} completed taps; {clicks} {clickCountLabel}; {visual} picture-only responses (no Android click). Pass interrupted.";
                     await _settle(token).ConfigureAwait(false);
                     var events = Events(before);

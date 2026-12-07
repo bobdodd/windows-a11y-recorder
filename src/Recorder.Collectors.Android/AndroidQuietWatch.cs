@@ -1318,6 +1318,45 @@ public sealed partial class AndroidInteractionExploration
             toast.ReceivedPhoneNanoseconds - entry.ReceivedPhoneNanoseconds < ToastShownNanoseconds);
 
     /// <summary>
+    /// Before a direct tap, waits with no input until the app's latest toast has had time to go
+    /// (<see cref="ToastShownNanoseconds"/> after it was shown), so that a toast the tap brings is shown at once and can be
+    /// tied to it. Android shows an app's toasts one at a time and holds the next until the one shown has gone, and a
+    /// toast's window is not in Android's window list, so the time it was shown is the only sign of when it has gone. A
+    /// toast shown during the wait is waited for too, while the app's toasts after event <paramref name="fromIndex"/> are
+    /// no more than the <paramref name="taps"/> sent since then, as toasts held back from those taps are. More toasts than
+    /// taps show that the app shows toasts without input, which waiting cannot tell from a tap's own: Unexplained is then
+    /// true and the wait ends.
+    /// </summary>
+    private async Task<(bool Waited, bool Unexplained)> ToastGoneAsync(string package, long fromIndex, int taps, CancellationToken token)
+    {
+        var waited = false;
+        long? waitedFor = null;
+        while (true)
+        {
+            var events = _signals.ChangesAfter(0).Events;
+            var toasts = events.Where(entry => entry.PackageName == package && AndroidQuietWatch.IsToast(entry)).ToArray();
+            if (toasts.Count(entry => entry.Index > fromIndex) > taps)
+            {
+                return (waited, true);
+            }
+            // Each further wait needs a toast not waited for already, so the wait ends when no new toast comes.
+            if (toasts.LastOrDefault() is not { } last || last.Index == waitedFor)
+            {
+                return (waited, false);
+            }
+            var now = Math.Max(PhoneNow(), events.Max(entry => entry.ReceivedPhoneNanoseconds));
+            var left = Math.Min(ToastShownNanoseconds, last.ReceivedPhoneNanoseconds + ToastShownNanoseconds - now);
+            if (left <= 0)
+            {
+                return (waited, false);
+            }
+            waitedFor = last.Index;
+            waited = true;
+            await _toastWait(TimeSpan.FromTicks(left / 100), token).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// A sentence for a toast from the app that followed a tap within its response time, or empty. When another toast
     /// from the app was shown just before it, the toast is reported without being tied to the tap.
     /// </summary>

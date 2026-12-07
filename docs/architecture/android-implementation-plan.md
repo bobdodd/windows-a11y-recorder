@@ -1277,6 +1277,11 @@ slice's full test goes into a validation plan,
   to its start is not taken for video or animation, since short-term
   motion is judged again from the pictures after it
   (`AndroidScreenInvestigation.cs`, `AndroidLivePreview.cs`).
+  After phone run 182222, each direct tap waits, with no input, until
+  the app's last toast has had time to go, so a toast the tap brings
+  is shown at once and tied to it; the waiting stops when the app
+  shows more toasts than the taps sent (`AndroidQuietWatch.cs`,
+  `AndroidScreenInvestigation.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

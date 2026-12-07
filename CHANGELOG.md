@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fix from phone run 182222
+
+- Each direct tap waits, with no input, until the app's last toast has
+  had time to go, as Android shows an app's toasts one at a time, so a
+  toast the tap brings is shown at once and tied to it. The waiting
+  stops for the pass when the app shows more toasts than the taps
+  sent, and the direct-touch line says before how many taps it waited.
+
 ### Stage 3: fixes from phone run 173541
 
 - A scroll event from the mapped list with no scroll distance, when

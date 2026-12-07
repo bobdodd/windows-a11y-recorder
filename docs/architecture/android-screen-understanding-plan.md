@@ -2494,6 +2494,60 @@ Two fixes were built as general rules (2026-12-07):
   notice. Each test fails with its fix removed (observation from
   mutation runs).
 
+### Run 182222 at bc648c6 (2026-12-07)
+
+Both fixes from run 173541 worked. The run finished. Direct touch gave
+an Android click on all 6 targets, and the report had no motion
+notice. What the recording showed (observation from Android's events
+and trees unless marked):
+
+- **Scroll events.** After each of Tabs 1 to 6 (events 370 to 395) the
+  list again sent a scroll event with the same items in view and no
+  scroll distance. A fresh tree was asked for each time and started
+  about 1.1 s after the event, within the rounds allowed, so none of
+  them counted as a scroll. The first move came after Tab 7 (event
+  400, items 0 to 7 in view). The tap on Newest (event 478) was not
+  counted either. The list growing from 24 to 34 items with the same
+  items in view (event 304) was not put down to the TalkBack switch.
+  Tab keys came about 1.8 s apart, against about 1.4 s in run 173541
+  (observation from the times).
+- **Toasts held back.** Direct touch tapped about every 1.2 s (events
+  468 to 475), and the app's toasts came 2.6 s apart (events 467,
+  471, 474, 479 and 480). The toast for Photo 2 came after the Story 3
+  tap, so it was rightly not tied to a tap, and the toasts for Story 5
+  and Photo 6 came after testing ended and were not in the report. No
+  result was wrong, since each tap had its Android click, but the toast
+  evidence for the later taps was lost. The toasts' windows were not
+  in Android's window list (observation from the trees).
+
+One fix was built as a general rule (2026-12-07):
+
+- **A direct tap waits for the app's last toast to go.** Before each
+  direct tap, the recorder waits with no input until 4 s have passed
+  since the app's latest toast, Android's longer toast time and about
+  0.5 s for it to come and go, as already used to tell when a toast
+  may have been held back. A toast shown during the wait, held back
+  from an earlier tap, is waited for too. The direct-touch line says
+  before how many taps the recorder waited (`AndroidQuietWatch.cs`,
+  `AndroidScreenInvestigation.cs`).
+- **Guard.** Each further wait needs a toast not waited for already.
+  When the app has shown more toasts during the pass than the taps
+  sent, it shows toasts without input, which waiting cannot tell from
+  a tap's own; the recorder then stops waiting for the rest of the
+  pass and says so (observation from the events).
+- **Limits.** A toast that comes more than 4 s after the one before it
+  is still taken as shown at once. Toasts from other apps are not
+  waited for. A pass with toasts is slower, by up to 4 s a tap. Not
+  yet tested on a phone.
+- **Tests.** A unit test taps three controls whose toasts Android
+  holds back 2.6 s apart, and checks that each toast is tied to its
+  own tap after two waits. A second test has the app show a toast of
+  its own during each wait, and checks that the waiting stops and the
+  report says why. The first fails with the wait turned off, giving
+  no response for the later taps as in the run, and the second waits
+  on for 101 rounds with the guard turned off (observation from
+  mutation runs).
+
 ### Fixture
 
 A Long Screen Fixture with:
