@@ -150,7 +150,8 @@ public sealed class AndroidLivePreview
     /// If that later area grows beyond a bounded player or animation, only the earlier area is used.
     /// Short-term motion is judged up to the latest time the phone showed this picture, its repeats included,
     /// so movement that ended in a still picture is not taken for ongoing motion. Pictures from before
-    /// <paramref name="historySince"/> (phone time), such as those of leaving and returning, are not used for it.
+    /// <paramref name="historySince"/> (phone time), such as those of leaving and returning or of the recorder scrolling a list
+    /// back to its start, are not used for it.
     /// </summary>
     internal AndroidPreviewMotion? MotionAt(AndroidLivePreviewSnapshot preview, long? activitySince = null, long? activityUntil = null,
         bool[]? laterExcluded = null, long? historySince = null)

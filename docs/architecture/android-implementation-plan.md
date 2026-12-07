@@ -1271,6 +1271,12 @@ slice's full test goes into a validation plan,
   listed in the report and not taken as a scroll; and the list question
   tells the model its limits, with the report naming the one an answer
   broke (`AndroidScreenInvestigation.cs`, `AndroidEndlessLists.cs`).
+  After phone run 173541, such an event judged only on a tree read
+  before it waits for a fresh tree, asked for from Android, before it
+  counts as a scroll; and the recorder's own scroll of the list back
+  to its start is not taken for video or animation, since short-term
+  motion is judged again from the pictures after it
+  (`AndroidScreenInvestigation.cs`, `AndroidLivePreview.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

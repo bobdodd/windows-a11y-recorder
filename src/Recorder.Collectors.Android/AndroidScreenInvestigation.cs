@@ -1453,19 +1453,51 @@ public sealed partial class AndroidInteractionExploration
             (asked, fresh) = (true, true);
             return true;
         }
+        // A scroll event from the mapped list with no scroll distance is judged on a tree read after it. When the latest
+        // read is older, a fresh read is asked for once per event and waited for over the rounds a fresh read is given.
+        var awaited = new Dictionary<long, int>();
+        var watch = false;
+        bool LaterTree(long index)
+        {
+            if (_requestTrees is null)
+            {
+                return false;
+            }
+            if (!awaited.TryGetValue(index, out var rounds))
+            {
+                awaited[index] = 0;
+                (fresh, watch) = (true, true);
+                return true;
+            }
+            if (rounds >= FreshTreeRounds)
+            {
+                return false;
+            }
+            awaited[index] = rounds + 1;
+            watch = true;
+            return true;
+        }
         // One observation period for a suspected change. No input is sent while
         // waiting, and all independent scope and event checks run again.
         for (int attempt = 0; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            if (VerifyScope(viewport, since, afterTap, expectedClick, beforeMode, Reread) is not { } current)
+            if (VerifyScope(viewport, since, afterTap, expectedClick, beforeMode, Reread, LaterTree) is not { } current)
             {
                 if (fresh)
                 {
                     fresh = false;
                     await _requestTrees!(token).ConfigureAwait(false);
                 }
-                await _motionSettle(token).ConfigureAwait(false);
+                if (watch)
+                {
+                    watch = false;
+                    await _watchWait(token).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _motionSettle(token).ConfigureAwait(false);
+                }
                 attempt--;
                 continue;
             }
@@ -1514,10 +1546,13 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// Every scope check on the screen as read now. Null, with no stop, when the tree is incomplete and
-    /// <paramref name="reread"/> says to read it again, as when it was read while the mapped list was still scrolling.
+    /// <paramref name="reread"/> says to read it again, as when it was read while the mapped list was still scrolling, or
+    /// when a scroll event from the mapped list needs a tree read after it and <paramref name="laterTree"/>, given the
+    /// event's index, says to wait for one.
     /// </summary>
     private AndroidInteractionSnapshot? VerifyScope(InvestigationViewport viewport, long since,
-        bool afterTap, long? expectedClick, AndroidInteractionSnapshot? beforeMode, Func<AndroidLiveTreeItems?, bool>? reread = null)
+        bool afterTap, long? expectedClick, AndroidInteractionSnapshot? beforeMode, Func<AndroidLiveTreeItems?, bool>? reread = null,
+        Func<long, bool>? laterTree = null)
     {
         var current = Capture();
         if (!_ready())
@@ -1598,6 +1633,12 @@ public sealed partial class AndroidInteractionExploration
             {
                 throw (entry.PackageName == viewport.Start.PackageName && entry.WindowId != startingWindow.Id ?
                     Appeared(viewport, "A window of this app") : null) ?? Stop("Android reported a window change.");
+            }
+            if (entry.EventTypeName == "TYPE_VIEW_SCROLLED" && laterTree is not null &&
+                viewport.AwaitsLaterTree(entry, current.App.Items) && laterTree(entry.Index))
+            {
+                // Whether the list moved is judged on a tree read after the event, asked for when none has come.
+                return null;
             }
             if (entry.EventTypeName == "TYPE_VIEW_SCROLLED" && viewport.ListScroll(entry, current.App.Items, _lastAction, LastWay))
             {
@@ -2805,8 +2846,9 @@ public sealed partial class AndroidInteractionExploration
         /// it lays out its rows again, as when keyboard focus moves between them, so the event alone does not show
         /// movement. The list counts as unmoved only when the event reports no scroll distance (0, or -1 for unknown), a
         /// tree read after the event shows the list in the same place, and every node inside it is where it was, with the
-        /// same words, as in the tree the last check passed. A tree read before the event cannot show this, so the event
-        /// counts as a scroll then, as it does for any other doubt.
+        /// same words, as in the tree the last check passed. A tree read before the event cannot show this: the check first
+        /// asks for a fresh read and waits for it (see <see cref="AwaitsLaterTree"/>), and when none comes the event counts
+        /// as a scroll, as it does for any other doubt.
         /// </summary>
         private bool Unmoved(AndroidAccessibilityEvent entry, AndroidLiveTreeItems items, AndroidNodeBounds now)
         {
@@ -2824,6 +2866,16 @@ public sealed partial class AndroidInteractionExploration
             var shown = Inside(items.Nodes, now);
             return then.Length > 0 && then.Length == shown.Length && then.ToHashSet().SetEquals(shown);
         }
+
+        /// <summary>
+        /// True when a scroll event from the mapped list reports no scroll distance (0, or -1 for unknown) and the tree in
+        /// use was read before the event reached the recorder, so it cannot show whether the list moved (see
+        /// <see cref="Unmoved"/>). A list can send such an event about 0.1 s after a focus move and then nothing more, so
+        /// no later tree comes until the next input unless one is asked for.
+        /// </summary>
+        public bool AwaitsLaterTree(AndroidAccessibilityEvent entry, AndroidLiveTreeItems items) =>
+            !Returning && entry.ScrollDeltaX is 0 or -1 && entry.ScrollDeltaY is 0 or -1 &&
+            items.StartedPhoneNanoseconds < entry.ReceivedPhoneNanoseconds && FromList(entry, items, out _);
 
         /// <summary>Scroll events from the mapped list that did not move it; see <see cref="Unmoved"/>.</summary>
         public IReadOnlyList<long> ListStillScrolls => _listStill;
@@ -2946,11 +2998,18 @@ public sealed partial class AndroidInteractionExploration
         private bool InList(AndroidNodeBounds box) =>
             Scrolled && ListAreas().Any(area => AndroidInteractionInventory.Intersection(area, box) is not null);
 
-        /// <summary>After the recorder scrolled the list back to the start, the picture and the controls are checked whole again.</summary>
-        public void BackAtStart(string next, int inputs)
+        /// <summary>
+        /// After the recorder scrolled the list back to the start, the picture and the controls are checked whole again.
+        /// Short-term motion is judged from then on only from pictures shown since <paramref name="current"/>, the check
+        /// that found the list back: the pictures of the recorder's own scroll back are setup, and taking them for video
+        /// or animation would leave out of the check whatever the list still shows of it, such as its scroll bar.
+        /// </summary>
+        public void BackAtStart(string next, int inputs, AndroidInteractionSnapshot current)
         {
             Scrolled = false;
             _listNow = null;
+            _returnedAt = current.Frame?.ShownPhoneNanoseconds ?? _returnedAt;
+            Motion = null;
             _listNotes.Add((_episode is null ? "" : Episode() + " ") + (inputs == 0 ?
                 $"Before {next}, the items shown at the start of testing were back where they were, so the recorder sent no input to " +
                     "scroll the list back (observation from the tree)." :
@@ -3082,6 +3141,8 @@ public sealed partial class AndroidInteractionExploration
             preview.MotionAt(current.Preview, ProposalsOnly ? Start.Frame?.PhoneNanoseconds : null, _activityUntil,
                 _activityUntil is null ? null : _inputTiles, _returnedAt);
 
+        // The phone time from which short-term motion is judged: since the app came back from another screen
+        // (Returned) or the recorder scrolled the mapped list back to the start (BackAtStart); null for all pictures.
         private long? _returnedAt;
 
         public void EndActivityObservation(AndroidInteractionSnapshot current)
@@ -3523,7 +3584,7 @@ public sealed partial class AndroidInteractionExploration
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") + Held(back.Held) +
                     ", so the recorder could not return to the start. Remaining input was not sent.", false, false, phase.Cursor);
             }
-            viewport.BackAtStart(next, back.Inputs);
+            viewport.BackAtStart(next, back.Inputs, verified);
             return verified;
         }
         finally

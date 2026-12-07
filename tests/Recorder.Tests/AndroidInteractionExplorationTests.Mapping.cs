@@ -291,12 +291,15 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AScrollEventFromTheMappedListCountsAsAScrollOnlyWhenATreeReadAfterItShowsTheItemsMoved(bool treesBefore)
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task AScrollEventFromTheMappedListCountsAsAScrollOnlyWhenATreeReadAfterItShowsTheItemsMoved(bool treesBefore, bool requests)
     {
         // Tab keys move focus through the items in view, and the list sends a scroll event each time though nothing moved,
         // as Android's list view does when it lays out its rows again; later keys reach items past the bottom and scroll it.
+        // With treesBefore, every tree the phone sends by itself was read before the event; with requests, the recorder can
+        // ask for a fresh read, which starts after it.
         var token = TestContext.Current.CancellationToken;
         var list = new ScrollingList(items: 12)
         {
@@ -306,6 +309,16 @@ public sealed partial class AndroidInteractionExplorationTests
         var service = list.Build();
         var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
         Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        var asked = 0;
+        if (requests)
+        {
+            service.ConfigureTreeRequests(_ =>
+            {
+                asked++;
+                list.Reread();
+                return Task.CompletedTask;
+            });
+        }
         var tabs = 0;
         var modes = new ModeRig { OnTab = () => list.FocusOn(tabs++) };
         service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
@@ -318,9 +331,10 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.Equal("Investigation finished on the selected viewport.", report.Status);
         var episode = Assert.Single(report.ListScrolling, note => note.Contains("scrolled the mapped list (Android's scroll event"));
-        if (treesBefore)
+        if (treesBefore && !requests)
         {
-            // A tree read before the event cannot show the list unmoved, so the event counts as a scroll.
+            // A tree read before the event cannot show the list unmoved, and no fresh read could be asked for, so the
+            // event counts as a scroll.
             Assert.StartsWith("From Tab 1 to ", episode);
             Assert.DoesNotContain(report.ListScrolling, note => note.Contains("not taken as scrolls"));
         }
@@ -333,6 +347,39 @@ public sealed partial class AndroidInteractionExplorationTests
                 "tree read after each showed the list's items where they were, so they were not taken as scrolls and the list's " +
                 @"area stayed in the screen-change check \(observation from the events and the tree\)\.$", still);
         }
+        Assert.Equal(treesBefore && requests, asked > 0);
+    }
+
+    [Fact]
+    public async Task TheRecordersScrollBackToTheStartOfTheMappedListIsNotTakenForVideoOrAnimation()
+    {
+        // Tab keys scroll the list, and the recorder scrolls it back to the start before direct touch. Its scroll bar still
+        // shows at the list's edge once it is back, as Android's lists show theirs for a while after they moved.
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true, Timed = true, ScrollBar = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        // The phone shows the screen still for a while after mapping, as while the model is asked about it.
+        list.Still(15);
+        current = service.Capture()!;
+        var tabs = 0;
+        var modes = new ModeRig { OnTab = () => list.FocusOn(tabs++) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains(report.ListScrolling, note => note.Contains("Before direct touch, the recorder scrolled the mapped list back"));
+        Assert.Null(report.MotionNotice);
     }
 
     [Theory]
@@ -1440,6 +1487,37 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, the trees taken after a focus move were read before the list's scroll event reached the recorder.</summary>
         internal bool TreesBeforeEvents { get; init; }
 
+        /// <summary>
+        /// When true, each picture is shown 0.18 s after the one before, in phone time, as a phone's video gives them, so
+        /// the recorder can tell motion from them, and the picture after a scroll action or drag 0.45 s after, as the list
+        /// animates the scroll; otherwise every picture has the same time.
+        /// </summary>
+        internal bool Timed { get; init; }
+
+        private long _shownAt = Started - 40_000_000;
+        private bool _scrolling;
+
+        /// <summary>When true, the picture shows a scroll bar at the list's edge in the first picture after the list moved.</summary>
+        internal bool ScrollBar { get; init; }
+
+        private int _drawnAt;
+
+        /// <summary>Shows the same screen in this many more pictures, as a phone left alone does.</summary>
+        internal void Still(int pictures)
+        {
+            for (var picture = 0; picture < pictures; picture++)
+            {
+                Show();
+            }
+        }
+
+        /// <summary>A fresh tree read the recorder asked for, which starts after the events sent so far.</summary>
+        internal void Reread()
+        {
+            At = Started + 100_000_000;
+            Show();
+        }
+
         internal AndroidTreeNode? FocusedNode { get; private set; }
 
         /// <summary>When true, <see cref="Focus"/> is TalkBack's accessibility focus, as after a swipe, not input focus.</summary>
@@ -1634,6 +1712,7 @@ public sealed partial class AndroidInteractionExplorationTests
             Before?.Invoke(this, Actions + Drags.Count);
             token.ThrowIfCancellationRequested();
             Actions++;
+            _scrolling = true;
             _idle = 0;
             Assert.Equal(ListBox, target.Bounds);
             if (Stuck)
@@ -1698,6 +1777,7 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 return Reply("direct-touch-unavailable");
             }
+            _scrolling = true;
             Drags.Add((from, to));
             _idle = 0;
             _pull = 0;
@@ -1794,7 +1874,15 @@ public sealed partial class AndroidInteractionExplorationTests
                 }
             }
             Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && Focus is not null, missingChildren: Incomplete ? 1 : 0);
-            Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Started - 40_000_000);
+            if (ScrollBar && Offset != _drawnAt)
+            {
+                // As Android's lists do, a scroll bar shows at the list's edge for a while after it moved, then fades.
+                Colour(picture, new(290, ListBox.Top, 300, ListBox.Top + 140), 20, 20, 20);
+            }
+            _drawnAt = Offset;
+            _shownAt += _scrolling ? 450_000_000 : 180_000_000;
+            _scrolling = false;
+            Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Timed ? _shownAt : Started - 40_000_000);
         }
     }
 }

@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes from phone run 173541
+
+- A scroll event from the mapped list with no scroll distance, when
+  only a tree read before it is at hand, waits for a fresh tree asked
+  for from Android before it counts as a scroll, so a list that sends
+  such an event after a focus move, and nothing more, is not taken as
+  scrolled.
+- After the recorder scrolls the mapped list back to its start, the
+  motion seen so far is cleared and short-term motion is judged only
+  from the pictures since, so the scroll back and the list's scroll
+  bar are not reported as video or animation.
+
 ### Stage 3: fixes from phone run 165657
 
 - A scroll event from the mapped list counts as the list scrolling only
