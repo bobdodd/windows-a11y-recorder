@@ -1245,6 +1245,15 @@ slice's full test goes into a validation plan,
   went past where testing began (`AndroidScreenInvestigation.cs`,
   `AndroidNavigationGraph.cs`, `AndroidAppExploration.cs`,
   `AndroidQuietWatch.cs`, `AndroidScreenMapping.cs`).
+  After phone run 134303, no step is sent towards a list's start when
+  its first item is in view and it offers to scroll forward but not
+  back; the rest of a way back from less than a whole step is a slow
+  drag measured from the tree, not a scroll step that could reach the
+  edge with distance to go; the return before keyboard testing or
+  direct taps comes after TalkBack is switched off, so the drag can be
+  sent, and stops with the reason where it cannot; and the run-on note
+  says when a list thrown back fits Android's list code
+  (`AndroidScreenMapping.cs`, `AndroidScreenInvestigation.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

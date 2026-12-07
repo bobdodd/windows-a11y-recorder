@@ -332,8 +332,50 @@ public sealed partial class AndroidInteractionExplorationTests
         // The left swipes scrolled the list back themselves, so the recorder sent nothing more.
         var note = Assert.Single(report.ListScrolling);
         Assert.StartsWith("From TalkBack swipe ", note);
-        Assert.Contains("Before the switch to TalkBack off, the items shown at the start of testing were back where they were, so the recorder " +
+        Assert.Contains("Before keyboard testing, the items shown at the start of testing were back where they were, so the recorder " +
             "sent no input to scroll the list back", note);
+        Assert.Equal(0, list.Offset);
+    }
+
+    // Fix after run 134303: the return comes after TalkBack is switched off, when the slow drag can be used.
+    [Fact]
+    public async Task AListLeftLessThanAStepFromTheStartWithTalkBackOnIsReturnedByDragsOnceTalkBackIsOff()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, TalkBack = true };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.True(map!.BackAtStart);
+        list.FocusOn(0);
+        var current = service.Capture()!;
+        var drags = list.Drags.Count;
+        var swipes = 0;
+        // While TalkBack is on its touch exploration is on, so the phone app cannot send a drag.
+        var modes = new ModeRig { Switched = on => list.TouchExploration = on };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            (right, _, _) =>
+            {
+                // The first swipe scrolls the list less than a step, and focus goes nowhere new.
+                if (++swipes == 1)
+                {
+                    list.Move(190);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            }, settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Equal(["on", "off", "restored"], modes.Changes);
+        // Half a step down, the way back is a measured slow drag, sent once TalkBack was off: not a scroll step, which
+        // would go past the start, and not a drag while touch exploration would refuse it.
+        var note = Assert.Single(report.ListScrolling);
+        Assert.Contains("Before keyboard testing, the recorder scrolled the mapped list back to the start with 1 input, and the items " +
+            "shown at the start of testing were where they were", note);
+        Assert.Equal(drags + 1, list.Drags.Count);
         Assert.Equal(0, list.Offset);
     }
 
@@ -646,7 +688,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.NotEqual(first.App.Items!.SnapshotIndex, map.Segments[0].Tree);
         Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
         Assert.True(map.BackAtStart);
-        Assert.Null(map.BackShift);
+        // A start left pulled past the edge cannot be reached again without another step past the edge, which is not
+        // sent: the way back ends at the list's own start, with how far the items are from where they were.
+        Assert.Equal(releases ? null : (0, -127), map.BackShift);
         Assert.Equal(0, list.Offset);
         Assert.Contains("Item 1", Texts(current));
     }
@@ -678,17 +722,22 @@ public sealed partial class AndroidInteractionExplorationTests
     [Fact]
     public async Task AWayBackThatEndsAtTheEdgeWithTheItemsShiftedSaysHowFarNotThatTheyWereWhereTheyWere()
     {
-        // The first pull at the start rests 60 pixels down; the pull on the way back rests 127 pixels down.
+        // The first pull at the start rests 60 pixels down, so the start is past the list's own start.
         var list = new ScrollingList(items: 30) { PullAtStart = 60, LaterPull = 127, ScrollEvents = true, Releases = false };
 
         var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
 
         Assert.NotNull(map);
-        Assert.True(map.Steps[^1].Edge);
         Assert.True(map.BackAtStart);
-        Assert.Equal((0, 67), map.BackShift);
-        Assert.Contains("showed the list at its edge, but the first segment's items were 67 pixels down from where they were", map.Summary);
+        Assert.Equal((0, -60), map.BackShift);
+        Assert.Contains("showed the list at its edge, but the first segment's items were 60 pixels up from where they were", map.Summary);
         Assert.DoesNotContain("items were where they were", map.Summary);
+        // Once the list showed it was at its own start, no input was sent towards that edge: not the step back that
+        // pulled it, nor another drag. The way back ends on the drag that brought it there.
+        Assert.Equal(0, list.Offset);
+        Assert.DoesNotContain(map.Steps.Skip(1), step => step.Edge);
+        Assert.True(map.Steps[^1].Moved);
+        Assert.StartsWith("measured slow drag", map.Steps[^1].Method, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -783,24 +832,80 @@ public sealed partial class AndroidInteractionExplorationTests
         var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
 
         Assert.Equal("Investigation finished on the selected viewport.", report.Status);
-        Assert.Contains("Before direct touch, the recorder scrolled the mapped list back to the start with 1 input", Assert.Single(report.ListScrolling));
+        // Android's item positions put where testing began 7 items on, fewer than the 8 in view: less than a whole step
+        // may be left, so a half-length slow drag goes first and a measured one lands on the start, not a scroll step.
+        var scrolled = Assert.Single(report.ListScrolling);
+        Assert.Contains("Before direct touch, the recorder scrolled the mapped list back to the start with 2 inputs", scrolled);
+        Assert.Contains("the items shown at the start of testing were where they were", scrolled);
         Assert.Equal(380, list.Offset);
         Assert.Empty(report.ListRanOn);
     }
 
     /// <summary>
-    /// Testing began with the list less than a step down, and input scrolled it back to its top: a whole step forward goes
+    /// Testing began with the list less than a step down, input scrolled it back to its top, and no drag could be sent,
+    /// as while TalkBack's touch exploration is on, and the items have no words to measure by: a whole step forward goes
     /// past where testing began, the way turns, and the stop says the setup steps went past rather than calling them
     /// inputs back.
     /// </summary>
     [Fact]
     public async Task WhenTheReturnStepsGoPastWhereTestingBeganTheStopSaysTheWayTurned()
     {
-        var token = TestContext.Current.CancellationToken;
+        var report = await ReturnFromLessThanAStepAsync(new ScrollingList(items: 30) { ScrollEvents = true, Words = false },
+            touchExploration: true);
+
+        Assert.Contains("Input scrolled the mapped list, and after 1 setup step to return it the items shown at the start of testing " +
+            "were not where they were (observation from the tree); the steps went past where testing began", report.Status);
+        Assert.Contains("so the way turned (observation from Android's item positions)", report.Status);
+        Assert.DoesNotContain("inputs back", report.Status);
+    }
+
+    // Fixes after run 134303: no step past an edge the list shows it is at, measured drags for the rest of the way, the
+    // return after TalkBack is off, and a run-on after a step that reached the edge said with what it fits.
+    [Fact]
+    public async Task AReturnFromLessThanAStepAwayLandsOnTheStartByMeasuredDrags()
+    {
+        // The content follows the finger 12 pixels late, as Android's touch slop makes it.
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, Slop = 12 };
+        var actions = 0;
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => actions = list.Actions);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Equal(200, list.Offset);
+        // No scroll action was sent: a whole step would have gone past where testing began.
+        Assert.Equal(actions, list.Actions);
+        Assert.Contains("Before direct touch, the recorder scrolled the mapped list back to the start with", Assert.Single(report.ListScrolling));
+    }
+
+    [Fact]
+    public async Task WhenTheRestOfTheWayIsLessThanAStepAndNoDragCanBeSentTheStopSaysWhy()
+    {
         var list = new ScrollingList(items: 30) { ScrollEvents = true };
+        var actions = 0;
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: true, () => actions = list.Actions);
+
+        Assert.Contains("the start's items were in view, so less than a whole scroll step was left, which a scroll action would go past, " +
+            "and the slow drag that moves the list by the distance left could not be used (Not sent: TalkBack's touch exploration was " +
+            "on, where one finger explores rather than drags) (observation from the tree and the phone app's answer)", report.Status);
+        Assert.Contains("after 0 setup steps", report.Status);
+        Assert.Equal(actions, list.Actions);
+        Assert.Equal(0, list.Offset);
+    }
+
+    /// <summary>
+    /// Maps the list, begins testing 200 pixels down, less than a step, and lets the first Tab scroll it back to its top;
+    /// with <paramref name="touchExploration"/>, no drag can be sent. <paramref name="tested"/> is called as testing
+    /// begins.
+    /// </summary>
+    private static async Task<AndroidInvestigationReport> ReturnFromLessThanAStepAsync(ScrollingList list, bool touchExploration,
+        Action? tested = null)
+    {
+        var token = TestContext.Current.CancellationToken;
         var service = list.Build();
         var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
         list.Move(200);
+        list.TouchExploration = touchExploration;
         var current = service.Capture()!;
         var tabs = 0;
         var modes = new ModeRig
@@ -818,13 +923,81 @@ public sealed partial class AndroidInteractionExplorationTests
             settleMotion: _ => Task.CompletedTask);
         var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
         var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+        tested?.Invoke();
+        return await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+    }
 
-        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+    [Fact]
+    public async Task AListThatShowsItIsAtItsStartIsNotSteppedBackToFindIt()
+    {
+        // At its start, offering to scroll forward but not back, with its items' places in the tree. A step back would
+        // pull it 15 pixels past its edge, where it would rest, as the phone's list view did in run 134303.
+        var list = new ScrollingList(items: 30) { ItemPositions = true, ScrollEvents = true, PullAtStart = 15, Releases = false };
 
-        Assert.Contains("Input scrolled the mapped list, and after 1 setup step to return it the items shown at the start of testing " +
-            "were not where they were (observation from the tree); the steps went past where testing began", report.Status);
-        Assert.Contains("so the way turned (observation from Android's item positions)", report.Status);
-        Assert.DoesNotContain("inputs back", report.Status);
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal("forward", map.Steps[0].Purpose);
+        Assert.Equal("the tree", map.ShownAtStart);
+        Assert.Contains("showed it was at its start, so no step back was sent to find it: its first item was in view, from the tree, " +
+            "and it offered to scroll forward but not back (observation).", map.Summary);
+        Assert.True(map.BackAtStart);
+        Assert.Null(map.BackShift);
+        Assert.Equal(0, list.Offset);
+    }
+
+    [Fact]
+    public async Task AListFirstSeenWithItsFirstItemInViewIsDraggedToItsStartNotSteppedPastIt()
+    {
+        // First seen 30 pixels down, with its first item in view by the tree's item places: a step back would reach the
+        // edge with distance to go and throw the list forward a step, as Android's list view does.
+        var list = new ScrollingList(items: 30) { ItemPositions = true, ScrollEvents = true, Overfling = true, Offset = 30 };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal("slow drag down, as the list's first item was in view", map.Steps[0].Method);
+        Assert.True(map.Steps[0].Moved);
+        Assert.Equal(1, map.Rewound);
+        Assert.Contains(map.MappedItems, key => key.EndsWith("\nItem 1", StringComparison.Ordinal));
+        Assert.Empty(map.RanOn);
+        Assert.True(map.BackAtStart);
+        Assert.Equal(0, list.Offset);
+    }
+
+    [Fact]
+    public async Task TheWayBackAfterMappingEndsWithMeasuredDragsNotAStepThatReachesTheEdgeWithDistanceToGo()
+    {
+        // A step back that reaches the start with distance to go throws the list forward a step, as Android's list view does.
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, Overfling = true, Slop = 12 };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.True(map.BackAtStart);
+        Assert.Null(map.BackShift);
+        Assert.Equal(0, list.Offset);
+        Assert.Empty(map.RanOn);
+        Assert.Contains(map.Lines(), line => line.Contains("back to the start: measured slow drag down", StringComparison.Ordinal));
+        Assert.DoesNotContain(map.Steps, step => step.Edge);
+    }
+
+    [Fact]
+    public async Task AListThrownBackAfterAStepThatReachedItsEdgeIsSaidToFitAndroidsListCode()
+    {
+        // No drag can be sent, so the way back steps from less than a step above the start, which throws the list forward.
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, Overfling = true, TouchExploration = true };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        var ranOn = Assert.Single(map!.RanOn);
+        Assert.Contains("The step was a scroll action, and it reached the list's edge: Android's scroll event", ranOn);
+        Assert.Contains("gave the list a scroll position of -15", ranOn);
+        Assert.Contains("This list is an Android ListView. Android's list code for it, when a scroll action reaches the edge with " +
+            "distance still to go, carries the list past the edge and then throws it back the other way, which fits these events " +
+            "(inference from Android's AbsListView source, not checked on this phone).", ranOn);
+        Assert.Contains("as TalkBack's scroll commands and Switch Access do, may meet the same jump and lose their place (inference)", ranOn);
+        Assert.DoesNotContain("is not known", ranOn);
     }
 
     /// <summary>
@@ -1142,6 +1315,25 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, <see cref="Focus"/> is TalkBack's accessibility focus, as after a swipe, not input focus.</summary>
         internal bool TalkBack { get; init; }
 
+        /// <summary>
+        /// How far a drag's finger moves before the content follows it, as Android's touch slop: the content moves by the
+        /// finger's travel less this, and not at all for less; 0 for none.
+        /// </summary>
+        internal int Slop { get; init; }
+
+        /// <summary>When true, a drag is not sent, as while TalkBack's touch exploration is on.</summary>
+        internal bool TouchExploration { get; set; }
+
+        /// <summary>
+        /// When true, a backward scroll action that reaches the start with distance still to go carries the list past it,
+        /// with Android's scroll position at -15, and throws it forward a whole step, with Android's scroll events, as
+        /// Android's list view does.
+        /// </summary>
+        internal bool Overfling { get; init; }
+
+        /// <summary>When true, each item gives its place in the list in Android's collection item information.</summary>
+        internal bool ItemPositions { get; init; }
+
         /// <summary>When true, the list can no longer be scrolled: the action is refused and a drag does not move it.</summary>
         internal bool Stuck { get; set; }
 
@@ -1321,6 +1513,16 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Reply("accepted");
             }
             _pull = 0;
+            if (back && Offset > 0 && Overfling && Offset < Length)
+            {
+                Offset = 0;
+                Show();
+                Scrolled(scrollY: -15);
+                Offset = Math.Min(End, Length);
+                Show();
+                Scrolled();
+                return Reply("accepted");
+            }
             if (back && Offset > 0 && ++_backs == RunsOnBack)
             {
                 Scrolled();
@@ -1356,6 +1558,10 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             Before?.Invoke(this, Actions + Drags.Count);
             token.ThrowIfCancellationRequested();
+            if (TouchExploration)
+            {
+                return Reply("direct-touch-unavailable");
+            }
             Drags.Add((from, to));
             _idle = 0;
             _pull = 0;
@@ -1363,8 +1569,15 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 return Reply("dispatched");
             }
-            Offset = Math.Clamp(Offset + from.Y - to.Y, 0, End);
+            var travel = to.Y - from.Y;
+            var was = Offset;
+            Offset = Math.Clamp(Offset - Math.Sign(travel) * Math.Max(0, Math.Abs(travel) - Slop), 0, End);
             Show();
+            // As Android does, a list that a drag moved sends its scroll event.
+            if (ScrollEvents && Offset != was)
+            {
+                Scrolled();
+            }
             return Reply("dispatched");
         }
 
@@ -1415,6 +1628,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 nodes.Add(Node(nodes.Count, box) with
                 {
                     Parent = 1, Text = Words ? $"Item {label + 1}" : null, Clickable = true, ViewId = Kinds?.Invoke(item),
+                    CollectionItemInfo = ItemPositions ? new(item, 1, 0, 1, false, null, null) : null,
                     Focusable = item == Focus, Focused = !TalkBack && item == Focus, AccessibilityFocused = TalkBack && item == Focus
                 });
                 if (item == Focus)

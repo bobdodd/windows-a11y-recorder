@@ -574,7 +574,6 @@ public sealed partial class AndroidInteractionExploration
                 }
             }
 
-            phase = await ListBackAsync(viewport, phase, "the switch to TalkBack off", token).ConfigureAwait(false);
             phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
             progress?.Report(touchOnly ? "Turning TalkBack off for direct taps." : "Testing keyboard Tab without TalkBack intercepting it.");
             token.ThrowIfCancellationRequested();
@@ -589,6 +588,9 @@ public sealed partial class AndroidInteractionExploration
             }
             await _modeSettle(token).ConfigureAwait(false);
             phase = await VerifyAsync(viewport, phase.Cursor, token, beforeMode: phase).ConfigureAwait(false);
+            // The return comes after the switch: with TalkBack's touch exploration off, the slow drag that moves the list
+            // by the distance left can be used, where whole scroll steps would go past the start.
+            phase = await ListBackAsync(viewport, phase, touchOnly ? "direct taps" : "keyboard testing", token).ConfigureAwait(false);
             if (mode is not null)
             {
                 keyboard = direct = "Unavailable. " + mode;
@@ -3301,7 +3303,7 @@ public sealed partial class AndroidInteractionExploration
                     (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
                         "way turned (observation from Android's item positions)" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
-                    ". The exploration looks for the screen from where the list was left.";
+                    Held(back.Held) + ". The exploration looks for the screen from where the list was left.";
         }
         catch (MapStop stop)
         {
@@ -3327,6 +3329,15 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
+    /// Why the return stopped with the start's items in view, when it did: the rest of the way was less than a whole
+    /// scroll step, and the slow drag that moves the list by the distance left was not sent.
+    /// </summary>
+    private static string Held(string? held) => held is null ? "" :
+        "; the start's items were in view, so less than a whole scroll step was left, which a scroll action would go past, and " +
+        $"the slow drag that moves the list by the distance left could not be used ({AndroidScreenMap.Answered(held).TrimEnd('.')}) " +
+        "(observation from the tree and the phone app's answer)";
+
+    /// <summary>
     /// Before the next pass, touch or the end of testing: when input scrolled the mapped list, scrolls it back to the
     /// start, as mapping does, and checks the screen again. Testing stops when it cannot be brought back, because input
     /// sent then would not be at the places planned.
@@ -3349,7 +3360,7 @@ public sealed partial class AndroidInteractionExploration
         viewport.Returning = true;
         try
         {
-            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned) back;
+            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned, string? Held) back;
             try
             {
                 back = await ListToStartAsync(phase, viewport.Start, list.Target, list.Axis, token).ConfigureAwait(false);
@@ -3376,7 +3387,7 @@ public sealed partial class AndroidInteractionExploration
                     "to return it the items shown at the start of testing were not where they were (observation from the tree)" +
                     (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
                         "way turned (observation from Android's item positions)" : "") +
-                    (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
+                    (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") + Held(back.Held) +
                     ", so the recorder could not return to the start. Remaining input was not sent.", false, false, phase.Cursor);
             }
             viewport.BackAtStart(next, back.Inputs);

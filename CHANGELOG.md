@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes from phone run 134303
+
+- No step is sent towards a list's start when its first item is in view
+  and it offers to scroll forward but not back; the map says where that
+  was seen.
+- Once the start's items are in view, the rest of the way back is a
+  slow drag by the distance measured from the tree, learning how far
+  the finger moves before the list follows; scroll steps are used only
+  while a whole step is left.
+- The return before keyboard testing or direct taps comes after
+  TalkBack is switched off; where no drag can be sent and less than a
+  step is left, the return stops and says why.
+- The run-on note says when a list thrown back after a step that
+  reached its edge fits Android's list code, and that people who use
+  scroll actions may meet the same.
+
 ### Stage 3: fixes from phone run 124537
 
 - The mapped list's items seen whole during testing, in trees that

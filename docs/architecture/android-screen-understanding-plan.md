@@ -2132,6 +2132,91 @@ Five fixes were built as general rules (2026-12-07):
   and the stop after a return whose way turned. Each fails with its fix
   turned off (observation from a mutation run).
 
+### Run 134303 at c55c80e (2026-12-07)
+
+Exploration again did not complete. The five fixes from run 124537
+worked: the feed was recognised by its mapped items, the scrollbar was
+recognised, and the stop used the new wording; Explore by Touch
+reached 7 of 7 targets and swipes 6 of 7 in 40. What the recording
+showed (observation from the video, the trees and Android's events
+unless marked):
+
+- **A step back from the start.** Before mapping, the list was at its
+  top and did not offer to scroll back, but the recorder sent the step
+  back anyway, as an app can act on an action it does not declare. The
+  list came to rest 15 pixels past its top, and that became the start
+  of the map.
+- **The way back was thrown forward.** The last step of the way back
+  after mapping was sent about 202 pixels below the top. The list
+  reached its top and then, about 70 to 170 ms later, moved forward 17
+  items by itself, so testing began at item 17. The same pattern was in
+  runs 124537 and 115300.
+- **Why it was thrown (inference).** In Android's AbsListView source,
+  the backward scroll action scrolls smoothly by a page; when the list
+  meets its edge with distance left, it goes into overscroll, and on
+  crossing 0 a new fling starts the other way
+  ([AbsListView.java](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/main/core/java/android/widget/AbsListView.java)).
+  This is from the source, not checked on the phone's Android 17.
+- **The return went past.** During testing the return stepped from
+  item 9 to item 15 and then item 21, past item 17 where testing began,
+  so the way turned.
+- **No slow drag was possible.** The phone app's drag, a slow stroke
+  held still 300 ms before lifting, is refused with
+  "direct-touch-unavailable" while TalkBack's touch exploration is on
+  (checked in the code), and the return before keyboard testing ran
+  before TalkBack was switched off.
+
+Four fixes were built as general rules (2026-12-07):
+
+1. **No step back at a shown start.** When the list's first item, item
+   0, is in view, from the items' places in the tree or Android's scroll
+   events, and the list offers to scroll forward but not back, no step
+   is sent towards the start: the map says the list showed it was at
+   its start and where that was seen. A list that offers no scroll
+   actions at all is still tried, as before (`AndroidScreenMapping.cs`).
+2. **Measured slow drags for the rest of the way.** Once the start's
+   items are in view, the rest of the way back, after mapping or in a
+   return, is a slow drag by the distance the items are from where they
+   were, measured from the tree. The distance the finger moves before
+   Android takes the touch as a drag is learnt from each drag and added
+   to the next, and a drag too short to be taken as one is preceded by
+   a drag further from the start. When Android's item positions show
+   the start is less than the items in view away, a half-length slow
+   drag goes first. A list nothing could move back is taken as at its
+   own start, where its first item in view is item 0. A backward step
+   with item 0 in view and backward offered is a slow drag, not a
+   scroll action. Scroll steps are used only while at least a whole
+   step is left (`AndroidScreenMapping.cs`).
+3. **The return after TalkBack is off.** The return before keyboard
+   testing or direct taps comes after TalkBack is switched off, when
+   the slow drag can be sent. Where TalkBack must stay on and a drag
+   cannot be sent, scroll actions are used only while a whole step is
+   left; otherwise the return stops and says why, with the phone app's
+   answer (`AndroidScreenInvestigation.cs`, `AndroidScreenMapping.cs`).
+4. **The bounce named.** When a list ran on after a step back that
+   reached its edge, and the list is an Android ListView, GridView or
+   ExpandableListView, the run-on note says this fits Android's list
+   code for it (inference from Android's AbsListView source, not
+   checked on this phone), and that people who scroll by scroll actions,
+   such as with TalkBack's scroll commands or Switch Access, may meet
+   the same (inference) (`AndroidScreenMapping.cs`).
+
+- **Limits.** The drags rely on the phone app's drag being taken by
+  the list without a fling, and on Android's scroll events when the
+  tree gives no item places. Where TalkBack must stay on and less than
+  a whole step is left, the return still stops rather than reaching the
+  start. Whether the overscroll and fling seen in the run come from the
+  AbsListView code on Android 17 is not checked. Not yet tested on a
+  phone.
+- **Tests.** Unit tests drive a list that shows it is at its start, a
+  list first seen with its first item in view, a way back that would be
+  thrown forward by a step that reaches the edge with distance to go, a
+  start past the list's own start, a return from less than a step away
+  by measured drags, a return held because no drag can be sent, a
+  return with TalkBack on that is finished by a drag once TalkBack is
+  off, and the run-on note for a list thrown back. Each fails with its
+  fix turned off (observation from a mutation run).
+
 ### Fixture
 
 A Long Screen Fixture with:
