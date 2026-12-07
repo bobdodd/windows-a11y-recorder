@@ -955,7 +955,8 @@ public sealed partial class AndroidInteractionExploration
                     var result = ClickOrPicture(before, after, events, reply.Started, box, point, modelProposalsOnly,
                         beforeMotion, afterMotion, viewport.WatchedAreas);
                     var toastEvent = ToastEventAfter(before, reply.Started);
-                    var toast = ToastNote(toastEvent);
+                    var toastBefore = ToastShownBefore(toastEvent);
+                    var toast = ToastNote(toastEvent, toastBefore);
                     clicks += result.ClickEvent.HasValue ? 1 : 0;
                     visual += result.AfterFrame.HasValue ? 1 : 0;
                     var focusNote = viewport.FocusHighlightNote(before, box);
@@ -969,9 +970,10 @@ public sealed partial class AndroidInteractionExploration
                         var (evidence, outcome) = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) :
                             (result.Evidence, result.Outcome);
                         string? reason = null;
-                        if (outcome == AndroidTouchOutcome.NoResponse && toastEvent is not null)
+                        if (outcome == AndroidTouchOutcome.NoResponse && toastEvent is not null && toastBefore is null)
                         {
-                            // The app's own message after this tap, with no other input between, is a response to it.
+                            // The app's own message after this tap, with no other input between, is a response to it. One
+                            // that may have waited behind an earlier toast is not.
                             outcome = AndroidTouchOutcome.AppMessage;
                             reason = "a toast from the app followed the tap, but Android reported no click to tie it to a control";
                         }

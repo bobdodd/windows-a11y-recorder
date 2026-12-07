@@ -107,4 +107,39 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(finding.DirectTouch, line => line.Contains("A toast from the app followed the tap: \"Fixture joined\"",
             StringComparison.Ordinal));
     }
+
+    // Fix after run 111207: toasts that Android held back behind an earlier one were tied to later taps.
+    [Fact]
+    public async Task AToastShownJustAfterAnotherFromTheAppIsReportedButNotTiedToTheTap()
+    {
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var drawn = Node(1, new(15, 35, 285, 75)) with { Text = "Fixture picture" };
+        rig.Publish(2, nodes: [root, drawn]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal("Fixture join", new(100, 200, 200, 240))],
+            new("Fixture tree", [NoMatch]));
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                // A toast from earlier input was shown 1 s before the tap; the next one Android had held back follows it.
+                rig.Event(AndroidTalkBackSignals.Notification, null, Started - 1_000_000_000, className: "android.widget.Toast",
+                    text: ["Fixture left"]);
+                rig.Event(AndroidTalkBackSignals.Notification, null, Started + 10_000_000, className: "android.widget.Toast",
+                    text: ["Fixture joined"]);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started));
+        }, () => modes, _ => Task.CompletedTask);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        var finding = Assert.Single(report.Findings);
+        Assert.Equal(AndroidTouchOutcome.NoResponse, finding.TouchOutcome);
+        Assert.DoesNotContain(finding.DirectTouch, line => line.Contains("A toast from the app followed the tap", StringComparison.Ordinal));
+        Assert.Contains(finding.DirectTouch, line => line.Contains("A toast from the app was shown after the tap: \"Fixture joined\"",
+            StringComparison.Ordinal) && line.Contains("The app had shown another toast 1.0 s before it", StringComparison.Ordinal) &&
+            line.Contains("It is not tied to this tap (inference from the times).", StringComparison.Ordinal));
+    }
 }

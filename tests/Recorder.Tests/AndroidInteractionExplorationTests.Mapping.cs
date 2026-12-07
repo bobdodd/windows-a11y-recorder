@@ -621,7 +621,7 @@ public sealed partial class AndroidInteractionExplorationTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AStepBackThatPullsTheListAtItsStartFindsTheStartAndTheTreeReadWhilePulledIsNotKept(bool releases)
+    public async Task AStepBackThatPullsTheListAtItsStartFindsTheStartFromTheTreeReadOnceItSettles(bool releases)
     {
         var list = new ScrollingList(items: 30) { PullAtStart = 127, ScrollEvents = true, Releases = releases };
         var service = list.Build();
@@ -634,15 +634,61 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(pulled.Edge);
         Assert.Contains("gave the list a scroll position of -14", pulled.Android);
         Assert.Contains("the step reached the edge (observation from the event)", pulled.Android);
-        Assert.Contains(map.Lines(), line => line.Contains("The tree was read again once the motion settled", StringComparison.Ordinal));
+        Assert.Contains(map.Lines(), line => line.Contains("The tree was read again once the motion settled, and the step was judged from it",
+            StringComparison.Ordinal));
         Assert.False(map.NoStart);
-        Assert.Equal(0, map.Rewound);
-        // The start is the tree read before the pull, not the one read while the list was pulled.
-        Assert.Equal(first.App.Items!.SnapshotIndex, map.Segments[0].Tree);
+        // The step is judged from the tree once settled: a pull that springs back did not move the content; one that
+        // stays is where the list rests, so the content moved there.
+        Assert.Equal(!releases, pulled.Moved);
+        Assert.Equal(releases ? 0 : 1, map.Rewound);
+        // The start is the tree read once the motion settled, not the one before the step or the one read mid-pull.
+        Assert.Equal(pulled.Tree, map.Segments[0].Tree);
+        Assert.NotEqual(first.App.Items!.SnapshotIndex, map.Segments[0].Tree);
         Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
         Assert.True(map.BackAtStart);
+        Assert.Null(map.BackShift);
         Assert.Equal(0, list.Offset);
         Assert.Contains("Item 1", Texts(current));
+    }
+
+    // Fixes after run 111207: a list that rests past its range, and a way back that ends with the items shifted.
+    [Fact]
+    public async Task AListThatRestsPastItsRangeIsNotTakenAsPulledOnLaterStepsAndItsStartIsTheSettledTree()
+    {
+        // First seen 30 pixels in, with the first item cut by the list's top; once at its start, Android gives a scroll
+        // position of -15 on every later event, as the phone's list view did in run 111207.
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, RestsAt = -15, Offset = 30 };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        var first = map.Steps[0];
+        Assert.True(first.Edge);
+        Assert.True(first.Moved);
+        Assert.Equal(1, map.Rewound);
+        // A position past the range that the list already gave before a step is not a pull by that step.
+        Assert.All(map.Steps.Skip(1), step => Assert.False(step.Edge));
+        // The first item, whole at the start, was mapped.
+        Assert.Contains(map.MappedItems, key => key.EndsWith("\nItem 1", StringComparison.Ordinal));
+        Assert.True(map.BackAtStart);
+        Assert.Null(map.BackShift);
+        Assert.Contains("the first segment's items were where they were", map.Summary);
+    }
+
+    [Fact]
+    public async Task AWayBackThatEndsAtTheEdgeWithTheItemsShiftedSaysHowFarNotThatTheyWereWhereTheyWere()
+    {
+        // The first pull at the start rests 60 pixels down; the pull on the way back rests 127 pixels down.
+        var list = new ScrollingList(items: 30) { PullAtStart = 60, LaterPull = 127, ScrollEvents = true, Releases = false };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.True(map.Steps[^1].Edge);
+        Assert.True(map.BackAtStart);
+        Assert.Equal((0, 67), map.BackShift);
+        Assert.Contains("showed the list at its edge, but the first segment's items were 67 pixels down from where they were", map.Summary);
+        Assert.DoesNotContain("items were where they were", map.Summary);
     }
 
     [Fact]
@@ -903,7 +949,20 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>Android's scroll event from the list, with its item positions as a list view gives them.</summary>
         private void Scrolled(int scrollY = 0) =>
             Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: Shown,
-                fromIndex: Offset / 50, toIndex: Math.Min(Shown, (Offset + Length + 49) / 50) - 1, scrollY: scrollY);
+                fromIndex: Offset / 50, toIndex: Math.Min(Shown, (Offset + Length + 49) / 50) - 1, scrollY: scrollY != 0 ? scrollY : _rest);
+
+        /// <summary>
+        /// The scroll position Android gives on every scroll event once the list has been scrolled to its start, past its
+        /// range, as a list view that rests there does; 0 for none.
+        /// </summary>
+        internal int RestsAt { get; init; }
+
+        private int _rest;
+
+        /// <summary>The pull for each pull at the start after the first; null for the same as <see cref="PullAtStart"/>.</summary>
+        internal int? LaterPull { get; init; }
+
+        private int _pulls;
 
         /// <summary>
         /// Pixels the list is pulled down by a scroll action back at its start, as a list that stretches at its edge is,
@@ -1049,7 +1108,7 @@ public sealed partial class AndroidInteractionExplorationTests
             var back = action != AndroidScrollAction.Forward;
             if (back && Offset == 0 && PullAtStart > 0 && _pull == 0)
             {
-                (_pull, _settles) = (PullAtStart, 0);
+                (_pull, _settles) = (_pulls++ == 0 ? PullAtStart : LaterPull ?? PullAtStart, 0);
                 Show();
                 Scrolled(scrollY: -14);
                 return Reply("accepted");
@@ -1073,6 +1132,10 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Reply("refused");
             }
             Offset = to;
+            if (Offset == 0 && RestsAt != 0)
+            {
+                _rest = RestsAt;
+            }
             Show();
             if (ScrollEvents)
             {

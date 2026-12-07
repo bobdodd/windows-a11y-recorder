@@ -1821,6 +1821,10 @@ Android's events unless marked):
   scroll event gave a scroll position of -14 with a range of 0 to 0.
   The recorder judged that the list moved and nothing new arrived, so
   it found no start and kept the stretched tree as the start.
+  Corrected after run 111207: the list was very likely not at its start
+  but 127 pixels into its content, and the step moved it to its real
+  start; -14 was where the list rests, not a pull (inference from run
+  111207, where the same happened and the items stayed there).
 - **Step 3, at the end.** Mapping reached an item "Loading more
   stories" and ended with nothing new. Android's row count rose to 24
   in a scroll event 0.44 seconds later, after mapping had stopped
@@ -1836,7 +1840,10 @@ Android's events unless marked):
   list run is not known.
 - **Offered actions.** At its start the list still offered backward
   and scroll up actions, so offered actions cannot tell the recorder
-  that a list is at its edge (observation from the tree).
+  that a list is at its edge (observation from the tree). Corrected
+  after run 111207: this reading was wrong. The list offered backward
+  because it was not yet at its start; once at its start it no longer
+  offered it (observation from the trees of run 111207).
 
 Six fixes were built as general rules (2026-12-07):
 
@@ -1848,7 +1855,10 @@ Six fixes were built as general rules (2026-12-07):
    at its start with nothing new means the start was reached: the tree
    before the step is the start reference, and the step is not counted
    as a move. A step at the edge then ends the way back, and the list
-   counts as back when the tree before it matched the start.
+   counts as back when the tree before it matched the start. Changed
+   after run 111207: a pull counts only when the list was in range
+   before the step, and the start is the tree read once the motion
+   settled.
 2. **The wrong way.** When a step's scroll events show the first item
    in view moving through the item order against the step, the search
    for the start, the way back after mapping and the return before
@@ -1890,6 +1900,72 @@ Six fixes were built as general rules (2026-12-07):
   past a page after an input, and a tree read while the list scrolls
   that completes or not. Each fails with its fix turned off
   (observation from a mutation run).
+
+### Run 111207 at 44c83c8 (2026-12-07)
+
+On the feed screen the run finished and was not stuck, but testing
+ended early on most passes. What the recording showed (observation
+from the trees and Android's events unless marked):
+
+- **Before mapping.** The list's first item was at the list's top and
+  the list offered a backward scroll. Step 1, backward, moved the
+  items 127 pixels down, after which the list no longer offered
+  backward and its first item stayed at that place in every later
+  tree. The list was 127 pixels into its content when first seen, with
+  its first item under the title bar (inference: the list draws under
+  its padding).
+- **Scroll position.** Android's scroll events gave the list a scroll
+  position of -14 or -15 on every event for the rest of the run,
+  including steps that moved it 1877 pixels. That is where this list
+  rests, not a pull.
+- **The start.** The pull rule from run 092252 took step 1 as a pull
+  and kept the tree before it as the start. In that tree the first
+  item was cut by the list's top, so it was never a mapped item. When
+  a right swipe and a Tab later reached it, testing judged it an item
+  mapping never saw, and the passes ended there.
+- **The map.** The map said that a forward step reached the edge, and
+  its summary said the first segment's items were where they were,
+  though they were 127 pixels from there.
+- **Toasts.** The app's toasts were shown 2.59 seconds apart, each
+  after the one before, and the report tied two of them to later taps
+  (inference: Android shows an app's toasts one at a time and holds the
+  next until the one shown has gone).
+- **Newest.** The "Newest" button was not reached by swipes. Explore by
+  Touch left TalkBack's focus on it and swipes started there; it is
+  after the list in TalkBack's order. No change was made for this.
+
+Four fixes were built as general rules (2026-12-07):
+
+1. **A pull is a change from in range.** A step's scroll events count
+   as a pull only when the list's last scroll event before the step was
+   in range, or there was none since the last gap in the events. A list
+   that already rests past its range is judged from the trees. On a
+   pull, the step is judged from the tree read once the motion settled,
+   and that tree is kept as the start (`AndroidScreenMapping.cs`,
+   `AndroidTalkBackExploration.cs`).
+2. **Where the items were.** When the way back ends at the edge with
+   the first segment's items shifted, the map's summary says how far,
+   and says "where they were" only when they did not shift. The return
+   before testing counts the list as at its start only when its items
+   are where they were.
+3. **Toasts held back.** When the app showed another toast less than 4
+   seconds before (3.5 seconds for a long toast and 0.5 seconds for it
+   to go), the report says the toast was shown after the tap, that it
+   may have waited for the one before and come from earlier input, and
+   does not tie it to the tap or count it as an app message
+   (`AndroidQuietWatch.cs`, `AndroidScreenInvestigation.cs`).
+4. **The 092252 reading corrected.** Above, the stretch at step 1 and
+   the reading of offered actions are corrected.
+
+- **Limits.** A list that rests past its range from the first event
+  has no pulls found from events and is judged from the trees. A toast
+  more than 4 seconds after the one before is still tied to the tap.
+  Not yet tested on a phone.
+- **Tests.** Unit tests drive the simulated list first seen part way
+  in with a resting position past its range, a pull at the start that
+  rests in a different place on the way back, the pull at the start
+  that is released or not, and two toasts 1 second apart. Each fails
+  with its fix turned off (observation from a mutation run).
 
 ### Fixture
 

@@ -1221,6 +1221,12 @@ slice's full test goes into a validation plan,
   after which the list moves on, and scrolls the list back when testing
   stops (`AndroidListMotion.cs`, `AndroidScreenMapping.cs`,
   `AndroidEndlessLists.cs`, `AndroidScreenInvestigation.cs`).
+  After phone run 111207, a step counts as a pull only when the list was
+  in range before it, the start is the tree read once the motion
+  settled, the map says how far the items shifted when the way back
+  ends at the edge, and a toast shown less than 4 seconds after another
+  from the app is reported without being tied to the tap
+  (`AndroidScreenMapping.cs`, `AndroidQuietWatch.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

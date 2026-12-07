@@ -75,8 +75,17 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>The collection's row count where Android gives one; reported, not taken as the end.</summary>
     public int? Rows { get; init; }
 
-    /// <summary>After mapping, whether the first segment's items were back where they were; null when nothing scrolled.</summary>
+    /// <summary>
+    /// After mapping, whether the list was back at its start; null when nothing scrolled. True with no
+    /// <see cref="BackShift"/> when the first segment's items were back where they were.
+    /// </summary>
     public bool? BackAtStart { get; init; }
+
+    /// <summary>
+    /// When the way back ended at the edge, by Android's scroll events, with the first segment's items in view but not
+    /// where they were: how far they were from there, in pixels, positive right or down. Null otherwise.
+    /// </summary>
+    public (int X, int Y)? BackShift { get; init; }
 
     /// <summary>
     /// Steps that moved the content back before mapping began: the screen was first seen part way down, and its start
@@ -168,6 +177,9 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
             };
             var back = BackAtStart switch
             {
+                true when BackShift is { } shift => " After mapping, the recorder scrolled back until Android's scroll events showed the " +
+                    $"list at its edge, but the first segment's items were {Shift(shift.X, shift.Y)} from where they were, so testing " +
+                    "starts from there (observation from the tree and the events).",
                 true => " After mapping, the recorder scrolled back to the start, and the first segment's items were where they were " +
                     "(observation from the tree).",
                 false => " After mapping, the recorder scrolled back towards the start, but the first segment's items were not where " +
@@ -215,10 +227,12 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     };
 
     /// <summary>The shift in words, by its size and direction: positive is right or down, negative left or up.</summary>
-    private static string Shift(AndroidMapStep step)
+    private static string Shift(AndroidMapStep step) => Shift(step.ShiftX, step.ShiftY);
+
+    private static string Shift(int x, int y)
     {
-        var across = step.ShiftX switch { > 0 => Pixels(step.ShiftX, "right"), < 0 => Pixels(-step.ShiftX, "left"), _ => null };
-        var along = step.ShiftY switch { > 0 => Pixels(step.ShiftY, "down"), < 0 => Pixels(-step.ShiftY, "up"), _ => null };
+        var across = x switch { > 0 => Pixels(x, "right"), < 0 => Pixels(-x, "left"), _ => null };
+        var along = y switch { > 0 => Pixels(y, "down"), < 0 => Pixels(-y, "up"), _ => null };
         return across is null ? along ?? "0 pixels" : along is null ? across : $"{across} and {along}";
 
         static string Pixels(int size, string way) => size == 1 ? $"1 pixel {way}" : $"{size} pixels {way}";
@@ -279,9 +293,7 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>Android's scroll events from the container since <paramref name="cursor"/>.</summary>
     private IEnumerable<AndroidAccessibilityEvent> Scrolls(long cursor, AndroidScrollTarget target) =>
-        _signals.After(cursor).Events.OfType<AndroidAccessibilityEvent>().Where(entry => entry.EventTypeName == "TYPE_VIEW_SCROLLED" &&
-            entry.Source is { } source && source.ClassName == target.ClassName &&
-            AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(source.Bounds, target.Bounds)) > 0).ToArray();
+        _signals.After(cursor).Events.OfType<AndroidAccessibilityEvent>().Where(entry => IsScroll(entry, target)).ToArray();
 
     private static int? RowsOf(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target) =>
         AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is { CollectionInfo: { RowCount: > 0 } rows } ? rows.RowCount : null;
@@ -326,6 +338,7 @@ public sealed partial class AndroidInteractionExploration
         var end = AndroidMapEnd.ReachedEnd;
         string? detail = null;
         bool? back = null;
+        (int X, int Y)? backShift = null;
         var rewound = 0;
         var repeating = false;
         string? wrongWay = null;
@@ -355,8 +368,8 @@ public sealed partial class AndroidInteractionExploration
                 return Finish();
             }
             (current, target, rewound, repeating, wrongWay) = (atTop.Current, atTop.Target, rewinding, noStart, wentWrong);
-            // The start is read from the tree that shows it unpulled: before the step that reached the edge, when that
-            // step brought nothing new.
+            // The start is read from the tree that shows it settled: after a step that reached the edge, the tree read
+            // once the motion settled.
             startTarget = Retarget(reference, target) ?? target;
             var top = reference.App.Items!.Nodes;
             var topPicture = Picture(reference, startTarget);
@@ -468,7 +481,20 @@ public sealed partial class AndroidInteractionExploration
                     }
                     moves++;
                 }
-                back = AtStart(top, topPicture, current, target) || (edge && EdgeAtStart(top, current, target));
+                if (AtStart(top, topPicture, current, target))
+                {
+                    back = true;
+                }
+                else if (edge && EdgeAtStart(top, current, target))
+                {
+                    // At the edge, but the items are not where they were: said with how far, not as back where they were.
+                    var moved = AndroidScrollMovement.Compare(top, current.App.Items!.Nodes, target);
+                    (back, backShift) = (true, (moved.ShiftX, moved.ShiftY));
+                }
+                else
+                {
+                    back = false;
+                }
             }
             // The screen as testing will start from: read once more after the scrolling has ended.
             await _motionSettle(token).ConfigureAwait(false);
@@ -491,7 +517,7 @@ public sealed partial class AndroidInteractionExploration
                 .FirstOrDefault(container => container.Node == main.Node)?.Rows ?? main.Rows;
             return (new(end, described, segments, steps)
             {
-                Others = containers.Count - 1, Rows = rows, BackAtStart = back, Detail = detail, Rewound = rewound,
+                Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped
             }, current);
@@ -501,9 +527,9 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>
     /// Steps the container back until a step does not move it, reaches the edge, moves it the other way, or moves it but
     /// brings no words not seen since the first view, as in a list that comes round. Returns the last step's result, null
-    /// when the container was lost; the screen that is the start, which is the one before the step when a step reached
-    /// the edge and brought nothing new, since the content was at its start already; how many steps moved; whether the
-    /// last one moved but brought nothing new; and Android's events in words when a step moved the other way.
+    /// when the container was lost; the screen that is the start, which after a step that reached the edge is the tree
+    /// read once the motion settled; how many steps moved; whether the last one moved but brought nothing new; and
+    /// Android's events in words when a step moved the other way.
     /// </summary>
     private async Task<(MapStepResult? Last, AndroidInteractionSnapshot Start, int Moves, bool NothingNew, string? WrongWay)> BackAsync(
         AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis, List<AndroidMapStep> steps, string purpose,
@@ -514,7 +540,6 @@ public sealed partial class AndroidInteractionExploration
         var moves = 0;
         while (true)
         {
-            var before = last;
             var step = await StepAsync(last.Current, last.Target, axis, forward: false, steps, purpose, start, token).ConfigureAwait(false);
             if (step is null)
             {
@@ -530,8 +555,9 @@ public sealed partial class AndroidInteractionExploration
             var nothingNew = !words.Any(word => !seen.Contains(word)) && !(words.Count == 0 && seen.Count == 0);
             if (step.Edge)
             {
-                // Pulled at the edge: the start. With nothing new, the content was there before the step.
-                return nothingNew ? (last, before.Current, moves, false, null) : (last, last.Current, moves + 1, false, null);
+                // Pulled at the edge: the start, as the tree read once the motion settled shows it. The step counts as a
+                // move only when that tree shows the content moved.
+                return (last, last.Current, step.Moved ? moves + 1 : moves, false, null);
             }
             if (!step.Moved)
             {
@@ -588,7 +614,6 @@ public sealed partial class AndroidInteractionExploration
         var steps = new List<AndroidMapStep>();
         var located = Retarget(current, target) ?? target;
         var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
-        var edge = false;
         string? wrongWay = null;
         while (!AtStart(startNodes, startPicture, current, located))
         {
@@ -603,7 +628,6 @@ public sealed partial class AndroidInteractionExploration
                 wrongWay = wrong;
                 break;
             }
-            edge = step.Edge;
             if (!step.Moved || step.Edge)
             {
                 break;
@@ -619,16 +643,20 @@ public sealed partial class AndroidInteractionExploration
         await _motionSettle(token).ConfigureAwait(false);
         current = Checked(Capture(), start);
         var now = Retarget(current, located) ?? located;
-        return (current, AtStart(startNodes, startPicture, current, now) || (edge && EdgeAtStart(startNodes, current, now)), steps.Count,
-            wrongWay);
+        // Testing needs the items where they were, since input goes to the places planned from the start of testing: at
+        // the edge with the items elsewhere is not back.
+        return (current, AtStart(startNodes, startPicture, current, now), steps.Count, wrongWay);
     }
 
     /// <summary>
     /// One step: the scroll action, then, when it is not seen to move the content, the slow drag. Null when the
     /// container is not in the tree before the step. When Android's scroll events show the container pulled past its
-    /// range, the step reached the edge, and the tree is read again once the motion settles, so a tree read while the
-    /// container was pulled is not kept. When Android's first item in view moved the other way from the step, the result
-    /// says so with the events.
+    /// range, the step reached the edge, and the tree is read again once the motion settles: whether the step moved the
+    /// content is judged from that tree against the one before the step, and that tree is the one kept, so a tree read
+    /// while the container was pulled is not. A position past the range counts as a pull only when the container's last
+    /// scroll event before the step was within it, or there was none: a list can give a position past its range at
+    /// rest, and then it says nothing about this step. When Android's first item in view moved the other way from the
+    /// step, the result says so with the events.
     /// </summary>
     private async Task<MapStepResult?> StepAsync(AndroidInteractionSnapshot before, AndroidScrollTarget target, AndroidScrollAxis axis,
         bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token)
@@ -641,7 +669,7 @@ public sealed partial class AndroidInteractionExploration
             return result;
         }
         var scrolls = Scrolls(cursor, target).ToArray();
-        var pulled = AndroidListMotion.Pulled(scrolls, axis);
+        var pulled = RestsPastRange(cursor, target, axis) ? null : AndroidListMotion.Pulled(scrolls, axis);
         // Only Android's item positions say which way the list went: items matched by their words can be other items
         // with the same words, as in a list that comes round, so their shift is not taken as the way.
         var wrong = AndroidListMotion.WrongWay(scrolls, forward);
@@ -659,8 +687,20 @@ public sealed partial class AndroidInteractionExploration
             {
                 return null;
             }
-            result = result with { Current = again, Target = located };
-            words.Add($"The tree was read again once the motion settled: tree {again.App.Items?.SnapshotIndex.ToString() ?? "unknown"}");
+            // Whether the step moved the content is judged from the tree once settled: a pull that springs back leaves the
+            // content where it was, while a step that moved it and left the position past the range does not.
+            var outcome = Judge(before, again, located, steps[^1].Answer, out var movement);
+            steps[^1] = steps[^1] with
+            {
+                Outcome = outcome, ShiftX = movement.ShiftX, ShiftY = movement.ShiftY, Matched = movement.Matched,
+                Arrived = movement.Arrived, Tree = again.App.Items?.SnapshotIndex, Frame = again.Frame?.Sequence
+            };
+            result = result with
+            {
+                Current = again, Target = located, Moved = outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused
+            };
+            words.Add($"The tree was read again once the motion settled, and the step was judged from it: tree " +
+                $"{again.App.Items?.SnapshotIndex.ToString() ?? "unknown"}");
         }
         if (wrong is not null)
         {
@@ -670,6 +710,31 @@ public sealed partial class AndroidInteractionExploration
         steps[^1] = steps[^1] with { Edge = pulled is not null, WrongWay = wrong is not null, Android = string.Join(". ", words) };
         return result with { Edge = pulled is not null, WrongWay = wrong };
     }
+
+    /// <summary>
+    /// True when the container's last scroll event before <paramref name="cursor"/> gave a position past its range: the
+    /// list rests there, so a position past the range during the next step is not a pull by that step. False when that
+    /// event was within the range, or none was kept since the last gap in the events.
+    /// </summary>
+    private bool RestsPastRange(long cursor, AndroidScrollTarget target, AndroidScrollAxis axis)
+    {
+        foreach (var entry in _signals.Through(cursor).Reverse())
+        {
+            if (entry is null)
+            {
+                return false;
+            }
+            if (IsScroll(entry, target))
+            {
+                return AndroidListMotion.IsPulled(entry, axis);
+            }
+        }
+        return false;
+    }
+
+    private static bool IsScroll(AndroidAccessibilityEvent entry, AndroidScrollTarget target) =>
+        entry.EventTypeName == "TYPE_VIEW_SCROLLED" && entry.Source is { } source && source.ClassName == target.ClassName &&
+        AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(source.Bounds, target.Bounds)) > 0;
 
     private async Task<MapStepResult?> SendStepAsync(AndroidInteractionSnapshot before, AndroidScrollTarget target, AndroidScrollAxis axis,
         bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token)

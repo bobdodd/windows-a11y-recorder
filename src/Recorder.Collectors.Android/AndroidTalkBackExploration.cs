@@ -124,6 +124,18 @@ internal sealed class AndroidTalkBackSignals
         }
     }
 
+    /// <summary>
+    /// The events kept up to and including <paramref name="cursor"/>, oldest first; a null entry is a gap, where events
+    /// were missed.
+    /// </summary>
+    public AndroidAccessibilityEvent?[] Through(long cursor)
+    {
+        lock (_gate)
+        {
+            return _events.Where(item => item.Cursor <= cursor).Select(item => item.Event).ToArray();
+        }
+    }
+
     private void Keep(AndroidAccessibilityEvent? item)
     {
         if (_events.Count == Capacity)

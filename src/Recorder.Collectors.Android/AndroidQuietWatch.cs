@@ -1175,15 +1175,49 @@ public sealed partial class AndroidInteractionExploration
         entry.PackageName != start.PackageName && toasts.Any(time =>
             entry.ReceivedPhoneNanoseconds >= time - 1_000_000_000 && entry.ReceivedPhoneNanoseconds <= time + 6_000_000_000);
 
-    /// <summary>A sentence for a toast from the app that followed a tap within its response time, or empty.</summary>
     /// <summary>The app's first toast within 4 s after <paramref name="started"/>, or null.</summary>
     private AndroidAccessibilityEvent? ToastEventAfter(AndroidInteractionSnapshot before, long started) =>
         _signals.ChangesAfter(before.EventIndex).Events.FirstOrDefault(entry => entry.PackageName == before.PackageName &&
             AndroidQuietWatch.IsToast(entry) && entry.ReceivedPhoneNanoseconds >= started &&
             entry.ReceivedPhoneNanoseconds - started <= 4_000_000_000);
 
-    private static string ToastNote(AndroidAccessibilityEvent? toast) =>
-        toast is null ? "" : $" A toast from the app followed the tap: \"{string.Join(" ", toast.Text).Trim()}\" (event {toast.Index}).";
+    /// <summary>
+    /// How long an app's toast can stay on screen: Android's longer toast duration, 3.5 s, and about 0.5 s for it to
+    /// come and go.
+    /// </summary>
+    internal const long ToastShownNanoseconds = 4_000_000_000;
+
+    /// <summary>
+    /// The app's last toast shown less than <see cref="ToastShownNanoseconds"/> before <paramref name="toast"/>, or
+    /// null. Android shows an app's toasts one at a time and holds the next until the one shown has gone, so a toast
+    /// that follows another this closely may have waited for it and come from earlier input.
+    /// </summary>
+    private AndroidAccessibilityEvent? ToastShownBefore(AndroidAccessibilityEvent? toast) =>
+        toast is null ? null : _signals.ChangesAfter(0).Events.LastOrDefault(entry => entry.PackageName == toast.PackageName &&
+            AndroidQuietWatch.IsToast(entry) && entry.Index < toast.Index &&
+            toast.ReceivedPhoneNanoseconds - entry.ReceivedPhoneNanoseconds < ToastShownNanoseconds);
+
+    /// <summary>
+    /// A sentence for a toast from the app that followed a tap within its response time, or empty. When another toast
+    /// from the app was shown just before it, the toast is reported without being tied to the tap.
+    /// </summary>
+    private static string ToastNote(AndroidAccessibilityEvent? toast, AndroidAccessibilityEvent? earlier)
+    {
+        if (toast is null)
+        {
+            return "";
+        }
+        var words = $"\"{string.Join(" ", toast.Text).Trim()}\" (event {toast.Index})";
+        if (earlier is null)
+        {
+            return $" A toast from the app followed the tap: {words}.";
+        }
+        var gap = (toast.ReceivedPhoneNanoseconds - earlier.ReceivedPhoneNanoseconds) / 1e9;
+        return $" A toast from the app was shown after the tap: {words}. The app had shown another toast " +
+            $"{gap.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} s before it (event {earlier.Index}), and " +
+            "Android shows an app's toasts one at a time, so this one may have waited for that one to go and come from earlier " +
+            "input. It is not tied to this tap (inference from the times).";
+    }
 
     private AndroidQuietWatchReport WatchReport(AndroidQuietWatch watch, IReadOnlyList<Finding> rows)
     {

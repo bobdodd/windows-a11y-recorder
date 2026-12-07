@@ -8,6 +8,20 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes from phone run 111207
+
+- A step counts as a pull past the edge only when the list's last
+  scroll event before it was in range, so a list that rests past its
+  range is judged from its trees. On a pull, the step is judged from
+  the tree read once the motion settled, and that tree is the start.
+- When the way back ends at the edge with the first segment's items
+  shifted, the map says how far, not that they were where they were.
+- A toast shown less than 4 seconds after another from the app is
+  reported as shown after the tap, may have waited for the one before,
+  and is not tied to the tap or counted as an app message.
+- The reading of run 092252 is corrected: the list was not at its
+  start at step 1, and its offered actions were right.
+
 ### Stage 3: fixes from phone run 092252
 
 - A step whose Android scroll events show the list pulled past its edge
