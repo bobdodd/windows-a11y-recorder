@@ -239,6 +239,57 @@ internal sealed class AndroidListWatch
             _newKindSteps++;
         }
         var at = $"on the step to segment {segment}";
+        Counted(at, rows, scrolls);
+        if (GaveWay(all) is { } gone)
+        {
+            _growth.Add($"{at}, the item at the end, {Quoted(gone)}, gave way to new items, as a loading indicator does");
+        }
+        if (arrivedInPlace)
+        {
+            _growth.Add($"{at}, new items arrived at the end of the content while the items before them stayed put");
+        }
+        Add(all);
+        return finding;
+    }
+
+    /// <summary>
+    /// Takes the items read while the recorder watched, with no input, where the list seemed to end after the step to
+    /// <paramref name="segment"/>. <paramref name="scrolls"/> are Android's scroll events from the container since that
+    /// step began. True, with the growth recorded, when Android's row count, item count or scroll range rose, or items
+    /// not seen before appeared at the end, as when a feed loads more once its end has been shown.
+    /// </summary>
+    internal bool Waited(IReadOnlyList<AndroidListItem> items, int? rows, IEnumerable<AndroidAccessibilityEvent> scrolls, TimeSpan watched,
+        int segment)
+    {
+        var before = _growth.Count;
+        var at = $"after the step to segment {segment}, while the recorder watched the end of the list with no input for up to " +
+            $"{watched.TotalSeconds:0} s";
+        Counted(at, rows, scrolls);
+        // Only items past the last one in view count, or ones of another kind taking the last one's place, as items do
+        // that replace a loading indicator: words that change in place, as a clock's do, are not growth.
+        var whole = Whole(items);
+        if (_view.Count > 0)
+        {
+            var last = _view[^1];
+            var past = whole.Count(item => !_keys.Contains(item.Key) &&
+                (item.Bounds.Top >= last.Bounds.Bottom - 1 || item.Bounds.Left >= last.Bounds.Right - 1));
+            if (past > 0)
+            {
+                _growth.Add($"{at}, {(past == 1 ? "1 item not seen before" : $"{past} items not seen before")} appeared after the last " +
+                    "item in view");
+            }
+            else if (GaveWay(items) is { } gone && whole.Any(item => !_keys.Contains(item.Key) && item.Shape != last.Shape))
+            {
+                _growth.Add($"{at}, the item at the end, {Quoted(gone)}, gave way to new items of another kind, as a loading indicator does");
+            }
+        }
+        Add(items);
+        return _growth.Count > before;
+    }
+
+    /// <summary>Records growth in Android's row count, item count and scroll range, in words.</summary>
+    private void Counted(string at, int? rows, IEnumerable<AndroidAccessibilityEvent> scrolls)
+    {
         if (rows is > 0 and var count)
         {
             if (_rows > 0 && count > _rows)
@@ -267,16 +318,6 @@ internal sealed class AndroidListWatch
                 _maxScroll = Math.Max(_maxScroll, scroll.MaxScrollY);
             }
         }
-        if (GaveWay(all) is { } gone)
-        {
-            _growth.Add($"{at}, the item at the end, {Quoted(gone)}, gave way to new items, as a loading indicator does");
-        }
-        if (arrivedInPlace)
-        {
-            _growth.Add($"{at}, new items arrived at the end of the content while the items before them stayed put");
-        }
-        Add(all);
-        return finding;
     }
 
     internal AndroidListFindings Findings(IReadOnlyList<AndroidListAnswer> answers, string? cameRound, string? notAsked) => new()

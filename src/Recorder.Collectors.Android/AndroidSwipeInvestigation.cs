@@ -92,6 +92,7 @@ public sealed partial class AndroidInteractionExploration
                 return before;
             }
             _lastAction = $"TalkBack swipe {step} ({(useRight ? "right" : "left")})";
+            _lastWay = (_lastAction, useRight ? 1 : -1);
             Say($"{step} swipes completed; {observed} focus stops observed before interruption.");
             await _settle(token).ConfigureAwait(false);
             var after = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
@@ -1032,6 +1033,7 @@ public sealed partial class AndroidInteractionExploration
             return new(before, right, false, null, null);
         }
         _lastAction = $"TalkBack swipe {(right ? "right" : "left")} {purpose}";
+        _lastWay = (_lastAction, right ? 1 : -1);
         var after = quick ? await QuickSettleAsync(viewport, before, (read, seen) =>
                 VerifiedFocus(read, before, seen, reply.Started, explore: true, allowHover: false, compareLayer: compareLayer) is not null ||
                 HiddenFocus(read, before, seen, reply.Started, explore: true, compareLayer: compareLayer) is not null, token).ConfigureAwait(false) :

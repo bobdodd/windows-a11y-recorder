@@ -1213,6 +1213,14 @@ slice's full test goes into a validation plan,
   screen again with its list scrolled when the list shows an item
   mapping saw there (`AndroidScreenInvestigation.cs`,
   `AndroidNavigationGraph.cs`).
+  After phone run 092252, mapping reads a step that pulls the list past
+  its edge from Android's scroll positions and re-reads the tree once
+  it settles, stops a way back that moves the list the other way, and
+  watches the end of a list with no input for growth; testing re-reads
+  a tree taken while the list still scrolls, lists for review an input
+  after which the list moves on, and scrolls the list back when testing
+  stops (`AndroidListMotion.cs`, `AndroidScreenMapping.cs`,
+  `AndroidEndlessLists.cs`, `AndroidScreenInvestigation.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

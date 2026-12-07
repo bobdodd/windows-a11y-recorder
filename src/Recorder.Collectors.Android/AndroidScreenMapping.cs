@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Recorder.Contracts;
 
 namespace Recorder.Collectors.Android;
@@ -43,6 +44,18 @@ public sealed record AndroidMapStep(string Purpose, string Method, string Answer
     int ShiftX, int ShiftY, int Matched, int Arrived, long? Tree, ulong? Frame, bool Settled)
 {
     public bool Moved => Outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused;
+
+    /// <summary>
+    /// True when Android's scroll events showed the container pulled past its scrolling range during the step, as at an
+    /// edge: the step reached the edge, whatever the tree read while it was pulled shows.
+    /// </summary>
+    public bool Edge { get; init; }
+
+    /// <summary>True when Android's scroll events showed the first item in view moving the other way from the step.</summary>
+    public bool WrongWay { get; init; }
+
+    /// <summary>What Android's scroll events showed during the step, in words, when they showed an edge or the wrong way.</summary>
+    public string? Android { get; init; }
 }
 
 /// <summary>One settled view of the container while mapping, with how many items with words it brought that were new.</summary>
@@ -76,6 +89,12 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// no start was found, and mapping began where that step ended.
     /// </summary>
     public bool NoStart { get; init; }
+
+    /// <summary>
+    /// When a step back moved the list the other way, the step's number and what Android did, in words: the way back
+    /// stopped there.
+    /// </summary>
+    public string? WrongWay { get; init; }
 
     /// <summary>More about why mapping ended, when there is more to say.</summary>
     public string? Detail { get; init; }
@@ -155,7 +174,8 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                     "they were, so testing starts from where the scroll back ended (observation from the tree).",
                 null => "",
             };
-            return main + rows + others + above + back + (Steps.Count > 0 ? " Mapping input is setup for testing, not test evidence." : "");
+            var wrong = WrongWay is { } way ? $" {way}." : "";
+            return main + rows + others + above + back + wrong + (Steps.Count > 0 ? " Mapping input is setup for testing, not test evidence." : "");
         }
     }
 
@@ -163,6 +183,7 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     public IReadOnlyList<string> Lines() => Steps.Select((step, place) =>
         $"Step {place + 1}, {step.Purpose}: {step.Method}. {Answered(step)} {Seen(step)}" +
         (step.Settled ? "" : " The container's picture kept changing, so the tree was read without a settled picture.") +
+        (step.Android is { } android ? $" {android}." : "") +
         $" Tree {step.Tree?.ToString() ?? "unknown"}, frame {step.Frame?.ToString() ?? "unknown"}.").ToArray();
 
     private static string Answered(AndroidMapStep step) => step.Answer switch
@@ -271,7 +292,12 @@ public sealed partial class AndroidInteractionExploration
         public string? Detail { get; } = detail;
     }
 
-    private sealed record MapStepResult(AndroidInteractionSnapshot Current, AndroidScrollTarget Target, bool Moved);
+    /// <summary>
+    /// One step's result: the screen after it, the container in it, whether the content moved, whether Android showed the
+    /// container pulled at an edge, and Android's events in words when the content moved the other way from the step.
+    /// </summary>
+    private sealed record MapStepResult(AndroidInteractionSnapshot Current, AndroidScrollTarget Target, bool Moved, bool Edge = false,
+        string? WrongWay = null);
 
     /// <summary>
     /// Maps the screen before it is tested: steps its main container back to its start, then forward one page at a time
@@ -302,6 +328,7 @@ public sealed partial class AndroidInteractionExploration
         bool? back = null;
         var rewound = 0;
         var repeating = false;
+        string? wrongWay = null;
         var watch = new AndroidListWatch();
         AndroidScrollTarget? startTarget = null;
         var answers = new List<AndroidListAnswer>();
@@ -320,20 +347,23 @@ public sealed partial class AndroidInteractionExploration
             // To the start first: the screen may have been first seen part way down. Each step back must bring
             // something new, so a list that comes round without end is not stepped back for ever.
             progress?.Report($"Mapping {name} by scrolling: finding the start.");
-            var (atTop, rewinding, noStart) = await BackAsync(current, target, main.Axis, steps, "to the start", start, token).ConfigureAwait(false);
+            var (atTop, reference, rewinding, noStart, wentWrong) = await BackAsync(current, target, main.Axis, steps, "to the start", start, token)
+                .ConfigureAwait(false);
             if (atTop is null)
             {
                 end = AndroidMapEnd.ContainerLost;
                 return Finish();
             }
-            (current, target, rewound, repeating) = (atTop.Current, atTop.Target, rewinding, noStart);
-            startTarget = target;
-            var top = current.App.Items!.Nodes;
-            var topPicture = Picture(current, target);
-            var seen = AndroidScrollMovement.Words(top, target);
+            (current, target, rewound, repeating, wrongWay) = (atTop.Current, atTop.Target, rewinding, noStart, wentWrong);
+            // The start is read from the tree that shows it unpulled: before the step that reached the edge, when that
+            // step brought nothing new.
+            startTarget = Retarget(reference, target) ?? target;
+            var top = reference.App.Items!.Nodes;
+            var topPicture = Picture(reference, startTarget);
+            var seen = AndroidScrollMovement.Words(top, startTarget);
             var lastPicture = topPicture;
-            segments.Add(new(1, current.App.Items.SnapshotIndex, current.Frame?.Sequence, seen.Count));
-            watch.Start(AndroidListWatch.Items(top, target), RowsOf(top, target));
+            segments.Add(new(1, reference.App.Items.SnapshotIndex, reference.Frame?.Sequence, seen.Count));
+            watch.Start(AndroidListWatch.Items(top, startTarget), RowsOf(top, startTarget));
             Keep(topPicture);
             var forwardMoves = 0;
             var nextAsk = 0;
@@ -354,6 +384,11 @@ public sealed partial class AndroidInteractionExploration
                 var arrivedInPlace = steps.Skip(stepsBefore).Any(entry => !entry.Moved && entry.Matched > 0 && entry.Arrived > 0);
                 if (!step.Moved && !arrivedInPlace)
                 {
+                    if (await GrowsAtEndAsync(watch, target, cursor, segments.Count, start, name, progress, token).ConfigureAwait(false) is { } grown)
+                    {
+                        (current, target) = grown;
+                        continue;
+                    }
                     end = AndroidMapEnd.ReachedEnd;
                     break;
                 }
@@ -371,6 +406,12 @@ public sealed partial class AndroidInteractionExploration
                 var pictureNew = words.Count == 0 && seen.Count == 0 && Changed(lastPicture, picture) == true;
                 if (fresh == 0 && !pictureNew)
                 {
+                    if (finding.CameRound is null &&
+                        await GrowsAtEndAsync(watch, target, cursor, segments.Count, start, name, progress, token).ConfigureAwait(false) is { } grown)
+                    {
+                        (current, target) = grown;
+                        continue;
+                    }
                     (end, cameRound) = finding.CameRound is { } round ? (AndroidMapEnd.CameRound, round) : (AndroidMapEnd.NothingNew, null);
                     break;
                 }
@@ -400,9 +441,11 @@ public sealed partial class AndroidInteractionExploration
             if (end != AndroidMapEnd.ContainerLost && forwardMoves > 0)
             {
                 // Back to the start found above: until the first segment's items are where they were, or a step does
-                // not move, or the way back has taken more steps than the way there, which is no progress.
+                // not move, reaches the edge or moves the other way, or the way back has taken more steps than the way
+                // there, which is no progress.
                 progress?.Report($"Mapping {name}: scrolling back to the start.");
                 var moves = 0;
+                var edge = false;
                 while (!AtStart(top, topPicture, current, target) && moves <= forwardMoves)
                 {
                     var step = await StepAsync(current, target, main.Axis, forward: false, steps, "back to the start", start, token)
@@ -413,13 +456,19 @@ public sealed partial class AndroidInteractionExploration
                         break;
                     }
                     (current, target) = (step.Current, step.Target);
-                    if (!step.Moved)
+                    if (step.WrongWay is { } wrong)
+                    {
+                        wrongWay = $"Step {steps.Count}, back to the start, moved the list the other way: {wrong}, so the way back stopped there";
+                        break;
+                    }
+                    edge = step.Edge;
+                    if (!step.Moved || step.Edge)
                     {
                         break;
                     }
                     moves++;
                 }
-                back = AtStart(top, topPicture, current, target);
+                back = AtStart(top, topPicture, current, target) || (edge && EdgeAtStart(top, current, target));
             }
             // The screen as testing will start from: read once more after the scrolling has ended.
             await _motionSettle(token).ConfigureAwait(false);
@@ -443,40 +492,55 @@ public sealed partial class AndroidInteractionExploration
             return (new(end, described, segments, steps)
             {
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, Detail = detail, Rewound = rewound,
-                NoStart = repeating, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
+                NoStart = repeating, WrongWay = wrongWay, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped
             }, current);
         }
     }
 
     /// <summary>
-    /// Steps the container back until a step does not move it, or moves it but brings no words not seen since the
-    /// first view, as in a list that comes round. Returns the last step's result, null when the container was lost,
-    /// how many steps moved, and whether the last one moved but brought nothing new.
+    /// Steps the container back until a step does not move it, reaches the edge, moves it the other way, or moves it but
+    /// brings no words not seen since the first view, as in a list that comes round. Returns the last step's result, null
+    /// when the container was lost; the screen that is the start, which is the one before the step when a step reached
+    /// the edge and brought nothing new, since the content was at its start already; how many steps moved; whether the
+    /// last one moved but brought nothing new; and Android's events in words when a step moved the other way.
     /// </summary>
-    private async Task<(MapStepResult? Last, int Moves, bool NothingNew)> BackAsync(AndroidInteractionSnapshot current, AndroidScrollTarget target,
-        AndroidScrollAxis axis, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token)
+    private async Task<(MapStepResult? Last, AndroidInteractionSnapshot Start, int Moves, bool NothingNew, string? WrongWay)> BackAsync(
+        AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis, List<AndroidMapStep> steps, string purpose,
+        AndroidInteractionSnapshot start, CancellationToken token)
     {
         var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, target);
         var last = new MapStepResult(current, target, false);
         var moves = 0;
         while (true)
         {
+            var before = last;
             var step = await StepAsync(last.Current, last.Target, axis, forward: false, steps, purpose, start, token).ConfigureAwait(false);
             if (step is null)
             {
-                return (null, moves, false);
+                return (null, current, moves, false, null);
             }
             last = step;
+            if (step.WrongWay is { } wrong)
+            {
+                return (last, last.Current, moves, false, $"Step {steps.Count}, {purpose}, moved the list the other way: {wrong}, so the " +
+                    "search for the start stopped there, and mapping began where that step ended");
+            }
+            var words = AndroidScrollMovement.Words(step.Current.App.Items!.Nodes, step.Target);
+            var nothingNew = !words.Any(word => !seen.Contains(word)) && !(words.Count == 0 && seen.Count == 0);
+            if (step.Edge)
+            {
+                // Pulled at the edge: the start. With nothing new, the content was there before the step.
+                return nothingNew ? (last, before.Current, moves, false, null) : (last, last.Current, moves + 1, false, null);
+            }
             if (!step.Moved)
             {
-                return (last, moves, false);
+                return (last, last.Current, moves, false, null);
             }
             moves++;
-            var words = AndroidScrollMovement.Words(step.Current.App.Items!.Nodes, step.Target);
-            if (!words.Any(word => !seen.Contains(word)) && !(words.Count == 0 && seen.Count == 0))
+            if (nothingNew)
             {
-                return (last, moves, true);
+                return (last, last.Current, moves, true, null);
             }
             seen.UnionWith(words);
         }
@@ -515,14 +579,17 @@ public sealed partial class AndroidInteractionExploration
     /// began: the same window, and no physical input since. Returns the screen as it was left, settled, whether it is back
     /// at the start, and how many inputs were sent.
     /// </summary>
-    internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs)> ListToStartAsync(AndroidInteractionSnapshot current,
-        AndroidInteractionSnapshot start, AndroidScrollTarget target, AndroidScrollAxis axis, CancellationToken token)
+    internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay)> ListToStartAsync(
+        AndroidInteractionSnapshot current, AndroidInteractionSnapshot start, AndroidScrollTarget target, AndroidScrollAxis axis,
+        CancellationToken token)
     {
         var startNodes = start.App.Items!.Nodes;
         var startPicture = Picture(start, target);
         var steps = new List<AndroidMapStep>();
         var located = Retarget(current, target) ?? target;
         var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
+        var edge = false;
+        string? wrongWay = null;
         while (!AtStart(startNodes, startPicture, current, located))
         {
             var step = await StepAsync(current, located, axis, forward: false, steps, "back to the start", start, token).ConfigureAwait(false);
@@ -531,7 +598,13 @@ public sealed partial class AndroidInteractionExploration
                 break;
             }
             (current, located) = (step.Current, step.Target);
-            if (!step.Moved)
+            if (step.WrongWay is { } wrong)
+            {
+                wrongWay = wrong;
+                break;
+            }
+            edge = step.Edge;
+            if (!step.Moved || step.Edge)
             {
                 break;
             }
@@ -545,14 +618,60 @@ public sealed partial class AndroidInteractionExploration
         }
         await _motionSettle(token).ConfigureAwait(false);
         current = Checked(Capture(), start);
-        return (current, AtStart(startNodes, startPicture, current, Retarget(current, located) ?? located), steps.Count);
+        var now = Retarget(current, located) ?? located;
+        return (current, AtStart(startNodes, startPicture, current, now) || (edge && EdgeAtStart(startNodes, current, now)), steps.Count,
+            wrongWay);
     }
 
     /// <summary>
     /// One step: the scroll action, then, when it is not seen to move the content, the slow drag. Null when the
-    /// container is not in the tree before the step.
+    /// container is not in the tree before the step. When Android's scroll events show the container pulled past its
+    /// range, the step reached the edge, and the tree is read again once the motion settles, so a tree read while the
+    /// container was pulled is not kept. When Android's first item in view moved the other way from the step, the result
+    /// says so with the events.
     /// </summary>
     private async Task<MapStepResult?> StepAsync(AndroidInteractionSnapshot before, AndroidScrollTarget target, AndroidScrollAxis axis,
+        bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token)
+    {
+        var cursor = _signals.Cursor;
+        var first = steps.Count;
+        var result = await SendStepAsync(before, target, axis, forward, steps, purpose, start, token).ConfigureAwait(false);
+        if (result is null || steps.Count == first)
+        {
+            return result;
+        }
+        var scrolls = Scrolls(cursor, target).ToArray();
+        var pulled = AndroidListMotion.Pulled(scrolls, axis);
+        // Only Android's item positions say which way the list went: items matched by their words can be other items
+        // with the same words, as in a list that comes round, so their shift is not taken as the way.
+        var wrong = AndroidListMotion.WrongWay(scrolls, forward);
+        if (pulled is null && wrong is null)
+        {
+            return result;
+        }
+        var words = new List<string>();
+        if (pulled is not null)
+        {
+            words.Add(AndroidListMotion.PulledWords(pulled, axis) + ": the step reached the edge (observation from the event)");
+            await _motionSettle(token).ConfigureAwait(false);
+            var again = Checked(Capture(), start);
+            if (Retarget(again, result.Target) is not { } located)
+            {
+                return null;
+            }
+            result = result with { Current = again, Target = located };
+            words.Add($"The tree was read again once the motion settled: tree {again.App.Items?.SnapshotIndex.ToString() ?? "unknown"}");
+        }
+        if (wrong is not null)
+        {
+            wrong += " (observation from the events)";
+            words.Add(wrong);
+        }
+        steps[^1] = steps[^1] with { Edge = pulled is not null, WrongWay = wrong is not null, Android = string.Join(". ", words) };
+        return result with { Edge = pulled is not null, WrongWay = wrong };
+    }
+
+    private async Task<MapStepResult?> SendStepAsync(AndroidInteractionSnapshot before, AndroidScrollTarget target, AndroidScrollAxis axis,
         bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -676,6 +795,48 @@ public sealed partial class AndroidInteractionExploration
         return AndroidScrollMovement.Words(startNodes, target).Count == 0 &&
             AndroidScrollMovement.Words(current.App.Items.Nodes, target).Count == 0 &&
             Changed(startPicture, Picture(current, target)) == false;
+    }
+
+    /// <summary>
+    /// After a step back that reached the edge: the start's items are still in the container and nothing came into
+    /// view before them, so the content is at its start, though the tree may show it pulled.
+    /// </summary>
+    private static bool EdgeAtStart(IReadOnlyList<AndroidTreeNode> startNodes, AndroidInteractionSnapshot current, AndroidScrollTarget target) =>
+        AndroidScrollMovement.Compare(startNodes, current.App.Items!.Nodes, target) is { Found: true, Matched: > 0, Arrived: 0 };
+
+    /// <summary>
+    /// Before mapping ends where the list seems to end: watches it, with no input, for as long as the quiet watch, for
+    /// more items loading, as a feed does once its end has been shown. Returns the screen and the container in it as soon
+    /// as Android's item count or row count rises or new items appear, with the growth recorded in the watch; null when
+    /// the watch ended with none. Each time mapping goes on from here it has growth as evidence, so a list that has
+    /// stopped growing ends.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot Current, AndroidScrollTarget Target)?> GrowsAtEndAsync(AndroidListWatch watch,
+        AndroidScrollTarget target, long cursor, int segment, AndroidInteractionSnapshot start, string name, IProgress<string>? progress,
+        CancellationToken token)
+    {
+        if (_quietWatch <= TimeSpan.Zero)
+        {
+            return null;
+        }
+        progress?.Report($"Mapping {name}: watching the end of the list for {_quietWatch.TotalSeconds:0} seconds for more items loading. " +
+            "Leave the phone untouched.");
+        var began = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(began) < _quietWatch)
+        {
+            await _watchWait(token).ConfigureAwait(false);
+            var read = Checked(Capture(), start);
+            if (Retarget(read, target) is not { } located)
+            {
+                return null;
+            }
+            var nodes = read.App.Items!.Nodes;
+            if (watch.Waited(AndroidListWatch.Items(nodes, located), RowsOf(nodes, located), Scrolls(cursor, located), _quietWatch, segment))
+            {
+                return (read, located);
+            }
+        }
+        return null;
     }
 
     /// <summary>

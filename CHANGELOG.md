@@ -8,6 +8,27 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes from phone run 092252
+
+- A step whose Android scroll events show the list pulled past its edge
+  is read again once the motion settles. A step back that pulls the
+  list at its start counts as reaching the start, and the tree before
+  it is kept as the start, not the stretched one.
+- A step that Android's events show moving the list the other way
+  stops the search for the start and the way back, and the map says
+  what Android did.
+- At the end of a list, and when a step brings nothing new, mapping
+  watches with no input for up to the quiet-watch time, and goes on
+  when items arrive past the last one in view.
+- A tree read while the mapped list still scrolls is read again once
+  its scroll events stop.
+- An input after which the list moves on against it, or by more than a
+  page, is listed for manual review as a list that moved on after
+  input.
+- When testing stops for a reason other than a touch on the phone or
+  another window, a scrolled list is stepped back to its start, and the
+  status says how.
+
 ### Stage 3 slice 4: testing a scrolled list and finding the screen again
 
 - TalkBack swipes and Tabs that scroll the mapped list no longer stop

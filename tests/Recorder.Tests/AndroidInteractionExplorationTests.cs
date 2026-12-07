@@ -3422,9 +3422,9 @@ public sealed partial class AndroidInteractionExplorationTests
 
         internal void Publish(long index, bool overlay = false, IReadOnlyList<AndroidTreeNode>? nodes = null,
             long at = Started - 30_000_000, bool accessibilityFocused = false, AndroidNodeBounds? bounds = null,
-            int layer = 0, long? transition = null)
+            int layer = 0, long? transition = null, int missingChildren = 0)
         {
-            var app = App with { Items = nodes ?? [Node(0, Viewport)], Focused = true,
+            var app = App with { Items = nodes ?? [Node(0, Viewport)], Focused = true, MissingChildren = missingChildren,
                 AccessibilityFocused = accessibilityFocused, Bounds = bounds ?? App.Bounds, Layer = layer,
                 TransitionTimeMilliseconds = transition };
             _tree.Publish(new AndroidAccessibilityTree
@@ -3459,9 +3459,10 @@ public sealed partial class AndroidInteractionExplorationTests
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,
             int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0,
             int itemCount = 0, int toIndex = 0, string? className = null, IReadOnlyList<string>? text = null,
-            int contentChanges = 0) => Signals.Observe(new()
+            int contentChanges = 0, int scrollY = 0, int maxScrollY = 0, int fromIndex = 0) => Signals.Observe(new()
         {
-            ContentChangeTypes = contentChanges, MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex, ClassName = className, Text = text ?? [],
+            ContentChangeTypes = contentChanges, MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex,
+            ScrollY = scrollY, MaxScrollY = maxScrollY, FromIndex = fromIndex, ClassName = className, Text = text ?? [],
             Index = ++_eventIndex, EventType = 1, EventTypeName = name, EventTimeMilliseconds = started / 1_000_000 + 60,
             ReceivedPhoneNanoseconds = started + 61_000_000, HandledPhoneNanoseconds = started + 63_000_000,
             WindowId = windowId ?? App.Id, DisplayId = 0, PackageName = package, Source = source, WindowChanges = windowChanges

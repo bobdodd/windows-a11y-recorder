@@ -1022,12 +1022,12 @@ public sealed partial class AndroidInteractionExploration
         {
             progress?.Report($"Watching the screen for changes without input ({_quietWatch.TotalSeconds:0} seconds). Leave the phone untouched.");
         }
-        var current = VerifyScope(viewport, start.Cursor, false, null, null);
+        var current = VerifyScope(viewport, start.Cursor, false, null, null)!;
         while (Stopwatch.GetElapsedTime(start.CapturedAt) < _quietWatch)
         {
             await _watchWait(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            current = VerifyScope(viewport, start.Cursor, false, null, null);
+            current = VerifyScope(viewport, start.Cursor, false, null, null)!;
         }
         var watch = AndroidQuietWatch.Build(_quietWatch, start, current, _signals.ChangesAfter(start.EventIndex),
             _preview.TileChanges(current.Preview));

@@ -93,7 +93,7 @@ public sealed partial class AndroidInteractionExploration
         {
             await _watchWait(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            current = VerifyScope(viewport, current.Cursor, false, null, null);
+            current = VerifyScope(viewport, current.Cursor, false, null, null)!;
             var shown = _preview.Current.Frame?.ShownPhoneNanoseconds ?? 0;
             var followed = _preview.Slides().FirstOrDefault(entry => entry.Item == slide.Index);
             if (!Away(current) && followed is { InTransition: false })

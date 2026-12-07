@@ -249,7 +249,8 @@ internal static class AndroidInteractionReportDocument
         {
             blocks.List(summary.Counts);
         }
-        if (report.Input is not null && summary.NeedsReview.Count > 0)
+        var ranOn = report.Input?.ListRanOn ?? [];
+        if (report.Input is not null && (summary.NeedsReview.Count > 0 || ranOn.Count > 0))
         {
             blocks.Heading(level + 1, "Needs manual review");
             foreach (var group in summary.NeedsReview)
@@ -260,6 +261,11 @@ internal static class AndroidInteractionReportDocument
                     blocks.Paragraph(AndroidInvestigationSummary.LookAlikeNote);
                 }
                 blocks.List(group.Targets);
+            }
+            if (ranOn.Count > 0)
+            {
+                blocks.Heading(level + 2, "A list that moved on after input");
+                blocks.List(ranOn);
             }
         }
         if (summary.Rows.Count > 0)

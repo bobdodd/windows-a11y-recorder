@@ -616,6 +616,227 @@ public sealed partial class AndroidInteractionExplorationTests
     /// would show it: items cut by the box are clipped, the scroll action moves one box length and is refused at the
     /// ends, and a drag moves the content by the finger's travel.
     /// </summary>
+    // Fixes after run 092252: a stretch at an edge, growth after the end, the wrong way, a list that runs on, a tree read
+    // mid-scroll and a stop while the list is scrolled.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStepBackThatPullsTheListAtItsStartFindsTheStartAndTheTreeReadWhilePulledIsNotKept(bool releases)
+    {
+        var list = new ScrollingList(items: 30) { PullAtStart = 127, ScrollEvents = true, Releases = releases };
+        var service = list.Build();
+        var first = service.Capture()!;
+
+        var (map, current) = await service.MapAsync(first, null, "the screen", null, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        var pulled = map.Steps[0];
+        Assert.True(pulled.Edge);
+        Assert.Contains("gave the list a scroll position of -14", pulled.Android);
+        Assert.Contains("the step reached the edge (observation from the event)", pulled.Android);
+        Assert.Contains(map.Lines(), line => line.Contains("The tree was read again once the motion settled", StringComparison.Ordinal));
+        Assert.False(map.NoStart);
+        Assert.Equal(0, map.Rewound);
+        // The start is the tree read before the pull, not the one read while the list was pulled.
+        Assert.Equal(first.App.Items!.SnapshotIndex, map.Segments[0].Tree);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.True(map.BackAtStart);
+        Assert.Equal(0, list.Offset);
+        Assert.Contains("Item 1", Texts(current));
+    }
+
+    [Fact]
+    public async Task AListThatLoadsMoreOnlyAfterItsEndIsShownIsWatchedAndMappingGoesOn()
+    {
+        var list = new ScrollingList(items: 12) { More = 10, Limit = 22, ScrollEvents = true, LoadsWhenIdle = true };
+        var service = list.Build();
+        service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(300), async token =>
+        {
+            list.Tick();
+            await Task.Delay(5, token);
+        });
+
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Contains(map.List!.Growth, growth => growth.Contains("while the recorder watched the end of the list with no input", StringComparison.Ordinal) &&
+            growth.Contains("gave the container 22 items, up from 13", StringComparison.Ordinal));
+        Assert.Contains(map.MappedItems, key => key.EndsWith("Item 22", StringComparison.Ordinal));
+        // At the end of all 22 the watch saw no more, so mapping ended there.
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.True(map.BackAtStart);
+    }
+
+    [Fact]
+    public async Task AStepBackThatMovesTheListTheOtherWayStopsTheWayBackAndSaysWhatAndroidDid()
+    {
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, RunsOnBack = 2 };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        var last = map.Steps[^1];
+        Assert.True(last.WrongWay);
+        Assert.Equal("back to the start", last.Purpose);
+        Assert.Contains("first item in view going from position 14 to position 22 in its item order, the other way from the step", last.Android);
+        Assert.False(map.BackAtStart);
+        Assert.Contains($"Step {map.Steps.Count}, back to the start, moved the list the other way", map.Summary);
+        Assert.Contains("so the way back stopped there.", map.Summary);
+    }
+
+    [Fact]
+    public void ScrollEventsShowAPullPastTheRangeOnlyWhereTheListCannotBeThere()
+    {
+        static AndroidAccessibilityEvent Scroll(int y, int max, int items) =>
+            new()
+            {
+                Index = 5, EventType = 4096, EventTypeName = "TYPE_VIEW_SCROLLED", EventTimeMilliseconds = 1, ReceivedPhoneNanoseconds = 1,
+                HandledPhoneNanoseconds = 1, WindowId = 11, ScrollY = y, MaxScrollY = max, ItemCount = items, FromIndex = 0
+            };
+
+        // A list view at its start pulled either way; a scroll view past its range.
+        Assert.True(AndroidListMotion.IsPulled(Scroll(-14, 0, 12), AndroidScrollAxis.Vertical));
+        Assert.True(AndroidListMotion.IsPulled(Scroll(15, 0, 12), AndroidScrollAxis.Vertical));
+        Assert.True(AndroidListMotion.IsPulled(Scroll(1210, 1200, 0), AndroidScrollAxis.Vertical));
+        // A scroll view within its range, and a view that gives neither a range nor item positions.
+        Assert.False(AndroidListMotion.IsPulled(Scroll(600, 1200, 0), AndroidScrollAxis.Vertical));
+        Assert.False(AndroidListMotion.IsPulled(Scroll(600, 0, 0), AndroidScrollAxis.Vertical));
+        Assert.False(AndroidListMotion.IsPulled(Scroll(0, 0, 12), AndroidScrollAxis.Vertical));
+    }
+
+    [Theory]
+    [InlineData("long-click")]
+    [InlineData("touch")]
+    public async Task WhenTestingStopsWhileTheListIsScrolledItIsScrolledBackUnlessThePhoneWasTouched(string stop)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30);
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                list.Move(200);
+                if (stop == "long-click")
+                {
+                    list.Rig.Event("TYPE_VIEW_LONG_CLICKED", Node(3, new(100, 320, 200, 470)));
+                }
+                else
+                {
+                    list.Rig.Input = new(1, 0, false);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        if (stop == "long-click")
+        {
+            Assert.Contains("Android reported an unexpected action (TYPE_VIEW_LONG_CLICKED).", report.Status);
+            Assert.Contains("After testing stopped, the recorder scrolled the mapped list back to the start with 1 input, and the items " +
+                "shown at the start of testing were where they were (observation from the tree).", report.Status);
+            Assert.Equal(0, list.Offset);
+        }
+        else
+        {
+            Assert.Contains("Physical phone input was detected.", report.Status);
+            Assert.DoesNotContain("After testing stopped", report.Status);
+            Assert.Equal(200, list.Offset);
+        }
+    }
+
+    [Fact]
+    public async Task AnInputAfterWhichTheListRunsOnPastAPageIsListedForManualReview()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 40);
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                // The first key scrolls the list one item, then it runs on by itself far past a page.
+                if (++tabs == 1)
+                {
+                    list.Move(50);
+                    list.Move(1000);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        var ran = Assert.Single(report.ListRanOn);
+        Assert.StartsWith("After Tab 1, the mapped list moved on: Android's scroll events ", ran);
+        Assert.Contains("going from position 1 to position 21 in its item order, more than the 8 items Android reported in view as it began", ran);
+        Assert.EndsWith("Listed for manual review (observation from the events; what in the app moved the list is not known).", ran);
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ATreeReadWhileTheListScrollsIsReadAgainOnceItSettles(bool completes)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30);
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 1)
+                {
+                    list.Incomplete = true;
+                    list.Move(200);
+                }
+            }
+        };
+        var settles = 0;
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ =>
+            {
+                // The list scrolls on a little and then stops; its tree is read whole once it has.
+                if (list.Incomplete && ++settles <= 2)
+                {
+                    list.Incomplete = !completes || settles < 2;
+                    list.Move(20);
+                }
+                return Task.CompletedTask;
+            });
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        if (completes)
+        {
+            Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+            Assert.Equal(0, list.Offset);
+        }
+        else
+        {
+            // Once the list stopped sending scroll events, an incomplete tree still stops testing.
+            Assert.StartsWith("The live Android tree was incomplete.", report.Status);
+        }
+    }
+
     private sealed class ScrollingList
     {
         internal readonly Rig Rig = new();
@@ -676,8 +897,65 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             Offset = Math.Clamp(Offset + by, 0, End);
             Show();
-            Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: Shown);
+            Scrolled();
         }
+
+        /// <summary>Android's scroll event from the list, with its item positions as a list view gives them.</summary>
+        private void Scrolled(int scrollY = 0) =>
+            Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: Shown,
+                fromIndex: Offset / 50, toIndex: Math.Min(Shown, (Offset + Length + 49) / 50) - 1, scrollY: scrollY);
+
+        /// <summary>
+        /// Pixels the list is pulled down by a scroll action back at its start, as a list that stretches at its edge is,
+        /// with Android's scroll position at -14; 0 for none. The pull is released by the second motion settle after it.
+        /// </summary>
+        internal int PullAtStart { get; init; }
+
+        /// <summary>When false, the pull is never released, so every tree read after it shows the list pulled.</summary>
+        internal bool Releases { get; init; } = true;
+
+        private int _pull;
+        private int _settles;
+
+        /// <summary>The recorder waited for motion to settle.</summary>
+        internal void Settle()
+        {
+            if (_pull != 0 && Releases && ++_settles >= 2)
+            {
+                _pull = 0;
+                Show();
+            }
+        }
+
+        /// <summary>
+        /// When true, the loading row gives way to more items only once the phone has been left alone for 3 watch waits,
+        /// as a feed's does when its next items take a while to load; the items load with Android's scroll event.
+        /// </summary>
+        internal bool LoadsWhenIdle { get; init; }
+
+        private int _idle;
+
+        /// <summary>One watch wait passed.</summary>
+        internal void Tick()
+        {
+            if (LoadsWhenIdle && _loaderShown && Growing && ++_idle >= 3)
+            {
+                _items = Limit is { } limit ? Math.Min(limit, _items + More) : _items + More;
+                Show();
+                Scrolled();
+            }
+        }
+
+        /// <summary>
+        /// The backward scroll action, counted from 1 among those sent while the list was not at its start, that instead
+        /// runs the list forward a page with Android's scroll events, as a list that moves on by itself does; 0 for none.
+        /// </summary>
+        internal int RunsOnBack { get; init; }
+
+        private int _backs;
+
+        /// <summary>When true, each tree published says Android listed children it could not read, as mid-scroll.</summary>
+        internal bool Incomplete { get; set; }
 
         /// <summary>When false, the scroll action is accepted but does not move the content.</summary>
         internal bool Moves { get; init; } = true;
@@ -730,7 +1008,11 @@ public sealed partial class AndroidInteractionExplorationTests
             var service = Rig.Service(() => throw new InvalidOperationException("No tap is sent while mapping."));
             service.ConfigureQuietWatch(TimeSpan.Zero, _ => Task.CompletedTask);
             service.ConfigureInvestigation((_, _, _, _) => throw new InvalidOperationException("No input is sent while mapping."),
-                () => new ModeRig(), _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
+                () => new ModeRig(), _ => Task.CompletedTask, settleMotion: _ =>
+                {
+                    Settle();
+                    return Task.CompletedTask;
+                });
             if (scrolling)
             {
                 service.ConfigureScrolling(Scroll, Drag);
@@ -758,10 +1040,28 @@ public sealed partial class AndroidInteractionExplorationTests
             Before?.Invoke(this, Actions + Drags.Count);
             token.ThrowIfCancellationRequested();
             Actions++;
+            _idle = 0;
             Assert.Equal(ListBox, target.Bounds);
             if (Stuck)
             {
                 return Reply("refused");
+            }
+            var back = action != AndroidScrollAction.Forward;
+            if (back && Offset == 0 && PullAtStart > 0 && _pull == 0)
+            {
+                (_pull, _settles) = (PullAtStart, 0);
+                Show();
+                Scrolled(scrollY: -14);
+                return Reply("accepted");
+            }
+            _pull = 0;
+            if (back && Offset > 0 && ++_backs == RunsOnBack)
+            {
+                Scrolled();
+                Offset = Math.Clamp(Offset + Length, 0, End);
+                Show();
+                Scrolled();
+                return Reply("accepted");
             }
             if (!Moves)
             {
@@ -776,7 +1076,7 @@ public sealed partial class AndroidInteractionExplorationTests
             Show();
             if (ScrollEvents)
             {
-                Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: Shown);
+                Scrolled();
             }
             return Reply("accepted");
         }
@@ -787,6 +1087,8 @@ public sealed partial class AndroidInteractionExplorationTests
             Before?.Invoke(this, Actions + Drags.Count);
             token.ThrowIfCancellationRequested();
             Drags.Add((from, to));
+            _idle = 0;
+            _pull = 0;
             if (Stuck)
             {
                 return Reply("dispatched");
@@ -806,7 +1108,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 return;
             }
             // A loading row that was shown gives way to the next items, as a feed's does once they have loaded.
-            if (_loaderShown && Growing)
+            if (_loaderShown && Growing && !LoadsWhenIdle)
             {
                 _items = Limit is { } limit ? Math.Min(limit, _items + More) : _items + More;
             }
@@ -829,9 +1131,9 @@ public sealed partial class AndroidInteractionExplorationTests
             var picture = Paint();
             _loaderShown = false;
             var first = Offset / 50;
-            for (var item = first; item < Shown && item * 50 - Offset < Length; item++)
+            for (var item = first; item < Shown && item * 50 - Offset + _pull < Length; item++)
             {
-                var top = ListBox.Top + item * 50 - Offset;
+                var top = ListBox.Top + item * 50 - Offset + _pull;
                 var box = new AndroidNodeBounds(0, Math.Max(ListBox.Top, top), 300, Math.Min(ListBox.Bottom, top + 50));
                 var label = _labels > 0 ? item % _labels : item;
                 if (item == _items)
@@ -857,7 +1159,7 @@ public sealed partial class AndroidInteractionExplorationTests
                     Colour(picture, new(0, top, 300, Math.Min(ListBox.Bottom, top + 2)), 0, 0, 0);
                 }
             }
-            Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && Focus is not null);
+            Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && Focus is not null, missingChildren: Incomplete ? 1 : 0);
             Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Started - 40_000_000);
         }
     }

@@ -1809,6 +1809,88 @@ matched.
   screen found again with its list scrolled, or not matched when its
   map did not scroll or had no words. Not yet tested on a phone.
 
+### Run 092252 at 0344689 (2026-12-07)
+
+On the feed screen the run got stuck: Explore app found a screen it did
+not know and asked the tester to return to Screen 1. The tester stopped
+the run. What the recording showed (observation from the trees and
+Android's events unless marked):
+
+- **Step 1, backward at the top.** The list was already at its start.
+  The step stretched it: its items moved 127 pixels down and Android's
+  scroll event gave a scroll position of -14 with a range of 0 to 0.
+  The recorder judged that the list moved and nothing new arrived, so
+  it found no start and kept the stretched tree as the start.
+- **Step 3, at the end.** Mapping reached an item "Loading more
+  stories" and ended with nothing new. Android's row count rose to 24
+  in a scroll event 0.44 seconds later, after mapping had stopped
+  watching.
+- **Steps 4 and 5, the way back.** Step 4 reached the top, but the tree
+  did not match the stretched start. Step 5 stretched the list again
+  and it then ran forward from item position 1 to 17. Testing began
+  with items 11 to 19 in view, not the start.
+- **TalkBack swipe 30, left, at the top.** The list stretched, then ran
+  forward to items 26 to 33. Trees read during the run were incomplete,
+  so testing stopped with "The live Android tree was incomplete." and
+  the list was left scrolled. What in the app or framework made the
+  list run is not known.
+- **Offered actions.** At its start the list still offered backward
+  and scroll up actions, so offered actions cannot tell the recorder
+  that a list is at its edge (observation from the tree).
+
+Six fixes were built as general rules (2026-12-07):
+
+1. **A pull past the edge.** A step whose scroll events give a
+   position below 0, above the range, or above 0 on a list that scrolls
+   by item positions with a range of 0, pulled the list past its edge
+   (`AndroidListMotion.cs`). Mapping waits for the motion to settle and
+   reads the tree again, and says so. A step back that pulls the list
+   at its start with nothing new means the start was reached: the tree
+   before the step is the start reference, and the step is not counted
+   as a move. A step at the edge then ends the way back, and the list
+   counts as back when the tree before it matched the start.
+2. **The wrong way.** When a step's scroll events show the first item
+   in view moving through the item order against the step, the search
+   for the start, the way back after mapping and the return before
+   testing all stop there, and the map's summary says what Android
+   did. The check is from the events only: a check from how the items
+   shifted in the tree gave false matches on a list that comes round,
+   where labels repeat (observation from a unit test).
+3. **Growth at the end.** When mapping reaches the end, or a step
+   brings nothing new on a list that has not come round, the recorder
+   watches the end with no input for up to the quiet-watch time. New
+   items count as growth only when they arrive past the last item in
+   view, or the last item gives way to one of another shape, so a
+   clock or count that changes in place is not growth. On growth,
+   mapping goes on. A quiet-watch time of 0 turns the watch off.
+4. **A tree read while the list scrolls.** When testing checks the
+   screen after an input and the mapped list has new scroll events
+   since the tree was read, the tree is read again until no new events
+   arrive, then once more fresh, and the check uses that tree.
+5. **A list that moves on.** After an input, when the list's first item
+   in view moves through the item order against the input, or by more
+   than the items in view before it, the report lists it for manual
+   review under "A list that moved on after input". This is an
+   observation from the events; what in the app moved the list is not
+   known.
+6. **When testing stops.** When testing stops for a reason other than
+   the phone being touched or another window, and the mapped list is
+   scrolled, the recorder steps it back to the start and checks the
+   start items. The status says how many inputs it took, that they are
+   setup and not test evidence, or that it could not.
+
+- **Limits.** A list that reaches its edge on the way back without a
+  pull, judged back because the tree before the step matched the start,
+  has no unit test of its own. The way back after a run-on is not
+  followed further than the stop. Not yet tested on a phone.
+- **Tests.** Unit tests drive the simulated list with a pull at its
+  start that is released or not, a list that loads only after its end
+  is shown, a step back that runs the list forward, scroll events past
+  the range, a stop by long-click and by touch while scrolled, a run-on
+  past a page after an input, and a tree read while the list scrolls
+  that completes or not. Each fails with its fix turned off
+  (observation from a mutation run).
+
 ### Fixture
 
 A Long Screen Fixture with:
