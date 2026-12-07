@@ -788,6 +788,155 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Empty(report.ListRanOn);
     }
 
+    /// <summary>
+    /// Testing began with the list less than a step down, and input scrolled it back to its top: a whole step forward goes
+    /// past where testing began, the way turns, and the stop says the setup steps went past rather than calling them
+    /// inputs back.
+    /// </summary>
+    [Fact]
+    public async Task WhenTheReturnStepsGoPastWhereTestingBeganTheStopSaysTheWayTurned()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { ScrollEvents = true };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        list.Move(200);
+        var current = service.Capture()!;
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 1)
+                {
+                    list.Move(-200);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        Assert.Contains("Input scrolled the mapped list, and after 1 setup step to return it the items shown at the start of testing " +
+            "were not where they were (observation from the tree); the steps went past where testing began", report.Status);
+        Assert.Contains("so the way turned (observation from Android's item positions)", report.Status);
+        Assert.DoesNotContain("inputs back", report.Status);
+    }
+
+    /// <summary>
+    /// Testing a feed judged to keep loading scrolled its list past the mapped part, and the return failed. Items seen
+    /// whole in trees that passed the scope checks are the screen's own, so home is found there. When the feed then moves
+    /// on by itself past every item seen, the screen has home's shape but is not confirmed as home: exploration scrolls
+    /// the list back to its start and finds home without asking the tester, or, when the list cannot be scrolled, asks
+    /// once and says what it saw.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task AScreenLeftWithItsListScrolledPastWhatWasSeenIsScrolledBackBeforeTheTesterIsAsked(bool movesOn, bool scrolls)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true, ScrollEvents = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" },
+            // The list cannot be scrolled until testing has ended, as when the return during testing failed.
+            Before = (list, _) =>
+            {
+                if (scrolls && list.Stuck && list.Rig.Markers.Any(marker => marker.StartsWith("Recorder screen investigation", StringComparison.Ordinal) &&
+                    marker.Contains(": ended.", StringComparison.Ordinal)))
+                {
+                    list.Stuck = false;
+                }
+            }
+        };
+        var service = list.Build();
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 1)
+                {
+                    // Well past the mapped part, as the feed loads more on the way.
+                    for (var page = 0; page < 12; page++)
+                    {
+                        list.Move(380);
+                    }
+                    // Off the loading row, which mapping saw too, so only items mapping never saw are shown.
+                    list.Move(-60);
+                    list.Stuck = true;
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ =>
+            {
+                list.Settle();
+                return Task.CompletedTask;
+            });
+        var asked = new List<string>();
+
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            {
+                var compare = snapshot.App.Items!.Nodes.Single(node => node.Text == "Compare");
+                return Task.FromResult(new AndroidScreenDiscovery([Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]), null));
+            },
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree",
+                [Match(snapshot.App.Items!.Nodes.Single(node => node.Text == "Compare"))])),
+            (message, _) =>
+            {
+                asked.Add(message);
+                return Task.FromResult(false);
+            }, marker =>
+            {
+                var kept = list.Rig.Marker(marker);
+                // The feed moves on by itself once testing has ended, past every item seen.
+                if (movesOn && marker.StartsWith("Recorder screen investigation", StringComparison.Ordinal) &&
+                    marker.Contains(": ended.", StringComparison.Ordinal))
+                {
+                    for (var page = 0; page < 3; page++)
+                    {
+                        list.Move(380);
+                    }
+                }
+                return kept;
+            }, null, token);
+
+        Assert.Contains("the recorder could not return to the start", report.Screens[0].Input!.Status);
+        if (!movesOn)
+        {
+            // The items the list was left showing passed the scope checks during testing, so they are the screen's own.
+            Assert.DoesNotContain(list.Rig.Markers, marker => marker.Contains("scrolling the list back", StringComparison.Ordinal));
+            Assert.Empty(asked);
+            Assert.Single(report.Graph!.Screens);
+            return;
+        }
+        Assert.Contains(list.Rig.Markers, marker => marker.Contains("the app is on a screen with the shape of Screen 1 and its list " +
+            "scrolled to items not seen before; scrolling the list back to the start", StringComparison.Ordinal));
+        if (scrolls)
+        {
+            Assert.Contains(list.Rig.Markers, marker => marker.Contains("the scroll back ended. The app is on Screen 1.", StringComparison.Ordinal));
+            Assert.Empty(asked);
+            Assert.Equal(0, list.Offset);
+            return;
+        }
+        // A list that still cannot be scrolled: the tester is asked once, and told what the recorder saw.
+        Assert.Contains(list.Rig.Markers, marker => marker.Contains("the scroll back ended. The app is on a screen with the shape of Screen 1",
+            StringComparison.Ordinal));
+        var message = Assert.Single(asked);
+        Assert.Contains("which has the shape of Screen 1, \"", message);
+        Assert.Contains("with its list scrolled to items the recorder has not seen, so it is not confirmed as that screen.", message);
+        Assert.Contains("Please scroll its list back to the start, so that it shows items seen before, or go to \"Products\" (Screen 1) in the app.", message);
+        Assert.DoesNotContain("a screen not found before", message);
+    }
+
     [Fact]
     public void ScrollEventsShowAPullPastTheRangeOnlyWhereTheListCannotBeThere()
     {

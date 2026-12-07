@@ -637,11 +637,14 @@ internal sealed class AndroidQuietWatch
     /// <summary>
     /// The picture tiles of a scrolling container's scrollbar strip, when every tile of <paramref name="region"/> lies in
     /// it and Android reported the container scrolled with each of the region's changes during the watch: a thin strip
-    /// along the container's end edge (right, left for a right-to-left layout, or bottom for a horizontal list, about
-    /// 2.8% of the shorter picture side wide), where Android draws the scrollbar that shows when a list scrolls or its
-    /// content changes and fades a little later. A change is explained when a scroll event from the container came after
-    /// the region's change before it, from the tiles' whole kept history, and no later than half a second after it; or,
-    /// with no change before it, within half a second of it. A fade comes a second or more after the scroll that showed
+    /// along the container's side edge for a vertical list (right or left, as a right-to-left layout or the app can put
+    /// it either side) or its bottom edge for a horizontal list, about 2.8% of the shorter picture side wide, where
+    /// Android draws the scrollbar that shows when a list scrolls or its content changes and fades a little later. A
+    /// change is explained when a scroll event from the container came no earlier than half a second before the region's
+    /// change before it, from the tiles' whole kept history, and no later than half a second after the change itself;
+    /// or, with no change before it, within half a second of it. The half second before allows for the picture's
+    /// sampling: the live preview keeps pictures at least 150 ms apart, so the bar's appearance can be dated after the
+    /// scroll that showed it. A fade comes a second or more after the scroll that showed
     /// the bar, with no scroll event of its own. Null otherwise, and the region is followed as content that changes by
     /// itself: a strip that changes with no scroll before it, as content drawn along a list's edge can, is not a
     /// scrollbar by this rule. Content that a list moves by scrolling itself changes more than this strip.
@@ -672,7 +675,7 @@ internal sealed class AndroidQuietWatch
                     AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(source.Bounds, box)) > 0)
                 .Select(entry => entry.ReceivedPhoneNanoseconds).ToArray();
             if (own.Length == 0 || !watched.All(time => Array.FindLast(all, earlier => earlier < time) is var before &&
-                    own.Any(scroll => before > 0 ? scroll > before && scroll <= time + Cluster : Math.Abs(scroll - time) <= Cluster)))
+                    own.Any(scroll => before > 0 ? scroll >= before - Cluster && scroll <= time + Cluster : Math.Abs(scroll - time) <= Cluster)))
             {
                 continue;
             }

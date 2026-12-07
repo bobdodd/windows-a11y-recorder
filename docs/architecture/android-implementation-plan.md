@@ -1235,6 +1235,16 @@ slice's full test goes into a validation plan,
   view; and a list that moves on after the recorder's setup scroll back
   is listed for manual review (`AndroidQuietWatch.cs`,
   `AndroidSlideTracker.cs`, `AndroidScreenMapping.cs`).
+  After phone run 124537, the mapped list's items seen whole in trees
+  that passed the scope checks during testing count with mapping's for
+  recognising the screen; a screen not found before with the shape of a
+  known screen with a mapped list has its list scrolled back to the
+  start before the tester is asked, and the request says what was seen;
+  a scroll up to half a second before a scrollbar's appearance counts
+  for it; and the stop after a return whose way turned says the steps
+  went past where testing began (`AndroidScreenInvestigation.cs`,
+  `AndroidNavigationGraph.cs`, `AndroidAppExploration.cs`,
+  `AndroidQuietWatch.cs`, `AndroidScreenMapping.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

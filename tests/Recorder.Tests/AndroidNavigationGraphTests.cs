@@ -435,6 +435,50 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void ListItemsTestingSawMatchTheScreenAndTheSameShapeWithItemsNotSeenIsOnlyLikeIt()
+    {
+        var box = new AndroidNodeBounds(0, 200, 1080, 1800);
+        AndroidTreeNode Item(int index, int place, string kind, string words) =>
+            Node(index, 2, "android.widget.TextView") with { Bounds = new(0, 300 + place * 400, 1080, 600 + place * 400), Text = words, ViewId = kind };
+        AndroidLiveWindowSnapshot Feed(params (string Kind, string Words)[] items) => Window(1, "Fixture app", Display,
+            [Root(), Heading(1, "Feed"), List(2) with { Bounds = box },
+             .. items.Select((item, place) => Item(3 + place, place, item.Kind, item.Words)),
+             Button(3 + items.Length, "Newest") with { Bounds = new(0, 1850, 1080, 1950) }]);
+        var first = Feed(("story", "Story 1"), ("tip", "Tip 2"), ("story", "Story 3"));
+        var tested = Feed(("tip", "Tip 17"), ("story", "Story 18"), ("story", "Story 19"));
+        var beyond = Feed(("story", "Story 21"), ("tip", "Tip 22"), ("tip", "Tip 23"));
+        var graph = new AndroidNavigationGraph(Signature(first), "Feed");
+        var target = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2);
+        var step = new AndroidMapStep("forward", "scroll action forward", "accepted", AndroidScrollOutcome.Scrolled, 0, -400, 2, 1, 2, 2, true);
+        var mapped = AndroidListWatch.Items(first.Items.Nodes, target).Select(item => item.Key).ToHashSet();
+        graph.Mapped(graph.Home, new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the main scrolling container (ListView)", [], [step])
+            { Target = target, MappedItems = mapped });
+        Assert.Null(graph.Find(Signature(tested)));
+        Assert.Same(graph.Home, graph.ScrolledLike(Signature(tested)));
+
+        // Items testing saw whole on the screen count as its own, as mapping's do.
+        graph.SeenInList(graph.Home, AndroidListWatch.Items(tested.Items!.Nodes, target).Select(item => item.Key));
+        Assert.Same(graph.Home, graph.Find(Signature(tested)));
+        Assert.Contains(mapped.First(), graph.Home.ListItems);
+        // Items neither saw: only like the screen, so not taken for it.
+        Assert.Null(graph.Find(Signature(beyond)));
+        Assert.Same(graph.Home, graph.ScrolledLike(Signature(beyond)));
+        // A change outside the list is not like it.
+        var outside = Window(1, "Fixture app", Display, [.. beyond.Items!.Nodes, Button(20, "More") with { Bounds = new(0, 100, 500, 190) }]);
+        Assert.Null(graph.ScrolledLike(Signature(outside)));
+    }
+
+    [Fact]
+    public void ItemsSeenInTestingAreNotKeptForAScreenWithNoMappedList()
+    {
+        var first = Window(1, "Fixture app", Display, Root(), Heading(1, "Feed"), Button(2, "Newest"));
+        var graph = new AndroidNavigationGraph(Signature(first), "Feed");
+        graph.SeenInList(graph.Home, ["shape\nwords"]);
+        Assert.Empty(graph.Home.ListItems);
+        Assert.Null(graph.ScrolledLike(Signature(first)));
+    }
+
+    [Fact]
     public void AMapWhoseListDidNotScrollOrHadNoWordsIsNotUsedToMatch()
     {
         var box = new AndroidNodeBounds(0, 200, 1080, 1800);

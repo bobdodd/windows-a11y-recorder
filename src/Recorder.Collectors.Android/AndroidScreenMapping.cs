@@ -619,9 +619,10 @@ public sealed partial class AndroidInteractionExploration
     /// when testing began, and back otherwise, as when Android gives no item positions; once the way turns, the steps went
     /// past the start, which whole steps cannot reach, so the return stops there. Each check is against
     /// <paramref name="start"/>, the screen as testing began: the same window, and no physical input since. Returns the
-    /// screen as it was left, settled, whether it is back at the start, and how many inputs were sent.
+    /// screen as it was left, settled, whether it is back at the start, how many inputs were sent, and whether the way
+    /// turned.
     /// </summary>
-    internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn)> ListToStartAsync(
+    internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned)> ListToStartAsync(
         AndroidInteractionSnapshot current, AndroidInteractionSnapshot start, AndroidScrollTarget target, AndroidScrollAxis axis,
         CancellationToken token)
     {
@@ -634,11 +635,13 @@ public sealed partial class AndroidInteractionExploration
         var startAt = FirstInView(located, start.EventIndex);
         _setupStep = null;
         bool? way = null;
+        var turned = false;
         while (!AtStart(startNodes, startPicture, current, located))
         {
             var forward = startAt is { } at && FirstInView(located, null) is { } inView && inView < at;
             if (way is { } before && before != forward)
             {
+                turned = true;
                 break;
             }
             way = forward;
@@ -672,7 +675,7 @@ public sealed partial class AndroidInteractionExploration
         // Testing needs the items where they were, since input goes to the places planned from the start of testing: at
         // the edge with the items elsewhere is not back.
         return (current, AtStart(startNodes, startPicture, current, now), steps.Count, wrongWay,
-            steps.Count > 0 ? SetupRanOn(located, "return") : null);
+            steps.Count > 0 ? SetupRanOn(located, "return") : null, turned);
     }
 
     // The last setup step back to a start: the event cursor before it, its way, its number and what it was for.

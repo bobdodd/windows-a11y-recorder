@@ -377,6 +377,30 @@ public sealed class AndroidNavigationGraph
         }
     }
 
+    /// <summary>
+    /// Adds the list items with words that testing saw whole in a screen's mapped list, in trees it judged to be that
+    /// screen, to those mapping saw, for matching later arrivals: testing can leave the list showing items mapping never
+    /// reached, as when it moved on by itself or input took it past the mapped part. Nothing is added to a screen whose
+    /// list was not noted from its map.
+    /// </summary>
+    internal void SeenInList(AndroidScreenNode screen, IEnumerable<string> items)
+    {
+        if (screen.ListTarget is { } target)
+        {
+            screen.Listed(target, screen.ListItems.Union(items).ToHashSet());
+        }
+    }
+
+    /// <summary>
+    /// A known screen with a mapped list that this arrival has the shape of, with the list's nodes and its moving areas
+    /// left out, in the same window parts, though <see cref="Find"/> did not take it as that screen: no item mapping or
+    /// testing saw whole there is in view. It may be that screen with its list scrolled to items not seen before, or
+    /// another screen with a list of its own; null when there is none.
+    /// </summary>
+    internal AndroidScreenNode? ScrolledLike(AndroidScreenSignature signature) =>
+        _screens.FirstOrDefault(screen => screen.ListShape is { } shape && screen.ListTarget is { } target &&
+            screen.Signature.SameWindow(signature) && signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == shape);
+
     private static AndroidScreenNode Seen(AndroidScreenNode screen, AndroidScreenSignature signature)
     {
         screen.LastWindow = signature.WindowId ?? screen.LastWindow;

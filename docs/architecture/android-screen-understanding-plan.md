@@ -2046,6 +2046,92 @@ Four fixes were built as general rules (2026-12-07):
   no input and with a move elsewhere; a return forward to a start one
   page down; and a run-on after a setup step back. Each fails with its
   fix turned off (observation from a mutation run).
+
+### Run 124537 at 78d4480 (2026-12-07)
+
+Exploration stopped on the feed screen and asked the tester to go to
+the screen it was already on. What the recording showed (observation
+from the video, the trees and Android's events unless marked):
+
+- **The way back after mapping ran on.** The way back was sent with the
+  list at its first item, and the list then ran forward by itself to
+  item 17, as in run 115300. What in the app moved the list is not
+  known. The report's new run-on note listed it.
+- **Testing began past the mapped part.** Mapping saw items 0 to 14
+  whole. Testing began at item 17, which mapping never saw.
+- **The return overshot.** Swipes scrolled the list back to item 9. The
+  return stepped forward to item 15 and then item 21, past item 17
+  where testing began, so the way turned and testing stopped. The stop
+  said "after 2 inputs back" although both steps went forward (checked
+  in the code).
+- **The screen was not recognised.** A screen with a mapped list is
+  matched only when the list shows an item mapping saw whole (checked
+  in the code). The list was left at items 21 to 29, none mapped, so
+  exploration took the screen as one not found before and asked the
+  tester.
+- **The request contradicted itself.** It said the app was on "Feed", a
+  screen not found before, and asked the tester to go to "Feed".
+  Continue was not selected; it would have met the same match.
+- **A scrollbar missed.** A strip along the list's right edge showed at
+  16.54 seconds, Android reported the list scrolled at 16.61 seconds,
+  and the strip faded at 18.14 to 18.32 seconds, during the watch
+  (observation from the frames and events). The live preview keeps
+  pictures at least 150 ms apart (checked in the code), so the
+  appearance was likely dated after the scroll (inference), and the
+  scrollbar rule, which needed the scroll after it, did not apply.
+
+Five fixes were built as general rules (2026-12-07):
+
+1. **Items seen in testing.** During testing, each tree that passes
+   every scope check is a tree of the screen under test, so the mapped
+   list's whole items with words in it are noted as the screen's own.
+   Exploration adds them to the items mapping saw, and later arrivals
+   are matched against both (`AndroidScreenInvestigation.cs`,
+   `AndroidNavigationGraph.cs`, `AndroidAppExploration.cs`).
+2. **Scroll back before asking.** When the phone is on a screen not
+   found before that has the shape of a known screen with a mapped
+   list, with the list's nodes and its moving areas left out, in the
+   same window parts, the recorder scrolls the list back to its start
+   once, as on a return before testing, and places the phone again.
+   It asks the tester only when that does not find a known screen. The
+   scroll is setup, not test evidence, and markers say so
+   (`AndroidAppExploration.cs`, `AndroidNavigationGraph.cs`).
+3. **A clearer request.** When the tester is asked, a screen with that
+   shape is described as having the shape of the known screen with its
+   list scrolled to items the recorder has not seen, so it is not
+   confirmed as that screen. When the known screen is home, the tester
+   is asked to scroll the list back to its start or to go to home
+   (`AndroidAppExploration.cs`).
+4. **Scrollbar timing.** A scrollbar change is explained by a scroll
+   event from the container no earlier than half a second before the
+   region's change before it, rather than after it, to allow for the
+   picture's sampling (`AndroidQuietWatch.cs`).
+5. **The stop after a return that turned.** The stop says how many
+   setup steps were sent to return the list and, when the way turned,
+   that the steps went past where testing began, as each step moves the
+   list a whole step (observation from Android's item positions)
+   (`AndroidScreenMapping.cs`, `AndroidScreenInvestigation.cs`).
+
+- **Limits.** The run-on after the way back and the overshoot of a
+  return are not fixed: testing can still begin past the mapped part
+  and still stops when the return cannot land where it began. The
+  scroll back before asking can meet the same run-on. Whether the tree
+  after the return in run 124537 passed the scope checks, so that fix 1
+  alone would have matched the screen, is not known. A row with the
+  same words at every place, such as a loading row that mapping saw, is
+  an item seen, so a list left showing it is matched to the screen
+  (observation from a unit test). A scroll up to half a second before
+  a scrollbar's appearance now counts for it. Not yet tested on a
+  phone.
+- **Tests.** Unit tests drive matching by items testing saw and the
+  shape-only likeness, with nothing kept for a screen with no mapped
+  list; exploration on a feed left past the mapped part, where items
+  seen in testing match, a feed that then moves on is scrolled back
+  without asking, and one that cannot be scrolled leads to one clear
+  request; a scrollbar whose appearance was sampled after its scroll;
+  and the stop after a return whose way turned. Each fails with its fix
+  turned off (observation from a mutation run).
+
 ### Fixture
 
 A Long Screen Fixture with:

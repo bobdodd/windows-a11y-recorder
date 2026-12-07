@@ -125,6 +125,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// the other way from the input, in words, for manual review.
     /// </summary>
     public IReadOnlyList<string> ListRanOn { get; init; } = [];
+    /// <summary>
+    /// On a mapped screen, the keys of the list items with words seen whole in trees that passed every scope check during
+    /// testing, for recognising the screen later with its list left there.
+    /// </summary>
+    public IReadOnlySet<string> ListSeen { get; init; } = new HashSet<string>();
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
     /// <summary>What the quiet watch saw change by itself before any input, followed through testing; null when not run.</summary>
     public AndroidQuietWatchReport? QuietWatch { get; init; }
@@ -1178,6 +1183,7 @@ public sealed partial class AndroidInteractionExploration
             Swipe = swipe,
             ListScrolling = guardedViewport?.ListNotes.ToArray() ?? [],
             ListRanOn = guardedViewport?.RanOn.ToArray() ?? [],
+            ListSeen = guardedViewport?.ListSeen.ToHashSet() ?? [],
             StillScrollNotice = guardedViewport?.StillScrolls is { Count: > 0 } still ?
                 $"Android reported a list scrolling ({Events(still)}) with no scroll distance while the list showed all of its items, " +
                 "and its items had not moved, so testing continued. This is inferred from the event and the tree; picture checks kept running." : null,
@@ -1617,6 +1623,7 @@ public sealed partial class AndroidInteractionExploration
             throw Stop("The visible app structure changed.");
         }
         viewport.Watch?.NoteTree(current.App.Items);
+        viewport.NoteListItems(current.App.Items);
         return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor,
             current.FeedsReady, current.EventIndex, current.CapturedAt);
 
@@ -2712,6 +2719,31 @@ public sealed partial class AndroidInteractionExploration
         public IReadOnlyList<string> RanOn => [.. List?.RanOn ?? [], .. _ranOn];
         private readonly List<string> _ranOn = [];
 
+        /// <summary>
+        /// The items with words seen whole in the mapped list in trees that passed every scope check during testing, as
+        /// mapping keeps them (see <see cref="AndroidTestedList.Mapped"/>): items of this screen's own list, since testing
+        /// judged each of those trees to be this screen. Exploration recognises the screen by them as well as by the
+        /// mapped items when the list is later left showing them.
+        /// </summary>
+        public IReadOnlySet<string> ListSeen => _listSeen;
+        private readonly HashSet<string> _listSeen = [];
+
+        /// <summary>Notes the mapped list's whole items with words in a tree that passed the scope checks.</summary>
+        public void NoteListItems(AndroidLiveTreeItems? items)
+        {
+            if (List is not { } list || items is null)
+            {
+                return;
+            }
+            foreach (var item in AndroidListWatch.Items(items.Nodes, list.Target))
+            {
+                if (!item.Cut && item.Text.Length > 0)
+                {
+                    _listSeen.Add(item.Key);
+                }
+            }
+        }
+
         /// <summary>Notes a run-on after the recorder's own scroll back to the start of testing, for manual review.</summary>
         public void SetupRanOn(string? note)
         {
@@ -3266,6 +3298,8 @@ public sealed partial class AndroidInteractionExploration
                         "where they were (observation from the tree). This input is setup, not test evidence." :
                 $"{after} tried to scroll the mapped list back to the start with {inputs}, but the items shown at the start of testing " +
                     "were not where they were (observation from the tree)" +
+                    (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
+                        "way turned (observation from Android's item positions)" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
                     ". The exploration looks for the screen from where the list was left.";
         }
@@ -3315,7 +3349,7 @@ public sealed partial class AndroidInteractionExploration
         viewport.Returning = true;
         try
         {
-            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn) back;
+            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned) back;
             try
             {
                 back = await ListToStartAsync(phase, viewport.Start, list.Target, list.Axis, token).ConfigureAwait(false);
@@ -3338,8 +3372,10 @@ public sealed partial class AndroidInteractionExploration
             var verified = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
             if (!back.AtStart)
             {
-                throw new ScopeStop($"Input scrolled the mapped list, and after {(back.Inputs == 1 ? "1 input" : $"{back.Inputs} inputs")} " +
-                    "back the items shown at the start of testing were not where they were (observation from the tree)" +
+                throw new ScopeStop($"Input scrolled the mapped list, and after {(back.Inputs == 1 ? "1 setup step" : $"{back.Inputs} setup steps")} " +
+                    "to return it the items shown at the start of testing were not where they were (observation from the tree)" +
+                    (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
+                        "way turned (observation from Android's item positions)" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
                     ", so the recorder could not return to the start. Remaining input was not sent.", false, false, phase.Cursor);
             }

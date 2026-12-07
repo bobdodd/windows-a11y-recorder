@@ -381,6 +381,7 @@ public sealed partial class AndroidInteractionExploration
         var report = await InvestigateFromAsync(current, (_, _) => Task.FromResult(plan), marker, progress, token,
             touchOnly: resume, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null,
             list: AndroidTestedList.Of(visit.Map)).ConfigureAwait(false);
+        graph.SeenInList(screen, report.ListSeen);
         if (restart)
         {
             report = report with { Interruption = visit.Interrupted?.Appeared };
@@ -562,7 +563,7 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<AndroidInteractionSnapshot> PlaceAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
         AndroidInteractionSnapshot? here, AndroidScreenNode? at, string package, Func<string, CancellationToken, Task<bool>> askTester,
-        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token, bool scrolled = false)
     {
         if (here is not null && at is not null && stack.IndexOf(at) is var index and >= 0)
         {
@@ -581,6 +582,21 @@ public sealed partial class AndroidInteractionExploration
         if (TryRehome(graph, stack, here, at, package, marker, tag))
         {
             return here!;
+        }
+        if (!scrolled && here is not null && at is null && here.PackageName == package &&
+            graph.ScrolledLike(Sign(here, package)) is { } like)
+        {
+            // The app may be on a screen whose list was left showing items not seen before. The list is scrolled back to
+            // its start once, as on a return before testing, and the phone placed again; the tester is asked only when
+            // that does not find a known screen.
+            marker($"Recorder app exploration {tag}: the app is on a screen with the shape of {like.Name} and its list scrolled " +
+                "to items not seen before; scrolling the list back to the start; this input is setup, not test evidence.");
+            progress?.Report($"Scrolling the list back to the start to find {like.Name} again.");
+            await ToStartAsync(here, like.Relation == AndroidScreenRelation.Overlay ? like.Panel : null, token).ConfigureAwait(false);
+            var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+            marker($"Recorder app exploration {tag}: the scroll back ended. {Where(back, found, package, labels: false, graph)}");
+            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
+                .ConfigureAwait(false);
         }
         return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
     }
@@ -616,11 +632,25 @@ public sealed partial class AndroidInteractionExploration
         return (snapshot, arrived);
     }
 
-    /// <summary>Where the phone is, for the tester and the report. Markers use <paramref name="labels"/> false: numbers only.</summary>
-    private static string Where(AndroidInteractionSnapshot? snapshot, AndroidScreenNode? screen, string package, bool labels) =>
+    /// <summary>The known screen with a mapped list that a screen not found before has the shape of; null otherwise.</summary>
+    private static AndroidScreenNode? Scrolled(AndroidNavigationGraph graph, AndroidInteractionSnapshot? snapshot, AndroidScreenNode? screen,
+        string package) =>
+        snapshot is not null && screen is null && snapshot.PackageName == package ? graph.ScrolledLike(Sign(snapshot, package)) : null;
+
+    /// <summary>
+    /// Where the phone is, for the tester and the report. Markers use <paramref name="labels"/> false: numbers only. With
+    /// <paramref name="graph"/>, a screen not found before that has the shape of a known screen with a mapped list, but
+    /// shows none of the list's items seen before, is said to be that, as its list may have been left scrolled there.
+    /// </summary>
+    private static string Where(AndroidInteractionSnapshot? snapshot, AndroidScreenNode? screen, string package, bool labels,
+        AndroidNavigationGraph? graph = null) =>
         snapshot is null ? "The phone's screen could not be read." :
         snapshot.PackageName != package ? "The app is not in front; it may have closed." :
         screen is not null ? $"The app is on {screen.Name}" + (labels ? $", \"{screen.Label}\"." : ".") :
+        graph?.ScrolledLike(Sign(snapshot, package)) is { } like ? (labels ?
+            $"The app is on \"{Label(snapshot, package)}\", which has the shape of {like.Name}, \"{like.Label}\", with its list " +
+                "scrolled to items the recorder has not seen, so it is not confirmed as that screen." :
+            $"The app is on a screen with the shape of {like.Name} and its list scrolled to items not seen before.") :
         labels ? $"The app is on \"{Label(snapshot, package)}\", a screen not found before." : "The app is on a screen not found before.";
 
     /// <summary>
@@ -675,8 +705,11 @@ public sealed partial class AndroidInteractionExploration
                 (attempt == 1 ?
                     $"Exploration started on {home}, so that screen is home, and the recorder cannot return there safely. " :
                     $"The app was still not on {home} when Continue was selected. ") +
-                Where(snapshot, screen, package, labels: true) +
-                $" Please go to {home} in the app. If the app has closed, open it from its icon, but do not force-stop it " +
+                Where(snapshot, screen, package, labels: true, graph) +
+                (Scrolled(graph, snapshot, screen, package) is { } like && ReferenceEquals(like, graph.Home) ?
+                    $" Please scroll its list back to the start, so that it shows items seen before, or go to {home} in the app." :
+                    $" Please go to {home} in the app.") +
+                " If the app has closed, open it from its icon, but do not force-stop it " +
                 "or clear its data. Then select Continue. Select Stop exploration to end it.";
             if (!await askTester(message, token).ConfigureAwait(false))
             {
@@ -695,7 +728,7 @@ public sealed partial class AndroidInteractionExploration
             }
             if (snapshot is not null && !ReferenceEquals(screen, graph.Home))
             {
-                var where = Where(snapshot, screen, package, labels: false);
+                var where = Where(snapshot, screen, package, labels: false, graph);
                 seen.Add(where);
                 marker($"Recorder app exploration {tag}: after the tester's Continue, {graph.Home.Name} was not confirmed. {where}");
             }

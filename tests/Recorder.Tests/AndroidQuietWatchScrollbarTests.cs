@@ -53,6 +53,18 @@ public sealed class AndroidQuietWatchScrollbarTests
     }
 
     [Fact]
+    public void ABarWhosePictureWasSampledJustAfterTheScrollThatShowedItIsStillTheScrollbar()
+    {
+        var tiles = EdgeTiles(100, 300);
+        // The preview keeps pictures at least 150 ms apart, so the bar's appearance is dated 90 ms after the scroll that
+        // showed it; its fade comes during the watch.
+        var picture = Picture(tiles, 16_700_000_000, 18_140_000_000);
+        Assert.NotNull(AndroidQuietWatch.ScrollbarStrip(tiles, picture, [Container], [Scrolled(16_610_000_000)], 17_500_000_000, 20 * Second));
+        // A scroll more than half a second before the appearance does not explain the fade.
+        Assert.Null(AndroidQuietWatch.ScrollbarStrip(tiles, picture, [Container], [Scrolled(16_100_000_000)], 17_500_000_000, 20 * Second));
+    }
+
+    [Fact]
     public void AStripThatChangesWithNoScrollBeforeItIsContentOfItsOwn()
     {
         var tiles = EdgeTiles(100, 300);

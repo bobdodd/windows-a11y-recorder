@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes from phone run 124537
+
+- The mapped list's items seen whole during testing, in trees that
+  passed every scope check, count with the items mapping saw when
+  exploration recognises the screen.
+- On a screen not found before that has the shape of a known screen
+  with a mapped list, the recorder scrolls the list back to its start
+  once before asking the tester.
+- The request to the tester says such a screen has the shape of the
+  known screen with its list scrolled to items not seen, and asks for
+  the list to be scrolled back or for home.
+- A scroll event up to half a second before a scrollbar strip's change
+  counts for it, as the preview samples pictures at least 150 ms apart.
+- The stop after a return whose way turned counts setup steps and says
+  the steps went past where testing began.
+
 ### Stage 3: fixes from phone run 115300
 
 - A picture region in a thin strip along a scrolling list's end edge,
