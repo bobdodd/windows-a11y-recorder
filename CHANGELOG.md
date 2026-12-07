@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fix from phone run 155832
+
+- The picture check brings the reference of a moving area up to date
+  only where it compared it. Areas left out of the check, such as a
+  mapped list scrolled during testing or a band around the focus, keep
+  their reference, so once the list is back at the start it is compared
+  with how it looked then, not with a picture of the scrolled list.
+
 ### Stage 3: fixes from phone run 151419
 
 - In the search for a list's start, a step back that leaves the list

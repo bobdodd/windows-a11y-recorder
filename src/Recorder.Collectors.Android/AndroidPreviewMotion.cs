@@ -306,7 +306,11 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
     /// <summary>
     /// Compares the picture with the reference. Samples in <paramref name="watched"/>, the areas the quiet watch saw
     /// changing by themselves, are left out like the excluded areas, and on success their reference is brought up to
-    /// date, so an area whose exclusion lapses is compared with how it last looked.
+    /// date, so an area whose exclusion lapses is compared with how it last looked. On success the reference of a sample
+    /// in motion is brought up to date only where this check compared it: a sample left out, such as one in a mapped list
+    /// the recorder's input scrolled or in a band around the focus, keeps its reference, so once the list is back at the
+    /// start or the focus has moved on, the area is compared with how it looked at the start, not with a picture of the
+    /// scrolled list or of the focus outline taken while it was moving.
     /// </summary>
     /// <remarks>
     /// <paramref name="spoken"/>, the phone times at which TalkBack began speaking, oldest first, separates motion tiles whose
@@ -327,6 +331,7 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         int samples = 0, changed = 0, moving = 0, paced = 0, responding = 0;
         int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
         bool ignoredChange = false, ignoredSpeech = false, ignoredInput = false, watchedChange = false;
+        var compared = new bool[AndroidPreviewSample.Across * AndroidPreviewSample.Down];
         for (int row = 0; row < AndroidPreviewSample.Down; row++)
         {
             var y = frame.Y(row);
@@ -350,6 +355,7 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
                     continue;
                 }
                 samples++;
+                compared[row * AndroidPreviewSample.Across + col] = true;
                 var inMotion = motion.AtSample(col, row);
                 var withSpeech = inMotion && spoken is { Count: > 0 } && AllAfterSpeech(spoken, motion.ChangesAtSample(col, row));
                 var withInput = inMotion && !withSpeech && inputs is { Count: > 0 } && InResponse(inputs, motion.ChangesAtSample(col, row));
@@ -406,7 +412,8 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         {
             for (int col = 0; col < AndroidPreviewSample.Across; col++)
             {
-                if (motion.AtSample(col, row) || InTap(frame.X(col), frame.Y(row), tapped) || InWatched(frame.X(col), frame.Y(row), watched))
+                if (motion.AtSample(col, row) && compared[row * AndroidPreviewSample.Across + col] ||
+                    InTap(frame.X(col), frame.Y(row), tapped) || InWatched(frame.X(col), frame.Y(row), watched))
                 {
                     int i = (row * AndroidPreviewSample.Across + col) * 3;
                     frame.Rgb.AsSpan(i, 3).CopyTo(_reference.AsSpan(i, 3));

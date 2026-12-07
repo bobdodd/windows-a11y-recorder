@@ -189,6 +189,38 @@ public sealed class AndroidLivePreviewTests
         Assert.False(preview.MotionAt(preview.Current)!.AtPixel(40, 60));
     }
 
+    [Fact]
+    public void MotionInAnAreaLeftOutOfTheCheckDoesNotChangeTheReferenceThatAreaIsComparedWithLater()
+    {
+        // A mapped list the recorder's input scrolled is left out of the check, and its content moves meanwhile. Once
+        // the list is back at the start, the area is compared with how it looked at the start.
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        preview.Publish(1, 1, 80, 128, Solid(0), 1_000_000_000);
+        var guard = new AndroidInvestigationPicture(preview.Current.Frame!);
+        var viewport = new AndroidNodeBounds(0, 0, 80, 128);
+        var list = new AndroidNodeBounds(0, 0, 80, 64);
+        AndroidPictureExclusion[] scrolled = [new(list)];
+        for (ulong i = 2; i <= 6; i++)
+        {
+            var moving = Solid(0);
+            Paint(moving, 80, list, i % 2 == 0 ? (byte)200 : (byte)50);
+            preview.Publish(1, i, 80, 128, moving, 1_000_000_000 + (long)i * 160_000_000);
+        }
+        Assert.True(preview.MotionAt(preview.Current)!.AtPixel(40, 30));
+        Assert.True(guard.Check(preview.MotionAt(preview.Current), viewport, null, scrolled));
+
+        preview.Publish(1, 7, 80, 128, Solid(0), 4_500_000_000);
+        Assert.False(preview.MotionAt(preview.Current)!.AtPixel(40, 30));
+        Assert.True(guard.Check(preview.MotionAt(preview.Current), viewport, null));
+
+        // A real change in the area is still seen.
+        var replaced = Solid(0);
+        Paint(replaced, 80, list, 200);
+        preview.Publish(1, 8, 80, 128, replaced, 4_680_000_000);
+        Assert.False(guard.Check(preview.MotionAt(preview.Current), viewport, null));
+    }
+
     [Theory]
     [InlineData("video cuts", true)]
     [InlineData("slow movement", true)]

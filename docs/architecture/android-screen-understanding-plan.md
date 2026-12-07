@@ -2299,6 +2299,66 @@ Two fixes were built as general rules (2026-12-07):
   for a screen with neither a scroll nor a quiet watch. Each fails with
   its fix turned off (observation from a mutation run).
 
+### Run 155832 at c266768 (2026-12-07)
+
+The two fixes from run 151419 worked. The list was first seen part way
+down, and one step back reached its start. Keyboard Tab sent 15 keys
+and verified 13 items, ending at an item mapping never saw, with no
+stop taken for one already reached. Swipe made 42 swipes with 40 stops,
+Explore by Touch reached 6 of 6 targets and the quiet watch found
+nothing. Newest, in the bottom bar, was again not reached by swipe or
+Tab. What the recording showed (observation from the trees, Android's
+events, the video and the report unless marked):
+
+- **Direct touch stopped after its first tap.** The run ended with
+  "The picture changed beyond the tapped target", about 7% of sampled
+  app points within (60, 291) to (1033, 2245). The tap on Story 1's
+  "Read story" button gave its click and the toast "Story 1 opened".
+  From 126.75 s to the tap at 127.66 s the video matches the picture
+  testing began with, and after the tap only the toast and the tapped
+  button changed.
+- **What the check compared with (checked in the code).** The picture
+  check compares the screen with a reference, first the picture testing
+  began with. After each check that passes, the reference of every
+  sample then in motion was copied from the picture, including samples
+  the check had left out, such as those in the mapped list while input
+  had scrolled it. Once the list was back at the start, those samples
+  were compared with pictures of the scrolled list.
+- **Where the stale samples came from (inference from a replay of the
+  check on the run's frames).** Replaying the motion detection and the
+  copies on the recorded frames, the stale samples in the list came
+  from copies made while the swipe and Tab passes had the list
+  scrolled. Copies made during the way back, when the list's top
+  stretched as it overscrolled, added about 0.4% of samples, and the
+  final wait after the way back ended after the stretch had settled.
+  Without the copies of left-out samples, the list area differed only
+  at the toast and the tapped button. Which checks made the copies is
+  not recorded.
+- **Not issues.** Newest, in the bottom bar after the endless feed, is
+  rightly listed for review, as in run 151419.
+
+One fix was built as a general rule (2026-12-07):
+
+1. **Motion is brought up to date only where it was checked.** After a
+   check that passes, the reference of a sample in motion is copied
+   from the picture only where that check compared it. A sample left
+   out, such as one in a mapped list the recorder's input scrolled or
+   in a band around the focus, keeps its reference, so once the list is
+   back at the start or the focus has moved on, the area is compared
+   with how it looked at the start. Samples in the tapped target and in
+   areas the quiet watch saw changing by themselves are brought up to
+   date as before (`AndroidPreviewMotion.cs`).
+
+- **Not built.** A wait for a still picture after the recorder's own
+  scrolls was proposed and dropped, as the replay showed the way back
+  had settled before the next check.
+- **Limits.** A sample that moves while it is checked is still copied
+  as it looked at that check. Not yet tested on a phone.
+- **Tests.** A unit test drives an area left out of the check whose
+  content moves, then shows the start picture again once it is checked,
+  and then a real change in it. It fails with the fix turned off
+  (observation from a mutation run).
+
 ### Fixture
 
 A Long Screen Fixture with:

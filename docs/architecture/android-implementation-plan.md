@@ -1261,6 +1261,10 @@ slice's full test goes into a validation plan,
   where they are on screen, with the Tab recovery note saying what was
   seen (`AndroidScreenMapping.cs`, `AndroidScreenInvestigation.cs`,
   `AndroidTalkBackExploration.cs`).
+  After phone run 155832, the picture check brings the reference of a
+  moving area up to date only where it compared it, so a list scrolled
+  during testing and left out of the check is compared with how it
+  looked at the start once it is back (`AndroidPreviewMotion.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
