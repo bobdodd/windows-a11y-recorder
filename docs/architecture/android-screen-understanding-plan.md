@@ -1741,6 +1741,74 @@ two new ways: the list came round, or it was judged to load more.
   can still scroll, as Android does. Not yet
   tested on a phone.
 
+### As built: slice 4, testing a scrolled list and finding the screen again (2026-12-06)
+
+Slice 4 builds part of step 6 and step 9. It answers two faults seen
+on phone runs at 872862d. On the long page, testing ended at TalkBack
+swipe 28, when the swipe scrolled the page and the stop guard took the
+scroll for a screen change. On the feed, Explore app could not find
+the feed screen again once its list had moved (observation from the
+run). The cause, diagnosed from the code, is that a screen's signature
+holds the shapes of the items in view, so a moved list no longer
+matched.
+
+- **What testing is given.** Each investigation of a mapped screen is
+  given the list mapping stepped through: its node, its direction,
+  whether it was judged to keep loading more, and the items mapping saw
+  whole with words (`AndroidTestedList`).
+- **Scrolling during swipe and Tab.** An Android scroll event from that
+  list, matched by class and by the bounds it had at the start or where
+  it was last found, no longer stops testing. While the list is
+  scrolled, its area is left out of the picture check for screen
+  change and of the check that controls moved, and text changes inside
+  it do not stop testing. Any other change still stops testing as
+  before.
+- **Back to the start.** Before each Explore by Touch point, before the
+  switch to TalkBack off, before direct touch, before each direct tap
+  and at the end of testing, a list that was scrolled is stepped back
+  to its start, by the same steps as mapping, until the items shown at
+  the start of testing are where they were, checked against the start
+  tree. When it cannot be brought back, testing stops there with a
+  message that says so, and the remaining input is not sent. This input
+  is setup, not test evidence.
+- **Past the mapped part.** On a list judged to keep loading more, a
+  right swipe or a Tab that reaches an item of the list that mapping
+  never saw ends that sweep or pass, because what follows is only more
+  of the kinds of item tested already. Left swipes then go back as
+  usual. The report says where it ended and that anything after the
+  list in TalkBack's or Tab order was not reached by that pass
+  (inference from the map).
+- **Report.** A List scrolling part gives, for each time the list was
+  scrolled, the input that first scrolled it, the last, how many inputs
+  did and the first Android scroll event, then how it was brought back
+  and with how many inputs, or that it was already back at the start
+  and no input was needed (observation from the events and the tree).
+- **Screen identity.** Mapping still makes no new screen nodes. A
+  screen whose list was seen to scroll during mapping, with words in
+  its items, keeps the list's node and the items mapping saw. When a
+  screen is met again in the same window, with the same shape once the
+  moving areas and the list's area are left out, and the list shows at
+  least one whole item that mapping saw there, it is the same screen.
+  The screen's description says it was found again this way (inference
+  from the map). A map whose list did not scroll or had no words is not
+  used to match.
+- **Limits of this slice.** Investigation without model proposals
+  still stops on any change of the tree. Explore by Touch and direct
+  touch still test only the first segment; scrolling each segment into
+  view for them is not built. A target first reached after the list
+  scrolled may not be credited to its vision target, because a node's
+  key holds its bounds. A list that comes round may not step back to
+  exactly where it started. Bringing a slide show into view (step 7),
+  placing content after the list from the tree, and the step 8 checks
+  are not built. Where the slow drag is the fallback for stepping back
+  while TalkBack is on, TalkBack may take the drag for touch
+  exploration.
+- **Tests.** Unit tests drive the simulated list with Tab input that
+  scrolls it, with a list that steps back and one that is stuck, a Tab
+  pass and a swipe sweep on a feed judged to keep loading more, and the
+  screen found again with its list scrolled, or not matched when its
+  map did not scroll or had no words. Not yet tested on a phone.
+
 ### Fixture
 
 A Long Screen Fixture with:

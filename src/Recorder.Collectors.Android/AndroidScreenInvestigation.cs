@@ -115,6 +115,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// </summary>
     public string? InputResponseNotice { get; init; }
     public string? StillScrollNotice { get; init; }
+    /// <summary>
+    /// On a mapped screen, each input that scrolled its list, each return to the start, and passes ended past the mapped
+    /// part of a list judged to keep loading more, in words.
+    /// </summary>
+    public IReadOnlyList<string> ListScrolling { get; init; } = [];
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
     /// <summary>What the quiet watch saw change by itself before any input, followed through testing; null when not run.</summary>
     public AndroidQuietWatchReport? QuietWatch { get; init; }
@@ -214,6 +219,11 @@ public sealed partial class AndroidInteractionExploration
         AndroidInvestigationInventory inventory, Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation) =>
         InvestigateFromAsync(start, (_, _) => Task.FromResult(inventory), marker, progress, cancellation);
 
+    /// <summary>Investigates one screen whose main container was mapped, as app exploration does.</summary>
+    internal Task<AndroidInvestigationReport> InvestigateMappedAsync(AndroidInteractionSnapshot start, AndroidInvestigationInventory inventory,
+        AndroidScreenMap map, Func<string, bool> marker, CancellationToken cancellation) =>
+        InvestigateFromAsync(start, (_, _) => Task.FromResult(inventory), marker, null, cancellation, list: AndroidTestedList.Of(map));
+
     /// <summary>
     /// Investigates one screen. App exploration passes a navigation host, which records each tap in the graph and
     /// decides how a tap that left the screen returns; a later visit to finish pending taps is touch only, so the
@@ -222,7 +232,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<AndroidInvestigationReport> InvestigateFromAsync(AndroidInteractionSnapshot? start,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidInvestigationInventory>> inventory,
         Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation,
-        bool touchOnly = false, IAndroidNavigationHost? host = null, InheritedWatch? inherited = null)
+        bool touchOnly = false, IAndroidNavigationHost? host = null, InheritedWatch? inherited = null, AndroidTestedList? list = null)
     {
         if (Interlocked.Exchange(ref _investigating, 1) != 0)
         {
@@ -309,7 +319,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 ProposalFrame = found.ProposalFrame is { } proposalFrame && (proposalFrame.Width, proposalFrame.Height) == (start.Frame?.Width, start.Frame?.Height) ?
                     proposalFrame : start.Frame,
-                Panel = found.Panel
+                Panel = found.Panel,
+                List = list
             };
             if (inherited is not null)
             {
@@ -379,6 +390,7 @@ public sealed partial class AndroidInteractionExploration
                         {
                             progress?.Report($"TalkBack Explore by Touch: {sent} sampled, {skipped} skipped, {explorePoints.Length} planned.");
                         }
+                        phase = await ListBackAsync(viewport, phase, "the next Explore by Touch point", token).ConfigureAwait(false);
                         // Inside an area that moves by itself, the tree is read again while the area is still first.
                         if (!await FreshForInputAsync(viewport, box, token).ConfigureAwait(false))
                         {
@@ -552,6 +564,7 @@ public sealed partial class AndroidInteractionExploration
                 }
             }
 
+            phase = await ListBackAsync(viewport, phase, "the switch to TalkBack off", token).ConfigureAwait(false);
             phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
             progress?.Report(touchOnly ? "Turning TalkBack off for direct taps." : "Testing keyboard Tab without TalkBack intercepting it.");
             token.ThrowIfCancellationRequested();
@@ -749,6 +762,18 @@ public sealed partial class AndroidInteractionExploration
                         }
                         latest = (keys[^1], stops[^1].Node, step, true);
                         consecutiveUnverified = 0;
+                        if (viewport.PastMapped(stops[^1].Node, nodes) is not null)
+                        {
+                            // Past the mapped part of a list judged to keep loading more, further keys would reach only more
+                            // items of the kinds tested already, for as long as the list goes on.
+                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} Tab {step} moved input focus to " +
+                                $"{AndroidTalkBackExploration.ItemLabel(stops[^1].Node)} (tree {stops[^1].Tree}), in an item of the mapped list " +
+                                "that mapping never saw, on a list mapping judged to keep loading more items of the same kinds. Further keys " +
+                                "would reach only more items of the kinds mapped already, so the pass ended there, and anything after the list " +
+                                "in the Tab order was not reached by these keys (inference from the map).";
+                            tabCompleted = true;
+                            break;
+                        }
                     }
                     else if (++consecutiveUnverified == 2)
                     {
@@ -766,6 +791,7 @@ public sealed partial class AndroidInteractionExploration
                         .ConfigureAwait(false);
                     keyboard += again is null ? "" : " " + again;
                 }
+                phase = await ListBackAsync(viewport, phase, "direct touch", token).ConfigureAwait(false);
 
                 progress?.Report($"Testing apparent controls with direct taps at {tapPoints.Length} points. The app can react.");
                 int tapped = 0, clicks = 0, visual = 0, skipped = 0, returns = 0, backReturns = 0;
@@ -803,6 +829,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         progress?.Report($"Direct touch: {tapped} completed, {skipped} skipped, {tapPoints.Length} planned.");
                     }
+                    phase = await ListBackAsync(viewport, phase, "the next direct tap", token).ConfigureAwait(false);
                     // Inside an area that moves by itself, the tree is read again while the area is still first.
                     if (!await FreshForInputAsync(viewport, box, token).ConfigureAwait(false))
                     {
@@ -1051,6 +1078,10 @@ public sealed partial class AndroidInteractionExploration
                 {
                     direct = $"All {skipped} direct-tap points were skipped; see the individual reasons below.";
                 }
+                if (!away)
+                {
+                    phase = await ListBackAsync(viewport, phase, "the end of testing", token).ConfigureAwait(false);
+                }
                 if (!away && inherited is null && viewport.Watch is { } endWatch)
                 {
                     await SlidesEndAsync(viewport, endWatch, phase, progress, token).ConfigureAwait(false);
@@ -1132,6 +1163,7 @@ public sealed partial class AndroidInteractionExploration
             start?.App.Items?.SnapshotIndex, picture?.Frame?.Sequence)
         {
             Swipe = swipe,
+            ListScrolling = guardedViewport?.ListNotes.ToArray() ?? [],
             StillScrollNotice = guardedViewport?.StillScrolls is { Count: > 0 } still ?
                 $"Android reported a list scrolling ({Events(still)}) with no scroll distance while the list showed all of its items, " +
                 "and its items had not moved, so testing continued. This is inferred from the event and the tree; picture checks kept running." : null,
@@ -1493,6 +1525,17 @@ public sealed partial class AndroidInteractionExploration
             {
                 throw (entry.PackageName == viewport.Start.PackageName && entry.WindowId != startingWindow.Id ?
                     Appeared(viewport, "A window of this app") : null) ?? Stop("Android reported a window change.");
+            }
+            if (entry.EventTypeName == "TYPE_VIEW_SCROLLED" && viewport.ListScroll(entry, current.App.Items, _lastAction))
+            {
+                // The mapped list scrolled: input reached past what was shown, as on any long screen. The recorder
+                // scrolls it back to the start before the next pass or touch.
+                continue;
+            }
+            if (entry.EventTypeName == "TYPE_VIEW_TEXT_CHANGED" && viewport.InScrolledList(entry.Source))
+            {
+                // A list that reuses its rows as it scrolls sets their words again.
+                continue;
             }
             if (entry.EventTypeName == "TYPE_VIEW_SCROLLED")
             {
@@ -2528,6 +2571,106 @@ public sealed partial class AndroidInteractionExploration
             }
         }
 
+        /// <summary>The list the screen's map scrolled, which testing input may scroll; null when the screen was not mapped.</summary>
+        public AndroidTestedList? List { get; init; }
+
+        /// <summary>
+        /// True from a scroll of the mapped list during testing until the recorder has scrolled it back to the start.
+        /// While it is true, the list's area is left out of the picture check and its controls do not count as moved.
+        /// </summary>
+        public bool Scrolled { get; private set; }
+
+        /// <summary>True while the recorder scrolls the list back to the start, which is setup, not test evidence.</summary>
+        public bool Returning { get; set; }
+
+        /// <summary>How testing went on through scrolls of the mapped list and back to its start, in words, for the report.</summary>
+        public IReadOnlyList<string> ListNotes => _episode is null ? _listNotes : [.. _listNotes, Episode()];
+
+        private readonly List<string> _listNotes = [];
+        private AndroidNodeBounds? _listNow;
+
+        // The scrolls since the list was last at its start: the first input and event, the last input, and how many inputs.
+        private (string First, long Event, string Last, HashSet<string> Inputs)? _episode;
+
+        private string Episode()
+        {
+            var (first, index, last, inputs) = _episode!.Value;
+            return (inputs.Count == 1 ? $"{Capital(first)} scrolled the mapped list" :
+                    $"From {first} to {last}, {inputs.Count} inputs scrolled the mapped list") +
+                $" (Android's scroll event {index} first), and testing went on with the list's area left out of the screen-change " +
+                "check (observation from the events).";
+        }
+
+        private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+        /// <summary>
+        /// True when the scroll event came from the mapped list: the source has its class, and the bounds it has in the
+        /// tree or had at the start. Testing goes on, and the first scroll by each input is noted; the recorder's own
+        /// return to the start is not.
+        /// </summary>
+        public bool ListScroll(AndroidAccessibilityEvent entry, AndroidLiveTreeItems items, string? action)
+        {
+            if (List is not { } list || entry.Source is not { } source || source.ClassName != list.Target.ClassName)
+            {
+                return false;
+            }
+            var located = AndroidScrollContainers.Locate(items.Nodes, list.Target, exactBounds: false);
+            if (source.Bounds != list.Target.Bounds && source.Bounds != located?.Bounds)
+            {
+                return false;
+            }
+            _listNow = located?.Bounds ?? source.Bounds;
+            if (!Returning)
+            {
+                Scrolled = true;
+                var input = action ?? "content that moved with no recorder input in flight";
+                _episode ??= (input, entry.Index, input, []);
+                _episode.Value.Inputs.Add(input);
+                _episode = _episode.Value with { Last = input };
+            }
+            return true;
+        }
+
+        /// <summary>True for a node inside the mapped list while it is scrolled, as a recycled row whose words are set again.</summary>
+        public bool InScrolledList(AndroidAccessibilityNode? node) =>
+            Scrolled && node is not null && ListAreas().Any(area => AndroidInteractionInventory.Contains(area, node.Bounds));
+
+        private IEnumerable<AndroidNodeBounds> ListAreas() =>
+            List is not { } list ? [] : _listNow is { } now && now != list.Target.Bounds ? [list.Target.Bounds, now] : [list.Target.Bounds];
+
+        private bool InList(AndroidNodeBounds box) =>
+            Scrolled && ListAreas().Any(area => AndroidInteractionInventory.Intersection(area, box) is not null);
+
+        /// <summary>After the recorder scrolled the list back to the start, the picture and the controls are checked whole again.</summary>
+        public void BackAtStart(string next, int inputs)
+        {
+            Scrolled = false;
+            _listNow = null;
+            _listNotes.Add((_episode is null ? "" : Episode() + " ") + (inputs == 0 ?
+                $"Before {next}, the items shown at the start of testing were back where they were, so the recorder sent no input to " +
+                    "scroll the list back (observation from the tree)." :
+                $"Before {next}, the recorder scrolled the mapped list back to the start with {(inputs == 1 ? "1 input" : $"{inputs} inputs")}, " +
+                    "and the items shown at the start of testing were where they were (observation from the tree). This input is setup, " +
+                    "not test evidence."));
+            _episode = null;
+        }
+
+        /// <summary>
+        /// On a list its map judged to keep loading more, the words of the whole item of the list that holds the node, when
+        /// mapping never saw that item: input has gone past the mapped part. Null otherwise.
+        /// </summary>
+        public string? PastMapped(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> nodes)
+        {
+            if (List is not { LoadsMore: true } list)
+            {
+                return null;
+            }
+            var (x, y) = ((node.Bounds.Left + node.Bounds.Right) / 2, (node.Bounds.Top + node.Bounds.Bottom) / 2);
+            var item = AndroidListWatch.Items(nodes, list.Target).FirstOrDefault(entry => !entry.Cut &&
+                x >= entry.Bounds.Left && x < entry.Bounds.Right && y >= entry.Bounds.Top && y < entry.Bounds.Bottom);
+            return item is { Text.Length: > 0 } && !list.Mapped.Contains(item.Key) ? item.Text : null;
+        }
+
         /// <summary>
         /// True when the visible items inside a scrolled view are where they were on the starting screen:
         /// the same items, by identity, at the same bounds. A view with no items inside it is not accepted.
@@ -2610,7 +2753,8 @@ public sealed partial class AndroidInteractionExploration
                 new AndroidPictureExclusion(new(box.Left - 8, box.Top - 8, box.Right + 8, box.Bottom + 8))
                     .Mark(_inputTiles, frame.Width, frame.Height);
             }
-            return current.Occluders.Select(area => new AndroidPictureExclusion(area)).Concat(bands).ToArray();
+            var list = Scrolled ? ListAreas().Select(area => new AndroidPictureExclusion(area)) : [];
+            return current.Occluders.Select(area => new AndroidPictureExclusion(area)).Concat(bands).Concat(list).ToArray();
         }
 
         private static (AndroidNodeBounds Bounds, bool Whole)[] FocusAreas(IEnumerable<AndroidTreeNode> nodes, AndroidNodeBounds window) => nodes
@@ -2694,7 +2838,8 @@ public sealed partial class AndroidInteractionExploration
             foreach (var (identity, box) in _anchors)
             {
                 var (x, y) = Center(box);
-                if (Motion?.AtPixel(x, y) == true)
+                // A control inside the mapped list moves with it while it is scrolled, which is not a change of screen.
+                if (Motion?.AtPixel(x, y) == true || InList(box))
                 {
                     continue;
                 }
@@ -2944,6 +3089,58 @@ public sealed partial class AndroidInteractionExploration
     private class InvestigationStop(string message) : Exception(message);
 
     /// <summary>
+    /// Before the next pass, touch or the end of testing: when input scrolled the mapped list, scrolls it back to the
+    /// start, as mapping does, and checks the screen again. Testing stops when it cannot be brought back, because input
+    /// sent then would not be at the places planned.
+    /// </summary>
+    private async Task<AndroidInteractionSnapshot> ListBackAsync(InvestigationViewport viewport, AndroidInteractionSnapshot phase,
+        string next, CancellationToken token)
+    {
+        if (!viewport.Scrolled || viewport.List is not { } list)
+        {
+            return phase;
+        }
+        phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
+        if (_scroll is null)
+        {
+            throw new ScopeStop("Input scrolled the mapped list, and the recorder could not scroll it back to the start. " +
+                "Remaining input was not sent.", false, false, phase.Cursor);
+        }
+        _lastAction = $"the scroll back to the start of the list before {next}";
+        viewport.Returning = true;
+        try
+        {
+            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs) back;
+            try
+            {
+                back = await ListToStartAsync(phase, viewport.Start, list.Target, list.Axis, token).ConfigureAwait(false);
+            }
+            catch (MapStop stop)
+            {
+                throw new ScopeStop(stop.End switch
+                {
+                    AndroidMapEnd.PhysicalInput => "Physical phone input was detected.",
+                    AndroidMapEnd.LeftScreen => "The active Android app or window changed.",
+                    _ => $"The phone app could not scroll the mapped list back to the start ({stop.Detail ?? "no answer"})."
+                } + " Remaining input was not sent.", stop.End == AndroidMapEnd.PhysicalInput, false, phase.Cursor);
+            }
+            var verified = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
+            if (!back.AtStart)
+            {
+                throw new ScopeStop($"Input scrolled the mapped list, and after {(back.Inputs == 1 ? "1 input" : $"{back.Inputs} inputs")} " +
+                    "back the items shown at the start of testing were not where they were (observation from the tree), so the " +
+                    "recorder could not return to the start. Remaining input was not sent.", false, false, phase.Cursor);
+            }
+            viewport.BackAtStart(next, back.Inputs);
+            return verified;
+        }
+        finally
+        {
+            viewport.Returning = false;
+        }
+    }
+
+    /// <summary>
     /// A stop from a check of the screen's scope. External is true for causes outside the app: the evidence feeds, the
     /// tester's own touch, the video stream and the display. InFlight is true while a tap, return or route was in flight,
     /// so that its result is what the stop reports. Since is the event cursor the check read from; At is when it fired.
@@ -2963,4 +3160,16 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>The most recent input or mode change, named in a stop message.</summary>
     private string? _lastAction;
+}
+
+/// <summary>
+/// The list a screen's map scrolled, for testing (stage 3, step 6 of docs/architecture/android-screen-understanding-plan.md):
+/// the main container at its start, the way it scrolls, whether mapping ended on the judgement that it keeps loading
+/// more of the same kinds, and the items mapping saw whole in it.
+/// </summary>
+internal sealed record AndroidTestedList(AndroidScrollTarget Target, AndroidScrollAxis Axis, bool LoadsMore, IReadOnlySet<string> Mapped)
+{
+    /// <summary>The map's list, when its container scrolled; null otherwise.</summary>
+    public static AndroidTestedList? Of(AndroidScreenMap? map) =>
+        map is { Scrolls: true, Target: { } target } ? new(target, map.Axis, map.End == AndroidMapEnd.LoadsMore, map.MappedItems) : null;
 }

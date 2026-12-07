@@ -86,6 +86,15 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>True when any step moved the content.</summary>
     public bool Scrolls => Steps.Any(step => step.Moved);
 
+    /// <summary>The main container as it was at its start, for testing and for matching later arrivals.</summary>
+    internal AndroidScrollTarget? Target { get; init; }
+
+    /// <summary>The way the main container scrolls.</summary>
+    internal AndroidScrollAxis Axis { get; init; }
+
+    /// <summary>The items with words that mapping saw whole in the main container, by shape and words.</summary>
+    internal IReadOnlySet<string> MappedItems { get; init; } = new HashSet<string>();
+
     public string Summary
     {
         get
@@ -294,6 +303,7 @@ public sealed partial class AndroidInteractionExploration
         var rewound = 0;
         var repeating = false;
         var watch = new AndroidListWatch();
+        AndroidScrollTarget? startTarget = null;
         var answers = new List<AndroidListAnswer>();
         var views = new List<AndroidLivePreviewFrame>();
         string? cameRound = null;
@@ -317,6 +327,7 @@ public sealed partial class AndroidInteractionExploration
                 return Finish();
             }
             (current, target, rewound, repeating) = (atTop.Current, atTop.Target, rewinding, noStart);
+            startTarget = target;
             var top = current.App.Items!.Nodes;
             var topPicture = Picture(current, target);
             var seen = AndroidScrollMovement.Words(top, target);
@@ -432,7 +443,8 @@ public sealed partial class AndroidInteractionExploration
             return (new(end, described, segments, steps)
             {
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, Detail = detail, Rewound = rewound,
-                NoStart = repeating, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null
+                NoStart = repeating, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
+                Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped
             }, current);
         }
     }
@@ -494,6 +506,46 @@ public sealed partial class AndroidInteractionExploration
             // The investigation's own checks then find where the phone is.
             return Capture() ?? current;
         }
+    }
+
+    /// <summary>
+    /// During testing, after input scrolled the mapped list: steps it back, as mapping did, until the items at the start
+    /// of testing are where they were, a step does not move it, or a step moves it but brings no words not seen since the
+    /// return began, as in a list that comes round. Each check is against <paramref name="start"/>, the screen as testing
+    /// began: the same window, and no physical input since. Returns the screen as it was left, settled, whether it is back
+    /// at the start, and how many inputs were sent.
+    /// </summary>
+    internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs)> ListToStartAsync(AndroidInteractionSnapshot current,
+        AndroidInteractionSnapshot start, AndroidScrollTarget target, AndroidScrollAxis axis, CancellationToken token)
+    {
+        var startNodes = start.App.Items!.Nodes;
+        var startPicture = Picture(start, target);
+        var steps = new List<AndroidMapStep>();
+        var located = Retarget(current, target) ?? target;
+        var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
+        while (!AtStart(startNodes, startPicture, current, located))
+        {
+            var step = await StepAsync(current, located, axis, forward: false, steps, "back to the start", start, token).ConfigureAwait(false);
+            if (step is null)
+            {
+                break;
+            }
+            (current, located) = (step.Current, step.Target);
+            if (!step.Moved)
+            {
+                break;
+            }
+            var words = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
+            if (!words.Any(word => !seen.Contains(word)) && !(words.Count == 0 && seen.Count == 0) &&
+                !AtStart(startNodes, startPicture, current, located))
+            {
+                break;
+            }
+            seen.UnionWith(words);
+        }
+        await _motionSettle(token).ConfigureAwait(false);
+        current = Checked(Capture(), start);
+        return (current, AtStart(startNodes, startPicture, current, Retarget(current, located) ?? located), steps.Count);
     }
 
     /// <summary>

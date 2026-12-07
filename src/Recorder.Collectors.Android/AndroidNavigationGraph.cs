@@ -87,6 +87,27 @@ public sealed class AndroidScreenNode
     {
         MovingAreas = areas;
         SteadyShape = areas.Count == 0 ? null : Signature.ShapeWithout(areas);
+        ListShape = ListTarget is { } target ? Signature.ShapeWithout([.. MovingAreas, target.Bounds]) : null;
+    }
+
+    /// <summary>
+    /// The main container its map scrolled, and the items with words mapping saw whole in it; null when the screen was not
+    /// mapped or its container did not scroll.
+    /// </summary>
+    internal AndroidScrollTarget? ListTarget { get; private set; }
+    internal IReadOnlySet<string> ListItems { get; private set; } = new HashSet<string>();
+
+    /// <summary>The shape with the nodes inside the mapped list, and inside the moving areas, left out.</summary>
+    internal string? ListShape { get; private set; }
+
+    /// <summary>Whether an arrival was matched to this screen only with the nodes inside its mapped list left out.</summary>
+    public bool MatchedScrolled { get; internal set; }
+
+    internal void Listed(AndroidScrollTarget target, IReadOnlySet<string> items)
+    {
+        ListTarget = target;
+        ListItems = items;
+        ListShape = Signature.ShapeWithout([.. MovingAreas, target.Bounds]);
     }
 
     /// <summary>How many times the screen was investigated again from the start after a window interrupted it.</summary>
@@ -328,8 +349,32 @@ public sealed class AndroidNavigationGraph
         if (steady is not null)
         {
             steady.MatchedWithoutMoving = true;
+            return Seen(steady, signature);
         }
-        return steady is null ? null : Seen(steady, signature);
+        // A screen whose list was mapped is the same screen scrolled to another place in its list, or with other items in
+        // it: its shape with the list's nodes left out matches, and the list still shows an item mapping saw there whole,
+        // so another screen with a list of its own in the same window is not taken for it.
+        var listed = _screens.FirstOrDefault(screen => screen.ListShape is { } shape && screen.ListTarget is { } target &&
+            screen.Signature.SameWindow(signature) && signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == shape &&
+            AndroidListWatch.Items(signature.Nodes, target).Any(item => !item.Cut && screen.ListItems.Contains(item.Key)));
+        if (listed is not null)
+        {
+            listed.MatchedScrolled = true;
+        }
+        return listed is null ? null : Seen(listed, signature);
+    }
+
+    /// <summary>
+    /// Notes the list a screen's map scrolled, with the items mapping saw whole in it, for matching later arrivals. A map
+    /// whose container did not scroll, or whose items had no words, is not used: an arrival could then not be told from
+    /// another screen with a list in the same window.
+    /// </summary>
+    internal void Mapped(AndroidScreenNode screen, AndroidScreenMap map)
+    {
+        if (map.Scrolls && map.Target is { } target && map.MappedItems.Count > 0)
+        {
+            screen.Listed(target, map.MappedItems);
+        }
     }
 
     private static AndroidScreenNode Seen(AndroidScreenNode screen, AndroidScreenSignature signature)
@@ -753,6 +798,11 @@ public sealed class AndroidNavigationGraph
             {
                 line += $" It was found again showing other content in {(screen.MovingAreas.Count == 1 ? "its slide show or moving area" : "its slide shows or moving areas")}, " +
                     "matched with the nodes inside those areas left out (inference).";
+            }
+            if (screen.MatchedScrolled)
+            {
+                line += " It was found again with its mapped list scrolled or showing other items, matched with the nodes inside " +
+                    "the list left out, because the list showed at least one item mapping saw there (inference).";
             }
             if (stays > 0)
             {

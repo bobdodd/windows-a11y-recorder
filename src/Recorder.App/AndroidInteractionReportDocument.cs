@@ -303,6 +303,10 @@ internal static class AndroidInteractionReportDocument
             {
                 blocks.Paragraph(still);
             }
+            foreach (var scrolling in tested.ListScrolling)
+            {
+                blocks.Paragraph(scrolling);
+            }
             if (tested.Restoration is { } restoration)
             {
                 blocks.Paragraph(restoration);

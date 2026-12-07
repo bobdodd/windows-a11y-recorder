@@ -125,6 +125,16 @@ public sealed partial class AndroidInteractionExploration
                 moved = Reached(stop);
                 startReached |= stop == startKey;
                 hiddenRun = 0;
+                if (moved && useRight && viewport.PastMapped(focus.Node, after.App.Items!.Nodes) is not null)
+                {
+                    // Past the mapped part of a list judged to keep loading more, right swipes would reach only more items of
+                    // the kinds tested already, for as long as the list goes on: the right sweep ends here, as at its end.
+                    moved = false;
+                    recovered.Add($"Swipe {step} (right) reached {AndroidTalkBackExploration.ItemLabel(focus.Node)} (tree {focus.Tree}), in an " +
+                        "item of the mapped list that mapping never saw, on a list mapping judged to keep loading more items of the same " +
+                        "kinds. Right swipes on from there would reach only more items of the kinds mapped already, so they ended there, " +
+                        "and anything after the list in TalkBack's order was not reached by these swipes (inference from the map).");
+                }
             }
             else if (HiddenFocus(after, before, events, reply.Started, explore: true, compareLayer: !proposalsOnly) is { } offScreen &&
                 !(before.App.Items!.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray() is [var was] &&

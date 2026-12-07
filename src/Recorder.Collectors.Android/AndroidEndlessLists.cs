@@ -186,6 +186,7 @@ internal sealed class AndroidListWatch
 {
     private readonly List<string> _order = [];
     private readonly HashSet<string> _keys = [];
+    private readonly HashSet<string> _whole = [];
     private readonly HashSet<string> _shapes = [];
     private readonly List<string> _growth = [];
     private IReadOnlyList<AndroidListItem> _view = [];
@@ -198,6 +199,9 @@ internal sealed class AndroidListWatch
     private bool _hasWords;
 
     internal bool HasWords => _hasWords;
+
+    /// <summary>The items with words seen whole, by shape and words, for knowing the list again.</summary>
+    internal IReadOnlySet<string> Mapped => _whole;
     internal bool Grew => _growth.Count > 0;
 
     internal sealed record Finding(int Fresh, int NewKinds, string? CameRound)
@@ -293,6 +297,10 @@ internal sealed class AndroidListWatch
             if (!item.Cut)
             {
                 _shapes.Add(item.Shape);
+                if (item.Text.Length > 0)
+                {
+                    _whole.Add(item.Key);
+                }
             }
             _hasWords |= item.Text.Length > 0;
         }

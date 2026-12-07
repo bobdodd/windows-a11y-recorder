@@ -398,6 +398,58 @@ public sealed class AndroidNavigationGraphTests
         return (graph, home, next, dialog);
     }
 
+    [Fact]
+    public void AScreenWithItsMappedListScrolledIsTheSameScreenWhenTheListShowsAnItemMappingSaw()
+    {
+        // A feed of stories, photo posts and tips: scrolled, its run of item shapes differs, so its signature does too.
+        var box = new AndroidNodeBounds(0, 200, 1080, 1800);
+        AndroidTreeNode Item(int index, int place, string kind, string words) => kind == "photo" ?
+            Node(index, 2, "android.widget.LinearLayout") with { Bounds = new(0, 300 + place * 400, 1080, 600 + place * 400), Text = words } :
+            Node(index, 2, "android.widget.TextView") with { Bounds = new(0, 300 + place * 400, 1080, 600 + place * 400), Text = words, ViewId = kind };
+        AndroidLiveWindowSnapshot Feed(params (string Kind, string Words)[] items) => Window(1, "Fixture app", Display,
+            [Root(), Heading(1, "Feed"), List(2) with { Bounds = box },
+             .. items.Select((item, place) => Item(3 + place, place, item.Kind, item.Words)),
+             Button(3 + items.Length, "Newest") with { Bounds = new(0, 1850, 1080, 1950) }]);
+        var first = Feed(("story", "Story 1"), ("photo", "Photo 2"), ("story", "Story 3"));
+        var scrolled = Feed(("photo", "Photo 2"), ("story", "Story 3"), ("tip", "Tip 4"));
+        var other = Feed(("photo", "Photo 9"), ("story", "Story 10"), ("tip", "Tip 11"));
+        var graph = new AndroidNavigationGraph(Signature(first), "Feed");
+        Assert.NotEqual(Signature(first).Key, Signature(scrolled).Key);
+        Assert.Null(graph.Find(Signature(scrolled)));
+
+        var target = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2);
+        var step = new AndroidMapStep("forward", "scroll action forward", "accepted", AndroidScrollOutcome.Scrolled, 0, -400, 2, 1, 2, 2, true);
+        var seen = AndroidListWatch.Items(first.Items.Nodes, target).Where(item => !item.Cut).Select(item => item.Key).ToHashSet();
+        Assert.Equal(3, seen.Count);
+        graph.Mapped(graph.Home, new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the main scrolling container (ListView)", [], [step])
+            { Target = target, MappedItems = seen });
+
+        Assert.Same(graph.Home, graph.Find(Signature(scrolled)));
+        Assert.True(graph.Home.MatchedScrolled);
+        Assert.Contains(graph.Describe(), line => line.Contains("matched with the nodes inside the list left out", StringComparison.Ordinal));
+        // The same shape with none of the items mapping saw is not taken for it: another screen can have a list of its own.
+        Assert.Null(graph.Find(Signature(other)));
+        // Nor is a change outside the list.
+        var outside = Window(1, "Fixture app", Display, [.. scrolled.Items!.Nodes, Button(20, "More") with { Bounds = new(0, 100, 500, 190) }]);
+        Assert.Null(graph.Find(Signature(outside)));
+    }
+
+    [Fact]
+    public void AMapWhoseListDidNotScrollOrHadNoWordsIsNotUsedToMatch()
+    {
+        var box = new AndroidNodeBounds(0, 200, 1080, 1800);
+        var first = Window(1, "Fixture app", Display, Root(), Heading(1, "Feed"), List(2) with { Bounds = box },
+            Node(3, 2, "android.widget.ImageView") with { Bounds = new(0, 300, 1080, 600) });
+        var graph = new AndroidNavigationGraph(Signature(first), "Feed");
+        var target = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2);
+        var still = new AndroidMapStep("forward", "scroll action forward", "refused", AndroidScrollOutcome.Refused, 0, 0, 1, 0, 2, 2, true);
+        graph.Mapped(graph.Home, new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "x", [], [still]) { Target = target, MappedItems = new HashSet<string> { "a" } });
+        Assert.Null(graph.Home.ListTarget);
+        var moved = still with { Outcome = AndroidScrollOutcome.Scrolled };
+        graph.Mapped(graph.Home, new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "x", [], [moved]) { Target = target });
+        Assert.Null(graph.Home.ListTarget);
+    }
+
     private static AndroidScreenSignature Sig(string shape, AndroidScreenKind kind = AndroidScreenKind.Screen) =>
         new(PackageName, kind, "TYPE_APPLICATION", "Fixture app", shape, Partial: false);
 

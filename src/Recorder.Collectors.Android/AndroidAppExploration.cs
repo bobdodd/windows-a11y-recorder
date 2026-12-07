@@ -337,6 +337,7 @@ public sealed partial class AndroidInteractionExploration
             current = mapped;
             if (map is not null)
             {
+                graph.Mapped(screen, map);
                 marker($"Recorder app exploration {tag}: mapped {screen.Name}, {map.Segments.Count} segments, {map.Steps.Count} inputs; " +
                     $"ended: {map.End}.");
             }
@@ -378,8 +379,8 @@ public sealed partial class AndroidInteractionExploration
             return resume ? visit : visit with { InputUnavailable = plan.Coverage + " No phone input was sent." };
         }
         var report = await InvestigateFromAsync(current, (_, _) => Task.FromResult(plan), marker, progress, token,
-            touchOnly: resume, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null)
-            .ConfigureAwait(false);
+            touchOnly: resume, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null,
+            list: AndroidTestedList.Of(visit.Map)).ConfigureAwait(false);
         if (restart)
         {
             report = report with { Interruption = visit.Interrupted?.Appeared };

@@ -204,6 +204,139 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(expected, Assert.Single(map.Lines()));
     }
 
+    // Stage 3, step 6: testing a mapped screen whose list input scrolls.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InputThatScrollsTheMappedListGoesOnAndTheListIsScrolledBackBeforeTheNextPass(bool stuck)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30);
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.NotNull(map);
+        Assert.True(map.Scrolls);
+        Assert.Equal(0, list.Offset);
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                // The first key scrolls the list, as moving focus to an item past the bottom does.
+                if (++tabs == 1)
+                {
+                    list.Move(200);
+                    list.Stuck = stuck;
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.StartsWith("Tab 1 scrolled the mapped list (Android's scroll event ", Assert.Single(report.ListScrolling));
+        Assert.DoesNotContain("Android reported an app view scrolling", report.Status);
+        if (stuck)
+        {
+            Assert.Contains("the recorder could not return to the start", report.Status);
+            Assert.Equal("Not run.", report.DirectTouch);
+            Assert.Equal(200, list.Offset);
+        }
+        else
+        {
+            Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+            var note = Assert.Single(report.ListScrolling);
+            Assert.Contains("Before direct touch, the recorder scrolled the mapped list back to the start with 1 input", note);
+            Assert.EndsWith("not test evidence.", note);
+            Assert.StartsWith("1 completed taps", report.DirectTouch);
+            Assert.Equal(0, list.Offset);
+        }
+    }
+
+    [Fact]
+    public async Task OnAFeedJudgedToKeepLoadingTheTabPassEndsAtTheFirstItemMappingNeverSaw()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        Assert.Equal(0, list.Offset);
+        var tabs = 0;
+        var modes = new ModeRig { OnTab = () => list.FocusOn(tabs++) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("in an item of the mapped list that mapping never saw", report.Tab);
+        Assert.Contains("so the pass ended there", report.Tab);
+        // Every item the keys reached before it was one mapping saw, so the pass did not end early.
+        Assert.True(tabs > 8, $"{tabs} keys");
+        Assert.Contains("Before direct touch, the recorder scrolled the mapped list back", Assert.Single(report.ListScrolling));
+        Assert.Equal(0, list.Offset);
+    }
+
+    [Fact]
+    public async Task OnAFeedJudgedToKeepLoadingRightSwipesEndAtTheFirstItemMappingNeverSawAndLeftSwipesGoBack()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true, TalkBack = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        // TalkBack's focus starts on the first item.
+        list.FocusOn(0);
+        var current = service.Capture()!;
+        var at = 0;
+        var rights = 0;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            (right, _, _) =>
+            {
+                rights += right ? 1 : 0;
+                if (right || at > 0)
+                {
+                    list.FocusOn(at += right ? 1 : -1);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            }, settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Contains("in an item of the mapped list that mapping never saw", report.Swipe);
+        Assert.Contains("Right swipes on from there would reach only more items of the kinds mapped already", report.Swipe);
+        Assert.True(rights > 8, $"{rights} right swipes");
+        // The left swipes went back to the first item, the starting focus.
+        Assert.Equal(0, at);
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        // The left swipes scrolled the list back themselves, so the recorder sent nothing more.
+        var note = Assert.Single(report.ListScrolling);
+        Assert.StartsWith("From TalkBack swipe ", note);
+        Assert.Contains("Before the switch to TalkBack off, the items shown at the start of testing were back where they were, so the recorder " +
+            "sent no input to scroll the list back", note);
+        Assert.Equal(0, list.Offset);
+    }
+
     // Stage 3, step 3: endless lists, by content pattern.
     private static readonly Func<int, string?> FeedKinds = item => (item % 3) switch { 0 => "story", 1 => "photo", _ => "tip" };
 
@@ -504,6 +637,48 @@ public sealed partial class AndroidInteractionExplorationTests
         internal int Offset { get; set; }
         internal int Actions { get; private set; }
 
+        /// <summary>The item that has input focus, as after a Tab key; null for none.</summary>
+        internal int? Focus { get; set; }
+
+        /// <summary>When the phone app took each tree, in phone time.</summary>
+        internal long At { get; set; } = Started - 30_000_000;
+
+        /// <summary>
+        /// Moves input focus to the item, scrolling it into view whole when it is not, with Android's focus event, as a Tab
+        /// key does.
+        /// </summary>
+        internal void FocusOn(int item)
+        {
+            Focus = item;
+            At = Started + 100_000_000;
+            var top = item * 50;
+            if (top < Offset || top + 50 > Offset + Length - 20)
+            {
+                Move(Math.Max(0, top - 300) - Offset);
+            }
+            else
+            {
+                Show();
+            }
+            Rig.Event(TalkBack ? AndroidTalkBackSignals.Focus : "TYPE_VIEW_FOCUSED", FocusedNode!, Started + 10_000_000);
+        }
+
+        internal AndroidTreeNode? FocusedNode { get; private set; }
+
+        /// <summary>When true, <see cref="Focus"/> is TalkBack's accessibility focus, as after a swipe, not input focus.</summary>
+        internal bool TalkBack { get; init; }
+
+        /// <summary>When true, the list can no longer be scrolled: the action is refused and a drag does not move it.</summary>
+        internal bool Stuck { get; set; }
+
+        /// <summary>Scrolls the list by itself, as input under test can, with Android's scroll event.</summary>
+        internal void Move(int by)
+        {
+            Offset = Math.Clamp(Offset + by, 0, End);
+            Show();
+            Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: Shown);
+        }
+
         /// <summary>When false, the scroll action is accepted but does not move the content.</summary>
         internal bool Moves { get; init; } = true;
 
@@ -584,6 +759,10 @@ public sealed partial class AndroidInteractionExplorationTests
             token.ThrowIfCancellationRequested();
             Actions++;
             Assert.Equal(ListBox, target.Bounds);
+            if (Stuck)
+            {
+                return Reply("refused");
+            }
             if (!Moves)
             {
                 return Reply("accepted");
@@ -608,6 +787,10 @@ public sealed partial class AndroidInteractionExplorationTests
             Before?.Invoke(this, Actions + Drags.Count);
             token.ThrowIfCancellationRequested();
             Drags.Add((from, to));
+            if (Stuck)
+            {
+                return Reply("dispatched");
+            }
             Offset = Math.Clamp(Offset + from.Y - to.Y, 0, End);
             Show();
             return Reply("dispatched");
@@ -659,8 +842,13 @@ public sealed partial class AndroidInteractionExplorationTests
                 }
                 nodes.Add(Node(nodes.Count, box) with
                 {
-                    Parent = 1, Text = Words ? $"Item {label + 1}" : null, Clickable = true, ViewId = Kinds?.Invoke(item)
+                    Parent = 1, Text = Words ? $"Item {label + 1}" : null, Clickable = true, ViewId = Kinds?.Invoke(item),
+                    Focusable = item == Focus, Focused = !TalkBack && item == Focus, AccessibilityFocused = TalkBack && item == Focus
                 });
+                if (item == Focus)
+                {
+                    FocusedNode = nodes[^1];
+                }
                 // Each item is drawn in a shade of its own, with a dark line at its top, so the picture shows the content move.
                 var shade = (byte)(40 + label * 37 % 200);
                 Colour(picture, box, shade, (byte)(255 - shade), 128);
@@ -669,7 +857,7 @@ public sealed partial class AndroidInteractionExplorationTests
                     Colour(picture, new(0, top, 300, Math.Min(ListBox.Bottom, top + 2)), 0, 0, 0);
                 }
             }
-            Rig.Publish(++_tree, nodes: nodes);
+            Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && Focus is not null);
             Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Started - 40_000_000);
         }
     }

@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3 slice 4: testing a scrolled list and finding the screen again
+
+- TalkBack swipes and Tabs that scroll the mapped list no longer stop
+  testing. While it is scrolled, the list's area is left out of the
+  picture and moved-controls checks, and text changes inside it are
+  allowed; any other change still stops testing.
+- Before each Explore by Touch point, the switch to TalkBack off,
+  direct touch, each direct tap and the end of testing, a scrolled list
+  is stepped back to its start and checked against the start tree.
+  When it cannot be brought back, testing stops with a message.
+- On a list judged to keep loading more, a right swipe or Tab that
+  reaches an item mapping never saw ends that forward pass, and the
+  report says items after the list were not reached by it.
+- The report has a List scrolling part, one note each time the list
+  was scrolled, with how it was brought back.
+- A screen is found again with its mapped list scrolled when the list
+  shows at least one item mapping saw there. On 872862d phone runs the
+  feed screen was not found again once its list had moved, and testing
+  of the long page stopped at swipe 28 on a scroll.
+
 ### Stage 3 slice 3: endless lists by content pattern
 
 - While a screen is mapped, each step's items are compared with those

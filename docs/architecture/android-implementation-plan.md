@@ -1206,6 +1206,13 @@ slice's full test goes into a validation plan,
   pictures only when the tree shows more of the same kinds and growth,
   or the items have no words (`AndroidEndlessLists.cs`,
   `AndroidListVision.cs`).
+  Its fourth slice lets TalkBack swipes and Tabs scroll the mapped list
+  without stopping testing, steps the list back to its start before
+  each touch method and at the end, ends a forward pass on a list that
+  keeps loading at the first item mapping never saw, and finds a
+  screen again with its list scrolled when the list shows an item
+  mapping saw there (`AndroidScreenInvestigation.cs`,
+  `AndroidNavigationGraph.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
