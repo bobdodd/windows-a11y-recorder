@@ -1288,6 +1288,11 @@ slice's full test goes into a validation plan,
   the longer of 3.5 s and the phone's Time to take action setting, and
   about 0.5 s, and the project's longest toast wait caps the wait
   (`AndroidQuietWatch.cs`, `ProjectSettingsWindow.cs`).
+  After a phone run on a real transit app, a container that Android
+  lists in another place among its parent's children after a step is
+  found again by its class and view id, when only one node in the
+  window has them, and named by its new path, rather than taken as lost
+  (`AndroidScrollContainers.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

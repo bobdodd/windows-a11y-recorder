@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fix from a phone run on a real app
+
+- A scrolling container that Android lists in another place among its
+  parent's children after a mapping step is found again by its class
+  and view id, when only one node in the window has them, or with no
+  view id by its class, depth and bounds, and named by its new path,
+  so mapping goes on rather than stopping with the container lost.
+
 ### Stage 3: toast fixes after run 182222
 
 - Only notification events with the class name Android's own toasts

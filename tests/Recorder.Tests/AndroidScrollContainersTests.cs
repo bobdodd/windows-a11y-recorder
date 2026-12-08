@@ -62,6 +62,43 @@ public sealed class AndroidScrollContainersTests
     }
 
     [Fact]
+    public void AContainerListedInAnotherPlaceIsFoundAgainByItsViewIdWhenOnlyOneNodeHasIt()
+    {
+        var nodes = Reordered(LongPage().Select(node => node.Index == 4 ? node with { ViewId = "org.example:id/cards" } : node).ToArray());
+        var target = AndroidScrollContainers.TargetOf(LongPage().Select(node =>
+            node.Index == 4 ? node with { ViewId = "org.example:id/cards" } : node).ToArray(), 4);
+
+        // The path now leads to the heading, so the cards are found by their class and view id, and named by their new path.
+        var found = AndroidScrollContainers.Locate(nodes, target, exactBounds: false);
+        Assert.Equal(4, found?.Index);
+        Assert.Equal(new[] { 0, 0, 0 }, AndroidScrollContainers.TargetOf(nodes, found!.Index).Path);
+        // With exact bounds asked for, bounds that differ are still not the target.
+        var moved = nodes.Select(node => node.Index == 4 ? node with { Bounds = new(0, 400, 300, 600) } : node).ToArray();
+        Assert.Null(AndroidScrollContainers.Locate(moved, target));
+        Assert.Equal(4, AndroidScrollContainers.Locate(moved, target, exactBounds: false)?.Index);
+        // A view id used twice in the window names neither.
+        var twice = nodes.Select(node => node.Index == 9 ? node with { ClassName = "android.widget.HorizontalScrollView",
+            ViewId = "org.example:id/cards" } : node).ToArray();
+        Assert.Null(AndroidScrollContainers.Locate(twice, target, exactBounds: false));
+    }
+
+    [Fact]
+    public void AContainerWithNoViewIdListedInAnotherPlaceIsFoundAgainOnlyAtItsDepthAndBounds()
+    {
+        var target = AndroidScrollContainers.TargetOf(LongPage(), 4);
+        var nodes = Reordered(LongPage());
+
+        Assert.Equal(4, AndroidScrollContainers.Locate(nodes, target, exactBounds: false)?.Index);
+        var moved = nodes.Select(node => node.Index == 4 ? node with { Bounds = new(0, 400, 300, 600) } : node).ToArray();
+        Assert.Null(AndroidScrollContainers.Locate(moved, target, exactBounds: false));
+    }
+
+    // The long page with the heading listed last among its parent's children, as when Android lists a parent's
+    // children in another order after a layout: the cards are now the first child, and the list is where they were.
+    private static AndroidTreeNode[] Reordered(AndroidTreeNode[] nodes) =>
+        nodes.Select(node => node.Index == 3 ? node with { Index = 10 } : node).OrderBy(node => node.Index).ToArray();
+
+    [Fact]
     public void MatchedItemsThatMoveTogetherAreAScroll()
     {
         var before = List(("Alpha", 200), ("Beta", 300), ("Gamma", 400), ("Delta", 500));

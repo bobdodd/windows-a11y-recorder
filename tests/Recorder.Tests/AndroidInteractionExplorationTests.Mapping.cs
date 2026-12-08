@@ -100,6 +100,25 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task AListThatAndroidListsInAnotherPlaceAfterAStepIsFoundAgainAndMappedToItsEnd()
+    {
+        var list = new ScrollingList(items: 30) { Reorders = true };
+
+        var (map, current) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        // Its child position changed after the first step forward; it is found again by what it is, not lost.
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.Equal(4, map.Segments.Count);
+        Assert.True(map.BackAtStart);
+        Assert.Equal(0, list.Offset);
+        Assert.Contains("Item 1", Texts(current));
+        Assert.Equal(3, map.Steps.Count(step => step.Purpose == "forward" && step.Moved));
+        Assert.DoesNotContain(map.Lines(), line => line.Contains("Nothing was seen to move", StringComparison.Ordinal) &&
+            line.Contains("scroll action", StringComparison.Ordinal) && !line.Contains("refused", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task AScreenWithNothingThatScrollsIsNotMapped()
     {
         var list = new ScrollingList(items: 30) { Container = false };
@@ -1629,6 +1648,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When false, the box neither scrolls nor offers scroll actions.</summary>
         internal bool Container { get; init; } = true;
 
+        /// <summary>
+        /// When true, once the list has moved from its start Android lists it after the heading beside it rather than
+        /// before, as a parent can list its children in another order after a layout, so its child position changes.
+        /// </summary>
+        internal bool Reorders { get; init; }
+
         /// <summary>Called before each action or drag with how many have been sent.</summary>
         internal Action<ScrollingList, int>? Before { get; init; }
 
@@ -1872,6 +1897,14 @@ public sealed partial class AndroidInteractionExplorationTests
                 {
                     Colour(picture, new(0, top, 300, Math.Min(ListBox.Bottom, top + 2)), 0, 0, 0);
                 }
+            }
+            if (Reorders && Offset > 0)
+            {
+                // The list and the heading swap places in the window's list, and the list's items follow it.
+                static int Swap(int index) => index switch { 1 => 2, 2 => 1, _ => index };
+                nodes = nodes.Select(node => node with { Index = Swap(node.Index), Parent = node.Parent is { } up ? Swap(up) : null })
+                    .OrderBy(node => node.Index).ToList();
+                FocusedNode = FocusedNode is { } focused ? nodes.First(node => node.Bounds == focused.Bounds && node.Text == focused.Text) : null;
             }
             Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && Focus is not null, missingChildren: Incomplete ? 1 : 0);
             if (ScrollBar && Offset != _drawnAt)

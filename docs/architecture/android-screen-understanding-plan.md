@@ -2864,3 +2864,67 @@ a return to the screen under test.
 Mapping has no page limit (2026-12-06), as a run has had no count
 limits since 2026-12-04. The use of the accessibility scroll action for
 mapping is set in this plan and can be changed by the owner.
+
+### Run on a real transit app at 6559755 (2026-12-07)
+
+The first run on a real app, a transit app whose first screen is a map
+with a panel over its lower part that slides up and down. The main
+container Android reported was a ScrollView holding both the map and
+the panel. What the recording showed (observation from Android's
+events, trees and pictures unless marked):
+
+- **The panel moved, not the content.** Mapping's first step, a scroll
+  action backward, closed the panel to a strip at the bottom; the
+  second, forward, opened it to full screen. In the tree, every item
+  the step moved shifted by one amount, and the map's bounds grew and
+  shrank only at the edge of the container, exactly as items scrolled
+  part way off the edge would; all three trees fit one scroll offset.
+  Android gives each node's bounds clipped to what is in view, so the
+  tree cannot tell a view that grows from one scrolled into view.
+  Android sent no scroll event during either step, only content-change
+  events; in the earlier fixture run its list sent 97. Android's view
+  system sends this event itself when a view scrolls, from
+  `View.onScrollChanged` (Android's `AccessibilityEvent` reference). In
+  the pictures, about 14% of the detailed points in view before and
+  after the first step, outside the parts that stayed put, were not
+  where the tree's shift put them, as the map was drawn again rather
+  than moved; on the fixture's real list scrolls 16% to 27% were not
+  either, as pictures and trees are not taken at quite the same time,
+  so the picture cannot tell the two apart (measured from frames 25
+  and 56 of this run, and frames 602, 670 and 763 of the fixture run).
+- **The container was lost.** After the second step Android listed the
+  container's parent's children in the other order, so its child
+  position led to a different node, and mapping stopped with the
+  container not found and the step reported as moving nothing.
+- **The first-seen screen was not restored.** Testing started with the
+  panel closed, though it was first seen half open, and the first step
+  was reported as moving the content but bringing nothing new, as in a
+  list that comes round.
+
+One fix was built as a general rule (2026-12-07):
+
+- **A container listed in another place is found again.** When the
+  node at the container's child position is not the container, the
+  container is the one node in the window with its class and view id,
+  with the same bounds where exact bounds are asked for; with no view
+  id, the one node with its class at the same depth and the same
+  bounds. It is then named by its new path, so the phone app is sent
+  the path it has now. When more than one node matches, or none, the
+  container is lost as before (`AndroidScrollContainers.cs`).
+- **Limits.** A container with no view id that moved or changed size
+  in the same step as it was listed in another place is still lost.
+  Not yet tested on a phone.
+- **Tests.** A unit test lists a container after a sibling it was
+  before and checks it is found by its view id and named by its new
+  path, that a view id used twice names neither, and that one with no
+  view id is found only at its depth and bounds. A mapping test has
+  Android list the list after the heading once it has moved, and checks
+  the list is mapped to its end and back to its start. Both fail with
+  the rule turned off, the mapping one ending with the container lost
+  as in the run (observation from mutation runs).
+
+How mapping should tell a panel that slides from content that scrolls,
+and return the screen to how it was first seen, is open: the tree and
+the picture cannot tell them apart, and Android's scroll events are the
+remaining evidence.
+

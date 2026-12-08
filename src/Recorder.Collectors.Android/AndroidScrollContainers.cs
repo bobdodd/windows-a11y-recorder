@@ -126,6 +126,13 @@ internal static class AndroidScrollContainers
     /// view id and bounds. Without <paramref name="exactBounds"/>, its bounds
     /// may differ, as a list's do when a bar above it collapses as it scrolls;
     /// the companion still acts only on a node with the bounds it is sent.
+    /// When the node at the path is not the target, as when Android lists a
+    /// parent's children in another order after a step, the target is the one
+    /// node in the window with its class and view id, at the same bounds where
+    /// <paramref name="exactBounds"/> asks for them; with no view id, the one
+    /// node with its class, at the same depth and the same bounds. The caller
+    /// names the node again with <see cref="TargetOf(IReadOnlyList{AndroidTreeNode}, int)"/>,
+    /// so the companion is sent its path as it is now.
     /// </summary>
     internal static AndroidTreeNode? Locate(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target, bool exactBounds = true)
     {
@@ -135,15 +142,39 @@ internal static class AndroidScrollContainers
         {
             if (node is null || !children.TryGetValue(node.Index, out var list) || position < 0 || position >= list.Count)
             {
-                return null;
+                node = null;
+                break;
             }
             var place = list[position];
             node = nodes.FirstOrDefault(candidate => candidate.Index == place);
         }
-        return node is not null && node.ClassName == target.ClassName &&
-            string.IsNullOrEmpty(node.ViewId) == string.IsNullOrEmpty(target.ViewId) &&
-            (string.IsNullOrEmpty(target.ViewId) || node.ViewId == target.ViewId) && (!exactBounds || node.Bounds == target.Bounds)
-            ? node : null;
+        return node is not null && Same(node, target) && (!exactBounds || node.Bounds == target.Bounds) ? node : Unique(nodes, target, exactBounds);
+    }
+
+    private static bool Same(AndroidTreeNode node, AndroidScrollTarget target) =>
+        node.ClassName == target.ClassName && string.IsNullOrEmpty(node.ViewId) == string.IsNullOrEmpty(target.ViewId) &&
+        (string.IsNullOrEmpty(target.ViewId) || node.ViewId == target.ViewId);
+
+    /// <summary>
+    /// The one node in the window that is the target by its class and view id, or, with no view id, by its class, depth
+    /// and bounds; null when there is none or more than one, as a view id can be used more than once in a window.
+    /// </summary>
+    private static AndroidTreeNode? Unique(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target, bool exactBounds)
+    {
+        var byIndex = nodes.ToDictionary(node => node.Index);
+        int Depth(AndroidTreeNode node)
+        {
+            var depth = 0;
+            for (var current = node; current.Parent is { } parent && byIndex.TryGetValue(parent, out var up); current = up)
+            {
+                depth++;
+            }
+            return depth;
+        }
+        var named = !string.IsNullOrEmpty(target.ViewId);
+        var found = nodes.Where(node => Same(node, target) && (named ? !exactBounds || node.Bounds == target.Bounds :
+            node.Bounds == target.Bounds && Depth(node) == target.Path.Count)).Take(2).ToArray();
+        return found.Length == 1 ? found[0] : null;
     }
 
     private static Dictionary<int, List<int>> Children(IReadOnlyList<AndroidTreeNode> nodes)
