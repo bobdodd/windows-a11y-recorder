@@ -69,6 +69,12 @@ public sealed record AndroidMapStep(string Purpose, string Method, string Answer
     /// other events came, so it was taken as a change of layout, not a scroll.
     /// </summary>
     public bool Layout { get; init; }
+
+    /// <summary>
+    /// True when the step's items were matched by the row and column Android gives each item, not by their words, so a
+    /// label that comes round again in the list could not be taken for the same item.
+    /// </summary>
+    public bool ByPosition { get; init; }
 }
 
 /// <summary>One settled view of the container while mapping, with how many items with words it brought that were new.</summary>
@@ -284,7 +290,7 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     {
         AndroidScrollOutcome.NotSent => "",
         AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused => (step.Matched > 0 ?
-            $"The content moved: {Items(step.Matched, "matched item")} shifted {Shift(step)}" :
+            $"The content moved: {(step.ByPosition ? Items(step.Matched, "item") + " matched by Android's item positions" : Items(step.Matched, "matched item"))} shifted {Shift(step)}" :
             step.Arrived > 0 ? $"The content moved: {Items(step.Arrived, "new item")} appeared and none of the earlier ones stayed" :
             "The content moved in the picture; the tree has no items with words to match") +
             (step.Outcome == AndroidScrollOutcome.MovedThoughRefused ? ", though Android refused the action." : "."),
@@ -1174,11 +1180,8 @@ public sealed partial class AndroidInteractionExploration
             // Whether the step moved the content is judged from the tree once settled: a pull that springs back leaves the
             // content where it was, while a step that moved it and left the position past the range does not.
             var outcome = Judge(before, again, located, steps[^1].Answer, out var movement);
-            steps[^1] = steps[^1] with
-            {
-                Outcome = outcome, ShiftX = movement.ShiftX, ShiftY = movement.ShiftY, Matched = movement.Matched,
-                Arrived = movement.Arrived, Tree = again.App.Items?.SnapshotIndex, Frame = again.Frame?.Sequence
-            };
+            steps[^1] = Measured(steps[^1] with { Outcome = outcome, Tree = again.App.Items?.SnapshotIndex, Frame = again.Frame?.Sequence },
+                movement);
             result = result with
             {
                 Current = again, Target = located, Moved = outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused
@@ -1406,8 +1409,15 @@ public sealed partial class AndroidInteractionExploration
 
     private static AndroidMapStep Step(string purpose, string method, string answer, AndroidScrollOutcome outcome,
         AndroidScrollMovement movement, AndroidInteractionSnapshot after, bool settled) =>
-        new(purpose, method, answer, outcome, movement.ShiftX, movement.ShiftY, movement.Matched, movement.Arrived,
-            after.App.Items?.SnapshotIndex, after.Frame?.Sequence, settled);
+        Measured(new(purpose, method, answer, outcome, 0, 0, 0, 0, after.App.Items?.SnapshotIndex, after.Frame?.Sequence, settled),
+            movement);
+
+    /// <summary>The step with what the trees showed it move: its shift, the items matched and how, and the items that arrived.</summary>
+    private static AndroidMapStep Measured(AndroidMapStep step, AndroidScrollMovement movement) => step with
+    {
+        ShiftX = movement.ShiftX, ShiftY = movement.ShiftY, Matched = movement.Matched, Arrived = movement.Arrived,
+        ByPosition = movement.ByPosition
+    };
 
     private static AndroidScrollTarget? Retarget(AndroidInteractionSnapshot snapshot, AndroidScrollTarget target) =>
         snapshot.App.Items?.Nodes is { } nodes && AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is { } node ?

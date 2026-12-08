@@ -151,6 +151,92 @@ public sealed class AndroidScrollContainersTests
         Assert.True(movement.Moved);
     }
 
+    // Five labels that come round every 500 pixels, seven rows in view, before and after a step of 400 pixels up: Blue
+    // and Green are unique on each side but are other items after the step.
+    private static readonly (string, int)[] BeforeLoop =
+        [("Red", 100), ("Orange", 200), ("Yellow", 300), ("Green", 400), ("Blue", 500), ("Red", 600), ("Orange", 700)];
+    private static readonly (string, int)[] AfterLoop =
+        [("Blue", 100), ("Red", 200), ("Orange", 300), ("Yellow", 400), ("Green", 500), ("Blue", 600), ("Red", 700)];
+
+    [Fact]
+    public void ItemsWhoseLabelsComeRoundAreMatchedByAndroidsItemPositions()
+    {
+        var before = Placed(List(BeforeLoop), 0, 1, 2, 3, 4, 5, 6);
+        var after = Placed(List(AfterLoop), 4, 5, 6, 7, 8, 9, 10);
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+        var byWords = AndroidScrollMovement.Compare(List(BeforeLoop), List(AfterLoop), AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((3, 3, -400, true), (movement.Matched, movement.Agreeing, movement.ShiftY, movement.ByPosition));
+        Assert.True(movement.Moved);
+        // By words alone the unique labels pair the wrong items, 500 pixels from where they are.
+        Assert.Equal((2, 100, false), (byWords.Matched, byWords.ShiftY, byWords.ByPosition));
+    }
+
+    [Fact]
+    public void PositionsThatTwoItemsShareAreNotTrusted()
+    {
+        // Picture cards with no words, every one given position 0: the position cannot say which card is which.
+        static AndroidTreeNode[] Cards(params int[] tops) =>
+            Placed([.. List(tops.Select(top => ("", top)).ToArray()).Select(node => node.Parent == 1 ? node with { Text = null } : node)],
+                [.. tops.Select(_ => 0)]);
+        var before = Cards(100, 200);
+        var after = Cards(150, 250);
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((0, false), (movement.Matched, movement.ByPosition));
+        Assert.False(movement.Moved);
+    }
+
+    [Fact]
+    public void PositionsThatStayWithTheirPlaceOnScreenAreNotTrusted()
+    {
+        // The app numbers its rows on screen, not its items: the same position has other words after the step.
+        var before = Placed(List(("Alpha", 200), ("Beta", 300), ("Gamma", 400), ("Delta", 500)), 0, 1, 2, 3);
+        var after = Placed(List(("Beta", 200), ("Gamma", 300), ("Delta", 400), ("Epsilon", 500)), 0, 1, 2, 3);
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((3, -100, false), (movement.Matched, movement.ShiftY, movement.ByPosition));
+        Assert.True(movement.Moved);
+    }
+
+    [Fact]
+    public void PositionsOfItemsInsideTheContainersItemsDoNotCount()
+    {
+        // Each row holds a part with a position of its own, in a collection of the row's, numbered the same on both
+        // sides, and no words to show it is another part after the step.
+        static AndroidTreeNode[] WithParts(AndroidTreeNode[] nodes) =>
+        [
+            .. nodes,
+            .. nodes.Where(node => node.Parent == 1).Select((row, place) => Node(nodes.Length + place, row.Index,
+                new(10, row.Bounds.Top + 10, 40, row.Bounds.Top + 40)) with { CollectionItemInfo = new(place, 1, 0, 1, false, null, null) })
+        ];
+        var before = WithParts(List(("Alpha", 200), ("Beta", 300), ("Gamma", 400), ("Delta", 500)));
+        var after = WithParts(List(("Beta", 200), ("Gamma", 300), ("Delta", 400), ("Epsilon", 500)));
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((3, -100, false), (movement.Matched, movement.ShiftY, movement.ByPosition));
+    }
+
+    [Fact]
+    public void ItemsWithNoWordsAreMatchedByTheirPositionsAndOneCutByTheContainerIsLeftOut()
+    {
+        // Two picture cards with no words; after the step the first is cut by the container's top.
+        static AndroidTreeNode[] Cards(params int[] tops) =>
+            Placed([.. List(tops.Select(top => ("", top)).ToArray()).Select(node => node.Parent == 1 ? node with { Text = null } : node)],
+                0, 1);
+        var before = Cards(100, 150);
+        var after = Cards(100, 120).Select(node => node.Index == 2 ? node with { Bounds = new(0, 100, 300, 120) } : node).ToArray();
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((1, -30, true), (movement.Matched, movement.ShiftY, movement.ByPosition));
+        Assert.True(movement.Moved);
+    }
+
     [Theory]
     [InlineData("accepted", true, null, "Scrolled")]
     [InlineData("refused", true, null, "MovedThoughRefused")]
@@ -248,6 +334,10 @@ public sealed class AndroidScrollContainersTests
         },
         Node(9, 2, new(0, 0, 0, 0)) with { ClassName = "android.widget.ScrollView", Scrollable = true, VisibleToUser = false },
     ];
+
+    // The list's rows given Android's item positions, in the order given: rows down the list, column 0.
+    private static AndroidTreeNode[] Placed(AndroidTreeNode[] nodes, params int[] rows) =>
+        [.. nodes.Select(node => node.Parent == 1 ? node with { CollectionItemInfo = new(rows[node.Index - 2], 1, 0, 1, false, null, null) } : node)];
 
     // A list at 100 to 900 with rows of text 50 pixels tall at the tops given.
     private static AndroidTreeNode[] List(params (string Text, int Top)[] rows) =>

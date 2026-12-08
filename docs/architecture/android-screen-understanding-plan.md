@@ -2599,6 +2599,87 @@ to 2 minutes, so the fixed 4 s could be too short (Android's
   30 s wait at 5 s and the report says so. Each was checked to fail
   with its rule broken (observation from mutation runs).
 
+### Run 221800 at b5683db (2026-12-07)
+
+A run on the fixture's looping list: cards in seven colours that come
+round, about 236 pixels each, so each label is in view twice on one
+screen. Android gave the list 2,147,483,647 rows and gave each card its
+row as its item position. Mapping took one step forward and then sent
+58 slow drags back to the start until it was stopped by hand. What the
+recording showed (observation from Android's events and trees, each
+card followed by its item position, unless marked):
+
+- **The step forward was measured against the wrong cards.** The
+  report said 3 matched items shifted 362 pixels up; the list moved
+  2014. Red, Orange, Yellow and Green were each in view twice on one
+  side of the step, so the movement check left them out, as it leaves
+  out any words two items share. Blue, Indigo and Violet were each in
+  view once on both sides, and each was paired with the card of that
+  colour seven rows on: Blue at row 4 before, at row 11 after. 2014
+  less one round of seven cards, 1652, is 362.
+- **The way back never came near the start.** Each measured drag aimed
+  at the start's cards one round on, so the recorder took itself to be
+  about 147 pixels from the start while the cards in view were rows 4
+  to 17, never row 0. One tree showed row 7 at the top, which looks
+  just like the start one round down; had the drags settled there, the
+  way back would have been taken as reaching the start.
+- **Drags move further than sent.** By the item positions, a drag of
+  362 pixels moved the list 509, one of 265 moved it 410 and one of 557
+  moved it 704: about 147 pixels more each time, except where a drag
+  reached the list's edge in earlier runs. That the list goes on
+  moving after the finger lifts, as in a fling, is an inference, not
+  checked.
+- **The no-progress guard did not end the way back** (checked in
+  `ApproachAsync`): a drag away from the start first, to leave room,
+  is not judged for progress, and the next drag is judged against the
+  distance after it, so drags that alternate always look like progress.
+- **Only drags that fall short are learnt from** (checked in
+  `ApproachAsync`): the extra distance learnt is what a drag fell short
+  by, never what it went past by.
+- **The report lost why mapping forward ended** (checked in
+  `MapAsync`): all seven labels were in view on the first screen, so
+  the one step forward brought nothing new and mapping forward ended,
+  but the stop by hand on the way back replaced that end, and the
+  report said the screen was partly mapped after one segment.
+
+One fix was built as a general rule (2026-12-07):
+
+- **Items are matched by Android's item positions where they can be
+  trusted.** The movement check pairs the container's own children by
+  the row and column Android gives each of them, rather than by their
+  words, so an item whose label comes round again cannot be taken for
+  another. The positions are not trusted, and items are matched by
+  their words as before, when no child with a position is in view whole
+  on both sides, when two children on one side give the same position,
+  or when a child at the same position has other words after the step
+  than before, as when an app numbers its rows on screen rather than
+  its items. Only the container's own children count: a position
+  belongs to the collection its item is in, so one on a part inside a
+  card belongs to another collection. Items matched by position need no
+  words of their own, so a card that is only a picture is matched too.
+  Every measurement mapping makes goes through this check: a step's
+  shift, the distance to the start on the way back, and the return to
+  the screen as first seen. Each step's line in the report says when
+  its items were matched by Android's item positions
+  (`AndroidScrollContainers.cs`, `AndroidScreenMapping.cs`).
+- **Limits.** A list that gives no item positions is still matched by
+  words, so labels that come round can still pair the wrong items
+  there. Positions the app gets wrong in a way the three tests above do
+  not show are trusted. The other findings of this run are not fixed.
+  Not yet tested on a phone.
+- **Tests.** Unit tests give seven cards in five colours a step of 400
+  pixels and check that the positions give 400 where words give 100 the
+  other way; that positions two cards share, positions that stay with
+  their place on screen, and positions on parts inside the cards are
+  not trusted; and that cards with no words are matched by position,
+  with one cut by the container's edge left out. A mapping test has a
+  list whose five labels come round every 250 pixels take scroll
+  actions of 300, and checks the step is measured as 300 by position,
+  the drags back are measured by position too, and the list ends at
+  its true start; without positions the same list ends a round of
+  labels from it, taken as back at the start. Each rule was checked to
+  fail with it broken (observation from mutation runs).
+
 ### Fixture
 
 A Long Screen Fixture with:

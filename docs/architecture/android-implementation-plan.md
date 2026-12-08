@@ -1298,6 +1298,9 @@ slice's full test goes into a validation plan,
   mapping stops and the screen is brought back to how it was first
   seen, by measured drags or steps, or the report says why not
   (`AndroidScreenMapping.cs`).
+  After phone run 221800, a step's movement is measured by Android's
+  item positions where they can be trusted, rather than by words that
+  can come round again in a looping list (`AndroidScrollContainers.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

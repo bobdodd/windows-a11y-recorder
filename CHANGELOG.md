@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fix after run 221800
+
+- The movement check pairs a scrolling container's own children by the
+  row and column Android gives each of them, rather than by their
+  words, so in a list whose labels come round again on one screen an
+  item is not taken for another with the same words. Positions two
+  children share, positions that have other words at the same place
+  after a step, and positions on parts inside the children are not
+  trusted, and words are used as before. A step's line in the mapping
+  report says when its items were matched by Android's item positions.
+
 ### Stage 3: fix from a phone run on a real app
 
 - A scrolling container that Android lists in another place among its

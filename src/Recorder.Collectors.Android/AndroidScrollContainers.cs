@@ -262,11 +262,20 @@ internal static class AndroidScrollContainers
 /// Android's answer to the action is not part of it.
 /// </summary>
 /// <param name="Found">False when the container itself could not be found again after the step.</param>
-/// <param name="Matched">Items with words of their own, unique on both sides, found before and after, wholly inside the container both times.</param>
+/// <param name="Matched">
+/// Items found before and after, wholly inside the container and the same size both times: matched by Android's item
+/// positions where <paramref name="ByPosition"/>, otherwise items with words of their own, unique on both sides.
+/// </param>
 /// <param name="Agreeing">Matched items that moved by the shift, give or take 2 pixels.</param>
 /// <param name="Arrived">Items with words of their own after the step that were not there before.</param>
 /// <param name="Left">Items with words of their own before the step that are gone after it.</param>
-internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreeing, int ShiftX, int ShiftY, int Arrived, int Left)
+/// <param name="ByPosition">
+/// True when the items were matched by the row and column Android gives each of the container's items, not by their
+/// words: words repeat, as in a list whose labels come round again, and a label unique on each side can still be two
+/// different items.
+/// </param>
+internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreeing, int ShiftX, int ShiftY, int Arrived, int Left,
+    bool ByPosition = false)
 {
     /// <summary>The matched items moved together, by more than a pixel.</summary>
     public bool Shifted => Agreeing > 0 && Agreeing * 2 >= Matched && (Math.Abs(ShiftX) > 1 || Math.Abs(ShiftY) > 1);
@@ -290,13 +299,11 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         }
         var earlier = Items(before, first);
         var later = Items(after, second);
-        var pairs = earlier.Where(entry => later.ContainsKey(entry.Key))
-            .Select(entry => (Before: entry.Value, After: later[entry.Key]))
-            .Where(pair => Inside(pair.Before.Bounds, first.Bounds) && Inside(pair.After.Bounds, second.Bounds) &&
-                Height(pair.Before.Bounds) == Height(pair.After.Bounds) && Width(pair.Before.Bounds) == Width(pair.After.Bounds))
-            .ToArray();
         var arrived = later.Keys.Count(key => !earlier.ContainsKey(key));
         var left = earlier.Keys.Count(key => !later.ContainsKey(key));
+        var byPosition = Placed(before, first, after, second);
+        var pairs = byPosition ?? Whole(earlier.Where(entry => later.ContainsKey(entry.Key))
+            .Select(entry => (Before: entry.Value, After: later[entry.Key])), first, second);
         if (pairs.Length == 0)
         {
             return new(true, 0, 0, 0, 0, arrived, left);
@@ -305,8 +312,60 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         var shiftY = Median(pairs.Select(pair => pair.After.Bounds.Top - pair.Before.Bounds.Top));
         var agreeing = pairs.Count(pair => Math.Abs(pair.After.Bounds.Left - pair.Before.Bounds.Left - shiftX) <= 2 &&
             Math.Abs(pair.After.Bounds.Top - pair.Before.Bounds.Top - shiftY) <= 2);
-        return new(true, pairs.Length, agreeing, shiftX, shiftY, arrived, left);
+        return new(true, pairs.Length, agreeing, shiftX, shiftY, arrived, left, byPosition is not null);
     }
+
+    /// <summary>
+    /// The container's items paired by the row and column Android gives each of them, or null when the positions cannot
+    /// be trusted to follow the items: no item with a position is in view whole on both sides, two items on one side give
+    /// the same position, or an item at the same position has other words after than before, as when an app numbers the
+    /// rows on screen rather than the items. Only the container's own children count; a position belongs to the
+    /// collection the item is in, and an item inside one of the container's items belongs to another.
+    /// </summary>
+    private static (AndroidTreeNode Before, AndroidTreeNode After)[]? Placed(IReadOnlyList<AndroidTreeNode> before,
+        AndroidTreeNode first, IReadOnlyList<AndroidTreeNode> after, AndroidTreeNode second)
+    {
+        if (Positions(before, first) is not { } earlier || Positions(after, second) is not { } later)
+        {
+            return null;
+        }
+        var pairs = earlier.Where(entry => later.ContainsKey(entry.Key))
+            .Select(entry => (Before: entry.Value, After: later[entry.Key])).ToArray();
+        if (pairs.Any(pair => Said(pair.Before) is { } said && Said(pair.After) is { } now && said != now))
+        {
+            return null;
+        }
+        var whole = Whole(pairs, first, second);
+        return whole.Length > 0 ? whole : null;
+    }
+
+    /// <summary>The container's children in view by their position, or null when two give the same one.</summary>
+    private static Dictionary<(int Row, int Column), AndroidTreeNode>? Positions(IReadOnlyList<AndroidTreeNode> nodes,
+        AndroidTreeNode container)
+    {
+        var placed = new Dictionary<(int Row, int Column), AndroidTreeNode>();
+        foreach (var node in nodes)
+        {
+            if (node.Parent == container.Index && node.VisibleToUser && node.CollectionItemInfo is { } place &&
+                !placed.TryAdd((place.RowIndex, place.ColumnIndex), node))
+            {
+                return null;
+            }
+        }
+        return placed;
+    }
+
+    // An item's words, or null when it has none of its own, as a card whose words are in its children.
+    private static (string?, string?)? Said(AndroidTreeNode node) =>
+        string.IsNullOrWhiteSpace(node.Text) && string.IsNullOrWhiteSpace(node.ContentDescription) ? null :
+            (node.Text, node.ContentDescription);
+
+    // The pairs whose items are wholly inside the container on both sides and the same size both times.
+    private static (AndroidTreeNode Before, AndroidTreeNode After)[] Whole(
+        IEnumerable<(AndroidTreeNode Before, AndroidTreeNode After)> pairs, AndroidTreeNode first, AndroidTreeNode second) =>
+        pairs.Where(pair => Inside(pair.Before.Bounds, first.Bounds) && Inside(pair.After.Bounds, second.Bounds) &&
+                Height(pair.Before.Bounds) == Height(pair.After.Bounds) && Width(pair.Before.Bounds) == Width(pair.After.Bounds))
+            .ToArray();
 
     /// <summary>
     /// Every item with words of its own wholly inside the container on screen,

@@ -82,6 +82,28 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task AListWhoseLabelsRepeatOnOneScreenIsMeasuredByItsItemPositionsAndMappedBackToItsTrueStart()
+    {
+        // Five labels come round every 250 pixels and a scroll action moves 300, so a label unique on each side of the
+        // step is two different items 250 pixels apart; Android's item positions say which item is which.
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true, ActionStep = 300 };
+
+        var (map, current) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        var forward = Assert.Single(map.Steps, step => step.Purpose == "forward");
+        Assert.Equal((0, -300, true), (forward.ShiftX, forward.ShiftY, forward.ByPosition));
+        Assert.Contains(map.Lines(), line => line.Contains("1 item matched by Android's item positions shifted 300 pixels up.",
+            StringComparison.Ordinal));
+        // The drags back to the start are measured by the positions too.
+        Assert.Contains(map.Steps, step => step.Method.Contains("drag", StringComparison.Ordinal));
+        Assert.All(map.Steps.Where(step => step.Matched > 0), step => Assert.True(step.ByPosition));
+        Assert.True(map.BackAtStart);
+        Assert.Equal(0, list.Offset);
+        Assert.Contains("Item 1", Texts(current));
+    }
+
+    [Fact]
     public async Task AScreenFirstSeenPartWayDownIsMappedFromItsStart()
     {
         var list = new ScrollingList(items: 30) { Offset = 760 };
@@ -220,6 +242,18 @@ public sealed partial class AndroidInteractionExplorationTests
         var step = new AndroidMapStep("forward", "scroll action forward", "accepted", AndroidScrollOutcome.Scrolled,
             shiftX, shiftY, matched, arrived, 4, 5, true);
         var map = new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the main scrolling container (ScrollView)", [], [step]);
+
+        Assert.Contains(expected, Assert.Single(map.Lines()));
+    }
+
+    [Theory]
+    [InlineData(1, "The content moved: 1 item matched by Android's item positions shifted 300 pixels up.")]
+    [InlineData(3, "The content moved: 3 items matched by Android's item positions shifted 300 pixels up.")]
+    public void AStepSaysWhenItsItemsWereMatchedByAndroidsItemPositions(int matched, string expected)
+    {
+        var step = new AndroidMapStep("forward", "scroll action forward", "accepted", AndroidScrollOutcome.Scrolled,
+            0, -300, matched, 0, 4, 5, true) { ByPosition = true };
+        var map = new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the main scrolling container (ListView)", [], [step]);
 
         Assert.Contains(expected, Assert.Single(map.Lines()));
     }
@@ -1561,6 +1595,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, each item gives its place in the list in Android's collection item information.</summary>
         internal bool ItemPositions { get; init; }
 
+        /// <summary>
+        /// How far a scroll action moves the list, in pixels; null for the list's height. Less leaves part of the last
+        /// view in view, as a list view does when it scrolls by its height less its padding.
+        /// </summary>
+        internal int? ActionStep { get; init; }
+
         /// <summary>When true, the list can no longer be scrolled: the action is refused and a drag does not move it.</summary>
         internal bool Stuck { get; set; }
 
@@ -1775,7 +1815,8 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 return Reply("accepted");
             }
-            var to = Math.Clamp(Offset + (action == AndroidScrollAction.Forward ? Length : -Length), 0, End);
+            var step = ActionStep ?? Length;
+            var to = Math.Clamp(Offset + (action == AndroidScrollAction.Forward ? step : -step), 0, End);
             if (to == Offset)
             {
                 return Reply("refused");
