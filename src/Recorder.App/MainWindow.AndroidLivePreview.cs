@@ -84,6 +84,27 @@ public partial class MainWindow
         window.Show();
     }
 
+    /// <summary>
+    /// The project's longest toast wait before a direct tap; with no project, or when the project's settings cannot be
+    /// read, the default.
+    /// </summary>
+    private async Task<TimeSpan?> ToastWaitCapAsync(CancellationToken cancellation)
+    {
+        var project = _androidInvestigationProject;
+        var catalog = AnalysisCatalogOrNull;
+        try
+        {
+            var models = project is { } id && catalog is not null
+                ? await catalog.ProjectModelsAsync(id, cancellation).ConfigureAwait(false) : null;
+            return TimeSpan.FromSeconds(models?.LiveToastWaitCap ?? ProjectModels.DefaultLiveToastWaitCap);
+        }
+        catch (Exception ex) when (!cancellation.IsCancellationRequested &&
+            ex is Npgsql.NpgsqlException or System.IO.IOException or InvalidOperationException or TimeoutException)
+        {
+            return TimeSpan.FromSeconds(ProjectModels.DefaultLiveToastWaitCap);
+        }
+    }
+
     private Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)> InvestigationVisionProfileAsync(
         CancellationToken cancellation)
     {

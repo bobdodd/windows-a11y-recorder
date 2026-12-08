@@ -600,6 +600,17 @@ internal sealed class AndroidQuietWatch
     internal static bool IsToast(AndroidAccessibilityEvent entry) =>
         entry.EventTypeName == AndroidTalkBackSignals.Notification && entry.ClassName?.Contains("Toast", StringComparison.Ordinal) == true;
 
+    /// <summary>The class name Android's own toasts give their notification event.</summary>
+    internal const string AndroidToastClass = "android.widget.Toast";
+
+    /// <summary>
+    /// A notification event with the class name Android's own toasts give it. Only these are taken to follow Android's
+    /// toast queue and times; an app's own toast-like message can send a notification event with any class name, and an
+    /// app can give its own event this name too, so the name is the evidence, not proof.
+    /// </summary>
+    internal static bool IsAndroidToast(AndroidAccessibilityEvent entry) =>
+        entry.EventTypeName == AndroidTalkBackSignals.Notification && entry.ClassName == AndroidToastClass;
+
     private static bool Mine(AndroidAccessibilityEvent entry, AndroidInteractionSnapshot start) =>
         entry.EventTypeName == AndroidTalkBackSignals.ContentChanged && entry.WindowId == start.App.Window.Id &&
         entry.PackageName == start.PackageName;
@@ -1301,79 +1312,156 @@ public sealed partial class AndroidInteractionExploration
             AndroidQuietWatch.IsToast(entry) && entry.ReceivedPhoneNanoseconds >= started &&
             entry.ReceivedPhoneNanoseconds - started <= 4_000_000_000);
 
-    /// <summary>
-    /// How long an app's toast can stay on screen: Android's longer toast duration, 3.5 s, and about 0.5 s for it to
-    /// come and go.
-    /// </summary>
-    internal const long ToastShownNanoseconds = 4_000_000_000;
+    /// <summary>Android's longer toast duration, 3.5 s.</summary>
+    internal const long LongToastNanoseconds = 3_500_000_000;
+
+    /// <summary>About the time a toast takes to come and go.</summary>
+    internal const long ToastFadeNanoseconds = 500_000_000;
+
+    /// <summary>The phone setting Android uses to keep toasts on screen longer.</summary>
+    internal const string MessageTimeoutSetting = "secure/accessibility_non_interactive_ui_timeout_ms";
+
+    /// <summary>How long an Android toast can stay on screen on this phone, and a sentence saying where that came from.</summary>
+    internal readonly record struct ToastTime(long Nanoseconds, string Basis)
+    {
+        public string Seconds => AndroidInteractionExploration.Seconds(Nanoseconds);
+    }
+
+    internal static string Seconds(long nanoseconds) =>
+        (nanoseconds / 1e9).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// The app's last toast shown less than <see cref="ToastShownNanoseconds"/> before <paramref name="toast"/>, or
-    /// null. Android shows an app's toasts one at a time and holds the next until the one shown has gone, so a toast
-    /// that follows another this closely may have waited for it and come from earlier input.
+    /// How long an Android toast can stay on screen: the longer of Android's longer toast duration, 3.5 s, and the
+    /// phone's "Time to take action" setting for messages, which Android uses for a toast when it is longer, and about
+    /// 0.5 s for the toast to come and go. When the setting was not read, or is not a time, 4 s is used and the sentence
+    /// says that a toast the setting keeps longer is not allowed for.
     /// </summary>
-    private AndroidAccessibilityEvent? ToastShownBefore(AndroidAccessibilityEvent? toast) =>
-        toast is null ? null : _signals.ChangesAfter(0).Events.LastOrDefault(entry => entry.PackageName == toast.PackageName &&
-            AndroidQuietWatch.IsToast(entry) && entry.Index < toast.Index &&
-            toast.ReceivedPhoneNanoseconds - entry.ReceivedPhoneNanoseconds < ToastShownNanoseconds);
+    internal static ToastTime ToastTimeOf(bool read, string? value)
+    {
+        const long fallback = LongToastNanoseconds + ToastFadeNanoseconds;
+        var fallbackWords = $"so Android's toasts were taken to stay up to {Seconds(fallback)} s: its longer toast time, 3.5 s, and " +
+            "about 0.5 s to come and go. A toast that setting keeps on screen longer is not allowed for.";
+        if (!read)
+        {
+            return new(fallback, $"The phone's Time to take action setting ({MessageTimeoutSetting}) was not read, {fallbackWords}");
+        }
+        if (value is null || value.Trim() == "0")
+        {
+            return new(fallback, $"Android's toasts were taken to stay up to {Seconds(fallback)} s: the phone's Time to take action " +
+                $"setting ({MessageTimeoutSetting}) is {(value is null ? "not set" : "0, the default")}, so a toast stays for its own " +
+                "time, at most 3.5 s, and about 0.5 s is allowed for it to come and go (observation from the phone's settings).");
+        }
+        if (!long.TryParse(value.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var milliseconds) || milliseconds > long.MaxValue / 2_000_000)
+        {
+            return new(fallback, $"The phone's Time to take action setting ({MessageTimeoutSetting}) is \"{value}\", not a time in " +
+                $"milliseconds, {fallbackWords}");
+        }
+        var setting = milliseconds * 1_000_000;
+        var shown = Math.Max(LongToastNanoseconds, setting) + ToastFadeNanoseconds;
+        return new(shown, $"Android's toasts were taken to stay up to {Seconds(shown)} s: the phone's Time to take action setting " +
+            $"({MessageTimeoutSetting}) is {Seconds(setting)} s, Android keeps a toast on screen for the longer of that and the " +
+            "toast's own time, at most 3.5 s, and about 0.5 s is allowed for it to come and go (observation from the phone's " +
+            "settings).");
+    }
+
+    /// <summary>The toast time from the phone's setting as last read, or 4 s when it is not read.</summary>
+    private ToastTime ReadToastTime()
+    {
+        var (read, value) = _messageTimeout?.Invoke() ?? (false, null);
+        return ToastTimeOf(read, value);
+    }
 
     /// <summary>
-    /// Before a direct tap, waits with no input until the app's latest toast has had time to go
-    /// (<see cref="ToastShownNanoseconds"/> after it was shown), so that a toast the tap brings is shown at once and can be
-    /// tied to it. Android shows an app's toasts one at a time and holds the next until the one shown has gone, and a
-    /// toast's window is not in Android's window list, so the time it was shown is the only sign of when it has gone. A
-    /// toast shown during the wait is waited for too, while the app's toasts after event <paramref name="fromIndex"/> are
-    /// no more than the <paramref name="taps"/> sent since then, as toasts held back from those taps are. More toasts than
-    /// taps show that the app shows toasts without input, which waiting cannot tell from a tap's own: Unexplained is then
-    /// true and the wait ends.
+    /// The app's last Android toast shown less than the toast time before <paramref name="toast"/>, or null. Android
+    /// shows an app's toasts one at a time and holds the next until the one shown has gone, so a toast that follows
+    /// another this closely may have waited for it and come from earlier input. Only Android's own toasts are judged so:
+    /// another class's queue and times are not known.
     /// </summary>
-    private async Task<(bool Waited, bool Unexplained)> ToastGoneAsync(string package, long fromIndex, int taps, CancellationToken token)
+    private AndroidAccessibilityEvent? ToastShownBefore(AndroidAccessibilityEvent? toast, ToastTime time) =>
+        toast is null || !AndroidQuietWatch.IsAndroidToast(toast) ? null : _signals.ChangesAfter(0).Events.LastOrDefault(entry =>
+            entry.PackageName == toast.PackageName && AndroidQuietWatch.IsAndroidToast(entry) && entry.Index < toast.Index &&
+            toast.ReceivedPhoneNanoseconds - entry.ReceivedPhoneNanoseconds < time.Nanoseconds);
+
+    /// <summary>
+    /// Before a direct tap, waits with no input until the app's latest Android toast has had time to go (the toast time
+    /// after it was shown), so that a toast the tap brings is shown at once and can be tied to it. Android shows an app's
+    /// toasts one at a time and holds the next until the one shown has gone, and a toast's window is not in Android's
+    /// window list, so the time it was shown is the only sign of when it has gone. A toast shown during the wait is
+    /// waited for too, while the app's Android toasts after event <paramref name="fromIndex"/> are no more than the
+    /// <paramref name="taps"/> sent since then, as toasts held back from those taps are. More toasts than taps show that
+    /// the app shows toasts without input, which waiting cannot tell from a tap's own: Unexplained is then true and the
+    /// wait ends. Notification events of other classes are not waited for, as their queue and times are not known. A
+    /// wait that would pass <paramref name="cap"/> in all waits for the cap and ends with Capped true, so the tap is sent.
+    /// </summary>
+    private async Task<(bool Waited, bool Capped, bool Unexplained)> ToastGoneAsync(string package, long fromIndex, int taps,
+        ToastTime time, TimeSpan? cap, CancellationToken token)
     {
         var waited = false;
+        long spent = 0;
         long? waitedFor = null;
         while (true)
         {
             var events = _signals.ChangesAfter(0).Events;
-            var toasts = events.Where(entry => entry.PackageName == package && AndroidQuietWatch.IsToast(entry)).ToArray();
+            var toasts = events.Where(entry => entry.PackageName == package && AndroidQuietWatch.IsAndroidToast(entry)).ToArray();
             if (toasts.Count(entry => entry.Index > fromIndex) > taps)
             {
-                return (waited, true);
+                return (waited, false, true);
             }
             // Each further wait needs a toast not waited for already, so the wait ends when no new toast comes.
             if (toasts.LastOrDefault() is not { } last || last.Index == waitedFor)
             {
-                return (waited, false);
+                return (waited, false, false);
             }
             var now = Math.Max(PhoneNow(), events.Max(entry => entry.ReceivedPhoneNanoseconds));
-            var left = Math.Min(ToastShownNanoseconds, last.ReceivedPhoneNanoseconds + ToastShownNanoseconds - now);
+            var left = Math.Min(time.Nanoseconds, last.ReceivedPhoneNanoseconds + time.Nanoseconds - now);
             if (left <= 0)
             {
-                return (waited, false);
+                return (waited, false, false);
+            }
+            if (cap is { } most && left > most.Ticks * 100 - spent)
+            {
+                var room = most.Ticks * 100 - spent;
+                if (room > 0)
+                {
+                    await _toastWait(TimeSpan.FromTicks(room / 100), token).ConfigureAwait(false);
+                }
+                return (waited || room > 0, true, false);
             }
             waitedFor = last.Index;
             waited = true;
+            spent += left;
             await _toastWait(TimeSpan.FromTicks(left / 100), token).ConfigureAwait(false);
         }
     }
 
     /// <summary>
-    /// A sentence for a toast from the app that followed a tap within its response time, or empty. When another toast
-    /// from the app was shown just before it, the toast is reported without being tied to the tap.
+    /// A sentence for a toast from the app that followed a tap within its response time, or empty. When another Android
+    /// toast from the app was shown less than the toast time before it, the toast is reported without being tied to the
+    /// tap. A notification event of another class is reported with its class, and Android's toast queue and times are
+    /// not applied to it.
     /// </summary>
-    private static string ToastNote(AndroidAccessibilityEvent? toast, AndroidAccessibilityEvent? earlier)
+    private static string ToastNote(AndroidAccessibilityEvent? toast, AndroidAccessibilityEvent? earlier, ToastTime time)
     {
         if (toast is null)
         {
             return "";
         }
         var words = $"\"{string.Join(" ", toast.Text).Trim()}\" (event {toast.Index})";
+        if (!AndroidQuietWatch.IsAndroidToast(toast))
+        {
+            return $" A message from the app followed the tap: {words}, a notification event of class {toast.ClassName}. That is " +
+                $"not the class Android's own toasts give, {AndroidQuietWatch.AndroidToastClass}, so it may be the app's own " +
+                "message, and Android's toast queue and times are not known to apply to it: it was not waited for, or judged " +
+                "against earlier messages (observation from the event's class).";
+        }
         if (earlier is null)
         {
             return $" A toast from the app followed the tap: {words}.";
         }
-        var gap = (toast.ReceivedPhoneNanoseconds - earlier.ReceivedPhoneNanoseconds) / 1e9;
+        var gap = Seconds(toast.ReceivedPhoneNanoseconds - earlier.ReceivedPhoneNanoseconds);
         return $" A toast from the app was shown after the tap: {words}. The app had shown another toast " +
-            $"{gap.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} s before it (event {earlier.Index}), and " +
+            $"{gap} s before it (event {earlier.Index}), less than the {time.Seconds} s an Android toast can stay on this phone, and " +
             "Android shows an app's toasts one at a time, so this one may have waited for that one to go and come from earlier " +
             "input. It is not tied to this tap (inference from the times).";
     }

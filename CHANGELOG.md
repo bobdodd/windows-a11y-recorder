@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: toast fixes after run 182222
+
+- Only notification events with the class name Android's own toasts
+  give, `android.widget.Toast`, are waited for before a direct tap or
+  judged as held back by an earlier toast. Other toast-named events
+  are still reported, with their class, as the app's possible own
+  message, to which Android's toast queue and times are not known to
+  apply.
+- The toast time is taken from the phone: the longer of 3.5 s and its
+  Time to take action setting, and about 0.5 s. The wait and the
+  held-back check use it, and the direct-touch line says which setting
+  value was used, or that it was not read.
+- A new project setting, the longest toast wait (default 121 seconds),
+  caps the wait before a tap. Past it the tap is sent, and the report
+  says so. Migration 0050 adds it to every project.
+
 ### Stage 3: fix from phone run 182222
 
 - Each direct tap waits, with no input, until the app's last toast has

@@ -199,4 +199,11 @@ public sealed class ProjectModelsTests
         Assert.Equal(40, ProjectModels.None.LiveTargetCap);
         Assert.Equal(12_000, ProjectModels.None.LiveAnswerCap);
     }
+
+    [Fact]
+    public void The_longest_toast_wait_starts_at_121_seconds()
+    {
+        // Android's longest Time to take action choice, 2 minutes, and about 0.5 s for a toast to come and go, rounded up.
+        Assert.Equal(121, ProjectModels.None.LiveToastWaitCap);
+    }
 }

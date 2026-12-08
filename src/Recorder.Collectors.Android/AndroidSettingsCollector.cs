@@ -349,6 +349,18 @@ public sealed partial class AndroidSettingsCollector : ICaptureCollector
         }
     }
 
+    /// <summary>
+    /// A recorded setting's value as last read, by its id, "namespace/name": Read is false until it has been read, and
+    /// Value is null for a setting with no value.
+    /// </summary>
+    public (bool Read, string? Value) Current(string id)
+    {
+        lock (_known)
+        {
+            return _known.TryGetValue(id, out var value) ? (true, value) : (false, null);
+        }
+    }
+
     private async Task HandleAsync(ReceivedSettingChange received, CancellationToken cancellation)
     {
         var notice = received.Change;

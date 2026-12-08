@@ -417,6 +417,11 @@ public partial class MainWindow : Window
         var accessibility = new AndroidAccessibilityCollector(serial, companion, companion);
         _androidInteractionExploration = new(screen.LivePreview, trees.LiveTree, accessibility, touch, companion, adb, serial, _talkBack);
         _androidInvestigationProject = project;
+        var settings = new AndroidSettingsCollector(adb, serial, companion, companion);
+        // A toast's time on screen comes from the phone's Time to take action setting as recorded, and the longest wait
+        // for one from the project's settings.
+        _androidInteractionExploration.ConfigureMessageTimeout(() => settings.Current(Recorder.Session.PhoneStatusChecks.MessageTimeoutSetting));
+        _androidInteractionExploration.ConfigureToastWaitCap(ToastWaitCapAsync);
         return
         [
             companion,
@@ -428,7 +433,7 @@ public partial class MainWindow : Window
             new AndroidDeviceCollector(adb, serial, trees),
             trees,
             new AndroidScreenshotCollector(serial, companion, companion),
-            new AndroidSettingsCollector(adb, serial, companion, companion),
+            settings,
             new Recorder.Collectors.Audio.AudioCollector(new Recorder.Collectors.Audio.AudioCaptureOptions(true, false))
         ];
     }

@@ -17,7 +17,8 @@ namespace Recorder.App;
 /// that can do what the use needs. The key is protected for this Windows
 /// user before it is saved, and never shown again. The two caps on a live
 /// screen's model read, the most targets asked for and the longest answer
-/// used, are whole numbers of 1 or more. Every target is at
+/// used, are whole numbers of 1 or more, as is the longest toast wait
+/// before a direct tap, in seconds. Every target is at
 /// least 44 pixels high, and the text wraps rather than scrolling
 /// sideways.
 /// </summary>
@@ -33,6 +34,7 @@ internal sealed class ProjectSettingsWindow : Window
     private readonly SelectableText _keyState;
     private readonly TextBox _targetCap;
     private readonly TextBox _answerCap;
+    private readonly TextBox _toastWaitCap;
     private ProjectModels? _read;
     private ProjectModels? _saved;
 
@@ -97,6 +99,17 @@ internal sealed class ProjectSettingsWindow : Window
         });
         _targetCap = Number("Live screen tar_get cap, the most targets asked of the model:", "Live screen target cap");
         _answerCap = Number("Live screen _answer cap, the longest answer used, in characters:", "Live screen answer cap");
+        page.Children.Add(new SelectableText
+        {
+            Text = "Before each direct tap, Investigate this screen and Explore app wait, with no input, for the app's last Android toast " +
+                "to have time to go, as Android shows an app's toasts one at a time. The time comes from the phone's Time to take action " +
+                "setting, which can keep a toast on screen for up to 2 minutes. The longest toast wait is the most the recorder waits; past " +
+                "it the tap is sent, and a toast after it is not tied to it. " +
+                $"The default is {ProjectModels.DefaultLiveToastWaitCap} seconds, which covers Android's longest choice.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+        _toastWaitCap = Number("Longest toast _wait before a direct tap, in seconds:", "Longest toast wait");
 
         TextBox Number(string label, string name)
         {
@@ -185,8 +198,10 @@ internal sealed class ProjectSettingsWindow : Window
 
         _targetCap.Text = models.LiveTargetCap.ToString(System.Globalization.CultureInfo.CurrentCulture);
         _answerCap.Text = models.LiveAnswerCap.ToString(System.Globalization.CultureInfo.CurrentCulture);
+        _toastWaitCap.Text = models.LiveToastWaitCap.ToString(System.Globalization.CultureInfo.CurrentCulture);
         _targetCap.IsEnabled = true;
         _answerCap.IsEnabled = true;
+        _toastWaitCap.IsEnabled = true;
         _key.IsEnabled = true;
         _keyState.Text = models.ProtectedAnthropicKey is null
             ? "No key is saved for this project. Paste one to use a Claude model."
@@ -215,10 +230,17 @@ internal sealed class ProjectSettingsWindow : Window
             _answerCap.Focus();
             return;
         }
+        if (Cap(_toastWaitCap) is not { } toastWaitCap)
+        {
+            _status.Text = "The longest toast wait must be a whole number of seconds, 1 or more, so nothing was saved.";
+            _toastWaitCap.Focus();
+            return;
+        }
 
         var models = ProjectModels.None with
         {
-            ProtectedAnthropicKey = _read.ProtectedAnthropicKey, LiveTargetCap = targetCap, LiveAnswerCap = answerCap
+            ProtectedAnthropicKey = _read.ProtectedAnthropicKey, LiveTargetCap = targetCap, LiveAnswerCap = answerCap,
+            LiveToastWaitCap = toastWaitCap
         };
         foreach (var (use, box) in _choices)
         {

@@ -268,6 +268,19 @@ add escalation".
   not a whole number of 1 or more. With no project, the defaults are
   used. The status of a read says when the model returned exactly the
   target cap, as the screen may have more targets than were tested.
+- **The longest toast wait.** Added 2026-12-07 at the owner's request
+  after run 182222. Before each direct tap, Investigate this screen and
+  Explore app wait, with no input, for the app's last Android toast to
+  have time to go, as Android shows an app's toasts one at a time. The
+  toast time comes from the phone's Time to take action setting, which
+  can keep a toast on screen for up to 2 minutes. This cap, in seconds,
+  is the longest such wait; past it the tap is sent, and a toast after
+  it is not tied to it. Migration 0050 adds `live_toast_wait_cap` to
+  `projects`, a whole number of 1 or more, starting at 121 for every
+  project: Android's longest choice and about 0.5 s for a toast to come
+  and go, rounded up. The settings window has a box for it below the
+  caps on a live screen's read. With no project, or when the project's
+  settings cannot be read at the start of a pass, the default is used.
 - **In the settings window.** The window has five lists, with a line
   saying how the groups work: report analysis, then each kind's simple
   and complex questions. The lists for complex questions start with

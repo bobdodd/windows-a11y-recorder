@@ -1282,6 +1282,12 @@ slice's full test goes into a validation plan,
   is shown at once and tied to it; the waiting stops when the app
   shows more toasts than the taps sent (`AndroidQuietWatch.cs`,
   `AndroidScreenInvestigation.cs`).
+  Only events with the class name Android's own toasts give,
+  `android.widget.Toast`, are waited for or judged as held back; other
+  toast-named events are reported with their class. The toast time is
+  the longer of 3.5 s and the phone's Time to take action setting, and
+  about 0.5 s, and the project's longest toast wait caps the wait
+  (`AndroidQuietWatch.cs`, `ProjectSettingsWindow.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

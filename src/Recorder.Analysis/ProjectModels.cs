@@ -106,6 +106,18 @@ public sealed record ProjectModels(string? Report, string? TextChecks, string? V
     /// </summary>
     public int LiveAnswerCap { get; init; } = DefaultLiveAnswerCap;
 
+    /// <summary>
+    /// The longest toast wait, in seconds, 121 unless set: Android's longest "Time to take action" choice, 2 minutes,
+    /// and about 0.5 s for a toast to come and go, rounded up.
+    /// </summary>
+    public const int DefaultLiveToastWaitCap = 121;
+
+    /// <summary>
+    /// The longest, in seconds, that Investigate this screen or Explore app waits before a direct tap for the app's last
+    /// toast to go; past it the tap is sent, and a toast after it is not tied to it.
+    /// </summary>
+    public int LiveToastWaitCap { get; init; } = DefaultLiveToastWaitCap;
+
     /// <summary>A cap as a person typed it: a whole number of 1 or more, digit grouping allowed; otherwise null.</summary>
     public static int? ReadCap(string? text, IFormatProvider culture) =>
         int.TryParse(text?.Trim(), System.Globalization.NumberStyles.AllowThousands, culture, out var value) && value > 0 ? value : null;

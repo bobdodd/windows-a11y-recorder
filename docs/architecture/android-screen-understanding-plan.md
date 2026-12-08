@@ -2548,6 +2548,57 @@ One fix was built as a general rule (2026-12-07):
   on for 101 rounds with the guard turned off (observation from
   mutation runs).
 
+The owner then asked how the recorder knew a toast was Android's, as an
+app can show toast-like messages of its own. It did not: the check was
+a class name containing "Toast", and the name is set by whatever sends
+the event. Android's own toasts send their notification event with the
+class name `android.widget.Toast` (Android's `ToastPresenter`), and
+Android keeps a toast on screen for the longer of its own time and the
+phone's "Time to take action" setting
+(`secure/accessibility_non_interactive_ui_timeout_ms`), which can be up
+to 2 minutes, so the fixed 4 s could be too short (Android's
+`NotificationManagerService`). Three fixes were built as general rules
+(2026-12-07):
+
+- **Android's queue only for Android's toasts.** Only a notification
+  event whose class name is exactly `android.widget.Toast` is waited
+  for, counted by the guard, or judged as held back by an earlier
+  toast. Any other notification event with "Toast" in its class name
+  is still reported after a tap, with its class, and the report says
+  it may be the app's own message, so Android's toast queue and times
+  are not known to apply to it (observation from the event's class).
+  An app can give its own event Android's class name too, so the name
+  is the evidence, not proof.
+- **The toast time comes from the phone.** At the start of each
+  direct-touch pass the toast time is taken from the phone's setting as
+  recorded: the longer of 3.5 s and the setting, and about 0.5 s for
+  the toast to come and go. Both the wait and the held-back check use
+  it, and the held-back sentence names it. When the pass waited or
+  judged a toast held back, the direct-touch line says what time was
+  used and from which setting; when the setting was not read, or is not
+  a time, 4 s is used and the line says that a toast the setting keeps
+  longer is not allowed for (`AndroidQuietWatch.cs`,
+  `AndroidSettingsCollector.cs`).
+- **The longest toast wait is a project setting.** The most the
+  recorder waits before a tap for the last toast to go, in seconds,
+  default 121: Android's longest choice and about 0.5 s, rounded up.
+  Past it the tap is sent, a toast after it that comes within the
+  toast time of the earlier one is not tied to it, and the direct-touch
+  line says before how many taps this happened (projects.md, "The
+  project's models"; migration 0050).
+- **Limits.** Toast-like messages that send no notification event,
+  such as a Snackbar or a message drawn by Compose or Flutter, are
+  still not seen as messages. The window change near a toast that is
+  not stopped on still allows 6 s after the toast, which a longer
+  toast time can pass. Not yet tested on a phone.
+- **Tests.** Unit tests check the toast time for each kind of setting
+  value; that messages of another class are reported with their class,
+  never waited for, and not judged held back by an Android toast just
+  before them; that a 10 s setting makes the wait about 10 s
+  and a toast 6 s after another held back; and that a 5 s cap stops a
+  30 s wait at 5 s and the report says so. Each was checked to fail
+  with its rule broken (observation from mutation runs).
+
 ### Fixture
 
 A Long Screen Fixture with:

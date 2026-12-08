@@ -1852,6 +1852,7 @@ public sealed class AnalysisWorkerTests(EmbeddedPostgresFixture fixture) : IClas
         Assert.Equal(ProjectModels.None, await catalog.ProjectModelsAsync(project, Token));
         Assert.Equal(40, (await catalog.ProjectModelsAsync(project, Token))!.LiveTargetCap);
         Assert.Equal(12_000, (await catalog.ProjectModelsAsync(project, Token))!.LiveAnswerCap);
+        Assert.Equal(121, (await catalog.ProjectModelsAsync(project, Token))!.LiveToastWaitCap);
 
         var chosen = new ProjectModels("Claude Opus 5.5", null, "This PC, with images")
         {
@@ -1860,6 +1861,7 @@ public sealed class AnalysisWorkerTests(EmbeddedPostgresFixture fixture) : IClas
             ComplexVisionChecks = "Claude Opus 5.5",
             LiveTargetCap = 75,
             LiveAnswerCap = 30_000,
+            LiveToastWaitCap = 15,
         };
         Assert.True(await catalog.SaveProjectModelsAsync(project, chosen, Token));
         Assert.Equal(chosen, await catalog.ProjectModelsAsync(project, Token));
