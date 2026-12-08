@@ -133,6 +133,12 @@ public sealed record AndroidListFindings
     /// <summary>The words of the item mapped already that a step brought again first, when the list came round.</summary>
     public string? CameRoundAt { get; init; }
 
+    /// <summary>
+    /// True when the list was found to come round by Android's row numbers: a step brought, at positions not mapped before,
+    /// only items whose words were mapped already. False when it came round by the order of its items.
+    /// </summary>
+    public bool CameRoundByPositions { get; init; }
+
     /// <summary>True when the container's items had words in the tree; false for a canvas, web content or images alone.</summary>
     public bool HasWords { get; init; }
 
@@ -165,8 +171,12 @@ public sealed record AndroidListFindings
         lines.AddRange(Growth.Select(growth => $"Growth: {growth} (observation).").ToArray());
         if (CameRoundAt is { } round)
         {
-            lines.Add($"The list came round: a step brought again, in the same order, items mapped already, starting with \"{round}\" " +
-                "(observation from the tree).");
+            lines.Add(CameRoundByPositions ?
+                $"The list came round: a step brought, at positions in the list not mapped before, by Android's row numbers, only items " +
+                    $"whose words were mapped already, starting with \"{round}\" (observation from the tree); that the list goes on " +
+                    "repeating them is inference." :
+                $"The list came round: a step brought again, in the same order, items mapped already, starting with \"{round}\" " +
+                    "(observation from the tree).");
         }
         if (NotAsked is { } reason)
         {
@@ -236,7 +246,7 @@ internal sealed class AndroidListWatch
     internal IReadOnlySet<(int Row, int Column)> Places => _placesUntrusted ? new HashSet<(int Row, int Column)>() : _places;
     internal bool Grew => _growth.Count > 0;
 
-    internal sealed record Finding(int Fresh, int NewKinds, string? CameRound)
+    internal sealed record Finding(int Fresh, int NewKinds, string? CameRound, bool ByPositions = false)
     {
         /// <summary>The step brought new items, every one of a kind mapped already.</summary>
         public bool SameKinds => Fresh > 0 && NewKinds == 0;
@@ -261,7 +271,9 @@ internal sealed class AndroidListWatch
         items = Whole(items);
         var fresh = items.Where(item => !_keys.Contains(item.Key)).ToArray();
         var newKinds = fresh.Select(item => item.Shape).Where(shape => !_shapes.Contains(shape)).Distinct().Count();
-        var finding = new Finding(fresh.Length, newKinds, fresh.Length == 0 ? CameRound(items) : null);
+        var round = fresh.Length == 0 ? CameRound(items) : null;
+        var byPositions = fresh.Length == 0 && round is null ? CameRoundByPositions(items) : null;
+        var finding = new Finding(fresh.Length, newKinds, round ?? byPositions, byPositions is not null);
         if (finding.SameKinds)
         {
             _sameKindSteps++;
@@ -352,10 +364,12 @@ internal sealed class AndroidListWatch
         }
     }
 
-    internal AndroidListFindings Findings(IReadOnlyList<AndroidListAnswer> answers, string? cameRound, string? notAsked) => new()
+    internal AndroidListFindings Findings(IReadOnlyList<AndroidListAnswer> answers, string? cameRound, string? notAsked,
+        bool cameRoundByPositions = false) => new()
     {
         Kinds = _shapes.Count, SameKindSteps = _sameKindSteps, NewKindSteps = _newKindSteps, Growth = _growth.ToArray(),
-        Answers = answers, CameRoundAt = cameRound, HasWords = _hasWords, NotAsked = notAsked
+        Answers = answers, CameRoundAt = cameRound, CameRoundByPositions = cameRound is not null && cameRoundByPositions,
+        HasWords = _hasWords, NotAsked = notAsked
     };
 
     /// <summary>Records every item as seen, cut or whole, in the order first seen; only whole items' shapes are kinds.</summary>
@@ -412,6 +426,25 @@ internal sealed class AndroidListWatch
         var wraps = places.Zip(places.Skip(1)).Count(pair => pair.Second <= pair.First);
         return wraps == 0 || (wraps == 1 && places[^1] < places[0]) ?
             (items[0].Text.Length > 0 ? items[0].Text : items[0].Shape) : null;
+    }
+
+    /// <summary>
+    /// The words of the first item at a position not seen before, when every whole item after the step, all mapped
+    /// already by their words, has a position from Android that can be trusted and at least one is at a position not seen
+    /// before, whole or cut by the edge: the list brought its words again further along, as a list that loops does. Null otherwise,
+    /// as where Android gives no positions, two items in view share one, or a position seen before now has other words,
+    /// or at the end of a list that bounces, where every position was seen already.
+    /// </summary>
+    private string? CameRoundByPositions(IReadOnlyList<AndroidListItem> items)
+    {
+        if (_placesUntrusted || items.Count == 0 || items.Any(item => item.Place is null) ||
+            items.Select(item => item.Place).Distinct().Count() != items.Count ||
+            items.Any(item => _placeWords.TryGetValue(item.Place!.Value, out var words) && words != item.Key))
+        {
+            return null;
+        }
+        var further = items.FirstOrDefault(item => !_places.Contains(item.Place!.Value));
+        return further is null ? null : further.Text.Length > 0 ? further.Text : further.Shape;
     }
 
     /// <summary>

@@ -1193,7 +1193,9 @@ public sealed partial class AndroidInteractionExploration
         }
         catch (OperationCanceledException)
         {
-            status = "Investigation stopped manually. The results below cover what was tested until then.";
+            status = "Investigation stopped manually" + (guardedViewport?.StoppedReturning is { } before ?
+                $" while the recorder was scrolling the mapped list back to the start before {before}, which is setup, not test " +
+                    "evidence" : "") + ". The results below cover what was tested until then.";
         }
         catch (Exception ex) when (ex is IOException or CompanionUnavailableException or ObjectDisposedException)
         {
@@ -2989,6 +2991,12 @@ public sealed partial class AndroidInteractionExploration
         /// <summary>True while the recorder scrolls the list back to the start, which is setup, not test evidence.</summary>
         public bool Returning { get; set; }
 
+        /// <summary>
+        /// What the recorder was scrolling the list back to the start before, in words, when the tester stopped the run
+        /// during that return; null otherwise.
+        /// </summary>
+        public string? StoppedReturning { get; set; }
+
         /// <summary>How testing went on through scrolls of the mapped list and back to its start, in words, for the report.</summary>
         public IReadOnlyList<string> ListNotes => _episode is null ? _listNotes : [.. _listNotes, Episode()];
 
@@ -3803,6 +3811,11 @@ public sealed partial class AndroidInteractionExploration
             viewport.BackAtStart(next, back.Inputs, verified);
             return verified;
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            viewport.StoppedReturning = next;
+            throw;
+        }
         finally
         {
             viewport.Returning = false;
@@ -3866,7 +3879,8 @@ internal sealed record AndroidTestedList(AndroidScrollTarget Target, AndroidScro
 
     /// <summary>
     /// How mapping ended, in words, when it found the list's content repeating: a step that moved it brought nothing new,
-    /// or brought again, in order, items mapped already. Null otherwise.
+    /// brought again, in order, items mapped already, or brought, at positions not mapped before, only words mapped
+    /// already. Null otherwise.
     /// </summary>
     public string? Repeats { get; init; }
 
@@ -3878,6 +3892,8 @@ internal sealed record AndroidTestedList(AndroidScrollTarget Target, AndroidScro
             Repeats = map.End switch
             {
                 AndroidMapEnd.NothingNew => "a step that moved the list brought nothing new",
+                AndroidMapEnd.CameRound when map.List is { CameRoundByPositions: true } =>
+                    "a step brought, at positions in the list not mapped before, only items whose words were mapped already",
                 AndroidMapEnd.CameRound => "a step brought again, in the same order, items mapped already",
                 _ => null,
             }

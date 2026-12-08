@@ -193,6 +193,11 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 AndroidMapEnd.NothingNew => $"Mapped in {count}, stepping {Container} until a step moved its content but brought " +
                     "nothing new into the tree or the picture, as at the end of a list that bounces or of one that comes round to " +
                     "its start (observation from the trees and pictures).",
+                AndroidMapEnd.CameRound when List is { CameRoundByPositions: true } => $"Mapped in {count}, stepping {Container} until a " +
+                    "step brought, at positions in the list not mapped before, by Android's row numbers, only items whose words were " +
+                    $"mapped already{(List.CameRoundAt is { } round ? $", starting with \"{round}\"" : "")}: the list comes round to " +
+                    "items mapped already, so every different item in it was mapped once (observation from the tree; that the list " +
+                    "goes on repeating them is inference).",
                 AndroidMapEnd.CameRound => $"Mapped in {count}, stepping {Container} until a step brought again, in the same order, " +
                     $"items mapped already{(List?.CameRoundAt is { } round ? $", starting with \"{round}\"" : "")}: the list comes round to " +
                     "its start, so every item in it was mapped once (observation from the tree).",
@@ -441,6 +446,7 @@ public sealed partial class AndroidInteractionExploration
         var answers = new List<AndroidListAnswer>();
         var views = new List<AndroidLivePreviewFrame>();
         string? cameRound = null;
+        var cameRoundByPositions = false;
         string? notAsked = null;
         string? shownAtStart = null;
         int? layoutStep = null;
@@ -525,7 +531,8 @@ public sealed partial class AndroidInteractionExploration
                         (current, target) = grown;
                         continue;
                     }
-                    (end, cameRound) = finding.CameRound is { } round ? (AndroidMapEnd.CameRound, round) : (AndroidMapEnd.NothingNew, null);
+                    (end, cameRound, cameRoundByPositions) = finding.CameRound is { } round ?
+                        (AndroidMapEnd.CameRound, round, finding.ByPositions) : (AndroidMapEnd.NothingNew, null, false);
                     break;
                 }
                 seen.UnionWith(words);
@@ -683,7 +690,7 @@ public sealed partial class AndroidInteractionExploration
             return (new(end, described, segments, steps)
             {
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
-                NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
+                NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked, cameRoundByPositions) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
                 LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded
             }, current);
@@ -993,7 +1000,9 @@ public sealed partial class AndroidInteractionExploration
     /// The final approach to a start whose items are in view: slow drags by the distance the items are from where they
     /// were, measured from the tree, each held still before lifting so the list is not flung and moves no further than
     /// the finger. Android takes a touch as a drag only once it has moved a little, and the content follows the finger
-    /// less that distance, so that is learnt from each drag that moved the content and added to the next. A drag too
+    /// less that distance, while some lists carry on a little after the finger lifts, so the difference between how far
+    /// each drag that moved the content was sent and how far the content went, short or past, is learnt from it and
+    /// added to the next, or taken off it when the content went further than sent. A drag too
     /// short to be sure of being taken as a drag, rather than a touch held on an item, is not sent: the list is first
     /// dragged further from the start, then back the whole way. Ends at the start; when the start is further back than
     /// the list's own start and the list shows it is there; when two drags towards the start in a row leave the items no
@@ -1061,7 +1070,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 if (moved != 0 && Math.Sign(moved) == Math.Sign(sent))
                 {
-                    (extra, learnt) = (Math.Max(0, Math.Abs(sent) - Math.Abs(moved)), true);
+                    (extra, learnt) = (Math.Abs(sent) - Math.Abs(moved), true);
                 }
                 continue;
             }
@@ -1076,7 +1085,7 @@ public sealed partial class AndroidInteractionExploration
             }
             if (moved != 0 && Math.Sign(moved) == Math.Sign(sent))
             {
-                (extra, learnt) = (Math.Max(0, Math.Abs(sent) - Math.Abs(moved)), true);
+                (extra, learnt) = (Math.Abs(sent) - Math.Abs(moved), true);
             }
             // Progress is judged against the closest the items have been since the approach began, not against the drag
             // before: drags that go past the start one way and then the other can each come closer than the drag before

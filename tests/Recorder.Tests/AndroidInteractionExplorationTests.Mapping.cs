@@ -81,6 +81,80 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(map.BackAtStart);
     }
 
+    /// <summary>
+    /// Five labels come round every 250 pixels, fewer than one view holds, so a step never brings an item in an order
+    /// not in view before; Android's item positions say the items it brings are further along. Mapping ends saying the
+    /// list comes round by those positions, not that the step brought nothing new.
+    /// </summary>
+    [Fact]
+    public async Task AListThatBringsOnlyWordsMappedAlreadyAtPositionsNotSeenBeforeComesRound()
+    {
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.CameRound, map.End);
+        Assert.True(map.List!.CameRoundByPositions);
+        Assert.StartsWith("Item ", map.List.CameRoundAt);
+        Assert.Contains("until a step brought, at positions in the list not mapped before, by Android's row numbers, only items whose " +
+            $"words were mapped already, starting with \"{map.List.CameRoundAt}\": the list comes round to items mapped already, so " +
+            "every different item in it was mapped once (observation from the tree; that the list goes on repeating them is " +
+            "inference).", map.Summary);
+        Assert.Contains($"The list came round: a step brought, at positions in the list not mapped before, by Android's row numbers, " +
+            $"only items whose words were mapped already, starting with \"{map.List.CameRoundAt}\" (observation from the tree); that " +
+            "the list goes on repeating them is inference.", map.List.Lines());
+        Assert.DoesNotContain("brought nothing new", map.Summary);
+        Assert.Equal("a step brought, at positions in the list not mapped before, only items whose words were mapped already",
+            AndroidTestedList.Of(map)!.Repeats);
+        Assert.True(map.BackAtStart);
+    }
+
+    /// <summary>
+    /// The rule for coming round by positions, item by item. Three labels repeat; testing starts with rows 0 to 3 in view,
+    /// so every label is in view before the step and the order alone cannot say the list came round. It comes round
+    /// only when every whole item after the step has a position from Android, no two share one, none has other words at a
+    /// position seen before, positions were trusted until then, and one is at a position not seen before.
+    /// </summary>
+    [Theory]
+    [InlineData("A0 B1 C2 A3", "C2 A3 B4 C5", "B")]
+    [InlineData("A0 B0 C2 A3", "C2 A3 B4 C5", null)]
+    [InlineData("A0 B1 C2 A3", "C2 B3 B4", null)]
+    [InlineData("A0 B1 C2 A3", "C2 A3 B4 C4", null)]
+    [InlineData("A0 B1 C2 A3", "C2 A3 B", null)]
+    [InlineData("A0 B1 C2 A3", "B1 C2 A3", null)]
+    public void AStepComesRoundByPositionsOnlyWhenEveryItemsPositionIsTrustedAndOneIsFurtherAlong(string before, string after,
+        string? round)
+    {
+        static AndroidListItem[] Items(string view) => [.. view.Split(' ').Select((item, index) => new AndroidListItem("row",
+            item[..1], new(0, index * 50, 300, index * 50 + 50), Place: item.Length > 1 ? (int.Parse(item[1..]), 0) : null))];
+        var watch = new AndroidListWatch();
+        watch.Start(Items(before), null);
+
+        var finding = watch.Step(Items(after), null, [], false, 2);
+
+        Assert.Equal(0, finding.Fresh);
+        Assert.Equal(round, finding.CameRound);
+        Assert.Equal(round is not null, finding.ByPositions);
+    }
+
+    /// <summary>The same list with no item positions from Android, or with positions it gives the rows on screen, which
+    /// cannot be trusted to follow the items: nothing says the step went further along, so mapping says it brought nothing new.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task WithoutItemPositionsThatCanBeTrustedAStepBringingOnlyWordsMappedAlreadyBringsNothingNew(bool positions, bool onScreen)
+    {
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = positions, PositionsOnScreen = onScreen, Rows = true };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.NothingNew, map.End);
+        Assert.False(map.List!.CameRoundByPositions);
+        Assert.Contains("brought nothing new", map.Summary);
+    }
+
     [Fact]
     public async Task AListWhoseLabelsRepeatOnOneScreenIsMeasuredByItsItemPositionsAndMappedBackToItsTrueStart()
     {
@@ -355,7 +429,8 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
-    /// A list whose labels come round, so mapping ended where a step brought nothing new: each Tab moves input focus one
+    /// A list whose labels come round, so mapping ended where a step brought, at positions not seen before, only words
+    /// mapped already: each Tab moves input focus one
     /// item on. Every key before it reaches an item at a position mapping saw; the first at a position mapping never saw,
     /// with words it saw already, ends the pass, as further keys would reach only items with those words.
     /// </summary>
@@ -366,7 +441,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true };
         var service = list.Build();
         var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
-        Assert.Contains(map!.End, new[] { AndroidMapEnd.NothingNew, AndroidMapEnd.CameRound });
+        Assert.Equal(AndroidMapEnd.CameRound, map!.End);
         Assert.NotEmpty(map.MappedPlaces);
         var last = map.MappedPlaces.Max(place => place.Row);
         Assert.Equal(last + 1, map.MappedPlaces.Count);
@@ -385,8 +460,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains($"Tab {last + 2} moved input focus to Item {(last + 1) % 5 + 1} ", report.Tab);
         Assert.Contains($"an item at Android's item position {last + 1} in the mapped list, which mapping never reached, with the " +
             "words of an item mapping saw at another position, on a list where ", report.Tab);
-        Assert.Contains(map.End == AndroidMapEnd.NothingNew ? "on a list where a step that moved the list brought nothing new." :
-            "on a list where a step brought again, in the same order, items mapped already.", report.Tab);
+        Assert.Contains("on a list where a step brought, at positions in the list not mapped before, only items whose words were " +
+            "mapped already.", report.Tab);
         Assert.Contains("so the pass ended there", report.Tab);
         Assert.Contains("(inference from the map and Android's item positions)", report.Tab);
         Assert.Equal(last + 2, tabs);
@@ -1417,12 +1492,12 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
-    /// Every drag carries the list 30 pixels past where the finger left it, and a drag that goes further than sent teaches
-    /// the recorder nothing: the drags go past where testing began one way and then the other, each closer than the drag
-    /// before but none closer than the closest yet, so the return ends after two of them rather than going on.
+    /// Every drag carries the list 30 pixels past where the finger left it: the first drag back goes past where testing
+    /// began, and the recorder learns from it by how much, so the drags after it allow for that and the return reaches
+    /// where testing began.
     /// </summary>
     [Fact]
-    public async Task DragsThatGoPastWhereTestingBeganOneWayAndThenTheOtherEndOnceTwoComeNoCloserThanTheClosestYet()
+    public async Task DragsThatGoPastWhereTestingBeganTeachTheReturnByHowMuch()
     {
         var list = new ScrollingList(items: 30)
         {
@@ -1433,11 +1508,66 @@ public sealed partial class AndroidInteractionExplorationTests
 
         var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count);
 
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("the items shown at the start of testing were where they were", Assert.Single(report.ListScrolling));
+        // Testing began 200 pixels down. A drag 200 pixels up carries the list to 230, 30 past; then one away from where
+        // testing began, and one back by what is left less the 30 learnt.
+        Assert.Equal(200, list.Offset);
+        Assert.Equal(3, list.Drags.Count - before);
+    }
+
+    /// <summary>
+    /// Each drag carries the list past where the finger left it by a different amount, so what one drag teaches does not
+    /// hold for the next: the drags go past where testing began one way and then the other, none closer than the closest
+    /// yet, and the return ends after two of them rather than going on.
+    /// </summary>
+    [Fact]
+    public async Task DragsThatGoPastWhereTestingBeganOneWayAndThenTheOtherEndOnceTwoComeNoCloserThanTheClosestYet()
+    {
+        var list = new ScrollingList(items: 30)
+        {
+            ScrollEvents = true, Overshoots = [30, 90],
+            Before = (list, _) => Assert.True(list.Drags.Count < 40, "The drags went on.")
+        };
+        var before = 0;
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count);
+
         Assert.Contains("the items shown at the start of testing were not where they were", report.Status);
-        // A drag 200 pixels up carries the list to 230, 30 past; then twice a drag away and one back, which go past by 30
-        // the other way and then this way again, with the items never closer than 30 pixels.
-        Assert.Equal(230, list.Offset);
+        // Each drag back, after one away, ends past where testing began: by 30, then 60, then 60 again, so the last two came
+        // no closer than the closest yet.
+        Assert.Equal(260, list.Offset);
         Assert.Equal(5, list.Drags.Count - before);
+    }
+
+    /// <summary>
+    /// The tester stops the run while the recorder is scrolling the mapped list back to the start before direct touch: the
+    /// status says the return was under way, and before what, so the passes not run are not left unexplained.
+    /// </summary>
+    [Fact]
+    public async Task AManualStopDuringTheReturnSaysTheListWasBeingScrolledBack()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        int? before = null;
+        var list = new ScrollingList(items: 30)
+        {
+            ItemPositions = true,
+            ScrollEvents = true,
+            Before = (current, _) =>
+            {
+                // The tester presses stop as the first drag of the return is about to be sent.
+                if (before is { } drags && current.Drags.Count >= drags)
+                {
+                    stop.Cancel();
+                }
+            }
+        };
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count, stop.Token);
+
+        Assert.Equal("Investigation stopped manually while the recorder was scrolling the mapped list back to the start before " +
+            "direct touch, which is setup, not test evidence. The results below cover what was tested until then.", report.Status);
+        Assert.Equal("Not run.", report.DirectTouch);
     }
 
     /// <summary>
@@ -1498,9 +1628,9 @@ public sealed partial class AndroidInteractionExplorationTests
     /// begins.
     /// </summary>
     private static async Task<AndroidInvestigationReport> ReturnFromLessThanAStepAsync(ScrollingList list, bool touchExploration,
-        Action? tested = null)
+        Action? tested = null, CancellationToken? stop = null)
     {
-        var token = TestContext.Current.CancellationToken;
+        var token = stop ?? TestContext.Current.CancellationToken;
         var service = list.Build();
         var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
         list.Move(200);
@@ -1984,6 +2114,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// </summary>
         internal int Overshoot { get; init; }
 
+        /// <summary>
+        /// The overshoot of each drag in turn, counted from the first drag sent, round again after the last, as a list
+        /// whose carry after the finger lifts varies does; null for <see cref="Overshoot"/> every time.
+        /// </summary>
+        internal int[]? Overshoots { get; init; }
+
         /// <summary>When true, a drag is not sent, as while TalkBack's touch exploration is on.</summary>
         internal bool TouchExploration { get; set; }
 
@@ -2268,7 +2404,8 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             var travel = to.Y - from.Y;
             var was = Offset;
-            var carried = Math.Abs(travel) > Slop ? Math.Abs(travel) - Slop + Overshoot : 0;
+            var past = Overshoots is { Length: > 0 } each ? each[(Drags.Count - 1) % each.Length] : Overshoot;
+            var carried = Math.Abs(travel) > Slop ? Math.Abs(travel) - Slop + past : 0;
             Offset = Math.Clamp(Offset - Math.Sign(travel) * carried, 0, End);
             Show();
             // As Android does, a list that a drag moved sends its scroll event.

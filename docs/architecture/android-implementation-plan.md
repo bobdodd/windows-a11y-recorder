@@ -1316,6 +1316,12 @@ slice's full test goes into a validation plan,
   its item's Android position, where mapping saw and trusted it, rather
   than by words that a card further along can share
   (`AndroidScreenInvestigation.cs`).
+  After phone run 160402, a drag back that goes past teaches the next
+  by how much, a stop by hand during that return says so in the
+  status, and mapping says a list comes round where a step brings only
+  known words at row numbers not seen before
+  (`AndroidScreenMapping.cs`, `AndroidScreenInvestigation.cs`,
+  `AndroidEndlessLists.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

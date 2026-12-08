@@ -2945,6 +2945,73 @@ One fix was built as a general rule (2026-12-08):
   mapped list inside the stop key: in the test rig, every list that
   scrolls is the mapped one (observation from mutation runs).
 
+### Run 160402 at cc17309 (2026-12-08)
+
+A run on the same looping list, which finished by itself. What the
+report showed (observation from Android's events and trees, unless
+marked):
+
+- **Fix H worked.** Every method reached all nine cards of the first
+  screen. Tabs 1 to 9 were credited in order, and left swipes 20 to 28
+  were credited to the cards at rows 8 back to 0.
+- **The screen was first seen part way down.** Mapping found the list
+  about 112 pixels down from its start when the screen was first seen.
+  Not fixed.
+- **Mapping still said the step brought nothing new.** All five labels
+  were in view on the first screen, so the step forward brought only
+  words mapped already, at rows mapping had not seen. Mapping ended
+  saying the step "moved its content but brought nothing new", as it
+  did in runs 125910 and 150017, though the row numbers showed the list
+  had gone further along.
+
+Three fixes were built as general rules (2026-12-08), two of them for
+findings from earlier runs:
+
+- **C. Drags learn from going past, not only from falling short.**
+  When the recorder drags a list back to where testing began, each drag
+  that moved the content now teaches the next by the difference between
+  how far it was sent and how far the content went, short or past. A
+  drag that went past takes that much off the next, where before only
+  drags that fell short were learnt from, as run 221800 showed
+  (`ApproachAsync` in `AndroidScreenMapping.cs`).
+- **E. A stop by hand during a return says so.** When the tester stops
+  the run while the recorder is scrolling the mapped list back to the
+  start, the status now says so, and before what: for example, "while
+  the recorder was scrolling the mapped list back to the start before
+  direct touch, which is setup, not test evidence". In run 100245 the
+  report gave the Tab pass as not run with no word of the return
+  (`AndroidScreenInvestigation.cs`).
+- **G. A list that brings known words at new rows comes round.** Where
+  a step that moved the list brought only items whose words were mapped
+  already, mapping now ends saying the list comes round when Android's
+  row numbers show the step went further along: every whole item in
+  view has a position, no two share one, none has other words at a
+  position seen before, mapping trusted the positions until then, and
+  at least one is at a position mapping had not seen. Otherwise, as
+  where Android gives no positions, gives them to rows on screen, or at
+  a list's end, mapping says the step brought nothing new as before
+  (`AndroidEndlessLists.cs`, `AndroidScreenMapping.cs`). The report
+  marks the row numbers and words as observation, and that the list
+  goes on repeating them as inference. When mapping stops is
+  unchanged; only how its end is told and named changes, and, as for a
+  list that comes round by its order, the recorder does not then wait
+  at that point to see whether the list grows.
+- **Limits.** None of the three has been tested on a phone. E covers a
+  stop during the scroll back to the start of the mapped list, not
+  other setup. G needs row numbers that Android gives the list's own
+  items; a list with repeating words and no row numbers still ends with
+  nothing new.
+- **Tests.** A test with drags that go 30 pixels past checks that the
+  return ends where testing began, by 3 drags, and the earlier test of
+  drags that go past by turns was updated for the learning. A test
+  stops the run on the first drag of the return before direct touch
+  and checks the status. A test maps the five-label list with row
+  numbers and checks the end, its words and the report lines, and two
+  tests check that without positions, or with positions on screen, it
+  still ends with nothing new. A unit test checks each condition of G
+  item by item. Each rule was checked to fail with it broken
+  (observation from mutation runs).
+
 ### Fixture
 
 A Long Screen Fixture with:

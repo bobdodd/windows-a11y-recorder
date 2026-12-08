@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes after run 160402
+
+- Drags that put a list back where testing began learn from going
+  past, not only from falling short: a drag that went past takes that
+  much off the next.
+- When the tester stops the run while the recorder is scrolling the
+  mapped list back to the start, the status says so, and before which
+  pass.
+- Where a step brings only words mapped already at Android row
+  numbers not seen before, mapping says the list comes round, rather
+  than that the step brought nothing new.
+
 ### Stage 3: fix after run 150017
 
 - On the mapped list, a TalkBack or Tab stop is told apart by its
