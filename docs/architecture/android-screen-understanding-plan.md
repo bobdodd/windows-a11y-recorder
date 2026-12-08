@@ -3012,6 +3012,28 @@ findings from earlier runs:
   item by item. Each rule was checked to fail with it broken
   (observation from mutation runs).
 
+### Run 172021 at d8a8546 (2026-12-08)
+
+A run on the same looping list, which finished by itself. What the
+report showed (observation from the report, unless marked):
+
+- **Fix G worked.** Mapping ended saying a step brought, at positions
+  not mapped before, only words mapped already, starting with "Yellow
+  card", and the Tab and swipe passes ended at row 18 with the same
+  wording. Every method reached all nine cards, as in run 160402.
+- **Fixes C and E were not exercised.** No drag back went past, and
+  the run was not stopped by hand.
+- **The screen's summary line was wrong.** It said "Its list comes
+  round to its start", the words for a list that brings its items
+  again in order; this list brought known words at new rows (checked
+  in `AndroidInteractionReportDocument.cs`).
+
+One fix was built (2026-12-08): the summary line now says "Its list
+comes round to items mapped already, by Android's row numbers" where
+mapping found it so, and keeps the old words otherwise. The report
+code is in the Windows app, which the tests do not reference, so the
+change is checked by the app build only. Not yet tested on a phone.
+
 ### Fixture
 
 A Long Screen Fixture with:

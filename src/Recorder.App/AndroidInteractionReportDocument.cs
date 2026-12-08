@@ -159,6 +159,8 @@ internal static class AndroidInteractionReportDocument
         map.End switch
         {
             AndroidMapEnd.LoadsMore => " It was judged a list that keeps loading more.",
+            AndroidMapEnd.CameRound when map.List is { CameRoundByPositions: true } =>
+                " Its list comes round to items mapped already, by Android's row numbers.",
             AndroidMapEnd.CameRound => " Its list comes round to its start.",
             _ => "",
         } : "";

@@ -8,6 +8,12 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fix after run 172021
+
+- A screen's summary line in the exploration report says its list
+  comes round to items mapped already, by Android's row numbers, where
+  mapping found it so, rather than that it comes round to its start.
+
 ### Stage 3: fixes after run 160402
 
 - Drags that put a list back where testing began learn from going
