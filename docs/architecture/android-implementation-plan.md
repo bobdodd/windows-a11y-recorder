@@ -1322,6 +1322,10 @@ slice's full test goes into a validation plan,
   known words at row numbers not seen before
   (`AndroidScreenMapping.cs`, `AndroidScreenInvestigation.cs`,
   `AndroidEndlessLists.cs`).
+  A mapped screen's segments are then stitched into one tree, placed by
+  the items matched across steps or by Android's scroll distance, with
+  bars kept once (`AndroidScreenStitch.cs`); the pictures are not yet
+  joined.
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

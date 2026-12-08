@@ -1809,6 +1809,92 @@ matched.
   screen found again with its list scrolled, or not matched when its
   map did not scroll or had no words. Not yet tested on a phone.
 
+### As built: slice 5, stitching the segments' trees (2026-12-08)
+
+Slice 5 builds the tree side of step 4. Joining the pictures is the
+next part.
+
+- **What is kept.** For each segment, mapping keeps its tree, the
+  container in it, and the container's scroll events since the segment
+  before (`AndroidScreenStitch.Piece`).
+- **Placing a segment.** Each segment is placed against the one before
+  it:
+  - By the shift of the container's items matched across the steps
+    between them, with the movement check of slice 1 (observation from
+    the tree). Android's scroll distance for the same steps is then
+    checked against the shift, and the report says whether it agreed;
+    the shift is used either way.
+  - Where no item matched, by the distance Android's scroll events
+    gave (inference from Android's report). That distance is the
+    change in the scroll position where Android gives a scroll range,
+    as a scroll view does, from the last position known; or else the
+    sum of the scroll distances the events give. An event that gives
+    -1, Android's value for a distance it does not know, makes the sum
+    unknown. A step whose events give no range leaves the position
+    after it unknown. A distance of 0 counts as none, since the step
+    brought new items.
+  - Otherwise the segment is not placed, and nor is any segment after
+    it, since its place would depend on the one before. Their nodes
+    are left out of the stitched tree, and the report says why.
+- **Joining the trees.** The stitched tree is the first segment's
+  screen with the container's content laid out at full length:
+  - Nodes outside the container come from the first segment. A node
+    with the same kind, view id, words and Android position at the
+    same bounds, within a pixel, in every placed segment is marked
+    fixed, as a top or bottom bar is, and kept once. One that is not is
+    marked changed and kept as the first segment showed it.
+  - The container and the nodes that hold it grow by the stitched
+    length; nodes below or right of it move on by that length, as they
+    would on a screen shown whole.
+  - Nodes in the container come from every placed segment, moved by
+    its offset. A node seen in more than one segment is kept once,
+    from the segment that showed it largest, with the extent of every
+    part seen. Two placings are one node when they have the same kind,
+    view id, words and Android position, cover the same span across
+    the way the list scrolls, overlap or meet along it, and share a
+    start or an end, or are each cut by the container's edge where
+    they meet. Android gives bounds cut to the screen, so an item cut
+    by the list's bottom in one segment and by its top in the next is
+    joined from its two parts. Two whole items with the same words one
+    after the other share no edge, and stay two.
+  - A node in the container that is the only one with its kind and
+    words on both sides of a step, and stayed at the same place on the
+    screen while the content moved, is marked sticky, as a header that
+    sticks to the top of a list is, and kept once.
+- **Movement check.** Building this showed a gap in the movement check
+  of slice 1. An item that meets only the list's bottom edge before a
+  step and only its top edge after it may be the bottom and then the
+  top of one item that happen to be the same size, so it no longer
+  counts as matched whole on both sides (`AndroidScrollContainers.cs`).
+  Before, such an item could give a false shift.
+- **When.** A map is stitched when mapping brought more than one
+  segment and no step was taken as a change of layout
+  (`AndroidScreenMap.Stitch`).
+- **Report.** Under the screen's mapping lines, the exploration report
+  says how each segment was placed, with its evidence status, and what
+  the stitched tree holds: content nodes, fixed nodes with examples,
+  sticky and changed nodes, and the stitched length.
+- **Limits.**
+  - The pictures are not joined, so no full-screen image is made yet,
+    and the vision pass still runs on the screen as first seen.
+  - A list whose steps bring no item that is whole on both sides, and
+    whose scroll events give no distance, has its later segments left
+    unplaced. That happens where a step moves by nearly a whole page.
+  - A sticky header is found only where its words are unique in the
+    list on both sides of a step.
+  - For a list that comes round or keeps loading, the stitched tree
+    holds every segment mapped, including what repeats.
+- **Tests.** Unit tests build stitches from made-up screens: fixed and
+  changed bars, a bar with the same words that moved, nodes below and
+  right of the list, an item cut in one segment and whole in another,
+  the two cut parts of one item, two same-word items one after the
+  other and two same-word buttons side by side, a sticky header and
+  headers that are not sticky, each source of Android's distance, the
+  -1 and 0 cases, an unplaced segment and those after it, Android's
+  distance agreeing and disagreeing, and a sideways list. The simulated
+  list is mapped and stitched by items and by Android's distance, and
+  not stitched after a change of layout. Not yet tested on a phone.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

@@ -1,0 +1,366 @@
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>How a segment of a mapped screen was placed against the one before it.</summary>
+public enum AndroidSegmentPlacing
+{
+    /// <summary>The first segment, where mapping began: the origin of the stitched screen.</summary>
+    Start,
+    /// <summary>By the shift of the container's items matched across the steps between the two segments (observation).</summary>
+    Items,
+    /// <summary>By the distance Android's scroll events from the container gave, as no item matched (inference).</summary>
+    Android,
+    /// <summary>Not placed: no item matched and Android gave no distance, or the segment before was not placed.</summary>
+    NotPlaced,
+}
+
+/// <summary>
+/// One segment of a mapped screen, placed in the stitched screen: how far the content had moved on from the first
+/// segment, in pixels, positive right or down, and how that was found. <paramref name="Stepped"/> is how far it moved on
+/// from the segment before, along the way the container scrolls; <paramref name="Android"/> is the distance Android's
+/// scroll events gave for that, where they gave one, for checking a placing by items.
+/// </summary>
+public sealed record AndroidStitchedSegment(int Number, int? OffsetX, int? OffsetY, AndroidSegmentPlacing PlacedBy, int Matched,
+    int? Android, int? Stepped = null)
+{
+    public bool Placed => PlacedBy != AndroidSegmentPlacing.NotPlaced;
+}
+
+/// <summary>What a node is in the stitched screen.</summary>
+public enum AndroidStitchedRole
+{
+    /// <summary>The mapped container, or a node that holds it: the frame the content scrolls in.</summary>
+    Frame,
+    /// <summary>Outside the container and where it was, with the same words, in every placed segment, as a top or bottom bar.</summary>
+    Fixed,
+    /// <summary>Outside the container but not the same in every placed segment; kept as the first segment showed it.</summary>
+    Changed,
+    /// <summary>In the container's content, placed by its segment's offset.</summary>
+    Content,
+    /// <summary>
+    /// In the container, but at the same place on the screen across a step that moved the content, as a header that
+    /// sticks to the top of a list does.
+    /// </summary>
+    Sticky,
+}
+
+/// <summary>
+/// A node of the stitched screen: the node as its segment's tree gave it, where it lies in the stitched screen, which
+/// is the first segment's screen with the container's content laid out at full length, and the segment it was taken
+/// from, which is the one that showed it most whole.
+/// </summary>
+public sealed record AndroidStitchedNode(AndroidTreeNode Node, AndroidNodeBounds Bounds, int Segment, AndroidStitchedRole Role);
+
+/// <summary>
+/// The segments of a mapped screen stitched into one (stage 3, step 4 of
+/// docs/architecture/android-screen-understanding-plan.md): each segment placed by the shift of items matched across
+/// the steps from the segment before, or by Android's scroll distance where no item matched, and their trees joined
+/// with nodes that do not move kept once.
+/// </summary>
+public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> Segments, IReadOnlyList<AndroidStitchedNode> Nodes)
+{
+    /// <summary>One segment as mapping saw it: its tree, the container in it, and the container's scroll events since the segment before.</summary>
+    internal sealed record Piece(int Number, IReadOnlyList<AndroidTreeNode> Nodes, AndroidScrollTarget Target,
+        IReadOnlyList<AndroidAccessibilityEvent> Scrolls);
+
+    /// <summary>The stitched screen's length along the way the container scrolls, past the first segment's, in pixels.</summary>
+    public int Extra => Segments.Where(segment => segment.Placed).Select(segment => Math.Max(segment.OffsetX!.Value, segment.OffsetY!.Value))
+        .DefaultIfEmpty(0).Max();
+
+    internal static AndroidScreenStitch Build(IReadOnlyList<Piece> pieces, AndroidScrollAxis axis)
+    {
+        var segments = new List<AndroidStitchedSegment>();
+        int? lastScroll = null;
+        for (var place = 0; place < pieces.Count; place++)
+        {
+            var piece = pieces[place];
+            var reported = Reported(piece.Scrolls, axis, ref lastScroll);
+            if (place == 0)
+            {
+                segments.Add(new(piece.Number, 0, 0, AndroidSegmentPlacing.Start, 0, null));
+                continue;
+            }
+            var before = segments[^1];
+            if (!before.Placed)
+            {
+                segments.Add(new(piece.Number, null, null, AndroidSegmentPlacing.NotPlaced, 0, reported));
+                continue;
+            }
+            var movement = AndroidScrollMovement.Compare(pieces[place - 1].Nodes, piece.Nodes, pieces[place - 1].Target);
+            if (movement.Shifted)
+            {
+                segments.Add(new(piece.Number, before.OffsetX - movement.ShiftX, before.OffsetY - movement.ShiftY, AndroidSegmentPlacing.Items,
+                    movement.Agreeing, reported, axis == AndroidScrollAxis.Horizontal ? -movement.ShiftX : -movement.ShiftY));
+            }
+            else if (reported is { } distance)
+            {
+                var (x, y) = axis == AndroidScrollAxis.Horizontal ? (distance, 0) : (0, distance);
+                segments.Add(new(piece.Number, before.OffsetX + x, before.OffsetY + y, AndroidSegmentPlacing.Android, 0, reported, distance));
+            }
+            else
+            {
+                segments.Add(new(piece.Number, null, null, AndroidSegmentPlacing.NotPlaced, 0, null));
+            }
+        }
+        return new(segments, Join(pieces, segments, axis));
+    }
+
+    /// <summary>
+    /// The distance the container's scroll events gave since the segment before, along the way it scrolls: the change in
+    /// its scroll position where Android gives a scroll range, as a scroll view does, so the position is in pixels; or
+    /// else the sum of the scroll distances the events give, where every event gives one. Android gives -1 for a
+    /// distance it does not know, so an event that gives -1 makes the sum unknown. Null when neither is known, or when
+    /// it comes to 0.
+    /// <paramref name="lastScroll"/> carries the last scroll position known, from segment to segment.
+    /// </summary>
+    private static int? Reported(IReadOnlyList<AndroidAccessibilityEvent> scrolls, AndroidScrollAxis axis, ref int? lastScroll)
+    {
+        var across = axis == AndroidScrollAxis.Horizontal;
+        int? distance = null;
+        var ranged = scrolls.Where(entry => (across ? entry.MaxScrollX : entry.MaxScrollY) > 0).ToArray();
+        if (ranged.Length > 0)
+        {
+            var now = across ? ranged[^1].ScrollX : ranged[^1].ScrollY;
+            distance = lastScroll is { } then ? now - then : null;
+            lastScroll = now;
+        }
+        else if (scrolls.Count > 0)
+        {
+            lastScroll = null;
+        }
+        if (distance is null && scrolls.Count > 0 && scrolls.All(entry => (across ? entry.ScrollDeltaX : entry.ScrollDeltaY) != -1))
+        {
+            distance = scrolls.Sum(entry => across ? entry.ScrollDeltaX : entry.ScrollDeltaY);
+        }
+        // Segments are a step apart that brought new items, so the content moved: a distance of 0 says only that Android
+        // gave none, as an older phone app that does not send it would.
+        return distance is 0 ? null : distance;
+    }
+
+    private static (string?, string?, string?, string?, int?, int?) Identity(AndroidTreeNode node) =>
+        (node.ClassName, node.ViewId, node.Text, node.ContentDescription, node.CollectionItemInfo?.RowIndex, node.CollectionItemInfo?.ColumnIndex);
+
+    private static bool Same(AndroidNodeBounds one, AndroidNodeBounds other) =>
+        Math.Abs(one.Left - other.Left) <= 1 && Math.Abs(one.Top - other.Top) <= 1 && Math.Abs(one.Right - other.Right) <= 1 &&
+        Math.Abs(one.Bottom - other.Bottom) <= 1;
+
+    private static long Area(AndroidNodeBounds bounds) => (long)Math.Max(0, bounds.Right - bounds.Left) * Math.Max(0, bounds.Bottom - bounds.Top);
+
+    /// <summary>The container in a segment's tree, the nodes inside it, and the container with the nodes that hold it.</summary>
+    private static (HashSet<int> Inside, HashSet<int> Frame) Parts(Piece piece)
+    {
+        var (inside, frame) = (new HashSet<int>(), new HashSet<int>());
+        if (AndroidScrollContainers.Locate(piece.Nodes, piece.Target, exactBounds: false) is not { } container)
+        {
+            return (inside, frame);
+        }
+        var byIndex = piece.Nodes.ToDictionary(node => node.Index);
+        for (int? at = container.Index; at is { } index && byIndex.TryGetValue(index, out var node); at = node.Parent)
+        {
+            frame.Add(index);
+        }
+        foreach (var node in piece.Nodes.OrderBy(node => node.Index))
+        {
+            if (node.Parent is { } parent && (parent == container.Index || inside.Contains(parent)))
+            {
+                inside.Add(node.Index);
+            }
+        }
+        return (inside, frame);
+    }
+
+    /// <summary>
+    /// Joins the placed segments' trees. Nodes outside the container come from the first segment, marked fixed when every
+    /// placed segment has a node with the same words and kind at the same place, so a bar is kept once. Nodes inside it
+    /// come from every placed segment, moved by its offset; one seen in more than one segment, with the same kind, words
+    /// and Android position at the same stitched place, is kept once, from the segment that showed it most whole. A node
+    /// inside the container that is the only one with its kind and words on both sides of a step that moved the content,
+    /// and stayed at the same place on the screen, is kept once, as the first segment showed it, and marked sticky.
+    /// Nodes below or right of the container that are fixed or changed are moved by the stitched length, so they follow
+    /// the content as they would on a screen shown whole.
+    /// </summary>
+    private static IReadOnlyList<AndroidStitchedNode> Join(IReadOnlyList<Piece> pieces, IReadOnlyList<AndroidStitchedSegment> segments,
+        AndroidScrollAxis axis)
+    {
+        var placed = pieces.Zip(segments).Where(pair => pair.Second.Placed).ToArray();
+        if (placed.Length == 0)
+        {
+            return [];
+        }
+        var parts = placed.Select(pair => Parts(pair.First)).ToArray();
+        var first = placed[0].First;
+        var container = AndroidScrollContainers.Locate(first.Nodes, first.Target, exactBounds: false)?.Bounds ?? first.Target.Bounds;
+        var (extraX, extraY) = (placed.Max(pair => pair.Second.OffsetX!.Value), placed.Max(pair => pair.Second.OffsetY!.Value));
+        var nodes = new List<AndroidStitchedNode>();
+        // Sticky nodes: the only one of their kind and words in the container on both sides of a step that moved the
+        // content, at the same place on the screen.
+        var sticky = new HashSet<(string?, string?, string?, string?, int?, int?)>();
+        for (var place = 1; place < placed.Length; place++)
+        {
+            // Each placed segment is placed by a step that moved the content, so its offset differs from the one before.
+            var (before, after) = (placed[place - 1], placed[place]);
+            var earlier = Unique(before.First.Nodes.Where(node => parts[place - 1].Inside.Contains(node.Index) && node.VisibleToUser));
+            foreach (var (identity, node) in Unique(after.First.Nodes.Where(node => parts[place].Inside.Contains(node.Index) && node.VisibleToUser)))
+            {
+                if (earlier.TryGetValue(identity, out var was) && Same(was.Bounds, node.Bounds))
+                {
+                    sticky.Add(identity);
+                }
+            }
+        }
+        foreach (var node in first.Nodes)
+        {
+            if (parts[0].Inside.Contains(node.Index))
+            {
+                continue;
+            }
+            if (parts[0].Frame.Contains(node.Index))
+            {
+                nodes.Add(new(node, Grown(node.Bounds, container, extraX, extraY, frame: true), placed[0].Second.Number, AndroidStitchedRole.Frame));
+                continue;
+            }
+            var unmoved = placed.Skip(1).Select((pair, place) => (pair, parts[place + 1])).All(entry => entry.pair.First.Nodes.Any(other =>
+                !entry.Item2.Inside.Contains(other.Index) && Identity(other) == Identity(node) && Same(other.Bounds, node.Bounds)));
+            nodes.Add(new(node, Grown(node.Bounds, container, extraX, extraY, frame: false), placed[0].Second.Number,
+                unmoved ? AndroidStitchedRole.Fixed : AndroidStitchedRole.Changed));
+        }
+        var content = new List<(AndroidStitchedNode Node, bool CutStart, bool CutEnd)>();
+        var stuck = new HashSet<(string?, string?, string?, string?, int?, int?)>();
+        var across = axis == AndroidScrollAxis.Horizontal;
+        for (var place = 0; place < placed.Length; place++)
+        {
+            var (piece, segment) = placed[place];
+            var edge = AndroidScrollContainers.Locate(piece.Nodes, piece.Target, exactBounds: false)?.Bounds ?? piece.Target.Bounds;
+            foreach (var node in piece.Nodes.Where(node => parts[place].Inside.Contains(node.Index) && node.VisibleToUser))
+            {
+                var identity = Identity(node);
+                if (sticky.Contains(identity))
+                {
+                    if (stuck.Add(identity))
+                    {
+                        content.Add((new(node, node.Bounds, segment.Number, AndroidStitchedRole.Sticky), false, false));
+                    }
+                    continue;
+                }
+                var bounds = new AndroidNodeBounds(node.Bounds.Left + segment.OffsetX!.Value, node.Bounds.Top + segment.OffsetY!.Value,
+                    node.Bounds.Right + segment.OffsetX.Value, node.Bounds.Bottom + segment.OffsetY.Value);
+                // A node that meets the container's edge along the way it scrolls may be cut there.
+                var (cutStart, cutEnd) = across ? (node.Bounds.Left <= edge.Left + 1, node.Bounds.Right >= edge.Right - 1) :
+                    (node.Bounds.Top <= edge.Top + 1, node.Bounds.Bottom >= edge.Bottom - 1);
+                var seen = content.FindIndex(entry => entry.Node.Role == AndroidStitchedRole.Content && Identity(entry.Node.Node) == identity &&
+                    OneNode(entry.Node.Bounds, entry.CutStart, entry.CutEnd, bounds, cutStart, cutEnd, across));
+                if (seen < 0)
+                {
+                    content.Add((new(node, bounds, segment.Number, AndroidStitchedRole.Content), cutStart, cutEnd));
+                    continue;
+                }
+                var was = content[seen];
+                var union = Union(was.Node.Bounds, bounds);
+                // Taken from the segment that showed it most whole, with the extent of every part seen.
+                var kept = Area(node.Bounds) > Area(was.Node.Node.Bounds) ? new AndroidStitchedNode(node, union, segment.Number, AndroidStitchedRole.Content) :
+                    was.Node with { Bounds = union };
+                var (start, end) = across ? (union.Left, union.Right) : (union.Top, union.Bottom);
+                content[seen] = (kept, (across ? was.Node.Bounds.Left : was.Node.Bounds.Top) == start ? was.CutStart && (!(across ? bounds.Left == start : bounds.Top == start) || cutStart) : cutStart,
+                    (across ? was.Node.Bounds.Right : was.Node.Bounds.Bottom) == end ? was.CutEnd && (!(across ? bounds.Right == end : bounds.Bottom == end) || cutEnd) : cutEnd);
+            }
+        }
+        nodes.AddRange(content.Select(entry => entry.Node));
+        return nodes;
+    }
+
+    private static Dictionary<(string?, string?, string?, string?, int?, int?), AndroidTreeNode> Unique(IEnumerable<AndroidTreeNode> nodes) =>
+        nodes.GroupBy(Identity).Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
+
+    /// <summary>
+    /// Whether two placings, with the same kind, words and Android position, are one node: across the way the container
+    /// scrolls they cover the same span within 2 pixels; along it they overlap or meet, and either start or end within 2
+    /// pixels of each other, or each is cut by the container's edge where they meet, as the two parts of an item that
+    /// one segment showed cut by its end and the next cut by its start. Two whole items with the same words one after
+    /// the other meet but share neither edge, so they stay two.
+    /// </summary>
+    private static bool OneNode(AndroidNodeBounds one, bool oneCutStart, bool oneCutEnd, AndroidNodeBounds other, bool otherCutStart,
+        bool otherCutEnd, bool across)
+    {
+        var (start1, end1, start2, end2) = across ? (one.Left, one.Right, other.Left, other.Right) : (one.Top, one.Bottom, other.Top, other.Bottom);
+        var (side1, sideEnd1, side2, sideEnd2) = across ? (one.Top, one.Bottom, other.Top, other.Bottom) : (one.Left, one.Right, other.Left, other.Right);
+        if (Math.Abs(side1 - side2) > 2 || Math.Abs(sideEnd1 - sideEnd2) > 2 || start1 > end2 || start2 > end1)
+        {
+            return false;
+        }
+        return Math.Abs(start1 - start2) <= 2 || Math.Abs(end1 - end2) <= 2 ||
+            (Math.Abs(end1 - start2) <= 2 && oneCutEnd && otherCutStart) || (Math.Abs(end2 - start1) <= 2 && otherCutEnd && oneCutStart) ||
+            (start2 < end1 && start1 < end2 && ((oneCutEnd && otherCutStart) || (otherCutEnd && oneCutStart)));
+    }
+
+    private static AndroidNodeBounds Union(AndroidNodeBounds one, AndroidNodeBounds other) =>
+        new(Math.Min(one.Left, other.Left), Math.Min(one.Top, other.Top), Math.Max(one.Right, other.Right), Math.Max(one.Bottom, other.Bottom));
+
+    /// <summary>
+    /// Where a node outside the content lies in the stitched screen: below or right of the container it moves on by the
+    /// stitched length; the container and the nodes that hold it grow by it; anything else stays.
+    /// </summary>
+    private static AndroidNodeBounds Grown(AndroidNodeBounds bounds, AndroidNodeBounds container, int extraX, int extraY, bool frame)
+    {
+        if (frame)
+        {
+            return new(bounds.Left, bounds.Top, bounds.Right + Math.Max(0, extraX), bounds.Bottom + Math.Max(0, extraY));
+        }
+        var dx = bounds.Left >= container.Right ? Math.Max(0, extraX) : 0;
+        var dy = bounds.Top >= container.Bottom ? Math.Max(0, extraY) : 0;
+        return new(bounds.Left + dx, bounds.Top + dy, bounds.Right + dx, bounds.Bottom + dy);
+    }
+
+    /// <summary>The stitch in words, for the report, each line with its evidence status.</summary>
+    public IReadOnlyList<string> Lines()
+    {
+        var lines = new List<string>();
+        foreach (var segment in Segments)
+        {
+            lines.Add(segment.PlacedBy switch
+            {
+                AndroidSegmentPlacing.Start => $"Segment {segment.Number} is where mapping began, the origin of the stitched screen.",
+                AndroidSegmentPlacing.Items => $"Segment {segment.Number} is placed {Along(segment)} by the shift of " +
+                    $"{(segment.Matched == 1 ? "1 item" : $"{segment.Matched} items")} matched across the steps from the segment before " +
+                    "(observation from the tree)" + Check(segment) + ".",
+                AndroidSegmentPlacing.Android => $"Segment {segment.Number} is placed {Along(segment)} by the distance Android's scroll " +
+                    "events from the container gave since the segment before, as no item was in view whole in both (inference from " +
+                    "Android's report).",
+                _ => $"Segment {segment.Number} was not placed: " + (Segments.TakeWhile(other => other != segment).LastOrDefault() is { Placed: false } ?
+                    "the segment before it was not placed." :
+                    "no item was in view whole in it and in the segment before, and Android's scroll events gave no distance.") +
+                    " Its nodes are left out of the stitched tree.",
+            });
+        }
+        var count = (AndroidStitchedRole role) => Nodes.Count(node => node.Role == role);
+        var fixedWords = Nodes.Where(node => node.Role == AndroidStitchedRole.Fixed && Words(node.Node) is not null)
+            .Select(node => $"\"{Words(node.Node)}\"").Take(3).ToArray();
+        lines.Add($"The stitched tree holds {Plural(Nodes.Count, "node")} from {Plural(Segments.Count(segment => segment.Placed), "placed segment")}" +
+            $", {Plural(Extra, "pixel")} longer than the first: {Plural(count(AndroidStitchedRole.Content), "node")} in the container's content, " +
+            $"{Plural(count(AndroidStitchedRole.Fixed), "node")} outside it that stayed where they were in every segment and are kept once" +
+            (fixedWords.Length > 0 ? $", such as {string.Join(", ", fixedWords)}" : "") +
+            (count(AndroidStitchedRole.Sticky) > 0 ? $", {Plural(count(AndroidStitchedRole.Sticky), "node")} in the container that stayed at the " +
+                "same place on the screen while its content moved, as a sticky header does" : "") +
+            (count(AndroidStitchedRole.Changed) > 0 ? $", {Plural(count(AndroidStitchedRole.Changed), "node")} outside it that changed between " +
+                "segments, kept as the first segment showed them" : "") +
+            ", and the container with the nodes that hold it (observation from the trees, placed as above).");
+        return lines;
+    }
+
+    private static string? Words(AndroidTreeNode node) =>
+        !string.IsNullOrWhiteSpace(node.Text) ? node.Text : !string.IsNullOrWhiteSpace(node.ContentDescription) ? node.ContentDescription : null;
+
+    private static string Along(AndroidStitchedSegment segment) =>
+        segment.OffsetY is not 0 ? $"{Plural(Math.Abs(segment.OffsetY!.Value), "pixel")} {(segment.OffsetY > 0 ? "down" : "up")} the content" :
+        segment.OffsetX is not 0 ? $"{Plural(Math.Abs(segment.OffsetX!.Value), "pixel")} {(segment.OffsetX > 0 ? "right" : "left")} along the content" :
+        "where the first segment is";
+
+    /// <summary>What Android's scroll events gave for a step placed by items, checked against the items' shift.</summary>
+    private static string Check(AndroidStitchedSegment segment) =>
+        segment is not { Android: { } android, Stepped: { } stepped } ? "" :
+        Math.Abs(android - stepped) <= 2 ? $"; Android's scroll events gave the same distance, {Plural(android, "pixel")} (observation from the events)" :
+        $"; Android's scroll events gave {Plural(android, "pixel")}, which does not agree, so the items' shift of {Plural(stepped, "pixel")} " +
+            "was used (observation from the events)";
+
+    private static string Plural(int count, string word) => count == 1 ? $"1 {word}" : $"{count} {word}s";
+}

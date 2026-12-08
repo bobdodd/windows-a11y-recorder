@@ -3459,9 +3459,9 @@ public sealed partial class AndroidInteractionExplorationTests
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,
             int windowChanges = 0, int? windowId = null, string package = PackageName, int maxScrollX = 0,
             int itemCount = 0, int toIndex = 0, string? className = null, IReadOnlyList<string>? text = null,
-            int contentChanges = 0, int scrollY = 0, int maxScrollY = 0, int fromIndex = 0) => Signals.Observe(new()
+            int contentChanges = 0, int scrollY = 0, int maxScrollY = 0, int fromIndex = 0, int scrollDeltaY = 0) => Signals.Observe(new()
         {
-            ContentChangeTypes = contentChanges, MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex,
+            ContentChangeTypes = contentChanges, MaxScrollX = maxScrollX, ItemCount = itemCount, ToIndex = toIndex, ScrollDeltaY = scrollDeltaY,
             ScrollY = scrollY, MaxScrollY = maxScrollY, FromIndex = fromIndex, ClassName = className, Text = text ?? [],
             Index = ++_eventIndex, EventType = 1, EventTypeName = name, EventTimeMilliseconds = started / 1_000_000 + 60,
             ReceivedPhoneNanoseconds = started + 61_000_000, HandledPhoneNanoseconds = started + 63_000_000,

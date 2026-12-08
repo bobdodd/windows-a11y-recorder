@@ -21,6 +21,7 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(1, map.LayoutStep);
         Assert.True(map.Restored);
         Assert.False(map.Scrolls);
+        Assert.Null(map.Stitch);
         Assert.False(map.NoStart);
         Assert.Equal(SlidingPanel.Half, panel.Top);
         Assert.Contains("Nearby stops", Texts(current));
@@ -112,6 +113,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.False(map.Steps[0].Layout);
         // The events of the first step came before the next one, which is judged.
         Assert.Equal(2, map.LayoutStep);
+        // A screen whose layout changed is not stitched, though a step before had scrolled.
+        Assert.Null(map.Stitch);
     }
 
     [Fact]

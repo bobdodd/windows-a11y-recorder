@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: stitching a mapped screen's trees
+
+- The segments of a mapped screen are placed against each other, by
+  the shift of items matched across the steps, or by Android's scroll
+  distance where no item matched, and their trees are joined into one
+  screen. Bars that stay are kept once, sticky headers are found, and
+  an item seen in more than one segment is kept once. The exploration
+  report says how each segment was placed, with its evidence status.
+- An item at a list's bottom edge before a step and its top edge after
+  it is no longer taken as matched whole, as it may be two parts of one
+  item.
+
 ### Stage 3: fix after run 172021
 
 - A screen's summary line in the exploration report says its list

@@ -377,12 +377,30 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         string.IsNullOrWhiteSpace(node.Text) && string.IsNullOrWhiteSpace(node.ContentDescription) ? null :
             (node.Text, node.ContentDescription);
 
-    // The pairs whose items are wholly inside the container on both sides and the same size both times.
+    /// <summary>
+    /// The pairs whose items are wholly inside the container on both sides and the same size both times. Android gives an
+    /// item's bounds cut to what is on the screen, so an item that meets one of the container's edges before the step and
+    /// the opposite edge after it may be two different cut parts of one item that happen to be the same size, as the
+    /// bottom of an item before and its top after a step of nearly its own length; such a pair cannot say how far the
+    /// content moved, so it is left out.
+    /// </summary>
     private static (AndroidTreeNode Before, AndroidTreeNode After)[] Whole(
         IEnumerable<(AndroidTreeNode Before, AndroidTreeNode After)> pairs, AndroidTreeNode first, AndroidTreeNode second) =>
         pairs.Where(pair => Inside(pair.Before.Bounds, first.Bounds) && Inside(pair.After.Bounds, second.Bounds) &&
-                Height(pair.Before.Bounds) == Height(pair.After.Bounds) && Width(pair.Before.Bounds) == Width(pair.After.Bounds))
+                Height(pair.Before.Bounds) == Height(pair.After.Bounds) && Width(pair.Before.Bounds) == Width(pair.After.Bounds) &&
+                !EdgeToEdge(pair.Before.Bounds, first.Bounds, pair.After.Bounds, second.Bounds))
             .ToArray();
+
+    // Whether an item meets only one end of its container before and only the opposite end after, down or across. An
+    // item that meets both ends, as a row the width of its list does across it, is not cut along that way.
+    private static bool EdgeToEdge(AndroidNodeBounds before, AndroidNodeBounds first, AndroidNodeBounds after, AndroidNodeBounds second)
+    {
+        static bool Meets(int one, int other) => Math.Abs(one - other) <= 1;
+        static bool Opposite(bool beforeStart, bool beforeEnd, bool afterStart, bool afterEnd) =>
+            (beforeEnd && !beforeStart && afterStart && !afterEnd) || (beforeStart && !beforeEnd && afterEnd && !afterStart);
+        return Opposite(Meets(before.Top, first.Top), Meets(before.Bottom, first.Bottom), Meets(after.Top, second.Top), Meets(after.Bottom, second.Bottom)) ||
+            Opposite(Meets(before.Left, first.Left), Meets(before.Right, first.Right), Meets(after.Left, second.Left), Meets(after.Right, second.Right));
+    }
 
     /// <summary>
     /// Every item with words of its own wholly inside the container on screen,

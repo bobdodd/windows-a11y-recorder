@@ -1,0 +1,291 @@
+using Recorder.Collectors.Android;
+using Recorder.Contracts;
+
+namespace Recorder.Tests;
+
+// Stage 3, step 4 of docs/architecture/android-screen-understanding-plan.md:
+// placing a mapped screen's segments by the items matched across the steps, or
+// by Android's scroll distance where none matched, and joining their trees.
+public sealed class AndroidScreenStitchTests
+{
+    private const string PackageName = "org.example.synthetic";
+    private const int WindowId = 11;
+    private static readonly AndroidNodeBounds Page = new(0, 100, 300, 900);
+
+    [Fact]
+    public void BarsThatStayAreKeptOnceAndFollowTheContentWhileABarThatChangedIsKeptAsFirstSeen()
+    {
+        var items = Items(11, start: 0);
+        var first = Screen(0, "Ready", items);
+        var second = Screen(250, "Loading", items);
+
+        var stitch = Build(Piece(1, first), Piece(2, second));
+
+        Assert.Equal(AndroidSegmentPlacing.Items, stitch.Segments[1].PlacedBy);
+        Assert.Equal((0, 250), (stitch.Segments[1].OffsetX!.Value, stitch.Segments[1].OffsetY!.Value));
+        Assert.Equal(250, stitch.Extra);
+        var title = Single(stitch, "Title");
+        Assert.Equal((AndroidStitchedRole.Fixed, new AndroidNodeBounds(0, 0, 300, 100)), (title.Role, title.Bounds));
+        // Below the list, the tab bar moves on by the stitched length.
+        var tabs = Single(stitch, "Tabs");
+        Assert.Equal((AndroidStitchedRole.Fixed, new AndroidNodeBounds(0, 1200, 300, 1250)), (tabs.Role, tabs.Bounds));
+        var status = Single(stitch, "Ready");
+        Assert.Equal((AndroidStitchedRole.Changed, 1), (status.Role, status.Segment));
+        Assert.DoesNotContain(stitch.Nodes, node => node.Node.Text == "Loading");
+        // The list and the window that holds it grow by the stitched length.
+        Assert.Equal(new AndroidNodeBounds(0, 100, 300, 1150),
+            stitch.Nodes.Single(node => node.Node.Index == 1 && node.Role == AndroidStitchedRole.Frame).Bounds);
+        Assert.Equal(new AndroidNodeBounds(0, 0, 300, 1250),
+            stitch.Nodes.Single(node => node.Node.Index == 0 && node.Role == AndroidStitchedRole.Frame).Bounds);
+    }
+
+    [Fact]
+    public void ABarWithTheSameWordsThatMovedIsChanged()
+    {
+        var items = Items(11, start: 0);
+        var second = Screen(250, "Ready", items).Select(node => node.Text == "Title" ? node with { Bounds = new(0, 0, 300, 60) } : node).ToArray();
+
+        var stitch = Build(Piece(1, Screen(0, "Ready", items)), Piece(2, second));
+
+        var title = Single(stitch, "Title");
+        Assert.Equal((AndroidStitchedRole.Changed, new AndroidNodeBounds(0, 0, 300, 100)), (title.Role, title.Bounds));
+    }
+
+    [Fact]
+    public void TwoButtonsWithTheSameWordsSideBySideInARowStayTwo()
+    {
+        AndroidTreeNode[] WithButtons(AndroidTreeNode[] nodes) =>
+        [
+            .. nodes,
+            .. nodes.Where(node => node.Parent == 1).SelectMany((row, at) => new[] { 100, 200 }.Select((left, which) =>
+                Node(nodes.Length + at * 2 + which, row.Index, new(left, row.Bounds.Top, left + 90, row.Bounds.Bottom)) with
+                {
+                    ClassName = "android.widget.Button", Text = "Read"
+                }))
+        ];
+        var items = Items(11, start: 0);
+
+        var stitch = Build(Piece(1, WithButtons(Screen(0, "Ready", items))), Piece(2, WithButtons(Screen(250, "Ready", items))));
+
+        // Each row's two buttons share its top and bottom but not its span across, so each row keeps both.
+        var buttons = stitch.Nodes.Where(node => node.Node.Text == "Read").ToArray();
+        Assert.Equal(22, buttons.Length);
+        Assert.Equal(11, buttons.Count(node => node.Bounds.Left == 100));
+    }
+
+    [Fact]
+    public void AnItemCutInOneSegmentAndWholeInAnotherIsKeptOnceFromTheWholeOne()
+    {
+        var items = Items(11, start: 0);
+
+        var stitch = Build(Piece(1, Screen(0, "Ready", items)), Piece(2, Screen(250, "Ready", items)));
+
+        var content = stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Content).ToArray();
+        Assert.Equal(Enumerable.Range(0, 11).Select(item => $"Item {item}"), content.Select(node => node.Node.Text));
+        // Item 2 was whole in segment 1 and cut by the list's top in segment 2.
+        var item2 = content.Single(node => node.Node.Text == "Item 2");
+        Assert.Equal((1, new AndroidNodeBounds(0, 300, 300, 400)), (item2.Segment, item2.Bounds));
+        // Item 10 was only seen cut by the list's bottom, so only that part is known.
+        Assert.Equal(new AndroidNodeBounds(0, 1100, 300, 1150), content.Single(node => node.Node.Text == "Item 10").Bounds);
+        Assert.Equal(new[] { "Ready", "Tabs", "Title" },
+            stitch.Nodes.Where(node => node.Role is AndroidStitchedRole.Fixed).Select(node => node.Node.Text).Order());
+    }
+
+    [Fact]
+    public void TheTwoPartsOfAnItemCutByEachEdgeAreOneNodeButTwoWholeItemsWithTheSameWordsStayTwo()
+    {
+        // Items 100 pixels tall from 50 down the content, with two items that say "Again" one after the other.
+        var items = Items(15, start: 50).Select(item => item.Text is "Item 1" or "Item 2" ? item with { Text = "Again" } : item).ToArray();
+        var first = Screen(0, "Ready", items);
+        var second = Screen(800, "Ready", items);
+
+        // No item is whole in both, so the segment is placed by Android's distance.
+        var stitch = Build(Piece(1, first), Piece(2, second, Scrolled(800)));
+
+        Assert.Equal(AndroidSegmentPlacing.Android, stitch.Segments[1].PlacedBy);
+        Assert.Equal(800, stitch.Segments[1].OffsetY);
+        var content = stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Content).ToArray();
+        // Item 7 runs from 750 to 850: segment 1 showed its top half, segment 2 its bottom half.
+        var item7 = content.Single(node => node.Node.Text == "Item 7");
+        Assert.Equal(new AndroidNodeBounds(0, 850, 300, 950), item7.Bounds);
+        Assert.Equal(2, content.Count(node => node.Node.Text == "Again"));
+        Assert.Equal(15, content.Length);
+    }
+
+    [Fact]
+    public void AHeaderThatStaysAtTheTopOfTheListWhileItsItemsMoveIsKeptOnceAsSticky()
+    {
+        var items = Items(11, start: 0);
+        var first = Screen(0, "Ready", items, ("Section A", 100, 140));
+        var second = Screen(250, "Ready", items, ("Section A", 100, 140));
+
+        var stitch = Build(Piece(1, first), Piece(2, second));
+
+        var header = Single(stitch, "Section A");
+        Assert.Equal((AndroidStitchedRole.Sticky, new AndroidNodeBounds(0, 100, 300, 140), 1), (header.Role, header.Bounds, header.Segment));
+        Assert.Contains("1 node in the container that stayed at the same place on the screen while its content moved", stitch.Lines()[^1]);
+    }
+
+    [Fact]
+    public void AHeaderOnlyOnOneSideOfTheStepOrWithWordsUsedTwiceIsNotSticky()
+    {
+        var items = Items(11, start: 0);
+        var first = Screen(0, "Ready", items, ("Section A", 100, 140), ("Section B", 100, 140));
+        var second = Screen(250, "Ready", items, ("Section B", 100, 140), ("Section B", 140, 180));
+
+        var stitch = Build(Piece(1, first), Piece(2, second));
+
+        Assert.DoesNotContain(stitch.Nodes, node => node.Role == AndroidStitchedRole.Sticky);
+        Assert.Equal(AndroidStitchedRole.Content, Single(stitch, "Section A").Role);
+    }
+
+    // One event that gives -1 makes the sum unknown; events that come to 0 say only that Android gave no distance.
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public void WithNoItemMatchedAndNoDistanceFromAndroidTheSegmentAndThoseAfterItAreNotPlaced(int delta)
+    {
+        var items = Items(30, start: 50);
+
+        var stitch = Build(Piece(1, Screen(0, "Ready", items)), Piece(2, Screen(800, "Ready", items), delta == -1 ? Scrolled(400, -1) : Scrolled(0, 0)),
+            Piece(3, Screen(1050, "Ready", items), Scrolled(250)));
+
+        Assert.Equal(new[] { AndroidSegmentPlacing.Start, AndroidSegmentPlacing.NotPlaced, AndroidSegmentPlacing.NotPlaced },
+            stitch.Segments.Select(segment => segment.PlacedBy));
+        Assert.All(stitch.Nodes, node => Assert.Equal(1, node.Segment));
+        var lines = stitch.Lines();
+        Assert.Equal("Segment 2 was not placed: no item was in view whole in it and in the segment before, and Android's scroll events gave " +
+            "no distance. Its nodes are left out of the stitched tree.", lines[1]);
+        Assert.Equal("Segment 3 was not placed: the segment before it was not placed. Its nodes are left out of the stitched tree.", lines[2]);
+    }
+
+    [Fact]
+    public void AScrollPositionWithARangeGivesTheDistanceWhereTheEventsGiveNone()
+    {
+        var items = Items(30, start: 50);
+        var ranged = (int at) => new AndroidAccessibilityEvent[] { Event(-1) with { ScrollY = at, MaxScrollY = 3000 } };
+
+        var stitch = Build(Piece(1, Screen(0, "Ready", items), ranged(0)), Piece(2, Screen(800, "Ready", items), ranged(800)),
+            Piece(3, Screen(1600, "Ready", items), ranged(1600)));
+
+        Assert.Equal(new int?[] { 0, 800, 1600 }, stitch.Segments.Select(segment => segment.OffsetY));
+        // A step whose events give no scroll range leaves the position after it unknown, so the next has no distance.
+        var gap = Build(Piece(1, Screen(0, "Ready", items), ranged(0)), Piece(2, Screen(800, "Ready", items), Event(800)),
+            Piece(3, Screen(1600, "Ready", items), ranged(1600)));
+        Assert.Equal(new[] { AndroidSegmentPlacing.Start, AndroidSegmentPlacing.Android, AndroidSegmentPlacing.NotPlaced },
+            gap.Segments.Select(segment => segment.PlacedBy));
+        Assert.Equal(new[] { AndroidSegmentPlacing.Start, AndroidSegmentPlacing.Android, AndroidSegmentPlacing.Android },
+            stitch.Segments.Select(segment => segment.PlacedBy));
+        Assert.Equal("Segment 2 is placed 800 pixels down the content by the distance Android's scroll events from the container gave since " +
+            "the segment before, as no item was in view whole in both (inference from Android's report).", stitch.Lines()[1]);
+    }
+
+    [Fact]
+    public void AScrollPositionKnownOnlyAfterTheStepGivesNoDistanceSoTheDeltasAreUsed()
+    {
+        var items = Items(30, start: 50);
+
+        var stitch = Build(Piece(1, Screen(0, "Ready", items)),
+            Piece(2, Screen(800, "Ready", items), Event(300) with { ScrollY = 2000, MaxScrollY = 3000 }, Event(500)));
+
+        Assert.Equal(800, stitch.Segments[1].OffsetY);
+    }
+
+    [Fact]
+    public void AStepPlacedByItemsSaysWhetherAndroidsDistanceAgreed()
+    {
+        var items = Items(11, start: 0);
+
+        var agreed = Build(Piece(1, Screen(0, "Ready", items)), Piece(2, Screen(250, "Ready", items), Scrolled(250)));
+        var disagreed = Build(Piece(1, Screen(0, "Ready", items)), Piece(2, Screen(250, "Ready", items), Scrolled(200)));
+
+        Assert.EndsWith("from the segment before (observation from the tree); Android's scroll events gave the same distance, 250 pixels " +
+            "(observation from the events).", agreed.Lines()[1]);
+        Assert.Equal(250, disagreed.Segments[1].OffsetY);
+        Assert.EndsWith("from the segment before (observation from the tree); Android's scroll events gave 200 pixels, which does not agree, " +
+            "so the items' shift of 250 pixels was used (observation from the events).", disagreed.Lines()[1]);
+    }
+
+    [Fact]
+    public void ASidewaysListIsPlacedAlongItsWidth()
+    {
+        AndroidTreeNode[] Strip(int offset) =>
+        [
+            Node(0, null, new(0, 0, 1000, 400)),
+            Node(1, 0, new(100, 100, 900, 300)) with { ClassName = "android.widget.HorizontalScrollView", Scrollable = true },
+            Node(2, 0, new(900, 100, 1000, 300)) with { ClassName = "android.widget.Button", Text = "More" },
+            .. Enumerable.Range(0, 11).Select(item => (Item: item, Left: 100 + item * 100 - offset))
+                .Where(entry => entry.Left + 100 > 100 && entry.Left < 900)
+                .Select((entry, place) => Node(place + 3, 1, new(Math.Max(100, entry.Left), 100, Math.Min(900, entry.Left + 100), 300)) with
+                {
+                    ClassName = "android.widget.TextView", Text = $"Card {entry.Item}"
+                })
+        ];
+        var (first, second) = (Strip(0), Strip(250));
+
+        var stitch = AndroidScreenStitch.Build([Piece(1, first), Piece(2, second, Event(0) with { ScrollDeltaX = 250 })],
+            AndroidScrollAxis.Horizontal);
+
+        Assert.Equal((250, 0), (stitch.Segments[1].OffsetX!.Value, stitch.Segments[1].OffsetY!.Value));
+        Assert.Equal(new AndroidNodeBounds(1100, 100, 1150, 300), Single(stitch, "Card 10").Bounds);
+        Assert.Equal(new AndroidNodeBounds(300, 100, 400, 300), Single(stitch, "Card 2").Bounds);
+        Assert.Equal(11, stitch.Nodes.Count(node => node.Role == AndroidStitchedRole.Content));
+        // Right of the list, the button moves on by the stitched length.
+        Assert.Equal(new AndroidNodeBounds(1150, 100, 1250, 300), Single(stitch, "More").Bounds);
+        Assert.Contains("250 pixels right along the content", stitch.Lines()[1]);
+    }
+
+    private static AndroidStitchedNode Single(AndroidScreenStitch stitch, string text) => stitch.Nodes.Single(node => node.Node.Text == text);
+
+    private static AndroidScreenStitch Build(params AndroidScreenStitch.Piece[] pieces) => AndroidScreenStitch.Build(pieces, AndroidScrollAxis.Vertical);
+
+    private static AndroidScreenStitch.Piece Piece(int number, AndroidTreeNode[] nodes, params AndroidAccessibilityEvent[] scrolls) =>
+        new(number, nodes, AndroidScrollContainers.TargetOf(nodes, 1), scrolls);
+
+    private static AndroidAccessibilityEvent[] Scrolled(params int[] deltas) => [.. deltas.Select(Event)];
+
+    private static AndroidAccessibilityEvent Event(int deltaY) => new()
+    {
+        Index = 0, EventType = 4096, EventTypeName = "TYPE_VIEW_SCROLLED", EventTimeMilliseconds = 0, ReceivedPhoneNanoseconds = 0,
+        HandledPhoneNanoseconds = 0, WindowId = WindowId, ScrollDeltaY = deltaY
+    };
+
+    // Items 100 pixels tall, one after another down the content from the start given.
+    private static (string Text, int Start, int End)[] Items(int count, int start) =>
+        [.. Enumerable.Range(0, count).Select(item => ($"Item {item}", start + item * 100, start + item * 100 + 100))];
+
+    // A screen with a title above a list at 100 to 900 and a status line and tab bar below it. The list's content is
+    // shown from the offset given, each item cut by the list's edges as Android gives it; stuck nodes are inside the
+    // list at the screen places given.
+    private static AndroidTreeNode[] Screen(int offset, string status, (string Text, int Start, int End)[] items,
+        params (string Text, int Top, int Bottom)[] stuck)
+    {
+        var nodes = new List<AndroidTreeNode>
+        {
+            Node(0, null, new(0, 0, 300, 1000)),
+            Node(1, 0, Page) with { ClassName = "android.widget.ListView", Scrollable = true },
+            Node(2, 0, new(0, 0, 300, 100)) with { ClassName = "android.widget.TextView", Text = "Title", Heading = true },
+            Node(3, 0, new(0, 900, 300, 950)) with { ClassName = "android.widget.TextView", Text = status },
+            Node(4, 0, new(0, 950, 300, 1000)) with { ClassName = "android.widget.TextView", Text = "Tabs" },
+        };
+        foreach (var (text, top, bottom) in stuck)
+        {
+            nodes.Add(Node(nodes.Count, 1, new(0, top, 300, bottom)) with { ClassName = "android.widget.TextView", Text = text });
+        }
+        foreach (var (text, start, end) in items)
+        {
+            var (top, bottom) = (Math.Max(Page.Top, Page.Top + start - offset), Math.Min(Page.Bottom, Page.Top + end - offset));
+            if (bottom > top)
+            {
+                nodes.Add(Node(nodes.Count, 1, new(0, top, 300, bottom)) with { ClassName = "android.widget.TextView", Text = text });
+            }
+        }
+        return [.. nodes];
+    }
+
+    private static AndroidTreeNode Node(int index, int? parent, AndroidNodeBounds bounds) => new()
+    {
+        Index = index, Parent = parent, WindowId = WindowId, Bounds = bounds, PackageName = PackageName,
+        VisibleToUser = true, Checked = "unchecked", Enabled = true
+    };
+}

@@ -155,6 +155,89 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("brought nothing new", map.Summary);
     }
 
+    /// <summary>
+    /// A list of 30 items stepped 300 pixels at a time, so each step leaves items in view whole on both sides: each
+    /// segment is placed by their shift, and the stitched tree holds every item once at its place down the content,
+    /// with the heading and the button over the list kept once as fixed, and the list grown by the content's length.
+    /// </summary>
+    [Fact]
+    public async Task SegmentsAreStitchedByTheShiftOfItemsMatchedAcrossTheSteps()
+    {
+        var list = new ScrollingList(items: 30) { ActionStep = 300, ScrollEvents = true, ScrollDeltas = delta => delta };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        var stitch = Assert.IsType<AndroidScreenStitch>(map?.Stitch);
+        Assert.Equal([0, 300, 600, 900, 1120], stitch.Segments.Select(segment => segment.OffsetY!.Value));
+        Assert.Equal(AndroidSegmentPlacing.Start, stitch.Segments[0].PlacedBy);
+        Assert.All(stitch.Segments.Skip(1), segment => Assert.Equal(AndroidSegmentPlacing.Items, segment.PlacedBy));
+        Assert.Equal(1120, stitch.Extra);
+        var content = stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Content).ToArray();
+        Assert.Equal(Enumerable.Range(1, 30).Select(item => $"Item {item}"), content.Select(node => node.Node.Text));
+        Assert.Equal(Enumerable.Range(0, 30).Select(item => new AndroidNodeBounds(0, 60 + item * 50, 300, 110 + item * 50)),
+            content.Select(node => node.Bounds));
+        Assert.Equal(["Products", "Compare"], stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Fixed).Select(node => node.Node.Text));
+        var frame = stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Frame).Select(node => node.Bounds).ToArray();
+        Assert.Contains(new AndroidNodeBounds(0, 60, 300, 440 + 1120), frame);
+        var lines = stitch.Lines();
+        Assert.Equal("Segment 2 is placed 300 pixels down the content by the shift of 1 item matched across the steps from the segment " +
+            "before (observation from the tree); Android's scroll events gave the same distance, 300 pixels (observation from the events).",
+            lines[1]);
+        Assert.StartsWith("The stitched tree holds ", lines[^1]);
+        Assert.Contains("30 nodes in the container's content, 2 nodes outside it that stayed where they were in every segment and are kept " +
+            "once, such as \"Products\", \"Compare\"", lines[^1]);
+    }
+
+    /// <summary>
+    /// The list stepped a whole page at a time, so no item is in view whole on both sides of a step: with Android's scroll
+    /// distances, each segment is placed by them, as inference; without them, the second is not placed, nor any after it,
+    /// and only the first segment's nodes are in the stitched tree.
+    /// </summary>
+    [Fact]
+    public async Task AScreenWhoseLayoutChangedAfterItScrolledIsNotStitched()
+    {
+        // The first scroll actions scroll and bring new segments; a later one moves the list with no scroll event, a change
+        // of layout, after which the segments' places in one screen are not known.
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, LayoutAfter = 2 };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.NotNull(map.LayoutStep);
+        Assert.True(map.Segments.Count > 1);
+        Assert.Null(map.Stitch);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithNoItemMatchedASegmentIsPlacedByAndroidsScrollDistanceOrNotAtAll(bool distances)
+    {
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, ScrollDeltas = distances ? delta => delta : delta => -1 };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        var stitch = Assert.IsType<AndroidScreenStitch>(map?.Stitch);
+        Assert.True(stitch.Segments.Count > 2);
+        var lines = stitch.Lines();
+        if (distances)
+        {
+            Assert.All(stitch.Segments.Skip(1), segment => Assert.Equal(AndroidSegmentPlacing.Android, segment.PlacedBy));
+            Assert.Equal(380, stitch.Segments[1].OffsetY);
+            Assert.Equal("Segment 2 is placed 380 pixels down the content by the distance Android's scroll events from the container gave " +
+                "since the segment before, as no item was in view whole in both (inference from Android's report).", lines[1]);
+            Assert.Equal(30, stitch.Nodes.Count(node => node.Role == AndroidStitchedRole.Content));
+        }
+        else
+        {
+            Assert.All(stitch.Segments.Skip(1), segment => Assert.Equal(AndroidSegmentPlacing.NotPlaced, segment.PlacedBy));
+            Assert.Equal("Segment 2 was not placed: no item was in view whole in it and in the segment before, and Android's scroll events " +
+                "gave no distance. Its nodes are left out of the stitched tree.", lines[1]);
+            Assert.Equal("Segment 3 was not placed: the segment before it was not placed. Its nodes are left out of the stitched tree.", lines[2]);
+            Assert.All(stitch.Nodes, node => Assert.Equal(1, node.Segment));
+        }
+    }
+
     [Fact]
     public async Task AListWhoseLabelsRepeatOnOneScreenIsMeasuredByItsItemPositionsAndMappedBackToItsTrueStart()
     {
@@ -2157,9 +2240,29 @@ public sealed partial class AndroidInteractionExplorationTests
         }
 
         /// <summary>Android's scroll event from the list, with its item positions as a list view gives them.</summary>
-        private void Scrolled(int scrollY = 0) =>
+        private void Scrolled(int scrollY = 0)
+        {
             Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: Shown,
-                fromIndex: Offset / 50, toIndex: Math.Min(Shown, (Offset + Length + 49) / 50) - 1, scrollY: scrollY != 0 ? scrollY : _rest);
+                fromIndex: Offset / 50, toIndex: Math.Min(Shown, (Offset + Length + 49) / 50) - 1, scrollY: scrollY != 0 ? scrollY : _rest,
+                scrollDeltaY: ScrollDeltas is { } delta ? delta(Offset - _reported) : 0);
+            _reported = Offset;
+        }
+
+        /// <summary>
+        /// When set, each scroll event gives a scroll distance: what the function makes of how far the list moved since the
+        /// last event, as Android's getScrollDeltaY does where the view sets it; Android's -1 for a distance it does not know.
+        /// </summary>
+        internal Func<int, int>? ScrollDeltas { get; init; }
+
+        /// <summary>
+        /// When set, once this many scroll actions, either way, have moved the list, each later one sends a content change event from
+        /// the list and no scroll event, as a list moved by its layout does.
+        /// </summary>
+        internal int? LayoutAfter { get; init; }
+
+        private int _forwards;
+
+        private int _reported;
 
         /// <summary>
         /// The scroll position Android gives on every scroll event once the list has been scrolled to its start, past its
@@ -2378,7 +2481,12 @@ public sealed partial class AndroidInteractionExplorationTests
                 _rest = RestsAt;
             }
             Show();
-            if (ScrollEvents)
+            if (LayoutAfter is { } after && ++_forwards > after)
+            {
+                // Moved by its layout, as a panel is: content change events from the list and no scroll event.
+                Rig.Event(AndroidTalkBackSignals.ContentChanged, Node(1, ListBox) with { ClassName = "android.widget.ListView" }, contentChanges: 1);
+            }
+            else if (ScrollEvents)
             {
                 Scrolled();
             }

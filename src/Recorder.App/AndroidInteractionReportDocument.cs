@@ -205,6 +205,11 @@ internal static class AndroidInteractionReportDocument
                 {
                     blocks.List(map.Lines());
                 }
+                if (map.Stitch is { Segments.Count: > 1 } stitch)
+                {
+                    blocks.Paragraph("How the segments were stitched into one screen:");
+                    blocks.List(stitch.Lines());
+                }
             }
             if (visit.Interrupted is { } first)
             {

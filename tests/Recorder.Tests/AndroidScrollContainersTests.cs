@@ -113,6 +113,24 @@ public sealed class AndroidScrollContainersTests
     }
 
     [Fact]
+    public void AnItemAtTheListsBottomEdgeBeforeAndItsTopEdgeAfterIsNotMatchedThoughItsSizeIsTheSame()
+    {
+        // Android gives bounds cut to the screen, so "Tall" at 850 to 900 before and 100 to 150 after may be the bottom and
+        // then the top of one item, with no shift to say. The rows are the list's width, which says nothing across it.
+        var before = List(("Alpha", 200), ("Tall", 850), ("Edge", 100));
+        var after = List(("Alpha", 150), ("Tall", 100), ("Edge", 850));
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((1, 1, 0, -50), (movement.Matched, movement.Agreeing, movement.ShiftX, movement.ShiftY));
+        // Meeting the same edge on both sides, or no edge on one, is still matched.
+        var still = List(("Alpha", 200), ("Tall", 850));
+        var moved = List(("Alpha", 150), ("Tall", 800));
+        Assert.Equal((2, -50), (AndroidScrollMovement.Compare(still, moved, AndroidScrollContainers.TargetOf(still, 1)).Matched,
+            AndroidScrollMovement.Compare(still, moved, AndroidScrollContainers.TargetOf(still, 1)).ShiftY));
+    }
+
+    [Fact]
     public void RepeatedWordsAndItemsCutByTheContainerAreNotMatched()
     {
         // Two "Read story" buttons cannot say which moved where, and an item

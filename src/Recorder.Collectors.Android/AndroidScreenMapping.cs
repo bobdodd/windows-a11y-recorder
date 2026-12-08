@@ -142,6 +142,12 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>What the tree and the model showed about the container's items, when it scrolled.</summary>
     public AndroidListFindings? List { get; init; }
 
+    /// <summary>
+    /// The segments stitched into one screen, placed by the items matched across steps or by Android's scroll distance,
+    /// when steps brought more than one segment and none was taken as a change of layout; null otherwise.
+    /// </summary>
+    public AndroidScreenStitch? Stitch { get; init; }
+
     /// <summary>True when any step moved the content by scrolling: never when a step was taken as a change of layout.</summary>
     public bool Scrolls => LayoutStep is null && Steps.Any(step => step.Moved);
 
@@ -431,6 +437,9 @@ public sealed partial class AndroidInteractionExploration
         (_dragsOff, _shownAtStart, _layoutCheck) = (null, null, true);
         var steps = new List<AndroidMapStep>();
         var segments = new List<AndroidMapSegment>();
+        // Each segment's tree and the container's scroll events since the segment before, for stitching.
+        var pieces = new List<AndroidScreenStitch.Piece>();
+        var pieceCursor = _signals.Cursor;
         var current = start;
         var target = main.Target;
         var end = AndroidMapEnd.ReachedEnd;
@@ -482,6 +491,8 @@ public sealed partial class AndroidInteractionExploration
             var seen = AndroidScrollMovement.Words(top, startTarget);
             var lastPicture = topPicture;
             segments.Add(new(1, reference.App.Items.SnapshotIndex, reference.Frame?.Sequence, seen.Count));
+            pieces.Add(new(1, top, startTarget, [.. Scrolls(pieceCursor, startTarget)]));
+            pieceCursor = _signals.Cursor;
             watch.Start(AndroidListWatch.Items(top, startTarget), RowsOf(top, startTarget));
             Keep(topPicture);
             var forwardMoves = 0;
@@ -538,6 +549,8 @@ public sealed partial class AndroidInteractionExploration
                 seen.UnionWith(words);
                 lastPicture = picture;
                 segments.Add(new(segments.Count + 1, current.App.Items.SnapshotIndex, current.Frame?.Sequence, fresh));
+                pieces.Add(new(segments.Count, nodes, target, [.. Scrolls(pieceCursor, target)]));
+                pieceCursor = _signals.Cursor;
                 Keep(picture);
                 // Step 3: more of the same kinds and growth in the tree, or no items with words at all, call for the model.
                 // It is asked again only once the map has doubled since it was last asked.
@@ -692,7 +705,8 @@ public sealed partial class AndroidInteractionExploration
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked, cameRoundByPositions) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
-                LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded
+                LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded,
+                Stitch = layoutStep is null && pieces.Count > 1 ? AndroidScreenStitch.Build(pieces, main.Axis) : null
             }, current);
         }
     }
