@@ -369,6 +369,53 @@ public sealed class AndroidScrollContainersTests
         Node(9, 2, new(0, 0, 0, 0)) with { ClassName = "android.widget.ScrollView", Scrollable = true, VisibleToUser = false },
     ];
 
+    [Fact]
+    public void AStopIsCreditedToTheStartingNodeAtTheSameItemPositionAndPlaceInTheItem()
+    {
+        var start = Buttons(Placed(List(("Red", 100), ("Blue", 150), ("Red", 200)), 0, 1, 2));
+        // A pixel up and a row on: the rows at positions 1 to 3.
+        var now = Buttons(Placed(List(("Blue", 99), ("Red", 149), ("Red", 199)), 1, 2, 3));
+        // The second Read button in the row at position 2.
+        var second = now.Last(node => node.Parent == 3);
+
+        var (decided, node) = AndroidInteractionExploration.ByItemPosition(second, now, start);
+
+        Assert.True(decided);
+        Assert.Equal(start.Last(each => each.Parent == 4).Index, node?.Index);
+        // The item at position 3, with a starting item's words, was not shown at the start: it is credited to none.
+        Assert.Equal((true, null), AndroidInteractionExploration.ByItemPosition(now.First(each => each.Parent == 4), now, start));
+        Assert.Equal(4, AndroidInteractionExploration.ByItemPosition(now[3], now, start).Node?.Index);
+    }
+
+    [Fact]
+    public void ItemPositionsDoNotDecideAStopWhenTheyDoNotFollowTheItems()
+    {
+        var start = Buttons(Placed(List(("Red", 100), ("Blue", 150)), 0, 1));
+        var now = Buttons(Placed(List(("Green", 100), ("Blue", 150)), 0, 1));
+        var shared = Placed(List(("Red", 100), ("Blue", 150)), 0, 0);
+        var none = List(("Red", 100), ("Blue", 150));
+
+        // Other words at the same position, even for a button with the same words inside it, two children with one
+        // position, and no positions at all, either now or at the start.
+        Assert.False(AndroidInteractionExploration.ByItemPosition(now.First(node => node.Parent == 2), now, start).Decided);
+        Assert.False(AndroidInteractionExploration.ByItemPosition(start[2], start, none).Decided);
+        Assert.False(AndroidInteractionExploration.ByItemPosition(shared[2], shared, start).Decided);
+        Assert.False(AndroidInteractionExploration.ByItemPosition(start[2], start, shared).Decided);
+        Assert.False(AndroidInteractionExploration.ByItemPosition(none[2], none, start).Decided);
+        Assert.True(AndroidInteractionExploration.ByItemPosition(start[2], start, start).Decided);
+    }
+
+    // Each row of the list with two Read buttons inside it, after the rows.
+    private static AndroidTreeNode[] Buttons(AndroidTreeNode[] nodes) =>
+    [
+        .. nodes,
+        .. nodes.Where(node => node.Parent == 1).SelectMany((row, at) => new[] { 100, 200 }.Select((left, which) =>
+            Node(nodes.Length + at * 2 + which, row.Index, new(left, row.Bounds.Top + 10, left + 90, row.Bounds.Top + 40)) with
+            {
+                ClassName = "android.widget.Button", Text = "Read"
+            }))
+    ];
+
     // The list's rows given Android's item positions, in the order given: rows down the list, column 0.
     private static AndroidTreeNode[] Placed(AndroidTreeNode[] nodes, params int[] rows) =>
         [.. nodes.Select(node => node.Parent == 1 ? node with { CollectionItemInfo = new(rows[node.Index - 2], 1, 0, 1, false, null, null) } : node)];

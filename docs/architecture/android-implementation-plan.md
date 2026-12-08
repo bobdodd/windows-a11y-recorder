@@ -1309,6 +1309,9 @@ slice's full test goes into a validation plan,
   whose content mapping found repeating, at the first item at a
   position mapping never saw with words it saw
   (`AndroidScreenInvestigation.cs`, `AndroidSwipeInvestigation.cs`).
+  After phone run 140135, Tab, swipe and Explore by Touch stops in a
+  list's items are credited by Android's item positions where they can
+  be trusted (`AndroidScreenInvestigation.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

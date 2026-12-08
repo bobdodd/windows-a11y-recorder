@@ -110,7 +110,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 observed++;
                 viewport.NoteBehind("TalkBack swipe", $"Swipe {step} ({(useRight ? "right" : "left")})", focus.Node, focus.Event, focus.Tree);
-                var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport);
+                var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, after.App.Items!.Nodes);
                 if (targets.Count > 0)
                 {
                     matched++;
@@ -153,7 +153,8 @@ public sealed partial class AndroidInteractionExploration
                 var key = viewport.StopKey(offScreen.Node, after.App.Items!.Nodes);
                 var fresh = !seen.Contains(key);
                 moved = Reached(key);
-                CreditHidden(findings, original, proposalsOnly, viewport, offScreen, true, $"swipe {step} ({(useRight ? "right" : "left")})");
+                CreditHidden(findings, original, proposalsOnly, viewport, offScreen, true, $"swipe {step} ({(useRight ? "right" : "left")})",
+                    after.App.Items!.Nodes);
                 if (fresh)
                 {
                     hiddenStops++;
@@ -402,10 +403,10 @@ public sealed partial class AndroidInteractionExploration
         // The stops the sweep has reached by swipe; the touch reaches none.
         var swept = new HashSet<NodeKey>();
         int swipes = 0, stops = 0, matched = 0;
-        void Credit((AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved) focus, string how)
+        void Credit((AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved) focus, string how, IReadOnlyList<AndroidTreeNode> tree)
         {
             viewport.NoteBehind("TalkBack swipe", char.ToUpperInvariant(how[0]) + how[1..], focus.Node, focus.Event, focus.Tree);
-            var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport);
+            var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, tree);
             matched += targets.Count > 0 ? 1 : 0;
             foreach (var target in targets)
             {
@@ -424,7 +425,8 @@ public sealed partial class AndroidInteractionExploration
                 !excluded.Contains(key) && swept.Add(key))
             {
                 hidden.Add(HiddenStop($"A swipe {Way(step.Right)} of the sweep from the {end} of the screen", off.Node, off.Event, off.Tree));
-                CreditHidden(findings, original, proposalsOnly, viewport, off, true, $"a swipe {Way(step.Right)} of the sweep from the {end} of the screen");
+                CreditHidden(findings, original, proposalsOnly, viewport, off, true, $"a swipe {Way(step.Right)} of the sweep from the {end} of the screen",
+                    step.Current.App.Items!.Nodes);
             }
         }
 
@@ -457,7 +459,7 @@ public sealed partial class AndroidInteractionExploration
                 }
                 stops++;
                 last = key;
-                Credit(focus, $"a swipe {Way(blockedRight)} of the sweep from the {end} of the screen");
+                Credit(focus, $"a swipe {Way(blockedRight)} of the sweep from the {end} of the screen", current.App.Items!.Nodes);
                 continue;
             }
             if (step.Hidden is { } away)
@@ -534,7 +536,7 @@ public sealed partial class AndroidInteractionExploration
                 if (swept.Add(key))
                 {
                     stops++;
-                    Credit(focus, $"a swipe {Way(toward)} of the sweep from the {end} of the screen");
+                    Credit(focus, $"a swipe {Way(toward)} of the sweep from the {end} of the screen", current.App.Items!.Nodes);
                 }
                 atStart |= key == beginning;
                 meeting ??= met.Contains(key) ? focus : null;
@@ -551,7 +553,7 @@ public sealed partial class AndroidInteractionExploration
                         stops += swept.Add(origin) ? 1 : 0;
                         atStart |= origin == beginning;
                         Credit(returned, $"a swipe {Way(blockedRight)} back from {AndroidTalkBackExploration.ItemLabel(focus.Node)} " +
-                            $"during the sweep from the {end} of the screen");
+                            $"during the sweep from the {end} of the screen", current.App.Items!.Nodes);
                         var on = await SwipeStepAsync(viewport, current, toward, !proposalsOnly, "on again", token).ConfigureAwait(false);
                         current = on.Current;
                         swipes += on.Sent ? 1 : 0;

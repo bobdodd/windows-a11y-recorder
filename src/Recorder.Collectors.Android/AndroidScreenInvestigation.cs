@@ -509,7 +509,7 @@ public sealed partial class AndroidInteractionExploration
                             new(point.X, point.Y, point.X + 1, point.Y + 1)))
                         {
                             viewport.NoteBehind("Explore by Touch", $"Explore by Touch at ({point.X}, {point.Y})", hit.Node, hit.Event, hit.Tree);
-                            var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly, viewport);
+                            var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly, viewport, phase.App.Items!.Nodes);
                             if (modelProposalsOnly)
                             {
                                 matched = matched.Intersect(targets).ToArray();
@@ -716,7 +716,7 @@ public sealed partial class AndroidInteractionExploration
                         var fresh = !seen.Contains(offKey);
                         TabReached(offKey);
                         latest = (offKey, offScreen.Node, step, false);
-                        CreditHidden(rows, original, modelProposalsOnly, viewport, offScreen, false, $"Tab {step}");
+                        CreditHidden(rows, original, modelProposalsOnly, viewport, offScreen, false, $"Tab {step}", phase.App.Items!.Nodes);
                         if (fresh)
                         {
                             hiddenTabs++;
@@ -761,7 +761,7 @@ public sealed partial class AndroidInteractionExploration
                         foreach (var stop in stops)
                         {
                             viewport.NoteBehind("Tab", $"Tab {step}", stop.Node, stop.Event, stop.Tree);
-                            foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly, viewport))
+                            foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly, viewport, phase.App.Items!.Nodes))
                             {
                                 matched.Tabbed();
                                 matched.Tab.Add($"{(modelProposalsOnly ? "Matched Android node reached" : "Reached")} on Tab {step}; " +
@@ -2232,12 +2232,113 @@ public sealed partial class AndroidInteractionExploration
     private static int TapPriority(AndroidInteractionCandidate item) =>
         item.Role == "Inline link" || item.Evidence.Split(", ").Contains("Editable", StringComparer.Ordinal) ? 1 : 0;
 
+    /// <summary>
+    /// The node of the starting tree that <paramref name="focused"/>, in <paramref name="tree"/>, is by Android's item
+    /// positions, when they decide it: the focused node is in an item, one of a scrolling container's own children, that
+    /// gives its row and column; no two of the container's children in view give the same one, in either tree; the
+    /// container is found again in the starting tree; and, where the screen's map scrolled that container, mapping
+    /// trusted its positions. Then the node is the one at the same place, among the nodes alike, in the starting tree's
+    /// item at the same position, or null, decided, when the starting tree has no item there, as the focused item is one
+    /// not shown at the start, though it may have the same words as one that was. Not decided when the starting tree's
+    /// item at that position has other words, as positions that do not follow the items have, or holds no such node.
+    /// </summary>
+    internal static (bool Decided, AndroidTreeNode? Node) ByItemPosition(AndroidTreeNode focused, IReadOnlyList<AndroidTreeNode>? tree,
+        IReadOnlyList<AndroidTreeNode> original, AndroidTestedList? list = null)
+    {
+        if (tree is null)
+        {
+            return (false, null);
+        }
+        var byIndex = new Dictionary<int, AndroidTreeNode>();
+        foreach (var each in tree)
+        {
+            byIndex.TryAdd(each.Index, each);
+        }
+        AndroidTreeNode? item = null, container = null;
+        for (var at = focused; at.Parent is { } parent && byIndex.TryGetValue(parent, out var up); at = up)
+        {
+            if (up.Scrollable)
+            {
+                (item, container) = at.CollectionItemInfo is not null ? (at, up) : (null, null);
+                break;
+            }
+        }
+        if (item is null || container is null || Positioned(tree, container) is not { } now)
+        {
+            return (false, null);
+        }
+        var target = AndroidScrollContainers.TargetOf(tree, container.Index);
+        if (list is { } mapped && AndroidScrollContainers.Locate(tree, mapped.Target, exactBounds: false)?.Index == container.Index &&
+            mapped.Places.Count == 0)
+        {
+            // Mapping scrolled this container and did not trust its positions.
+            return (false, null);
+        }
+        if (AndroidScrollContainers.Locate(original, target, exactBounds: false) is not { } before ||
+            Positioned(original, before) is not { Count: > 0 } then)
+        {
+            return (false, null);
+        }
+        var place = (item.CollectionItemInfo!.RowIndex, item.CollectionItemInfo.ColumnIndex);
+        if (!then.TryGetValue(place, out var was))
+        {
+            return (true, null);
+        }
+        var inside = Inside(tree, item);
+        var wasInside = Inside(original, was);
+        if (!Said(inside).SequenceEqual(Said(wasInside)))
+        {
+            return (false, null);
+        }
+        var unplaced = Unplaced(focused);
+        var order = inside.Where(node => Unplaced(node) == unplaced).ToList().FindIndex(node => node.Index == focused.Index);
+        var alike = wasInside.Where(node => Unplaced(node) == unplaced).ToArray();
+        return order >= 0 && order < alike.Length ? (true, alike[order]) : (false, null);
+
+        static Dictionary<(int Row, int Column), AndroidTreeNode>? Positioned(IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode box)
+        {
+            var placed = new Dictionary<(int Row, int Column), AndroidTreeNode>();
+            foreach (var node in nodes)
+            {
+                if (node.Parent == box.Index && node.CollectionItemInfo is { } at && !placed.TryAdd((at.RowIndex, at.ColumnIndex), node))
+                {
+                    return null;
+                }
+            }
+            return placed;
+        }
+
+        // The item and the nodes inside it, in tree order.
+        static List<AndroidTreeNode> Inside(IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode top)
+        {
+            var within = new HashSet<int> { top.Index };
+            var found = new List<AndroidTreeNode>();
+            foreach (var node in nodes)
+            {
+                if (node.Index == top.Index || (node.Parent is { } up && within.Contains(up) && within.Add(node.Index)))
+                {
+                    found.Add(node);
+                }
+            }
+            return found;
+        }
+
+        static IEnumerable<string> Said(IEnumerable<AndroidTreeNode> nodes) =>
+            nodes.SelectMany(node => new[] { node.Text, node.ContentDescription }).OfType<string>();
+    }
+
     private static IReadOnlyList<Finding> FocusTargets(List<Finding> findings, AndroidLiveTreeItems original,
-        AndroidTreeNode focused, bool proposalsOnly, InvestigationViewport? viewport = null)
+        AndroidTreeNode focused, bool proposalsOnly, InvestigationViewport? viewport = null, IReadOnlyList<AndroidTreeNode>? tree = null)
     {
         if (!proposalsOnly)
         {
-            return [FocusRow(findings, original, focused)];
+            return [FocusRow(findings, original, focused, ByItemPosition(focused, tree, original.Nodes, viewport?.List))];
+        }
+        if (ByItemPosition(focused, tree, original.Nodes, viewport?.List) is { Decided: true } positioned)
+        {
+            // Android's item positions say which item of the starting tree it is, or that it is none of them.
+            return positioned.Node is not { } same || !same.VisibleToUser ? [] : findings.Where(finding =>
+                finding.Candidate.Item.NodeIndex == same.Index && finding.Candidate.Item.Role != "Inline link").ToArray();
         }
         Func<AndroidAccessibilityNode, NodeKey> keyOf = viewport is null ? NodeKey.Of : viewport.Key;
         var key = keyOf(focused);
@@ -2264,10 +2365,11 @@ public sealed partial class AndroidInteractionExploration
     /// <paramref name="where"/> names the input, such as "Tab 9".
     /// </summary>
     private static void CreditHidden(List<Finding> findings, AndroidLiveTreeItems original, bool proposalsOnly,
-        InvestigationViewport viewport, (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved) stop, bool swipe, string where)
+        InvestigationViewport viewport, (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved) stop, bool swipe, string where,
+        IReadOnlyList<AndroidTreeNode>? tree = null)
     {
         var probe = new List<Finding>(findings);
-        foreach (var target in FocusTargets(probe, original, stop.Node, proposalsOnly, viewport).Where(findings.Contains))
+        foreach (var target in FocusTargets(probe, original, stop.Node, proposalsOnly, viewport, tree).Where(findings.Contains))
         {
             if (swipe ? target.SwipedHidden(where) : target.TabbedHidden(where))
             {
@@ -2361,16 +2463,18 @@ public sealed partial class AndroidInteractionExploration
         return null;
     }
 
-    private static Finding FocusRow(List<Finding> rows, AndroidLiveTreeItems original, AndroidTreeNode node)
+    private static Finding FocusRow(List<Finding> rows, AndroidLiveTreeItems original, AndroidTreeNode node,
+        (bool Decided, AndroidTreeNode? Node) positioned = default)
     {
         var key = NodeKey.Of(node);
-        var matching = original.Nodes.Where(item => NodeKey.Of(item) == key).Take(2).ToArray();
-        if (matching.Length == 0)
+        var matching = positioned.Decided ? positioned.Node is { } same ? [same] : [] :
+            original.Nodes.Where(item => NodeKey.Of(item) == key).Take(2).ToArray();
+        if (matching.Length == 0 && !positioned.Decided)
         {
             var unplaced = Unplaced(node);
             matching = original.Nodes.Where(item => Unplaced(item) == unplaced).Take(2).ToArray();
         }
-        if (matching.Length == 0)
+        if (matching.Length == 0 && !positioned.Decided)
         {
             var place = AndroidQuietWatch.PlaceOf(node);
             matching = original.Nodes.Where(item => AndroidQuietWatch.PlaceOf(item) == place).Take(2).ToArray();

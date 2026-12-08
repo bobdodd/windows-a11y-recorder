@@ -434,6 +434,125 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A list whose labels come round, a pixel from where testing began once the first key moved it, so no stop has a
+    /// starting item's bounds: each Tab is credited to the starting item at the same Android item position, so items whose
+    /// labels show twice on the first screen are credited, and an item further on with the same label as a starting one is
+    /// credited to none.
+    /// </summary>
+    [Fact]
+    public async Task OnAListWhoseLabelsComeRoundTabStopsAreCreditedByAndroidsItemPositions()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (tabs == 0)
+                {
+                    list.Move(1);
+                }
+                list.FocusOn(++tabs);
+            }
+        };
+        var (plan, rows) = WholeItems(current, list);
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        string[] Tabs(int row) => [.. report.Findings.Single(finding => finding.Item.NodeIndex == rows[row].Index).Tab
+            .Where(line => line.Contains(" on Tab ", StringComparison.Ordinal))];
+        Assert.True(tabs > 13, report.Tab);
+        // Item 2 shows on rows 1 and 6, Item 1 on rows 0 and 5; Item 4 only on row 3, and again on rows 8 and 13.
+        Assert.StartsWith("Matched Android node reached on Tab 1; ", Assert.Single(Tabs(1)));
+        Assert.StartsWith("Matched Android node reached on Tab 6; ", Assert.Single(Tabs(6)));
+        Assert.StartsWith("Matched Android node reached on Tab 5; ", Assert.Single(Tabs(5)));
+        Assert.StartsWith("Matched Android node reached on Tab 3; ", Assert.Single(Tabs(3)));
+        Assert.Empty(Tabs(0));
+    }
+
+    /// <summary>
+    /// The same list with TalkBack: each right swipe is credited to the starting item at the same Android item position,
+    /// not to a starting item with the same label.
+    /// </summary>
+    [Fact]
+    public async Task OnAListWhoseLabelsComeRoundSwipeStopsAreCreditedByAndroidsItemPositions()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true, TalkBack = true };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        list.FocusOn(0);
+        var current = service.Capture()!;
+        var at = 0;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            (right, _, _) =>
+            {
+                if (right && at == 0)
+                {
+                    list.Move(1);
+                }
+                if (right || at > 0)
+                {
+                    list.FocusOn(at += right ? 1 : -1);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            }, settleMotion: _ => Task.CompletedTask);
+        var (plan, rows) = WholeItems(current, list);
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        string[] Rights(int row) => [.. report.Findings.Single(finding => finding.Item.NodeIndex == rows[row].Index).Swipe
+            .Where(line => line.Contains(" (right); ", StringComparison.Ordinal))];
+        Assert.StartsWith("Matched Android node reached on swipe 1 (right); ", Assert.Single(Rights(1)));
+        Assert.StartsWith("Matched Android node reached on swipe 5 (right); ", Assert.Single(Rights(5)));
+        Assert.StartsWith("Matched Android node reached on swipe 6 (right); ", Assert.Single(Rights(6)));
+        Assert.StartsWith("Matched Android node reached on swipe 3 (right); ", Assert.Single(Rights(3)));
+    }
+
+    /// <summary>
+    /// An app that numbers the rows it shows: mapping did not trust the positions, so a stop is not credited by them. The
+    /// first key scrolls the list five rows and a pixel, so the row on screen of the item focused, Item 2, is the one Item 2
+    /// had at the start, while the item is another; Item 2 shows twice on the first screen, so its words do not say which.
+    /// </summary>
+    [Fact]
+    public async Task ItemPositionsMappingDidNotTrustDoNotCreditStops()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, PositionsOnScreen = true, Rows = true };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Empty(map!.MappedPlaces);
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (tabs++ == 0)
+                {
+                    list.Move(251);
+                }
+                list.FocusOn(5 + tabs);
+            }
+        };
+        var (plan, rows) = WholeItems(current, list);
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.DoesNotContain(report.Findings.SelectMany(finding => finding.Tab), line => line.Contains(" on Tab 1; ", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// An app that numbers the rows it shows, not its items: the same position comes with other words as the list moves,
     /// so the positions do not follow the items and are not used, and the Tab pass is not ended by them.
     /// </summary>
@@ -1701,6 +1820,16 @@ public sealed partial class AndroidInteractionExplorationTests
             // Once the list stopped sending scroll events, an incomplete tree still stops testing.
             Assert.StartsWith("The live Android tree was incomplete.", report.Status);
         }
+    }
+
+    /// <summary>A plan with a proposal for each item of the list in view whole, and those items in order, top first.</summary>
+    private static (AndroidInvestigationInventory Plan, AndroidTreeNode[] Rows) WholeItems(AndroidInteractionSnapshot current, ScrollingList list)
+    {
+        var rows = current.App.Items!.Nodes.Where(node => node.Parent == 1 && node.Text is not null &&
+            node.Bounds.Bottom - node.Bounds.Top == 50).OrderBy(node => node.Bounds.Top).ToArray();
+        var plan = AndroidProposalInputPlan.Build(current, [.. rows.Select(node => Proposal(node.Text, node.Bounds))],
+            new("Fixture tree", [.. rows.Select(Match)]));
+        return (plan, rows);
     }
 
     private sealed class ScrollingList

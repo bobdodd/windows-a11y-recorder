@@ -2822,6 +2822,68 @@ One fix was built as a general rule (2026-12-08):
   that keeps positions only from the container's own children, which
   no test reaches (observation from mutation runs).
 
+### Run 140135 at 268c1cc (2026-12-08)
+
+A run on the same looping list, which finished by itself. What the
+recording showed (observation from Android's events and trees, unless
+marked):
+
+- **Fix F worked.** The Tab pass ended at Tab 18, and the right swipes
+  at swipe 10, each at row 18, the first row mapping never reached,
+  with the new reason in the report.
+- **Every Tab stop was a pixel from its starting card.** Tab 1 put the
+  list's selection on the orange card at 508 to 742; the starting
+  orange card, a target, was at 509 to 743. Tab 2 put the yellow card
+  at 744, where the start had it at 745.
+- **Credit fell back to words** (checked in code). A stop was credited
+  to a target when its bounds matched exactly, and otherwise to the one
+  node in the starting tree with its words. The red and orange cards
+  each show twice on the first screen, so they were never credited,
+  though Tab 1 reached row 1, Tab 7 row 7 and Tab 8 row 8, each a
+  target. Tabs 9 to 17 reached rows 9 to 17 and were credited, by their
+  words, to the first screen's cards with the same colours, though they
+  were other cards.
+- **Every swipe credit was another card.** Explore by Touch left
+  TalkBack's focus on the orange card at row 8, which the list's edge
+  cuts, and swipe 1 scrolled the list a page, so it reached row 9; the
+  swipes' credits to the first screen's cards all came from rows 9 on.
+- **The list was not quite back.** Before the keyboard pass the report
+  said the starting items were where they were, a pixel off. That the
+  check allows a small offset is inference; it was not checked in code.
+
+One fix was built as a general rule (2026-12-08):
+
+- **Tab, swipe and Explore by Touch stops are credited by Android's
+  item positions where they can be trusted.** A stop in an item that is
+  one of a scrolling container's own children, and gives its row and
+  column, is credited to the node at the same place, among the nodes
+  alike, in the starting tree's item at the same position. A stop at a
+  position the starting tree did not show is credited to none, though
+  its words may be a starting item's. The positions are used only when
+  no two of the container's children in view give the same one in
+  either tree, the container is found again in the starting tree, the
+  starting item at that position has the same words, and, where the
+  screen's map scrolled that container, mapping trusted its positions.
+  Otherwise stops are credited by bounds and then words, as before
+  (`AndroidScreenInvestigation.cs`, `AndroidSwipeInvestigation.cs`).
+- **Limits.** A list that gives no item positions is still credited by
+  words. A swipe that starts on a cut card and scrolls the list still
+  begins the swipes away from the first screen; its stops are now
+  credited to none rather than to the wrong cards. Not yet tested on a
+  phone.
+- **Tests.** On a list whose labels come round, a pixel from where
+  testing began, a test has each Tab move focus one item on and checks
+  that the cards whose labels show twice on the first screen are
+  credited, each with its own Tab, and that a card further on with a
+  starting card's label is credited to none; another does the same for
+  right swipes. A test has the app number its rows on screen and
+  checks such a stop is not credited by them. Unit tests check the
+  match for a button inside an item, and that the positions decide
+  nothing when they do not follow the items. Each rule was checked to
+  fail with it broken, except passing the tree in the swipes of a sweep
+  from the screen's end, which no test reaches (observation from
+  mutation runs).
+
 ### Fixture
 
 A Long Screen Fixture with:

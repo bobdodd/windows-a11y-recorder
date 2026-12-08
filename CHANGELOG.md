@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fix after run 140135
+
+- Tab, swipe and Explore by Touch stops in a list's items are credited
+  to the starting item at the same Android item position, where the
+  positions can be trusted, rather than by bounds or words: items whose
+  labels show twice on the first screen are credited, and an item not
+  shown at the start is credited to none, though its words match one.
+
 ### Stage 3: fix after run 125910
 
 - On a list whose mapping found its content repeating, the Tab pass
