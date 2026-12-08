@@ -1312,6 +1312,10 @@ slice's full test goes into a validation plan,
   After phone run 140135, Tab, swipe and Explore by Touch stops in a
   list's items are credited by Android's item positions where they can
   be trusted (`AndroidScreenInvestigation.cs`).
+  After phone run 150017, a stop on the mapped list is told apart by
+  its item's Android position, where mapping saw and trusted it, rather
+  than by words that a card further along can share
+  (`AndroidScreenInvestigation.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

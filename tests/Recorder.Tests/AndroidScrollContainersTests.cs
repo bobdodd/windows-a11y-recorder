@@ -405,6 +405,39 @@ public sealed class AndroidScrollContainersTests
         Assert.True(AndroidInteractionExploration.ByItemPosition(start[2], start, start).Decided);
     }
 
+    [Fact]
+    public void ItemPositionsTellApartOnlyItemsOfTheMappedListAtPositionsMappingSaw()
+    {
+        var tree = Buttons(Placed(List(("Red", 100), ("Blue", 150), ("Red", 200)), 0, 1, 2));
+        var shared = Placed(List(("Red", 100), ("Blue", 150), ("Red", 200)), 0, 1, 1);
+        var target = AndroidScrollContainers.TargetOf(tree, 1);
+        var trusted = new AndroidTestedList(target, AndroidScrollAxis.Vertical, false, new HashSet<string>())
+        {
+            Places = new HashSet<(int Row, int Column)> { (0, 0), (1, 0), (2, 0) }
+        };
+        var twoSeen = trusted with { Places = new HashSet<(int Row, int Column)> { (0, 0), (1, 0) } };
+        var untrusted = trusted with { Places = new HashSet<(int Row, int Column)>() };
+        var mapped = AndroidInteractionExploration.MappedContainer(tree, trusted);
+
+        Assert.Equal(1, mapped);
+        Assert.Equal((2, 0), AndroidInteractionExploration.MappedPosition(tree[4], tree, trusted, mapped));
+        // Mapping did not trust the positions, or there was no map.
+        Assert.Null(AndroidInteractionExploration.MappedContainer(tree, untrusted));
+        Assert.Null(AndroidInteractionExploration.MappedContainer(tree, null));
+        Assert.Null(AndroidInteractionExploration.MappedPosition(tree[4], tree, null, mapped));
+        // A position mapping never saw, one another child in view gives too, a node inside an item, and another container.
+        Assert.Null(AndroidInteractionExploration.MappedPosition(tree[4], tree, twoSeen, mapped));
+        Assert.Equal((1, 0), AndroidInteractionExploration.MappedPosition(tree[3], tree, twoSeen, mapped));
+        Assert.Null(AndroidInteractionExploration.MappedPosition(shared[3], shared, trusted, mapped));
+        Assert.Equal((0, 0), AndroidInteractionExploration.MappedPosition(shared[2], shared, trusted, mapped));
+        Assert.Null(AndroidInteractionExploration.MappedPosition(tree.First(node => node.Parent == 2), tree, trusted, mapped));
+        Assert.Null(AndroidInteractionExploration.MappedPosition(tree[2], tree, trusted, 0));
+        // A button inside an item, giving the position of its place in a collection of its own.
+        var button = tree.First(node => node.Parent == 2) with { CollectionItemInfo = new(0, 1, 0, 1, false, null, null) };
+        Assert.Null(AndroidInteractionExploration.MappedPosition(button, [.. tree.Where(node => node.Index != button.Index), button], trusted, mapped));
+        Assert.Null(AndroidInteractionExploration.MappedPosition(tree[2], tree, trusted, null));
+    }
+
     // Each row of the list with two Read buttons inside it, after the rows.
     private static AndroidTreeNode[] Buttons(AndroidTreeNode[] nodes) =>
     [

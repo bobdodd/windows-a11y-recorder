@@ -8,6 +8,13 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fix after run 150017
+
+- On the mapped list, a TalkBack or Tab stop is told apart by its
+  item's Android row and column, where mapping saw and trusted that
+  position, not only by its words: the left swipes no longer end at a
+  card whose colour a card further along, reached earlier, also had.
+
 ### Stage 3: fix after run 140135
 
 - Tab, swipe and Explore by Touch stops in a list's items are credited

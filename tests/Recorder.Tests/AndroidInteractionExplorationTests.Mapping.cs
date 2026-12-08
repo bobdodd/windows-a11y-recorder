@@ -518,6 +518,50 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// The same list with TalkBack, the swipes starting from the last item in view: the first right swipe scrolls the list
+    /// on, and the right swipes end where mapping stopped. Going back, an item whose label shows only once on the screen
+    /// of the moment is not taken for the item further along with that label that a left swipe reached earlier, so the
+    /// left swipes go on to the list's first item and each starting item is credited to a left swipe.
+    /// </summary>
+    [Fact]
+    public async Task OnAListWhoseLabelsComeRoundLeftSwipesAreNotEndedByLabelsReachedFurtherAlong()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 1_000_000, labels: 7) { ItemPositions = true, Rows = true, TalkBack = true };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var last = map!.MappedPlaces.Max(place => place.Row);
+        list.FocusOn(6);
+        var current = service.Capture()!;
+        var at = 6;
+        var lowest = at;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            (right, _, _) =>
+            {
+                if ((right && at < 200) || (!right && at > 0))
+                {
+                    list.FocusOn(at += right ? 1 : -1);
+                    lowest = Math.Min(lowest, at);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            }, settleMotion: _ => Task.CompletedTask);
+        var (plan, rows) = WholeItems(current, list);
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        string[] Lefts(int row) => [.. report.Findings.Single(finding => finding.Item.NodeIndex == rows[row].Index).Swipe
+            .Where(line => line.Contains(" (left); ", StringComparison.Ordinal))];
+        Assert.True(last > 12, report.Swipe);
+        Assert.Equal(0, lowest);
+        for (var row = 0; row < 6; row++)
+        {
+            Assert.StartsWith("Matched Android node reached on swipe ", Assert.Single(Lefts(row)));
+        }
+    }
+
+    /// <summary>
     /// An app that numbers the rows it shows: mapping did not trust the positions, so a stop is not credited by them. The
     /// first key scrolls the list five rows and a pixel, so the row on screen of the item focused, Item 2, is the one Item 2
     /// had at the start, while the item is another; Item 2 shows twice on the first screen, so its words do not say which.

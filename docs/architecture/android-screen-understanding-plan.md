@@ -2884,6 +2884,67 @@ One fix was built as a general rule (2026-12-08):
   from the screen's end, which no test reaches (observation from
   mutation runs).
 
+### Run 150017 at d0474a7 (2026-12-08)
+
+A run on the same looping list, which finished by itself. What the
+report and recording showed (observation from Android's events and
+trees, unless marked):
+
+- **Fix D worked for Tab.** Tabs 1 to 9 reached rows 0 to 8, and each
+  of the 9 cards was credited to its own Tab. Tabs 10 to 19 reached
+  rows 9 to 18 and were credited to none. Tab 19, at row 18, ended the
+  pass, as fix F does.
+- **The right swipes began past the first screen.** Explore by Touch
+  left TalkBack's focus on the orange card at row 8, which the list's
+  edge cuts. Swipe 1 scrolled the list and reached row 9; swipes 2 to
+  10 reached rows 10 to 18, where fix F ended them. None of these was
+  credited to a starting card, correctly.
+- **The left swipes ended early.** Swipes 11 to 19 went back from row
+  17 to row 9, and swipes 20, 21 and 22 reached rows 8, 7 and 6, each
+  credited to its own card. Then the report said no new verified stop
+  came on the last left swipe, and rows 0 to 5 were never reached by a
+  swipe.
+- **Why they ended** (checked in code). A stop was told apart by its
+  words whenever no other node in the tree had them, so that a stop on
+  moving content is the same stop wherever the content takes it. The
+  violet card at row 13, reached by swipe 15, was the only violet card
+  in view then; so was the violet card at row 6, reached by swipe 22.
+  The second was taken for the first, a stop already reached, so the
+  left swipes ended there.
+
+One fix was built as a general rule (2026-12-08):
+
+- **On the mapped list, a stop is told apart by Android's item
+  position.** A stop in an item of the list the screen's map scrolled
+  is told apart by the row and column Android gives that item, with
+  its words, even when no other node in view has its words. This
+  applies only when the item is one of the list container's own
+  children, no other child in view gives the same position, mapping
+  trusted the list's positions, and mapping saw that position.
+  Otherwise a stop is told apart as before
+  (`AndroidScreenInvestigation.cs`).
+- **Why only positions mapping saw.** Past what mapping saw, a list
+  may go on without end, and positions would make every stop there
+  look new. There, words still tell stops apart, so a list that comes
+  round still ends the swipes.
+- **Limits.** The swipes still begin from where Explore by Touch left
+  TalkBack's focus, which may be a cut card that scrolls the list on
+  the first swipe; the left swipes now come back over the first
+  screen instead. A list that gives no item positions, or whose
+  positions mapping did not trust, is told apart by words as before.
+  The rule applies to every pass that tells stops apart, the Tab pass
+  included. Not yet tested on a phone.
+- **Tests.** On a list whose seven labels come round, with the swipes
+  starting from the last whole card in view, a test checks that the
+  left swipes go on to the list's first item, and that each of the
+  first screen's cards above the start is credited to a left swipe. A
+  unit test checks that a position decides only for a child of the
+  mapped container, at a position mapping saw, given by no other child
+  in view, and only when mapping trusted the positions. Each rule was
+  checked to fail with it broken, except limiting the rule to the
+  mapped list inside the stop key: in the test rig, every list that
+  scrolls is the mapped one (observation from mutation runs).
+
 ### Fixture
 
 A Long Screen Fixture with:

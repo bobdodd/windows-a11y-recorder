@@ -2327,6 +2327,32 @@ public sealed partial class AndroidInteractionExploration
             nodes.SelectMany(node => new[] { node.Text, node.ContentDescription }).OfType<string>();
     }
 
+    /// <summary>
+    /// The index in <paramref name="tree"/> of the container the screen's map scrolled, when mapping trusted the item
+    /// positions Android gave in it; null otherwise.
+    /// </summary>
+    internal static int? MappedContainer(IReadOnlyList<AndroidTreeNode> tree, AndroidTestedList? list) =>
+        list is { Places.Count: > 0 } ? AndroidScrollContainers.Locate(tree, list.Target, exactBounds: false)?.Index : null;
+
+    /// <summary>
+    /// The row and column Android gives <paramref name="item"/>, when they tell it apart as an item of the mapped list: the
+    /// item is a child of the <paramref name="mapped"/> container, as <see cref="MappedContainer"/> gives it, no other of
+    /// its children in <paramref name="tree"/> gives the same position, and mapping saw that position. Null otherwise: a
+    /// list that goes on past what mapping saw keeps the words to tell its stops apart, so its stops do not all look new.
+    /// </summary>
+    internal static (int Row, int Column)? MappedPosition(AndroidTreeNode item, IEnumerable<AndroidTreeNode> tree,
+        AndroidTestedList? list, int? mapped)
+    {
+        if (mapped is not { } box || item.Parent != box || list is null || item.CollectionItemInfo is not { } given)
+        {
+            return null;
+        }
+        var place = (given.RowIndex, given.ColumnIndex);
+        return list.Places.Contains(place) &&
+            tree.Count(other => other.Parent == box && other.CollectionItemInfo is { } at && (at.RowIndex, at.ColumnIndex) == place) == 1 ?
+            place : null;
+    }
+
     private static IReadOnlyList<Finding> FocusTargets(List<Finding> findings, AndroidLiveTreeItems original,
         AndroidTreeNode focused, bool proposalsOnly, InvestigationViewport? viewport = null, IReadOnlyList<AndroidTreeNode>? tree = null)
     {
@@ -2826,8 +2852,13 @@ public sealed partial class AndroidInteractionExploration
         }
 
         /// <summary>
-        /// A focus stop's key for telling stops apart: its identity apart from position when no other node of its
-        /// tree has that identity, so a stop on moving content is the same stop wherever the content has moved it.
+        /// A focus stop's key for telling stops apart. A node in an item of the mapped list is told apart by that item's
+        /// row and column, when Android gives them, no other item of the list in view gives the same, and mapping saw
+        /// and trusted that position: a list reuses its rows, so a later item can have words no other node in view has
+        /// and still be the same words as an item reached earlier, further along. Rows mapping did not see keep the rule
+        /// below, so a list that goes on past them cannot make every stop new. Otherwise, its identity apart from position
+        /// when no other node of its tree has that identity, so a stop on moving content is the same stop wherever the
+        /// content has moved it.
         /// Where others share it, as each item's "Read story" button in a list does, a node in an item of a scrolling
         /// container is told apart by that item, when that alone tells it apart: a list reuses its rows as it scrolls,
         /// so another item's button can come to the very place an earlier one was. Otherwise <see cref="Key"/>, with its
@@ -2841,6 +2872,10 @@ public sealed partial class AndroidInteractionExploration
                 return key;
             }
             var unplaced = Unplaced(node);
+            if (node is AndroidTreeNode rowNode && InItem(rowNode, tree, mappedRow: true) is { } row)
+            {
+                return unplaced with { Item = row };
+            }
             var alike = tree.Where(other => Unplaced(other) == unplaced).Take(2).ToArray();
             if (alike.Length < 2)
             {
@@ -2856,6 +2891,7 @@ public sealed partial class AndroidInteractionExploration
 
         private IEnumerable<AndroidAccessibilityNode>? _itemsTree;
         private Dictionary<int, AndroidTreeNode> _itemsByIndex = [];
+        private int? _mappedIndex;
 
         /// <summary>
         /// The item of a scrolling container that holds <paramref name="node"/>, with the node's place in it, in words:
@@ -2863,9 +2899,10 @@ public sealed partial class AndroidInteractionExploration
         /// own that covers the container, as a scroll view's column does, the wrapper's child. The item is named by its
         /// place in the list where Android's collection item information gives it, otherwise by its own words, and the
         /// node's place is which of the item's nodes with its identity it is, in tree order. Null when the node is in no
-        /// scrolling container, or the item has neither.
+        /// scrolling container, or the item has neither. With <paramref name="mappedRow"/>, null too unless the container is
+        /// the mapped list and the item is its own child, giving a position mapping trusted that no other child in view gives.
         /// </summary>
-        private string? InItem(AndroidTreeNode node, IEnumerable<AndroidAccessibilityNode> tree)
+        private string? InItem(AndroidTreeNode node, IEnumerable<AndroidAccessibilityNode> tree, bool mappedRow = false)
         {
             if (!ReferenceEquals(tree, _itemsTree))
             {
@@ -2875,6 +2912,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     _itemsByIndex.TryAdd(each.Index, each);
                 }
+                _mappedIndex = MappedContainer(tree.OfType<AndroidTreeNode>().ToList(), List);
             }
             var path = new List<AndroidTreeNode> { node };
             AndroidTreeNode? container = null;
@@ -2898,6 +2936,10 @@ public sealed partial class AndroidInteractionExploration
                 level--;
             }
             var item = path[level];
+            if (mappedRow && MappedPosition(item, _itemsByIndex.Values, List, _mappedIndex) is null)
+            {
+                return null;
+            }
             var inside = Below(item).ToArray();
             var name = item.CollectionItemInfo is { } place ? $"row {place.RowIndex}, column {place.ColumnIndex}" :
                 string.Join(" ", inside.Prepend(item).Where(each => each.VisibleToUser)
