@@ -15,6 +15,14 @@ Changes on `main` since 1.1.0, not yet released.
   and view id, when only one node in the window has them, or with no
   view id by its class, depth and bounds, and named by its new path,
   so mapping goes on rather than stopping with the container lost.
+- A mapping step that moves the container's items in the tree while
+  Android's events keep arriving, none missed, with no scroll event
+  that could be the container's, is taken as a change of layout, such
+  as a panel that slides, not a scroll. Mapping stops with the end
+  "layout changed", and the screen is brought back to how it was first
+  seen, by measured slow drags where its items are in view, or steps
+  both ways, ending when a step brings no progress. The report says
+  whether testing starts from the screen as first seen, and why not.
 
 ### Stage 3: toast fixes after run 182222
 

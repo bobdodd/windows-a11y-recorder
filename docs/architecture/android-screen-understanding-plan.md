@@ -2923,8 +2923,58 @@ One fix was built as a general rule (2026-12-07):
   the rule turned off, the mapping one ending with the container lost
   as in the run (observation from mutation runs).
 
-How mapping should tell a panel that slides from content that scrolls,
-and return the screen to how it was first seen, is open: the tree and
-the picture cannot tell them apart, and Android's scroll events are the
-remaining evidence.
+A second fix was built as a general rule (2026-12-07):
+
+- **A step that moves items without a scroll event is a change of
+  layout.** Android's view system sends a scroll event whenever a view
+  scrolls, so when a mapping step moved the container's items in the
+  tree, Android's events kept arriving during it with none missed, and
+  none of them was a scroll event that could be the container's (from
+  a view of its class whose bounds meet its bounds before or after the
+  step, or with no source), the step is taken as a change of layout,
+  such as a panel that slides or changes size, not a scroll. The step
+  is marked so in the report, with how many events came, and mapping
+  stops with the end "layout changed". The map is then not a mapped
+  list: testing does not treat input that moves it as scrolling a
+  mapped list (`AndroidScreenMapping.cs`).
+- **The screen is brought back to how it was first seen.** The test is
+  the same one mapping uses for its start: the items first seen back
+  where they were, by the tree and the picture. Where items first seen
+  are in view, measured slow drags move them by the distance the tree
+  shows, as on the way back to a start, since steps may not stop where
+  the screen was first seen (in the run, a step forward from closed
+  opened the panel fully). Otherwise, or when the drags do not reach
+  it, steps are sent the other way from the one that changed the
+  layout, then the same way, each followed by the drags again. Each way
+  ends when a step moves nothing, leaves none of the items first seen
+  in view, or brings back a layout already seen during the return,
+  judged by the container's bounds and the place and words of what is
+  in it; that is a no-progress guard, not a count. Steps sent while
+  returning are not judged for a change of layout. The report says how
+  many inputs were sent and whether testing starts from the screen as
+  first seen, or why not and that it starts where they ended.
+- **Limits.** Not judged when no event had come before the step, since
+  events missed during it could then not be told from their indices;
+  when no events came during it, as when the event feed is not
+  running; when events were missed; or when the tree shows no items
+  moving, as in a canvas. Mapping then goes on as before. A container drawn by a framework that sends no scroll event
+  when it scrolls would be taken as a change of layout: mapping would
+  stop and the screen be brought back, so testing covers its first
+  screen only. A scroll event that reached the recorder only after the
+  tree was read would be missed in the same way. The return cannot
+  reach a place that neither drags nor steps can, as with drags not
+  sent while TalkBack's touch exploration is on and steps that skip
+  past it; the report says so. Not yet tested on a phone.
+- **Tests.** A panel over a map that steps slide between closed, half
+  open and fully open, with content-change events but no scroll event,
+  first seen half open: it is taken as a change of layout at the first
+  step and dragged back to half open where steps skip past it, stepped
+  back where drags are not sent, and reported as not brought back, with
+  the guard that ended the return, where neither can reach it. The same
+  panel with scroll events, with no events at all, and with events
+  missed during the step is not taken as a change of layout; with no
+  event before mapping, its first step is not judged and its second
+  is. Each part
+  of the rule fails a test when turned off (observation from mutation
+  runs).
 

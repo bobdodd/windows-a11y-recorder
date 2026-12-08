@@ -3468,6 +3468,9 @@ public sealed partial class AndroidInteractionExplorationTests
             WindowId = windowId ?? App.Id, DisplayId = 0, PackageName = package, Source = source, WindowChanges = windowChanges
         });
 
+        /// <summary>The phone app's event feed loses this many events: the next event's index skips them.</summary>
+        internal void Skip(int events) => _eventIndex += events;
+
         internal bool Marker(string marker)
         {
             Markers.Add(marker);

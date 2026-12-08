@@ -24,6 +24,12 @@ public enum AndroidMapEnd
     LoadsMore,
     /// <summary>The container was not found again in the tree after a step.</summary>
     ContainerLost,
+    /// <summary>
+    /// A step moved the container's items in the tree, but Android sent no scroll event from it while its other events
+    /// came: a change of layout, such as a panel that slides, not a scroll. The recorder then returned towards the screen
+    /// as first seen.
+    /// </summary>
+    LayoutChanged,
     /// <summary>After a step the phone was no longer on the screen being mapped.</summary>
     LeftScreen,
     /// <summary>Physical phone input was detected.</summary>
@@ -36,7 +42,8 @@ public enum AndroidMapEnd
 /// One input sent while mapping: a scroll action or the slow drag tried after it, with Android's answer and what the
 /// trees and pictures showed.
 /// </summary>
-/// <param name="Purpose">"to the start" before mapping, "forward" while mapping, or "back to the start" after it.</param>
+/// <param name="Purpose">"to the start" before mapping, "forward" while mapping, "back to the start" after it, or "back to
+/// the screen as first seen" after a step taken as a change of layout.</param>
 /// <param name="Method">The input in words, such as "scroll action forward" or "slow drag up".</param>
 /// <param name="Answer">The phone app's status: Android's answer to an action, or whether a drag was sent.</param>
 /// <param name="Settled">False when the container's picture kept changing, so the tree after the step was read without a settled picture.</param>
@@ -56,6 +63,12 @@ public sealed record AndroidMapStep(string Purpose, string Method, string Answer
 
     /// <summary>What Android's scroll events showed during the step, in words, when they showed an edge or the wrong way.</summary>
     public string? Android { get; init; }
+
+    /// <summary>
+    /// True when the step moved the container's items in the tree but Android sent no scroll event from it while its
+    /// other events came, so it was taken as a change of layout, not a scroll.
+    /// </summary>
+    public bool Layout { get; init; }
 }
 
 /// <summary>One settled view of the container while mapping, with how many items with words it brought that were new.</summary>
@@ -123,8 +136,23 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>What the tree and the model showed about the container's items, when it scrolled.</summary>
     public AndroidListFindings? List { get; init; }
 
-    /// <summary>True when any step moved the content.</summary>
-    public bool Scrolls => Steps.Any(step => step.Moved);
+    /// <summary>True when any step moved the content by scrolling: never when a step was taken as a change of layout.</summary>
+    public bool Scrolls => LayoutStep is null && Steps.Any(step => step.Moved);
+
+    /// <summary>The number of the step taken as a change of layout, not a scroll; null for none.</summary>
+    public int? LayoutStep { get; init; }
+
+    /// <summary>
+    /// After a change of layout, whether the recorder brought the screen back to how it was first seen: the first-seen
+    /// items back where they were. Null when there was no change of layout, or the return was stopped.
+    /// </summary>
+    public bool? Restored { get; init; }
+
+    /// <summary>When the screen as first seen was not reached after a change of layout, why the return ended, in words.</summary>
+    public string? RestoreEnded { get; init; }
+
+    /// <summary>The purpose of the inputs that return the screen to how it was first seen after a change of layout.</summary>
+    internal const string RestorePurpose = "back to the screen as first seen";
 
     /// <summary>The main container as it was at its start, for testing and for matching later arrivals.</summary>
     internal AndroidScrollTarget? Target { get; init; }
@@ -166,6 +194,10 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                     "past the mapped part are not mapped or tested.",
                 AndroidMapEnd.ContainerLost => $"Mapping stopped after {count}: {Container} was not found again in the Android tree " +
                     "after a step, so testing starts from where the phone was left.",
+                AndroidMapEnd.LayoutChanged => $"Mapping stopped at step {LayoutStep}: it moved the items of {Container} in the Android " +
+                    "tree, but Android sent no scroll event from it during the step, though its other events came, so the step was " +
+                    "taken as a change of layout, such as a panel that slides or changes size, not a scroll (observation from the " +
+                    "events and the tree). " + Restore(),
                 AndroidMapEnd.LeftScreen => $"Mapping stopped after {count}: after a step the phone was no longer on this screen" +
                     (Detail is null ? "." : $" ({Detail}).") + " No testing input was sent.",
                 AndroidMapEnd.PhysicalInput => $"Mapping stopped after {count}: physical phone input was detected. No testing input was sent.",
@@ -178,7 +210,7 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 1 => " 1 other scrolling container on the screen, such as a sideways row, is not mapped yet.",
                 _ => $" {Others} other scrolling containers on the screen, such as sideways rows, are not mapped yet.",
             };
-            var above = Rewound switch
+            var above = LayoutStep is not null ? "" : Rewound switch
             {
                 _ when NoStart => " Stepping back before mapping, a step moved the content but brought nothing new, as in a list " +
                     "that comes round, so no start was found; mapping began, and testing starts, where that step ended " +
@@ -189,7 +221,9 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 1 => " The screen was first seen part way down: 1 step back reached its start, where mapping began and testing starts.",
                 _ => $" The screen was first seen part way down: {Rewound} steps back reached its start, where mapping began and testing starts.",
             };
-            var back = BackAtStart switch
+            var back = LayoutStep is not null ? End == AndroidMapEnd.LayoutChanged ? "" :
+                $" Before then, step {LayoutStep} was taken as a change of layout, not a scroll, and the recorder was returning to the " +
+                "screen as first seen." : BackAtStart switch
             {
                 true when BackShift is { } shift => " After mapping, the recorder scrolled back until Android showed the " +
                     $"list at its edge, but the first segment's items were {Shift(shift.X, shift.Y)} from where they were, so testing " +
@@ -203,6 +237,19 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
             var wrong = WrongWay is { } way ? $" {way}." : "";
             return main + rows + others + above + back + wrong + (Steps.Count > 0 ? " Mapping input is setup for testing, not test evidence." : "");
         }
+    }
+
+    /// <summary>After a change of layout, the return to the screen as first seen, in words.</summary>
+    private string Restore()
+    {
+        var sent = Steps.Count(step => step.Purpose == RestorePurpose && step.Outcome != AndroidScrollOutcome.NotSent);
+        var inputs = sent == 1 ? "1 input" : $"{sent} inputs";
+        return Restored == true ?
+            $"The recorder then sent {inputs} back to the screen as first seen, and the items first seen were back where they " +
+                "were, so testing starts from the screen as first seen (observation from the tree)." :
+            $"The recorder then sent {inputs} back towards the screen as first seen, but did not reach it: " +
+                $"{RestoreEnded ?? "the return ended"}, so testing starts from where they ended, which is not the screen as first " +
+                "seen (observation from the tree).";
     }
 
     /// <summary>Each step in words, for the report.</summary>
@@ -322,6 +369,19 @@ public sealed partial class AndroidInteractionExploration
         public string? Detail { get; } = detail;
     }
 
+    /// <summary>A step was taken as a change of layout, not a scroll: the screen after it, the container in it and the step.</summary>
+    private sealed class LayoutStop(AndroidInteractionSnapshot current, AndroidScrollTarget target, bool forward, int step)
+        : Exception("a step changed the layout")
+    {
+        public AndroidInteractionSnapshot Current { get; } = current;
+        public AndroidScrollTarget Target { get; } = target;
+        public bool Forward { get; } = forward;
+        public int Step { get; } = step;
+    }
+
+    // False while the recorder returns the screen to how it was first seen, when steps are not judged for a change of layout.
+    private bool _layoutCheck = true;
+
     /// <summary>
     /// One step's result: the screen after it, the container in it, whether the content moved, whether Android showed the
     /// container pulled at an edge, and Android's events in words when the content moved the other way from the step.
@@ -349,7 +409,7 @@ public sealed partial class AndroidInteractionExploration
             return (new(AndroidMapEnd.NoContainer, "", [], []) { Others = containers.Count }, start);
         }
         var described = Describe(main, items.Nodes);
-        (_dragsOff, _shownAtStart) = (null, null);
+        (_dragsOff, _shownAtStart, _layoutCheck) = (null, null, true);
         var steps = new List<AndroidMapStep>();
         var segments = new List<AndroidMapSegment>();
         var current = start;
@@ -369,6 +429,9 @@ public sealed partial class AndroidInteractionExploration
         string? cameRound = null;
         string? notAsked = null;
         string? shownAtStart = null;
+        int? layoutStep = null;
+        bool? restored = null;
+        string? restoreEnded = null;
         void Keep(AndroidLivePreviewFrame? picture)
         {
             if (picture is not null)
@@ -562,6 +625,32 @@ public sealed partial class AndroidInteractionExploration
                 ranOnList.Add(setup);
             }
         }
+        catch (LayoutStop layout)
+        {
+            // Not a scroll: the screen is brought back to how it was first seen, and mapping ends.
+            (end, layoutStep) = (AndroidMapEnd.LayoutChanged, layout.Step);
+            try
+            {
+                progress?.Report($"Mapping {name}: a step changed the layout rather than scrolling; returning to the screen as first seen.");
+                (current, var back2, restoreEnded) = await RestoreAsync(start, layout.Current, layout.Target, layout.Forward, main.Axis,
+                    steps, token).ConfigureAwait(false);
+                await _motionSettle(token).ConfigureAwait(false);
+                current = Checked(Capture(), start);
+                restored = back2;
+            }
+            catch (MapStop stop)
+            {
+                (end, detail) = (stop.End, stop.Detail);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                end = AndroidMapEnd.StoppedManually;
+            }
+            finally
+            {
+                _layoutCheck = true;
+            }
+        }
         catch (MapStop stop)
         {
             end = stop.End;
@@ -581,7 +670,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
-                Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, ShownAtStart = shownAtStart
+                Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, ShownAtStart = shownAtStart,
+                LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded
             }, current);
         }
     }
@@ -1046,11 +1136,17 @@ public sealed partial class AndroidInteractionExploration
         bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token)
     {
         var cursor = _signals.Cursor;
+        var eventIndex = _signals.EventIndex;
         var first = steps.Count;
         var result = await SendStepAsync(before, target, axis, forward, steps, purpose, start, token).ConfigureAwait(false);
         if (result is null || steps.Count == first)
         {
             return result;
+        }
+        if (_layoutCheck && LayoutChange(eventIndex, target, result.Target, steps[^1]) is { } layout)
+        {
+            steps[^1] = steps[^1] with { Layout = true, Android = layout };
+            throw new LayoutStop(result.Current, result.Target, forward, steps.Count);
         }
         if (purpose.Contains("to the start", StringComparison.Ordinal))
         {
@@ -1118,6 +1214,119 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Why a step that moved the container's items in the tree was a change of layout, such as a panel that slides or
+    /// changes size, rather than a scroll, in words; null when it was not shown to be. Android's view system sends a
+    /// scroll event itself whenever a view scrolls (from <c>View.onScrollChanged</c>), so a step whose tree shows the
+    /// items moved, with Android's events arriving from event index <paramref name="eventIndex"/> on without a gap but no
+    /// scroll event that could be the container's, moved them some other way. The tree alone cannot tell: Android clips
+    /// each node's bounds to what is in view, so a view that grows looks like one scrolled into view. Not judged when no
+    /// event had come before the step, so events missed could not be told by their indices, when none came during it,
+    /// as when the event feed is not running, when events were missed, or when the tree shows no items
+    /// moving, as in a canvas, where only the picture moved.
+    /// </summary>
+    private string? LayoutChange(long eventIndex, AndroidScrollTarget before, AndroidScrollTarget after, AndroidMapStep step)
+    {
+        if (!step.Moved || (step.Matched == 0 && step.Arrived == 0) || eventIndex <= 0)
+        {
+            return null;
+        }
+        var now = _signals.EventIndex;
+        if (now <= eventIndex || !_signals.ChangesAfter(eventIndex).Complete ||
+            _signals.ScrollsAfter(eventIndex).Any(entry => entry.Source is null || IsScroll(entry, before) || IsScroll(entry, after)))
+        {
+            return null;
+        }
+        var count = now - eventIndex;
+        return $"Android sent {(count == 1 ? "1 event" : $"{count} events")} during the step but no scroll event from the container, " +
+            "which Android's view system sends whenever a view scrolls, so the step was taken as a change of layout, not a scroll " +
+            "(observation from the events)";
+    }
+
+    /// <summary>
+    /// After a change of layout: brings the screen back to how it was first seen, judged by the items first seen being
+    /// back where they were. Where those items are in view, by measured slow drags as on the way back to a start; and
+    /// otherwise, or when they do not reach it, by steps the other way from the one that changed the layout, then the
+    /// same way. Each way ends when a step moves nothing, leaves none of the items first seen in view, or brings back a
+    /// layout seen already during the return, which is no progress. Returns the screen, whether it was brought back, and
+    /// why the return ended when it was not.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended)> RestoreAsync(AndroidInteractionSnapshot first,
+        AndroidInteractionSnapshot current, AndroidScrollTarget target, bool forward, AndroidScrollAxis axis, List<AndroidMapStep> steps,
+        CancellationToken token)
+    {
+        const string purpose = AndroidScreenMap.RestorePurpose;
+        var firstNodes = first.App.Items!.Nodes;
+        var firstTarget = Retarget(first, target) ?? target;
+        var firstPicture = Picture(first, firstTarget);
+        var hasWords = AndroidScrollMovement.Words(firstNodes, firstTarget).Count > 0;
+        var seen = new HashSet<string> { Layout(current, target) };
+        _layoutCheck = false;
+        _setupStep = null;
+        async Task<bool> NearAsync()
+        {
+            if (_drag is null || _dragsOff is not null || Remaining(firstNodes, current, target, axis) is null)
+            {
+                return false;
+            }
+            (current, target, _) = await ApproachAsync(current, target, axis, firstNodes, firstPicture, steps, purpose, first, token)
+                .ConfigureAwait(false);
+            seen.Add(Layout(current, target));
+            return AtStart(firstNodes, firstPicture, current, target);
+        }
+        if (AtStart(firstNodes, firstPicture, current, target) || await NearAsync().ConfigureAwait(false))
+        {
+            return (current, true, null);
+        }
+        string? ended = null;
+        foreach (var way in new[] { !forward, forward })
+        {
+            while (true)
+            {
+                var step = await StepAsync(current, target, axis, way, steps, purpose, first, token).ConfigureAwait(false);
+                if (step is null)
+                {
+                    return (current, false, "the container was not found again in the Android tree");
+                }
+                (current, target) = (step.Current, step.Target);
+                if (AtStart(firstNodes, firstPicture, current, target))
+                {
+                    return (current, true, null);
+                }
+                if (!step.Moved)
+                {
+                    ended = "the last step moved nothing";
+                    break;
+                }
+                if (hasWords && AndroidScrollMovement.Compare(firstNodes, current.App.Items!.Nodes, target).Matched == 0)
+                {
+                    ended = "the last step left none of the items first seen in view";
+                    break;
+                }
+                if (!seen.Add(Layout(current, target)))
+                {
+                    ended = "the last step brought back a layout seen already during the return";
+                    break;
+                }
+                if (await NearAsync().ConfigureAwait(false))
+                {
+                    return (current, true, null);
+                }
+            }
+        }
+        return (current, false, $"steps both ways were tried, and {ended}");
+    }
+
+    /// <summary>The container's layout, for telling one already seen: its bounds and the place and words of what is in it.</summary>
+    private static string Layout(AndroidInteractionSnapshot snapshot, AndroidScrollTarget target)
+    {
+        var nodes = snapshot.App.Items!.Nodes;
+        var box = AndroidScrollContainers.Locate(nodes, target, exactBounds: false)?.Bounds ?? target.Bounds;
+        return box + ";" + string.Join(";", nodes
+            .Where(node => node.VisibleToUser && AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(node.Bounds, box)) > 0)
+            .Select(node => $"{node.ClassName}|{node.ViewId}|{node.Text}|{node.ContentDescription}|{node.Bounds}"));
     }
 
     private static bool IsScroll(AndroidAccessibilityEvent entry, AndroidScrollTarget target) =>

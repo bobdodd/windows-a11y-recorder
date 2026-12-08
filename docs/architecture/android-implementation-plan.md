@@ -1292,7 +1292,12 @@ slice's full test goes into a validation plan,
   lists in another place among its parent's children after a step is
   found again by its class and view id, when only one node in the
   window has them, and named by its new path, rather than taken as lost
-  (`AndroidScrollContainers.cs`).
+  (`AndroidScrollContainers.cs`). A mapping step that moves the
+  container's items while Android's events arrive with no scroll event
+  from it is taken as a change of layout, such as a panel that slides:
+  mapping stops and the screen is brought back to how it was first
+  seen, by measured drags or steps, or the report says why not
+  (`AndroidScreenMapping.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
