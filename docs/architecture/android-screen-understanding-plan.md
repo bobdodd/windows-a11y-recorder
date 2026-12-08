@@ -2763,6 +2763,65 @@ Two fixes were built as general rules (2026-12-08):
   return ends there. A test checks the step's line. Each rule was
   checked to fail with it broken (observation from mutation runs).
 
+### Run 125910 at 7dac71f (2026-12-08)
+
+A run on the same looping list, stopped by hand when the Tab pass went
+on without end. What the recording showed (observation from Android's
+events and trees, unless marked):
+
+- **Fixes A and B worked.** Mapping ended at 16.3 seconds, with 4
+  inputs, on a step that brought nothing new. Step 2 said that 9 new
+  items came by Android's item positions and that how far the content
+  moved is not known. Before the keyboard pass, the return took 3
+  inputs and the cards were where they were.
+- **The Tab pass did not end.** Each Tab moved the list's selection
+  (Android's selection event, with the item index) to the next row,
+  and the list scrolled a row. From 150 seconds to the stop at 224
+  seconds, the selection went from row 39 past row 58, a key about
+  every 1.8 seconds: 80 keys, 71 of which scrolled the list.
+- **Why no rule ended it** (checked in code). A stop is keyed by its
+  words only when they are unique in the tree; the selected card's
+  colour was always also in view seven rows up, so each stop was keyed
+  by its row, every stop was new, and the check for a stop reached
+  again never fired. The check that ends the pass past the mapped part
+  of a list applied only to lists judged to keep loading more, and only
+  to items with words mapping never saw.
+- **Other findings, not fixed.** Tab and swipe credits still go to
+  cards with the same colours on other rows. Why one target shows as
+  not tested by Tab is not diagnosed.
+
+One fix was built as a general rule (2026-12-08):
+
+- **The Tab pass and right swipes end where the list comes round.**
+  Mapping keeps the positions Android gave every item it saw in the
+  main container, whole or cut by its edge, when the item is one of
+  the container's own children. The positions are not used when two
+  items in one view gave the same position, or one position was seen
+  whole with other words at another time, as when an app numbers the
+  rows it shows rather than its items. On a list whose mapping ended
+  on a step that brought nothing new, or brought again items mapped
+  already, a Tab stop or right swipe that reaches an item whole at a
+  position mapping never saw, with the words of an item mapping saw,
+  ends the pass there: further keys or swipes would reach only items
+  with the words mapped already, for as long as the list goes on. The
+  report says so, as an inference from the map and Android's item
+  positions, and that anything after the list in the order was not
+  reached (`AndroidEndlessLists.cs`, `AndroidScreenMapping.cs`,
+  `AndroidScreenInvestigation.cs`, `AndroidSwipeInvestigation.cs`).
+- **Limits.** A list that gives no item positions is not ended this
+  way. A list that is long but finite, whose items all look alike, is
+  ended at the first item past the mapped part, as mapping was. The
+  credits above are not fixed. Not yet tested on a phone.
+- **Tests.** On a list whose labels come round, a test has each Tab
+  move input focus one item on and checks that the pass ends at the
+  first item position mapping never saw, and not before; another does
+  the same for TalkBack's right swipes, and checks the left swipes go
+  back to the starting focus. A test has the app number its rows on
+  screen, and checks the positions are not kept and do not end the
+  pass. Each rule was checked to fail with it broken, except the rule
+  that keeps positions only from the container's own children, which
+  no test reaches (observation from mutation runs).
+
 ### Fixture
 
 A Long Screen Fixture with:

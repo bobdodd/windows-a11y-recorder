@@ -804,15 +804,21 @@ public sealed partial class AndroidInteractionExploration
                         }
                         latest = (keys[^1], stops[^1].Node, step, true);
                         consecutiveUnverified = 0;
-                        if (viewport.PastMapped(stops[^1].Node, nodes) is not null)
+                        if (viewport.PastMapped(stops[^1].Node, nodes) is { } past)
                         {
                             // Past the mapped part of a list judged to keep loading more, further keys would reach only more
-                            // items of the kinds tested already, for as long as the list goes on.
-                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} Tab {step} moved input focus to " +
-                                $"{AndroidTalkBackExploration.ItemLabel(stops[^1].Node)} (tree {stops[^1].Tree}), in an item of the mapped list " +
-                                "that mapping never saw, on a list mapping judged to keep loading more items of the same kinds. Further keys " +
-                                "would reach only more items of the kinds mapped already, so the pass ended there, and anything after the list " +
-                                "in the Tab order was not reached by these keys (inference from the map).";
+                            // items of the kinds tested already, for as long as the list goes on; past it on a list whose
+                            // content repeats, only items with the words tested already.
+                            var reached = $"Tab {step} moved {(stops[^1].Selection ? "the list's selection" : "input focus")} to " +
+                                $"{AndroidTalkBackExploration.ItemLabel(stops[^1].Node)} (tree {stops[^1].Tree}), ";
+                            keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} " + (past.Place is { } at ?
+                                reached + $"{AndroidPastMapped.Repeating(at, viewport.List!.Repeats!)} Further keys would reach only items with the words " +
+                                    "mapped already, for as long as the list goes on, so the pass ended there, and anything after the list in " +
+                                    "the Tab order was not reached by these keys (inference from the map and Android's item positions)." :
+                                reached + "in an item of the mapped list that mapping never saw, on a list mapping judged to keep loading " +
+                                    "more items of the same kinds. Further keys would reach only more items of the kinds mapped already, so the " +
+                                    "pass ended there, and anything after the list in the Tab order was not reached by these keys (inference " +
+                                    "from the map).");
                             tabCompleted = true;
                             break;
                         }
@@ -3073,19 +3079,30 @@ public sealed partial class AndroidInteractionExploration
         }
 
         /// <summary>
-        /// On a list its map judged to keep loading more, the words of the whole item of the list that holds the node, when
-        /// mapping never saw that item: input has gone past the mapped part. Null otherwise.
+        /// Where input has gone past the mapped part of the list, the words of the whole item of the list that holds the
+        /// node, with the item's position where that is how it was told: on a list its map judged to keep loading more,
+        /// an item mapping never saw; on a list whose content mapping found repeating, an item at a position Android gives
+        /// that mapping never saw, with words mapping saw at another position. Null otherwise.
         /// </summary>
-        public string? PastMapped(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> nodes)
+        public (string Words, (int Row, int Column)? Place)? PastMapped(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> nodes)
         {
-            if (List is not { LoadsMore: true } list)
+            if (List is not { } list || (!list.LoadsMore && list.Repeats is null))
             {
                 return null;
             }
             var (x, y) = ((node.Bounds.Left + node.Bounds.Right) / 2, (node.Bounds.Top + node.Bounds.Bottom) / 2);
-            var item = AndroidListWatch.Items(nodes, list.Target).FirstOrDefault(entry => !entry.Cut &&
-                x >= entry.Bounds.Left && x < entry.Bounds.Right && y >= entry.Bounds.Top && y < entry.Bounds.Bottom);
-            return item is { Text.Length: > 0 } && !list.Mapped.Contains(item.Key) ? item.Text : null;
+            if (AndroidListWatch.Items(nodes, list.Target).FirstOrDefault(entry => !entry.Cut &&
+                x >= entry.Bounds.Left && x < entry.Bounds.Right && y >= entry.Bounds.Top && y < entry.Bounds.Bottom) is not
+                { Text.Length: > 0 } item)
+            {
+                return null;
+            }
+            if (list.LoadsMore)
+            {
+                return list.Mapped.Contains(item.Key) ? null : (item.Text, null);
+            }
+            return item.Place is { } place && list.Places.Count > 0 && !list.Places.Contains(place) && list.Mapped.Contains(item.Key) ?
+                (item.Text, place) : null;
         }
 
         /// <summary>
@@ -3676,6 +3693,18 @@ public sealed partial class AndroidInteractionExploration
     private int? LastWay => _lastWay is { } way && way.Action == _lastAction ? way.Way : null;
 }
 
+internal static class AndroidPastMapped
+{
+    /// <summary>
+    /// Why an item reached at <paramref name="place"/>, an Android item position mapping never saw, with words it saw at
+    /// another, is past the mapped part of a list whose content <paramref name="repeats"/>, as mapping found it, in words.
+    /// </summary>
+    internal static string Repeating((int Row, int Column) place, string repeats) =>
+        $"an item at Android's item position {(place.Column == 0 ? $"{place.Row}" : $"row {place.Row}, column {place.Column}")} " +
+        "in the mapped list, which mapping never reached, with the words of an item mapping saw at another position, on a list " +
+        $"where {repeats}.";
+}
+
 /// <summary>
 /// The list a screen's map scrolled, for testing (stage 3, step 6 of docs/architecture/android-screen-understanding-plan.md):
 /// the main container at its start, the way it scrolls, whether mapping ended on the judgement that it keeps loading
@@ -3686,7 +3715,25 @@ internal sealed record AndroidTestedList(AndroidScrollTarget Target, AndroidScro
     /// <summary>The map's notes of the list moving on after its setup scroll back to the start.</summary>
     public IReadOnlyList<string> RanOn { get; init; } = [];
 
+    /// <summary>The positions Android gave the items mapping saw, whole or cut; none when it gave none or they were not trusted.</summary>
+    public IReadOnlySet<(int Row, int Column)> Places { get; init; } = new HashSet<(int Row, int Column)>();
+
+    /// <summary>
+    /// How mapping ended, in words, when it found the list's content repeating: a step that moved it brought nothing new,
+    /// or brought again, in order, items mapped already. Null otherwise.
+    /// </summary>
+    public string? Repeats { get; init; }
+
     /// <summary>The map's list, when its container scrolled; null otherwise.</summary>
     public static AndroidTestedList? Of(AndroidScreenMap? map) =>
-        map is { Scrolls: true, Target: { } target } ? new(target, map.Axis, map.End == AndroidMapEnd.LoadsMore, map.MappedItems) { RanOn = map.RanOn } : null;
+        map is { Scrolls: true, Target: { } target } ? new(target, map.Axis, map.End == AndroidMapEnd.LoadsMore, map.MappedItems)
+        {
+            RanOn = map.RanOn, Places = map.MappedPlaces,
+            Repeats = map.End switch
+            {
+                AndroidMapEnd.NothingNew => "a step that moved the list brought nothing new",
+                AndroidMapEnd.CameRound => "a step brought again, in the same order, items mapped already",
+                _ => null,
+            }
+        } : null;
 }

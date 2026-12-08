@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fix after run 125910
+
+- On a list whose mapping found its content repeating, the Tab pass
+  and TalkBack's right swipes end at the first item, whole, at a
+  position Android gives that mapping never saw, with the words of an
+  item mapping saw, and the report says why. Positions that two items
+  in one view share, or that come with other words at another time,
+  are not used.
+
 ### Stage 3: fixes after run 100245
 
 - Where Android's item positions can be trusted, the movement check

@@ -6,9 +6,11 @@ namespace Recorder.Collectors.Android;
 /// <summary>
 /// One item of a container's content as the Android tree gives it: its shape (class, view id, and the classes and
 /// order of its children) and its words. <paramref name="Cut"/> says the container's edge may cut it, so its shape and
-/// words may be only the part in view.
+/// words may be only the part in view. <paramref name="Place"/> is the row and column Android gives it, when it is one of
+/// the container's own children and Android gives one; null otherwise.
 /// </summary>
-internal sealed record AndroidListItem(string Shape, string Text, AndroidNodeBounds Bounds, bool Cut = false)
+internal sealed record AndroidListItem(string Shape, string Text, AndroidNodeBounds Bounds, bool Cut = false,
+    (int Row, int Column)? Place = null)
 {
     public string Key => Shape + "\n" + Text;
 }
@@ -221,6 +223,17 @@ internal sealed class AndroidListWatch
 
     /// <summary>The items with words seen whole, by shape and words, for knowing the list again.</summary>
     internal IReadOnlySet<string> Mapped => _whole;
+
+    private readonly HashSet<(int Row, int Column)> _places = [];
+    private readonly Dictionary<(int Row, int Column), string> _placeWords = [];
+    private bool _placesUntrusted;
+
+    /// <summary>
+    /// The positions Android gave the items seen, whole or cut by the edge, or none when they cannot be trusted to follow
+    /// the items: two items in one view gave the same position, or one position was seen whole with other words at
+    /// another time, as when an app numbers its rows on screen rather than its items.
+    /// </summary>
+    internal IReadOnlySet<(int Row, int Column)> Places => _placesUntrusted ? new HashSet<(int Row, int Column)>() : _places;
     internal bool Grew => _growth.Count > 0;
 
     internal sealed record Finding(int Fresh, int NewKinds, string? CameRound)
@@ -348,8 +361,15 @@ internal sealed class AndroidListWatch
     /// <summary>Records every item as seen, cut or whole, in the order first seen; only whole items' shapes are kinds.</summary>
     private void Add(IReadOnlyList<AndroidListItem> items)
     {
+        var inView = new HashSet<(int Row, int Column)>();
         foreach (var item in items)
         {
+            if (item.Place is { } place)
+            {
+                _placesUntrusted |= !inView.Add(place) ||
+                    (!item.Cut && !_placeWords.TryAdd(place, item.Key) && _placeWords[place] != item.Key);
+                _places.Add(place);
+            }
             if (_keys.Add(item.Key))
             {
                 _order.Add(item.Key);
@@ -446,7 +466,9 @@ internal sealed class AndroidListWatch
         var less = !offersAny || ids.Overlaps([AndroidScrollContainers.ScrollBackwardId, AndroidScrollContainers.ScrollUpId]);
         bool Cut(AndroidTreeNode node) => (less && node.Bounds.Top <= container.Bounds.Top) || (more && node.Bounds.Bottom >= container.Bounds.Bottom);
         return level.OrderBy(node => node.Bounds.Top).ThenBy(node => node.Bounds.Left)
-            .Select(node => new AndroidListItem(Shape(node), string.Join(" ", Words(node)), node.Bounds, Cut(node))).ToArray();
+            .Select(node => new AndroidListItem(Shape(node), string.Join(" ", Words(node)), node.Bounds, Cut(node),
+                node.Parent == container.Index && node.CollectionItemInfo is { } place ? (place.RowIndex, place.ColumnIndex) : null))
+            .ToArray();
 
         string Shape(AndroidTreeNode node) =>
             $"{Short(node.ClassName)}#{node.ViewId}({string.Join(",", Shown(node.Index).Select(Shape))})";

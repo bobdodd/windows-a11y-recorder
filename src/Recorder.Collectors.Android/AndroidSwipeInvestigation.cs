@@ -126,15 +126,20 @@ public sealed partial class AndroidInteractionExploration
                 moved = Reached(stop);
                 startReached |= stop == startKey;
                 hiddenRun = 0;
-                if (moved && useRight && viewport.PastMapped(focus.Node, after.App.Items!.Nodes) is not null)
+                if (moved && useRight && viewport.PastMapped(focus.Node, after.App.Items!.Nodes) is { } past)
                 {
                     // Past the mapped part of a list judged to keep loading more, right swipes would reach only more items of
-                    // the kinds tested already, for as long as the list goes on: the right sweep ends here, as at its end.
+                    // the kinds tested already, for as long as the list goes on, and past it on a list whose content repeats,
+                    // only items with the words tested already: the right sweep ends here, as at its end.
                     moved = false;
-                    recovered.Add($"Swipe {step} (right) reached {AndroidTalkBackExploration.ItemLabel(focus.Node)} (tree {focus.Tree}), in an " +
-                        "item of the mapped list that mapping never saw, on a list mapping judged to keep loading more items of the same " +
-                        "kinds. Right swipes on from there would reach only more items of the kinds mapped already, so they ended there, " +
-                        "and anything after the list in TalkBack's order was not reached by these swipes (inference from the map).");
+                    var reached = $"Swipe {step} (right) reached {AndroidTalkBackExploration.ItemLabel(focus.Node)} (tree {focus.Tree}), ";
+                    recovered.Add(past.Place is { } at ?
+                        reached + $"{AndroidPastMapped.Repeating(at, viewport.List!.Repeats!)} Right swipes on from there would reach only " +
+                            "items with the words mapped already, for as long as the list goes on, so they ended there, and anything after " +
+                            "the list in TalkBack's order was not reached by these swipes (inference from the map and Android's item positions)." :
+                        reached + "in an item of the mapped list that mapping never saw, on a list mapping judged to keep loading more items " +
+                            "of the same kinds. Right swipes on from there would reach only more items of the kinds mapped already, so they " +
+                            "ended there, and anything after the list in TalkBack's order was not reached by these swipes (inference from the map).");
                 }
             }
             else if (HiddenFocus(after, before, events, reply.Started, explore: true, compareLayer: !proposalsOnly) is { } offScreen &&

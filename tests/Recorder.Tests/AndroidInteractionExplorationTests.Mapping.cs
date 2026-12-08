@@ -354,6 +354,111 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(0, list.Offset);
     }
 
+    /// <summary>
+    /// A list whose labels come round, so mapping ended where a step brought nothing new: each Tab moves input focus one
+    /// item on. Every key before it reaches an item at a position mapping saw; the first at a position mapping never saw,
+    /// with words it saw already, ends the pass, as further keys would reach only items with those words.
+    /// </summary>
+    [Fact]
+    public async Task OnAListWhoseContentComesRoundTheTabPassEndsAtTheFirstItemPositionMappingNeverSaw()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Contains(map!.End, new[] { AndroidMapEnd.NothingNew, AndroidMapEnd.CameRound });
+        Assert.NotEmpty(map.MappedPlaces);
+        var last = map.MappedPlaces.Max(place => place.Row);
+        Assert.Equal(last + 1, map.MappedPlaces.Count);
+        var tabs = 0;
+        // A cap for the rig alone, so a pass that would not end stops on a key that moves nothing.
+        var modes = new ModeRig { OnTab = () => list.FocusOn(Math.Min(tabs++, 200)) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains($"Tab {last + 2} moved input focus to Item {(last + 1) % 5 + 1} ", report.Tab);
+        Assert.Contains($"an item at Android's item position {last + 1} in the mapped list, which mapping never reached, with the " +
+            "words of an item mapping saw at another position, on a list where ", report.Tab);
+        Assert.Contains(map.End == AndroidMapEnd.NothingNew ? "on a list where a step that moved the list brought nothing new." :
+            "on a list where a step brought again, in the same order, items mapped already.", report.Tab);
+        Assert.Contains("so the pass ended there", report.Tab);
+        Assert.Contains("(inference from the map and Android's item positions)", report.Tab);
+        Assert.Equal(last + 2, tabs);
+        Assert.Equal(0, list.Offset);
+    }
+
+    /// <summary>
+    /// The same list with TalkBack: right swipes end at the first item position mapping never saw, and the left swipes go
+    /// back to the starting focus.
+    /// </summary>
+    [Fact]
+    public async Task OnAListWhoseContentComesRoundRightSwipesEndAtTheFirstItemPositionMappingNeverSaw()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true, TalkBack = true };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var last = map!.MappedPlaces.Max(place => place.Row);
+        list.FocusOn(0);
+        var current = service.Capture()!;
+        var at = 0;
+        var rights = 0;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            (right, _, _) =>
+            {
+                rights += right ? 1 : 0;
+                if ((right && at < 200) || (!right && at > 0))
+                {
+                    list.FocusOn(at += right ? 1 : -1);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            }, settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        Assert.Contains($"Swipe {last + 1} (right) reached Item {(last + 1) % 5 + 1} ", report.Swipe);
+        Assert.Contains($"an item at Android's item position {last + 1} in the mapped list, which mapping never reached", report.Swipe);
+        Assert.Contains("Right swipes on from there would reach only items with the words mapped already", report.Swipe);
+        Assert.Equal(last + 1, rights);
+        Assert.Equal(0, at);
+    }
+
+    /// <summary>
+    /// An app that numbers the rows it shows, not its items: the same position comes with other words as the list moves,
+    /// so the positions do not follow the items and are not used, and the Tab pass is not ended by them.
+    /// </summary>
+    [Fact]
+    public async Task ItemPositionsThatDoNotFollowTheItemsDoNotEndTheTabPass()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, PositionsOnScreen = true, Rows = true };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Empty(map!.MappedPlaces);
+        var tabs = 0;
+        var modes = new ModeRig { OnTab = () => list.FocusOn(Math.Min(tabs++, 40)) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        Assert.DoesNotContain("which mapping never reached", report.Tab);
+        Assert.DoesNotContain("so the pass ended there", report.Tab);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, true)]
@@ -1720,6 +1825,12 @@ public sealed partial class AndroidInteractionExplorationTests
         internal bool ItemPositions { get; init; }
 
         /// <summary>
+        /// With <see cref="ItemPositions"/>, the place given is the item's row on screen, counted from the first in view, not
+        /// its place in the list, as an app that numbers the rows it shows does.
+        /// </summary>
+        internal bool PositionsOnScreen { get; init; }
+
+        /// <summary>
         /// How far a scroll action moves the list, in pixels; null for the list's height. Less leaves part of the last
         /// view in view, as a list view does when it scrolls by its height less its padding.
         /// </summary>
@@ -2043,7 +2154,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 nodes.Add(Node(nodes.Count, box) with
                 {
                     Parent = 1, Text = Words ? $"Item {label + 1}" : null, Clickable = Button is null, ViewId = Kinds?.Invoke(item),
-                    CollectionItemInfo = ItemPositions ? new(item, 1, 0, 1, false, null, null) : null,
+                    CollectionItemInfo = ItemPositions ? new(PositionsOnScreen ? item - first : item, 1, 0, 1, false, null, null) : null,
                     Focusable = onItem, Focused = !TalkBack && onItem, AccessibilityFocused = TalkBack && onItem
                 });
                 if (onItem)

@@ -1305,6 +1305,10 @@ slice's full test goes into a validation plan,
   trusted even when no item is in view on both sides of a step, and
   measured drags end after two that bring the items no closer than the
   closest yet (`AndroidScrollContainers.cs`, `AndroidScreenMapping.cs`).
+  After phone run 125910, the Tab pass and right swipes end on a list
+  whose content mapping found repeating, at the first item at a
+  position mapping never saw with words it saw
+  (`AndroidScreenInvestigation.cs`, `AndroidSwipeInvestigation.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

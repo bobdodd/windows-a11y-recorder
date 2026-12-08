@@ -169,6 +169,12 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>The items with words that mapping saw whole in the main container, by shape and words.</summary>
     internal IReadOnlySet<string> MappedItems { get; init; } = new HashSet<string>();
 
+    /// <summary>
+    /// The positions Android gave the items mapping saw in the main container, whole or cut; none when Android gave none
+    /// or they could not be trusted to follow the items.
+    /// </summary>
+    internal IReadOnlySet<(int Row, int Column)> MappedPlaces { get; init; } = new HashSet<(int Row, int Column)>();
+
     public string Summary
     {
         get
@@ -678,7 +684,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked) : null,
-                Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, ShownAtStart = shownAtStart,
+                Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
                 LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded
             }, current);
         }
