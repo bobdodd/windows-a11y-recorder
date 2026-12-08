@@ -60,9 +60,15 @@ public sealed record AndroidStitchedNode(AndroidTreeNode Node, AndroidNodeBounds
 /// </summary>
 public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> Segments, IReadOnlyList<AndroidStitchedNode> Nodes)
 {
-    /// <summary>One segment as mapping saw it: its tree, the container in it, and the container's scroll events since the segment before.</summary>
+    /// <summary>
+    /// One segment as mapping saw it: its tree, the container in it, the container's scroll events since the segment
+    /// before, and its picture where it lines up with the phone's screen.
+    /// </summary>
     internal sealed record Piece(int Number, IReadOnlyList<AndroidTreeNode> Nodes, AndroidScrollTarget Target,
-        IReadOnlyList<AndroidAccessibilityEvent> Scrolls);
+        IReadOnlyList<AndroidAccessibilityEvent> Scrolls, AndroidLivePreviewFrame? Frame = null);
+
+    /// <summary>The placed segments' pictures joined, or null when the first segment has no picture that lines up with the screen.</summary>
+    public AndroidStitchedPicture? Picture { get; init; }
 
     /// <summary>The stitched screen's length along the way the container scrolls, past the first segment's, in pixels.</summary>
     public int Extra => Segments.Where(segment => segment.Placed).Select(segment => Math.Max(segment.OffsetX!.Value, segment.OffsetY!.Value))
@@ -103,7 +109,43 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
                 segments.Add(new(piece.Number, null, null, AndroidSegmentPlacing.NotPlaced, 0, null));
             }
         }
-        return new(segments, Join(pieces, segments, axis));
+        var placed = pieces.Zip(segments).Where(pair => pair.Second.Placed).ToArray();
+        var parts = placed.Select(pair => Parts(pair.First)).ToArray();
+        var sticky = Sticky(placed, parts);
+        var stitch = new AndroidScreenStitch(segments, Join(placed, parts, sticky, axis));
+        var across = axis == AndroidScrollAxis.Horizontal;
+        var sources = placed.Select((pair, place) => new AndroidStitchedPicture.Source(pair.Second.Number, pair.First.Frame,
+            ContainerBounds(pair.First), across ? pair.Second.OffsetX!.Value : pair.Second.OffsetY!.Value,
+            place == 0 ? [] : [.. pair.First.Nodes.Where(node => parts[place].Inside.Contains(node.Index) && node.VisibleToUser &&
+                sticky.Contains(Identity(node))).Select(node => node.Bounds)])).ToArray();
+        return stitch with { Picture = AndroidStitchedPicture.Join(sources, axis, stitch.Extra) };
+    }
+
+    private static AndroidNodeBounds ContainerBounds(Piece piece) =>
+        AndroidScrollContainers.Locate(piece.Nodes, piece.Target, exactBounds: false)?.Bounds ?? piece.Target.Bounds;
+
+    /// <summary>
+    /// The sticky nodes' kinds and words: the only one with its kind and words in the container on both sides of a step,
+    /// at the same place on the screen. Each placed segment is placed by a step that moved the content, so its offset
+    /// differs from the one before.
+    /// </summary>
+    private static HashSet<(string?, string?, string?, string?, int?, int?)> Sticky((Piece First, AndroidStitchedSegment Second)[] placed,
+        (HashSet<int> Inside, HashSet<int> Frame)[] parts)
+    {
+        var sticky = new HashSet<(string?, string?, string?, string?, int?, int?)>();
+        for (var place = 1; place < placed.Length; place++)
+        {
+            var (before, after) = (placed[place - 1], placed[place]);
+            var earlier = Unique(before.First.Nodes.Where(node => parts[place - 1].Inside.Contains(node.Index) && node.VisibleToUser));
+            foreach (var (identity, node) in Unique(after.First.Nodes.Where(node => parts[place].Inside.Contains(node.Index) && node.VisibleToUser)))
+            {
+                if (earlier.TryGetValue(identity, out var was) && Same(was.Bounds, node.Bounds))
+                {
+                    sticky.Add(identity);
+                }
+            }
+        }
+        return sticky;
     }
 
     /// <summary>
@@ -180,35 +222,17 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
     /// Nodes below or right of the container that are fixed or changed are moved by the stitched length, so they follow
     /// the content as they would on a screen shown whole.
     /// </summary>
-    private static IReadOnlyList<AndroidStitchedNode> Join(IReadOnlyList<Piece> pieces, IReadOnlyList<AndroidStitchedSegment> segments,
-        AndroidScrollAxis axis)
+    private static IReadOnlyList<AndroidStitchedNode> Join((Piece First, AndroidStitchedSegment Second)[] placed,
+        (HashSet<int> Inside, HashSet<int> Frame)[] parts, HashSet<(string?, string?, string?, string?, int?, int?)> sticky, AndroidScrollAxis axis)
     {
-        var placed = pieces.Zip(segments).Where(pair => pair.Second.Placed).ToArray();
         if (placed.Length == 0)
         {
             return [];
         }
-        var parts = placed.Select(pair => Parts(pair.First)).ToArray();
         var first = placed[0].First;
         var container = AndroidScrollContainers.Locate(first.Nodes, first.Target, exactBounds: false)?.Bounds ?? first.Target.Bounds;
         var (extraX, extraY) = (placed.Max(pair => pair.Second.OffsetX!.Value), placed.Max(pair => pair.Second.OffsetY!.Value));
         var nodes = new List<AndroidStitchedNode>();
-        // Sticky nodes: the only one of their kind and words in the container on both sides of a step that moved the
-        // content, at the same place on the screen.
-        var sticky = new HashSet<(string?, string?, string?, string?, int?, int?)>();
-        for (var place = 1; place < placed.Length; place++)
-        {
-            // Each placed segment is placed by a step that moved the content, so its offset differs from the one before.
-            var (before, after) = (placed[place - 1], placed[place]);
-            var earlier = Unique(before.First.Nodes.Where(node => parts[place - 1].Inside.Contains(node.Index) && node.VisibleToUser));
-            foreach (var (identity, node) in Unique(after.First.Nodes.Where(node => parts[place].Inside.Contains(node.Index) && node.VisibleToUser)))
-            {
-                if (earlier.TryGetValue(identity, out var was) && Same(was.Bounds, node.Bounds))
-                {
-                    sticky.Add(identity);
-                }
-            }
-        }
         foreach (var node in first.Nodes)
         {
             if (parts[0].Inside.Contains(node.Index))
@@ -344,8 +368,57 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             (count(AndroidStitchedRole.Changed) > 0 ? $", {Plural(count(AndroidStitchedRole.Changed), "node")} outside it that changed between " +
                 "segments, kept as the first segment showed them" : "") +
             ", and the container with the nodes that hold it (observation from the trees, placed as above).");
+        if (Segments.Any(segment => segment.Placed))
+        {
+            lines.AddRange(PictureLines());
+        }
         return lines;
     }
+
+    /// <summary>The joined picture in words: its size, what each segment's picture added, and how its overlaps compared.</summary>
+    private IEnumerable<string> PictureLines()
+    {
+        if (Picture is not { } picture)
+        {
+            yield return "The pictures were not joined: the first segment has no picture that lines up with the phone's screen.";
+            yield break;
+        }
+        var parts = picture.Parts().Count;
+        yield return $"The segments' pictures were joined into one picture of {picture.Width} by {picture.Height} pixels, in " +
+            $"{(parts == 1 ? "1 part" : $"{parts} parts")} one screen long (measurement from the pictures).";
+        var way = picture.Sideways ? "along" : "down";
+        foreach (var seam in picture.Seams)
+        {
+            if (seam.Frame is not { } frame)
+            {
+                yield return $"Segment {seam.Segment} has no picture that lines up with the phone's screen, so its part of the stitched " +
+                    "picture comes from other segments, or is grey where none showed it.";
+                continue;
+            }
+            var drew = seam.From is { } from && seam.To is { } to ?
+                $"adds pixels {from} to {to} {way} the stitched picture" : "fell wholly where the pictures before it had drawn";
+            yield return seam == picture.Seams[0] ?
+                $"Segment {seam.Segment}'s picture, from recording frame {frame}, is the stitched picture's start: the screen as first seen, " +
+                    "with its parts outside the container placed around the content." :
+                $"Segment {seam.Segment}'s picture, from recording frame {frame}, {drew}" + seam switch
+                {
+                    { Overlap: 0 } => "; it does not overlap the pictures before it, so they cannot check its placing.",
+                    { Differing: null } => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, sticky nodes cover every point, so " +
+                        "they cannot check its placing.",
+                    { Agrees: true } => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, {Share(seam.Differing!.Value)} of the " +
+                        "points compared differ, so the pictures agree with its placing (measurement from the pictures).",
+                    _ => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, {Share(seam.Differing!.Value)} of the points " +
+                        "compared differ, more than 5%: its placing may be off, or the content changed between the segments (inference " +
+                        "from the pictures).",
+                };
+        }
+        if (picture.Unseen > 0)
+        {
+            yield return $"{Plural(picture.Unseen, "line")} of the stitched picture, {way} it, were shown by no segment's picture and are grey.";
+        }
+    }
+
+    private static string Share(double share) => $"{Math.Round(share * 100, 1).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%";
 
     private static string? Words(AndroidTreeNode node) =>
         !string.IsNullOrWhiteSpace(node.Text) ? node.Text : !string.IsNullOrWhiteSpace(node.ContentDescription) ? node.ContentDescription : null;

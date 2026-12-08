@@ -58,6 +58,8 @@ internal static class AndroidInteractionReportDocument
     private static readonly Pen Center = Stroke(Brushes.Yellow, 1.5);
     private static readonly Pen TreeEdge = Stroke(Brushes.Black, 4, dashed: true);
     private static readonly Pen TreeCenter = Stroke(Brushes.Cyan, 2, dashed: true);
+    private static readonly Pen SeamUnder = Stroke(Brushes.White, 3);
+    private static readonly Pen SeamOver = Stroke(Brushes.Black, 1.5, dashed: true);
 
     public const string Title = "Screen investigation report";
     public const string ExplorationTitle = "App exploration report";
@@ -209,6 +211,10 @@ internal static class AndroidInteractionReportDocument
                 {
                     blocks.Paragraph("How the segments were stitched into one screen:");
                     blocks.List(stitch.Lines());
+                    if (stitch.Picture is { } joined)
+                    {
+                        StitchedParts(blocks, joined);
+                    }
                 }
             }
             if (visit.Interrupted is { } first)
@@ -636,6 +642,50 @@ internal static class AndroidInteractionReportDocument
             $"arrived, from recording frame {frame.Sequence}.{text}",
             $"Slide {slide.Number} of the moving content {item}, as the phone showed it.{text}",
             bitmap, new(0, 0, frame.Width, frame.Height), null, null, maxHeight: 200);
+    }
+
+    /// <summary>The stitched picture in parts one screen long, each with dashed lines where a segment's picture begins.</summary>
+    private static void StitchedParts(InvestigationReport blocks, AndroidStitchedPicture joined)
+    {
+        var parts = joined.Parts();
+        var way = joined.Sideways ? "along" : "down";
+        for (var place = 0; place < parts.Count; place++)
+        {
+            var (start, end) = parts[place];
+            var part = joined.Part(start, end);
+            var bitmap = BitmapSource.Create(part.Width, part.Height, 96, 96, PixelFormats.Rgb24, null, part.Rgb.ToArray(), part.Width * 3);
+            var seams = joined.Seams.Skip(1).Where(seam => seam.From is { } from && from >= start && from < end).ToArray();
+            var marked = seams.Length == 0 ? " No segment's picture begins in this part." :
+                " Dashed lines mark where a segment's picture begins: " +
+                string.Join(", ", seams.Select(seam => $"segment {seam.Segment} at pixel {seam.From}")) + ".";
+            blocks.Add(SeamPicture($"The stitched screen, part {place + 1} of {parts.Count}: pixels {start} to {end} {way} the stitched " +
+                $"picture, made from the segments' recording frames.{marked}",
+                $"Part {place + 1} of {parts.Count} of the mapped screen, its segments' pictures joined into one.",
+                bitmap, [.. seams.Select(seam => seam.From!.Value - start)], joined.Sideways, maxHeight: 640));
+        }
+    }
+
+    private static ReportPicture SeamPicture(string caption, string alternative, BitmapSource bitmap, int[] seams, bool across, double maxHeight)
+    {
+        var (width, height) = (bitmap.PixelWidth, bitmap.PixelHeight);
+        var scale = Math.Min(1, Math.Min(MaximumImageWidth / width, maxHeight / height));
+        var size = new Rect(0, 0, width * scale, height * scale);
+        var group = new DrawingGroup { ClipGeometry = new RectangleGeometry(size) };
+        using (var drawing = group.Open())
+        {
+            drawing.DrawImage(bitmap, size);
+            foreach (var seam in seams)
+            {
+                var (from, to) = across ? (new Point(seam * scale, 0), new Point(seam * scale, size.Height)) :
+                    (new Point(0, seam * scale), new Point(size.Width, seam * scale));
+                drawing.DrawLine(SeamUnder, from, to);
+                drawing.DrawLine(SeamOver, from, to);
+            }
+        }
+        group.Freeze();
+        var image = new DrawingImage(group);
+        image.Freeze();
+        return new(Png(image), image.Width, image.Height, caption, alternative);
     }
 
     private static string Describe(AndroidProposalTreeCandidate candidate)

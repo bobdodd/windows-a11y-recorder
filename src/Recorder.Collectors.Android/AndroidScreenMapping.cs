@@ -491,7 +491,7 @@ public sealed partial class AndroidInteractionExploration
             var seen = AndroidScrollMovement.Words(top, startTarget);
             var lastPicture = topPicture;
             segments.Add(new(1, reference.App.Items.SnapshotIndex, reference.Frame?.Sequence, seen.Count));
-            pieces.Add(new(1, top, startTarget, [.. Scrolls(pieceCursor, startTarget)]));
+            pieces.Add(new(1, top, startTarget, [.. Scrolls(pieceCursor, startTarget)], reference.HasScreenCoordinates ? reference.Frame : null));
             pieceCursor = _signals.Cursor;
             watch.Start(AndroidListWatch.Items(top, startTarget), RowsOf(top, startTarget));
             Keep(topPicture);
@@ -549,7 +549,7 @@ public sealed partial class AndroidInteractionExploration
                 seen.UnionWith(words);
                 lastPicture = picture;
                 segments.Add(new(segments.Count + 1, current.App.Items.SnapshotIndex, current.Frame?.Sequence, fresh));
-                pieces.Add(new(segments.Count, nodes, target, [.. Scrolls(pieceCursor, target)]));
+                pieces.Add(new(segments.Count, nodes, target, [.. Scrolls(pieceCursor, target)], current.HasScreenCoordinates ? current.Frame : null));
                 pieceCursor = _signals.Cursor;
                 Keep(picture);
                 // Step 3: more of the same kinds and growth in the tree, or no items with words at all, call for the model.

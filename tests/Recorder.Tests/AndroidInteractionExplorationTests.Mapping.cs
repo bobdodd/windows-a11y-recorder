@@ -183,9 +183,20 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal("Segment 2 is placed 300 pixels down the content by the shift of 1 item matched across the steps from the segment " +
             "before (observation from the tree); Android's scroll events gave the same distance, 300 pixels (observation from the events).",
             lines[1]);
-        Assert.StartsWith("The stitched tree holds ", lines[^1]);
+        var tree = lines.Single(line => line.StartsWith("The stitched tree holds ", StringComparison.Ordinal));
         Assert.Contains("30 nodes in the container's content, 2 nodes outside it that stayed where they were in every segment and are kept " +
-            "once, such as \"Products\", \"Compare\"", lines[^1]);
+            "once, such as \"Products\", \"Compare\"", tree);
+        // The pictures are joined at the same offsets: each item's shade at its place down the stitched picture.
+        var picture = Assert.IsType<AndroidStitchedPicture>(stitch.Picture);
+        Assert.Equal((300, 500 + 1120), (picture.Width, picture.Height));
+        Assert.All(Enumerable.Range(0, 30), item =>
+        {
+            var shade = (byte)(40 + item * 37 % 200);
+            var at = ((60 + item * 50 + 25) * 300 + 50) * 3;
+            Assert.Equal((shade, (byte)(255 - shade), (byte)128), (picture.Rgb.Span[at], picture.Rgb.Span[at + 1], picture.Rgb.Span[at + 2]));
+        });
+        Assert.All(picture.Seams.Skip(1), seam => Assert.True(seam.Agrees));
+        Assert.Equal(0, picture.Unseen);
     }
 
     /// <summary>

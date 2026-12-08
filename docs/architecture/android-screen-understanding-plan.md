@@ -1875,8 +1875,8 @@ next part.
   the stitched tree holds: content nodes, fixed nodes with examples,
   sticky and changed nodes, and the stitched length.
 - **Limits.**
-  - The pictures are not joined, so no full-screen image is made yet,
-    and the vision pass still runs on the screen as first seen.
+  - The vision pass still runs on the screen as first seen. The
+    pictures are joined in slice 6.
   - A list whose steps bring no item that is whole on both sides, and
     whose scroll events give no distance, has its later segments left
     unplaced. That happens where a step moves by nearly a whole page.
@@ -1894,6 +1894,77 @@ next part.
   distance agreeing and disagreeing, and a sideways list. The simulated
   list is mapped and stitched by items and by Android's distance, and
   not stitched after a change of layout. Not yet tested on a phone.
+
+### As built: slice 6, joining the segments' pictures (2026-12-08)
+
+Slice 6 builds the picture side of step 4, on the placings of slice 5.
+
+- **What is kept.** Each segment's piece keeps the recording frame of
+  its snapshot, where the snapshot has screen coordinates, so the
+  picture lines up with the tree. A snapshot without them gives no
+  picture.
+- **Joining.** The stitched picture is laid out as the stitched tree
+  is (`AndroidStitchedPicture.Join`):
+  - It is as wide as the phone's screen and as long as the screen plus
+    the stitched length, or the other way round for a sideways list.
+  - Lines outside the container come from the first segment: those
+    before it in place, those after it moved on by the stitched
+    length.
+  - Each placed segment's lines across the container are drawn at its
+    offset, the first segment's first. A line already drawn is not
+    drawn again; it is compared instead. A point differs where its red,
+    green and blue differ by 30 or more in all, the measure the slide
+    show check uses.
+  - Content lands only on the content's lines. A segment that shows
+    content from before the first segment's, or past the stitched
+    length, has those lines left out, so they are neither drawn over
+    nor compared with the parts outside the container.
+  - The places of a later segment's sticky nodes are left out of both
+    drawing and comparing, since a sticky header stays on the screen
+    while the content moves under it.
+  - A segment with no picture, or a picture of another size than the
+    first segment's, is taken as having none. Lines that no segment's
+    picture showed stay grey, and are counted.
+  - Where the first segment has no picture, the pictures are not
+    joined, since the stitched picture is laid out on its screen.
+- **The check of the placing.** For each later segment, the share of
+  the points compared that differ where its picture overlaps those
+  before it is kept with its seam. At 5% or less the pictures agree
+  with its placing (measurement from the pictures). Above it, the
+  placing may be off or the content changed between the segments
+  (inference from the pictures). With no overlap, or an overlap that
+  sticky nodes cover wholly, the pictures cannot check the placing.
+- **Report.** Under the stitched tree's lines, the exploration report
+  says how large the stitched picture is and in how many parts, which
+  pixels each segment's picture added, from which recording frame, and
+  what its overlap showed. It then shows the stitched picture in parts
+  one screen long, each with a caption saying which pixels it covers
+  and where a segment's picture begins; dashed lines mark those places
+  on the picture.
+- **Limits.**
+  - The stitched picture is held whole in memory, about its width
+    times its length times 3 bytes, with no cap. A cap could be offered
+    as a setting.
+  - The vision pass still runs on the screen as first seen, not on the
+    stitched picture.
+  - Where a later segment's sticky nodes fall on lines no other
+    segment showed, those points stay grey.
+  - A segment's offset across the way the list scrolls is not used; a
+    list that moves both ways is joined along its scrolling axis only.
+  - An overlap that differs is reported, not used to correct the
+    placing.
+  - The report has not yet been seen from a phone run.
+- **Tests.** Unit tests join made-up pictures at full length, with a
+  picture that does not match, a segment with no picture and one of
+  another size, no picture for the first segment, a sticky header in
+  overlapping and in new lines, an overlap that only the sticky header
+  covers, content before the first segment's, and a sideways list. The
+  simulated list's pictures are joined at the tree's offsets, with each
+  item's colour checked at its place. Mutants of the rules were run
+  against the tests. One guard, for content past the stitched length,
+  is not reached by any test: the stitched length is the largest
+  offset, so it is reached only if the container's size changed
+  between segments. Not yet tested on a phone.
 
 ### Run 092252 at 0344689 (2026-12-07)
 

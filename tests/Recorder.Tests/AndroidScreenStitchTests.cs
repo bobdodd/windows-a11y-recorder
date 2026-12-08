@@ -123,7 +123,8 @@ public sealed class AndroidScreenStitchTests
 
         var header = Single(stitch, "Section A");
         Assert.Equal((AndroidStitchedRole.Sticky, new AndroidNodeBounds(0, 100, 300, 140), 1), (header.Role, header.Bounds, header.Segment));
-        Assert.Contains("1 node in the container that stayed at the same place on the screen while its content moved", stitch.Lines()[^1]);
+        Assert.Contains("1 node in the container that stayed at the same place on the screen while its content moved",
+            stitch.Lines().Single(line => line.StartsWith("The stitched tree holds", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -235,12 +236,206 @@ public sealed class AndroidScreenStitchTests
         Assert.Contains("250 pixels right along the content", stitch.Lines()[1]);
     }
 
+    [Fact]
+    public void ThePicturesAreJoinedAtFullLengthWithEachOverlapDrawnOnceAndCompared()
+    {
+        var items = Items(11, start: 0);
+
+        var stitch = Build(Piece(1, Screen(0, "Ready", items), Picture(1, 0)), Piece(2, Screen(250, "Ready", items), Picture(2, 250)));
+
+        var picture = Assert.IsType<AndroidStitchedPicture>(stitch.Picture);
+        Assert.Equal((300, 1250, false, 1000), (picture.Width, picture.Height, picture.Sideways, picture.ScreenLength));
+        Assert.Equal(Title, Pixel(picture, 10, 50));
+        Assert.Equal(Status("Ready"), Pixel(picture, 10, 1175));
+        Assert.Equal(Tabs, Pixel(picture, 10, 1225));
+        Assert.All(new[] { 100, 349, 899, 900, 1149 }, y => Assert.Equal(Content(y - 100), Pixel(picture, 150, y)));
+        Assert.Equal(new AndroidPictureSeam(1, 1, 100, 900, 0, null), picture.Seams[0]);
+        Assert.Equal(new AndroidPictureSeam(2, 2, 900, 1150, 550, 0), picture.Seams[1]);
+        Assert.True(picture.Seams[1].Agrees);
+        Assert.Equal(0, picture.Unseen);
+        Assert.Equal(new[] { (0, 1000), (1000, 1250) }, picture.Parts());
+        var part = picture.Part(1000, 1250);
+        Assert.Equal((300, 250), (part.Width, part.Height));
+        Assert.Equal(Content(900), (part.Rgb.Span[150 * 3], part.Rgb.Span[150 * 3 + 1], part.Rgb.Span[150 * 3 + 2]));
+        var lines = stitch.Lines();
+        Assert.Contains("The segments' pictures were joined into one picture of 300 by 1250 pixels, in 2 parts one screen long " +
+            "(measurement from the pictures).", lines);
+        Assert.Contains("Segment 1's picture, from recording frame 1, is the stitched picture's start: the screen as first seen, with its " +
+            "parts outside the container placed around the content.", lines);
+        Assert.Contains("Segment 2's picture, from recording frame 2, adds pixels 900 to 1150 down the stitched picture; where it overlaps " +
+            "them, for 550 pixels, 0% of the points compared differ, so the pictures agree with its placing (measurement from the pictures).", lines);
+    }
+
+    [Fact]
+    public void APictureThatDoesNotMatchWhereItOverlapsSaysThePlacingMayBeOff()
+    {
+        var items = Items(11, start: 0);
+
+        // The tree says 250 pixels on, but the picture shows the content 40 pixels further.
+        var stitch = Build(Piece(1, Screen(0, "Ready", items), Picture(1, 0)), Piece(2, Screen(250, "Ready", items), Picture(2, 290)));
+
+        var seam = stitch.Picture!.Seams[1];
+        Assert.False(seam.Agrees);
+        Assert.Contains("Segment 2's picture, from recording frame 2, adds pixels 900 to 1150 down the stitched picture; where it overlaps " +
+            "them, for 550 pixels, 100% of the points compared differ, more than 5%: its placing may be off, or the content changed " +
+            "between the segments (inference from the pictures).", stitch.Lines());
+    }
+
+    [Fact]
+    public void ASegmentWithNoPictureOrOneOfAnotherSizeLeavesItsLinesGrey()
+    {
+        var items = Items(11, start: 0);
+        var small = new AndroidLivePreviewFrame(2, 150, 500, new byte[150 * 500 * 3]);
+
+        foreach (var frame in new[] { null, small })
+        {
+            var stitch = Build(Piece(1, Screen(0, "Ready", items), Picture(1, 0)), Piece(2, Screen(250, "Ready", items), frame));
+
+            var picture = stitch.Picture!;
+            Assert.Equal(new AndroidPictureSeam(2, null, null, null, 0, null), picture.Seams[1]);
+            Assert.Equal(((byte)128, (byte)128, (byte)128), Pixel(picture, 150, 1000));
+            Assert.Equal(250, picture.Unseen);
+            Assert.Contains("Segment 2 has no picture that lines up with the phone's screen, so its part of the stitched picture comes from " +
+                "other segments, or is grey where none showed it.", stitch.Lines());
+            Assert.Contains("250 lines of the stitched picture, down it, were shown by no segment's picture and are grey.", stitch.Lines());
+        }
+    }
+
+    [Fact]
+    public void ContentBeforeTheFirstSegmentsIsNeitherDrawnNorComparedOverThePartsOutsideTheContainer()
+    {
+        var items = Items(11, start: 0);
+
+        // The second segment shows content from before the first segment's: it would fall on the title's lines.
+        var stitch = Build(Piece(1, Screen(300, "Ready", items), Picture(1, 300)), Piece(2, Screen(200, "Ready", items), Picture(2, 200)));
+
+        var picture = stitch.Picture!;
+        Assert.Equal(-100, stitch.Segments[1].OffsetY);
+        Assert.Equal(Title, Pixel(picture, 150, 50));
+        Assert.Equal(new AndroidPictureSeam(2, 2, null, null, 700, 0), picture.Seams[1]);
+        Assert.Equal(0, picture.Unseen);
+    }
+
+    [Fact]
+    public void AnOverlapThatStickyNodesCoverWhollyCannotCheckThePlacing()
+    {
+        var items = Items(30, start: 50);
+        var header = ("Section A", 100, 140);
+
+        // The second segment's only lines over the first's are the sticky header's, which are not compared.
+        var stitch = Build(Piece(1, Screen(0, "Ready", items, header), Picture(1, 0, sticky: 40)),
+            Piece(2, Screen(760, "Ready", items, header), Picture(2, 760, sticky: 40), Event(760)));
+
+        Assert.Equal(new AndroidPictureSeam(2, 2, 900, 1660, 40, null), stitch.Picture!.Seams[1]);
+        Assert.Contains(stitch.Lines(), line => line.EndsWith("; where it overlaps them, for 40 pixels, sticky nodes cover every point, so " +
+            "they cannot check its placing.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WithNoPictureForTheFirstSegmentThePicturesAreNotJoined()
+    {
+        var items = Items(11, start: 0);
+
+        var stitch = Build(Piece(1, Screen(0, "Ready", items)), Piece(2, Screen(250, "Ready", items), Picture(2, 250)));
+
+        Assert.Null(stitch.Picture);
+        Assert.Equal("The pictures were not joined: the first segment has no picture that lines up with the phone's screen.", stitch.Lines()[^1]);
+    }
+
+    [Fact]
+    public void AStickyHeaderIsDrawnOnlyFromTheFirstSegmentAndLeftOutOfTheComparison()
+    {
+        var items = Items(30, start: 50);
+        var header = ("Section A", 100, 140);
+
+        var overlapping = Build(Piece(1, Screen(0, "Ready", items, header), Picture(1, 0, sticky: 40)),
+            Piece(2, Screen(250, "Ready", items, header), Picture(2, 250, sticky: 40)));
+        // No item is whole in both, so the step is placed by Android's distance and the header's lines are new ones.
+        var apart = Build(Piece(1, Screen(0, "Ready", items, header), Picture(1, 0, sticky: 40)),
+            Piece(2, Screen(800, "Ready", items, header), Picture(2, 800, sticky: 40), Event(800)));
+
+        Assert.Equal(0, overlapping.Picture!.Seams[1].Differing);
+        Assert.Equal(Sticky, Pixel(overlapping.Picture, 150, 120));
+        Assert.Equal(AndroidSegmentPlacing.Android, apart.Segments[1].PlacedBy);
+        Assert.Equal(Sticky, Pixel(apart.Picture!, 150, 120));
+        Assert.Equal(((byte)128, (byte)128, (byte)128), Pixel(apart.Picture!, 150, 920));
+        Assert.Equal(Content(840), Pixel(apart.Picture!, 150, 940));
+        Assert.Contains("does not overlap the pictures before it, so they cannot check its placing.", apart.Lines().Single(line =>
+            line.StartsWith("Segment 2's picture", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void ASidewaysListsPicturesAreJoinedAlongTheirWidth()
+    {
+        AndroidTreeNode[] Strip(int offset) =>
+        [
+            Node(0, null, new(0, 0, 1000, 400)),
+            Node(1, 0, new(100, 100, 900, 300)) with { ClassName = "android.widget.HorizontalScrollView", Scrollable = true },
+            .. Enumerable.Range(0, 11).Select(item => (Item: item, Left: 100 + item * 100 - offset))
+                .Where(entry => entry.Left + 100 > 100 && entry.Left < 900)
+                .Select((entry, place) => Node(place + 2, 1, new(Math.Max(100, entry.Left), 100, Math.Min(900, entry.Left + 100), 300)) with
+                {
+                    ClassName = "android.widget.TextView", Text = $"Card {entry.Item}"
+                })
+        ];
+        AndroidLivePreviewFrame Frame(ulong sequence, int offset) => Paint(sequence, 1000, 400, (x, y) =>
+            x < 100 ? Title : x >= 900 ? Tabs : Content(x - 100 + offset));
+
+        var stitch = AndroidScreenStitch.Build([Piece(1, Strip(0), Frame(1, 0)), Piece(2, Strip(250), Frame(2, 250))], AndroidScrollAxis.Horizontal);
+
+        var picture = stitch.Picture!;
+        Assert.Equal((1250, 400, true), (picture.Width, picture.Height, picture.Sideways));
+        Assert.Equal(Tabs, Pixel(picture, 1200, 200));
+        Assert.Equal(Content(1000), Pixel(picture, 1100, 200));
+        Assert.Equal(new AndroidPictureSeam(2, 2, 900, 1150, 550, 0), picture.Seams[1]);
+        var part = picture.Part(1000, 1250);
+        Assert.Equal((250, 400), (part.Width, part.Height));
+        Assert.Equal(Content(900), (part.Rgb.Span[200 * 250 * 3], part.Rgb.Span[200 * 250 * 3 + 1], part.Rgb.Span[200 * 250 * 3 + 2]));
+        Assert.Contains(stitch.Lines(), line => line.Contains("adds pixels 900 to 1150 along the stitched picture"));
+    }
+
+    private static readonly (byte, byte, byte) Title = (200, 10, 10);
+    private static readonly (byte, byte, byte) Tabs = (10, 10, 200);
+    private static readonly (byte, byte, byte) Sticky = (5, 250, 5);
+
+    private static (byte, byte, byte) Status(string status) => status == "Ready" ? ((byte)10, (byte)200, (byte)10) : ((byte)200, (byte)200, (byte)10);
+
+    // Each line of the content its own colour, so a line drawn at the wrong place shows.
+    private static (byte, byte, byte) Content(int line) => ((byte)(line % 256), (byte)(line / 256 % 256), 77);
+
+    // The picture of Screen at the offset given: the list's lines show the content from there, sticky lines at its top.
+    private static AndroidLivePreviewFrame Picture(ulong sequence, int offset, int sticky = 0) => Paint(sequence, 300, 1000, (x, y) =>
+        y < 100 ? Title : y < 100 + sticky ? Sticky : y < 900 ? Content(y - 100 + offset) : y < 950 ? Status("Ready") : Tabs);
+
+    private static AndroidLivePreviewFrame Paint(ulong sequence, int width, int height, Func<int, int, (byte, byte, byte)> colour)
+    {
+        var pixels = new byte[width * height * 3];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var (r, g, b) = colour(x, y);
+                (pixels[(y * width + x) * 3], pixels[(y * width + x) * 3 + 1], pixels[(y * width + x) * 3 + 2]) = (r, g, b);
+            }
+        }
+        return new(sequence, width, height, pixels);
+    }
+
+    private static (byte, byte, byte) Pixel(AndroidStitchedPicture picture, int x, int y)
+    {
+        var at = (y * picture.Width + x) * 3;
+        return (picture.Rgb.Span[at], picture.Rgb.Span[at + 1], picture.Rgb.Span[at + 2]);
+    }
+
     private static AndroidStitchedNode Single(AndroidScreenStitch stitch, string text) => stitch.Nodes.Single(node => node.Node.Text == text);
 
     private static AndroidScreenStitch Build(params AndroidScreenStitch.Piece[] pieces) => AndroidScreenStitch.Build(pieces, AndroidScrollAxis.Vertical);
 
     private static AndroidScreenStitch.Piece Piece(int number, AndroidTreeNode[] nodes, params AndroidAccessibilityEvent[] scrolls) =>
         new(number, nodes, AndroidScrollContainers.TargetOf(nodes, 1), scrolls);
+
+    private static AndroidScreenStitch.Piece Piece(int number, AndroidTreeNode[] nodes, AndroidLivePreviewFrame? frame,
+        params AndroidAccessibilityEvent[] scrolls) => new(number, nodes, AndroidScrollContainers.TargetOf(nodes, 1), scrolls, frame);
 
     private static AndroidAccessibilityEvent[] Scrolled(params int[] deltas) => [.. deltas.Select(Event)];
 

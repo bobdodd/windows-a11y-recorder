@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: joining a mapped screen's pictures
+
+- The segments' recording frames of a mapped screen are joined into
+  one picture, at the places the stitched tree gave them. Where a
+  segment's picture overlaps those before it, the share of points that
+  differ is reported as a check of its placing. The exploration report
+  shows the stitched picture in parts one screen long, with the places
+  where each segment begins marked.
+
 ### Stage 3: stitching a mapped screen's trees
 
 - The segments of a mapped screen are placed against each other, by
