@@ -267,12 +267,16 @@ internal static class AndroidScrollContainers
 /// positions where <paramref name="ByPosition"/>, otherwise items with words of their own, unique on both sides.
 /// </param>
 /// <param name="Agreeing">Matched items that moved by the shift, give or take 2 pixels.</param>
-/// <param name="Arrived">Items with words of their own after the step that were not there before.</param>
-/// <param name="Left">Items with words of their own before the step that are gone after it.</param>
+/// <param name="Arrived">
+/// Items after the step that were not there before: by Android's item positions where <paramref name="ByPosition"/>,
+/// otherwise items with words of their own.
+/// </param>
+/// <param name="Left">Items before the step that are gone after it, counted the same way.</param>
 /// <param name="ByPosition">
 /// True when the items were matched by the row and column Android gives each of the container's items, not by their
 /// words: words repeat, as in a list whose labels come round again, and a label unique on each side can still be two
-/// different items.
+/// different items. Then <paramref name="Matched"/> is 0 when no item is in view whole on both sides, and the shift is
+/// not known.
 /// </param>
 internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreeing, int ShiftX, int ShiftY, int Arrived, int Left,
     bool ByPosition = false)
@@ -297,16 +301,19 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         {
             return new(false, 0, 0, 0, 0, 0, 0);
         }
+        var byPosition = Placed(before, first, after, second);
         var earlier = Items(before, first);
         var later = Items(after, second);
-        var arrived = later.Keys.Count(key => !earlier.ContainsKey(key));
-        var left = earlier.Keys.Count(key => !later.ContainsKey(key));
-        var byPosition = Placed(before, first, after, second);
-        var pairs = byPosition ?? Whole(earlier.Where(entry => later.ContainsKey(entry.Key))
+        var (arrived, left) = byPosition is { } placed ? (placed.Arrived, placed.Left) :
+            (later.Keys.Count(key => !earlier.ContainsKey(key)), earlier.Keys.Count(key => !later.ContainsKey(key)));
+        // Where Android's item positions can be trusted, words are never used to pair items, even when no item is in
+        // view whole on both sides: a label unique on each side can still be two different items, as in a list whose
+        // labels come round again. The shift is then not known, and what came is counted by position.
+        var pairs = byPosition?.Pairs ?? Whole(earlier.Where(entry => later.ContainsKey(entry.Key))
             .Select(entry => (Before: entry.Value, After: later[entry.Key])), first, second);
         if (pairs.Length == 0)
         {
-            return new(true, 0, 0, 0, 0, arrived, left);
+            return new(true, 0, 0, 0, 0, arrived, left, byPosition is not null);
         }
         var shiftX = Median(pairs.Select(pair => pair.After.Bounds.Left - pair.Before.Bounds.Left));
         var shiftY = Median(pairs.Select(pair => pair.After.Bounds.Top - pair.Before.Bounds.Top));
@@ -316,16 +323,18 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     }
 
     /// <summary>
-    /// The container's items paired by the row and column Android gives each of them, or null when the positions cannot
-    /// be trusted to follow the items: no item with a position is in view whole on both sides, two items on one side give
-    /// the same position, or an item at the same position has other words after than before, as when an app numbers the
-    /// rows on screen rather than the items. Only the container's own children count; a position belongs to the
-    /// collection the item is in, and an item inside one of the container's items belongs to another.
+    /// The container's items paired by the row and column Android gives each of them, with how many positions came into
+    /// view and how many went, or null when the positions cannot be trusted to follow the items: either side has no item
+    /// with a position, two items on one side give the same position, or an item at the same position has other words
+    /// after than before, as when an app numbers the rows on screen rather than the items. The pairs are only those whose
+    /// items are in view whole on both sides, and may be none, as when a step moved the content by nearly the
+    /// container's length. Only the container's own children count; a position belongs to the collection the item is in,
+    /// and an item inside one of the container's items belongs to another.
     /// </summary>
-    private static (AndroidTreeNode Before, AndroidTreeNode After)[]? Placed(IReadOnlyList<AndroidTreeNode> before,
-        AndroidTreeNode first, IReadOnlyList<AndroidTreeNode> after, AndroidTreeNode second)
+    private static ((AndroidTreeNode Before, AndroidTreeNode After)[] Pairs, int Arrived, int Left)? Placed(
+        IReadOnlyList<AndroidTreeNode> before, AndroidTreeNode first, IReadOnlyList<AndroidTreeNode> after, AndroidTreeNode second)
     {
-        if (Positions(before, first) is not { } earlier || Positions(after, second) is not { } later)
+        if (Positions(before, first) is not { Count: > 0 } earlier || Positions(after, second) is not { Count: > 0 } later)
         {
             return null;
         }
@@ -335,9 +344,17 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         {
             return null;
         }
-        var whole = Whole(pairs, first, second);
-        return whole.Length > 0 ? whole : null;
+        return (Whole(pairs, first, second), later.Keys.Count(key => !earlier.ContainsKey(key)),
+            earlier.Keys.Count(key => !later.ContainsKey(key)));
     }
+
+    /// <summary>
+    /// The positions Android gives the container's own items in view, or none when the container is not found, its items
+    /// give none, or two give the same one, so the positions cannot say which item is which.
+    /// </summary>
+    internal static HashSet<(int Row, int Column)> Places(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget container) =>
+        AndroidScrollContainers.Locate(nodes, container, exactBounds: false) is { } found && Positions(nodes, found) is { } placed ?
+            [.. placed.Keys] : [];
 
     /// <summary>The container's children in view by their position, or null when two give the same one.</summary>
     private static Dictionary<(int Row, int Column), AndroidTreeNode>? Positions(IReadOnlyList<AndroidTreeNode> nodes,

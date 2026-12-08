@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: fixes after run 100245
+
+- Where Android's item positions can be trusted, the movement check
+  never pairs items by their words: with no item in view whole on both
+  sides of a step, the shift is not known, the items that came and went
+  are counted by position, and the step's line says so. The return to
+  where testing began also takes item positions not seen on the way as
+  something new, so it goes on through a list whose labels come round.
+- Measured slow drags end after two in a row that bring the items no
+  closer than the closest they have been, rather than going on when
+  drags go past one way and then the other.
+
 ### Stage 3: fix after run 221800
 
 - The movement check pairs a scrolling container's own children by the

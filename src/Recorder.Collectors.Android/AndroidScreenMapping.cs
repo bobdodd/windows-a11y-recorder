@@ -291,6 +291,8 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
         AndroidScrollOutcome.NotSent => "",
         AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused => (step.Matched > 0 ?
             $"The content moved: {(step.ByPosition ? Items(step.Matched, "item") + " matched by Android's item positions" : Items(step.Matched, "matched item"))} shifted {Shift(step)}" :
+            step.Arrived > 0 && step.ByPosition ? $"The content moved: {Items(step.Arrived, "new item")} by Android's item positions " +
+                "appeared, and no item was in view whole both before and after, so how far it moved is not known" :
             step.Arrived > 0 ? $"The content moved: {Items(step.Arrived, "new item")} appeared and none of the earlier ones stayed" :
             "The content moved in the picture; the tree has no items with words to match") +
             (step.Outcome == AndroidScrollOutcome.MovedThoughRefused ? ", though Android refused the action." : "."),
@@ -783,6 +785,9 @@ public sealed partial class AndroidInteractionExploration
         var steps = new List<AndroidMapStep>();
         var located = Retarget(current, target) ?? target;
         var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
+        // Android's item positions seen on the way, where it gives them: in a list whose labels come round again, a step
+        // back brings no words not seen already but does bring items at positions not seen.
+        var placesSeen = AndroidScrollMovement.Places(current.App.Items.Nodes, located);
         string? wrongWay = null;
         var startAt = FirstInView(located, start.EventIndex);
         var startShown = FirstShown(startNodes, located, axis, start.EventIndex);
@@ -850,12 +855,14 @@ public sealed partial class AndroidInteractionExploration
                 break;
             }
             var words = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
+            var places = AndroidScrollMovement.Places(current.App.Items.Nodes, located);
             if (!words.Any(word => !seen.Contains(word)) && !(words.Count == 0 && seen.Count == 0) &&
-                !AtStart(startNodes, startPicture, current, located))
+                !places.Any(place => !placesSeen.Contains(place)) && !AtStart(startNodes, startPicture, current, located))
             {
                 break;
             }
             seen.UnionWith(words);
+            placesSeen.UnionWith(places);
         }
         await _motionSettle(token).ConfigureAwait(false);
         current = Checked(Capture(), start);
@@ -983,7 +990,9 @@ public sealed partial class AndroidInteractionExploration
     /// less that distance, so that is learnt from each drag that moved the content and added to the next. A drag too
     /// short to be sure of being taken as a drag, rather than a touch held on an item, is not sent: the list is first
     /// dragged further from the start, then back the whole way. Ends at the start; when the start is further back than
-    /// the list's own start and the list shows it is there; when two drags in a row bring the items no closer; when a
+    /// the list's own start and the list shows it is there; when two drags towards the start in a row leave the items no
+    /// closer than the closest they have been since the approach began, as when drags go past the start one way and then
+    /// the other, or the items measured are not the start's own; when a
     /// drag of the longest length moved nothing before any drag had; or when a drag was not sent, with the phone app's
     /// answer.
     /// </summary>
@@ -996,9 +1005,11 @@ public sealed partial class AndroidInteractionExploration
         var still = 0;
         var learnt = false;
         var away = false;
+        int? closest = null;
         while (_drag is not null && !AtStart(startNodes, startPicture, current, target) &&
             Remaining(startNodes, current, target, axis) is { } remaining && remaining != 0)
         {
+            closest ??= Math.Abs(remaining);
             if (Length(current, target, axis) is not { } length || (remaining > 0 && AtStartEdge(current, target, axis) is not null))
             {
                 // A start further back than the list's own start, as one left pulled past its edge, cannot be reached by
@@ -1061,8 +1072,17 @@ public sealed partial class AndroidInteractionExploration
             {
                 (extra, learnt) = (Math.Max(0, Math.Abs(sent) - Math.Abs(moved)), true);
             }
-            var left = Remaining(startNodes, current, target, axis);
-            still = left is { } now && Math.Abs(now) < Math.Abs(remaining) ? 0 : still + 1;
+            // Progress is judged against the closest the items have been since the approach began, not against the drag
+            // before: drags that go past the start one way and then the other can each come closer than the drag before
+            // while never coming closer than the closest yet.
+            if (Remaining(startNodes, current, target, axis) is { } now && Math.Abs(now) < closest)
+            {
+                (closest, still) = (Math.Abs(now), 0);
+            }
+            else
+            {
+                still++;
+            }
             if (still >= 2)
             {
                 break;

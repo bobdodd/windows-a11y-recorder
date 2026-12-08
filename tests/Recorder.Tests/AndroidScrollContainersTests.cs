@@ -174,6 +174,40 @@ public sealed class AndroidScrollContainersTests
     }
 
     [Fact]
+    public void ItemsWhoseLabelsComeRoundAreNotPairedByWordsWhenNoPositionIsInViewOnBothSides()
+    {
+        // The same labels twenty rows on: by words, Yellow, Green and Blue are where they were, though every item is
+        // another.
+        var before = Placed(List(BeforeLoop), 0, 1, 2, 3, 4, 5, 6);
+        var after = Placed(List(BeforeLoop), 20, 21, 22, 23, 24, 25, 26);
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+        var byWords = AndroidScrollMovement.Compare(List(BeforeLoop), List(BeforeLoop), AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((0, 0, true), (movement.Matched, movement.ShiftY, movement.ByPosition));
+        Assert.Equal((7, 7), (movement.Arrived, movement.Left));
+        Assert.True(movement.Moved);
+        Assert.Equal((3, 0, false), (byWords.Matched, byWords.ShiftY, byWords.ByPosition));
+    }
+
+    [Fact]
+    public void ItemsWhoseLabelsComeRoundAreNotPairedByWordsWhenTheOnlyPositionOnBothSidesIsCut()
+    {
+        // A step of nearly the list's length: row 6, whole before, is cut by the list's top after, and rows 7 to 12
+        // follow. By words, Green and Blue moved 150 pixels up; by Android's positions, row 6 moved more than 600.
+        var before = Placed(List(BeforeLoop), 0, 1, 2, 3, 4, 5, 6);
+        var after = Placed(List(("Orange", 100), ("Yellow", 150), ("Green", 250), ("Blue", 350), ("Red", 450), ("Orange", 550),
+            ("Yellow", 650)), 6, 7, 8, 9, 10, 11, 12).Select(node => node.Index == 2 ? node with { Bounds = new(0, 100, 300, 120) } : node)
+            .ToArray();
+
+        var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal((0, 0, true), (movement.Matched, movement.ShiftY, movement.ByPosition));
+        Assert.Equal((6, 6), (movement.Arrived, movement.Left));
+        Assert.True(movement.Moved);
+    }
+
+    [Fact]
     public void PositionsThatTwoItemsShareAreNotTrusted()
     {
         // Picture cards with no words, every one given position 0: the position cannot say which card is which.

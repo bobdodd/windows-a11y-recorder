@@ -2680,6 +2680,89 @@ One fix was built as a general rule (2026-12-07):
   labels from it, taken as back at the start. Each rule was checked to
   fail with it broken (observation from mutation runs).
 
+### Run 100245 at 4182416 (2026-12-08)
+
+A run on the same looping list, stopped by hand after about four
+minutes, when it seemed to be testing with the keyboard's Tab. What the
+recording showed (observation from Android's events and trees, unless
+marked):
+
+- **The Tab pass never began.** From when TalkBack was turned off, 76
+  seconds in, to the stop at 251 seconds, Android sent no focus events,
+  only 849 scroll events from the list. The recorder was moving the list
+  back to where testing began, before the Tab pass.
+- **The return swung without end.** By the item positions, the list
+  swung between about 4,400 and 5,500 pixels down, rows 18 to 23,
+  about every 6 seconds, by drags of about 700, 415, 705 and 410
+  pixels. Testing began at 0. The middle of the swing, about 4,956
+  pixels, is three rounds of the seven cards (inference from the
+  arithmetic).
+- **Words were used though Android gave positions** (checked in
+  `AndroidScrollMovement.Compare`). The start showed rows 0 to 9 and
+  the list showed rows 17 to 26, so no position was in view on both
+  sides, and the check fell back to words, which paired the start's
+  cards with others of the same colours three rounds on.
+- **The no-progress guard still did not end the drags** (checked in
+  `ApproachAsync`): each drag was judged against the distance before
+  it, so drags that go past the target one way and then the other keep
+  looking like progress. This is the guard finding of run 221800.
+- **Drags still moved further than sent**: one of 362 pixels moved the
+  list 516.
+- **The step forward was again measured by words.** It moved 2014
+  pixels of a 2126 pixel list, so the one card in view on both sides
+  was cut by the list's edge both times, and the report said 3 matched
+  items shifted 362 pixels up. The way back after mapping did reach
+  row 0, by the item positions.
+- **Other findings, not fixed.** TalkBack's first swipe began on a card
+  cut by the list's bottom edge, where Explore by Touch had left focus,
+  and TalkBack scrolled the list a page; the report credited the cards
+  then focused to targets with the same colours on the first screen,
+  though they were other cards. The report does not say that a return
+  to the start was under way when the run was stopped.
+
+Two fixes were built as general rules (2026-12-08):
+
+- **Words are never used where Android's item positions can be
+  trusted.** The positions are trusted when both sides have children
+  with positions, no two children on one side share one, and no child
+  at a position on both sides has other words after than before. Where
+  they are trusted and no child is in view whole on both sides, the
+  shift is not known: no items are matched, and the items that came
+  and went are counted by position. A step's line in the report then
+  says how many new items came by Android's item positions and that how
+  far the content moved is not known. The rest of the way to a start is
+  then found from the positions, as the way back after mapping already
+  did: steps while the start's first item is more than a screen of
+  items away, a slow drag of half the list while it is nearer, and
+  measured drags once a start's item is in view whole. The return to
+  where testing began also counts a step as bringing something new when
+  it shows item positions not seen on the way, as well as words, so a
+  list whose labels come round is not stopped after its first step
+  back (`AndroidScrollContainers.cs`, `AndroidScreenMapping.cs`).
+- **Measured drags end when they stop getting closer.** Progress is
+  judged against the closest the start's items have been since the
+  drags began, not against the drag before. Two drags towards the
+  start in a row that come no closer than that end the drags, so drags
+  that go past one way and then the other, or that aim at the wrong
+  items, end rather than going on (`AndroidScreenMapping.cs`).
+- **Limits.** Drags that go past are still not learnt from, so a list
+  that carries on after the finger lifts can end its drags short of the
+  start, and the report says the items were not where they were. The
+  swipe credits and the report gap above are not fixed. A list that
+  gives no item positions is still matched by words. Not yet tested on
+  a phone.
+- **Tests.** Unit tests check that cards in five colours twenty rows on,
+  and cards a step of nearly the list's length on with the only shared
+  row cut, are not paired by words, with the new items counted by
+  position. A test of the return has input scroll a list whose labels
+  come round 2000 and 2120 pixels down, and checks the list ends where
+  testing began. A test of the drags has each drag carry the list 30
+  pixels past, and checks the drags end after five, 30 pixels away,
+  where before they went on. A test has the return's second step back
+  run the list forward to items it had already passed, and checks the
+  return ends there. A test checks the step's line. Each rule was
+  checked to fail with it broken (observation from mutation runs).
+
 ### Fixture
 
 A Long Screen Fixture with:

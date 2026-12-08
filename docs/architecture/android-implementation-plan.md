@@ -1301,6 +1301,10 @@ slice's full test goes into a validation plan,
   After phone run 221800, a step's movement is measured by Android's
   item positions where they can be trusted, rather than by words that
   can come round again in a looping list (`AndroidScrollContainers.cs`).
+  After phone run 100245, words are not used where the positions can be
+  trusted even when no item is in view on both sides of a step, and
+  measured drags end after two that bring the items no closer than the
+  closest yet (`AndroidScrollContainers.cs`, `AndroidScreenMapping.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

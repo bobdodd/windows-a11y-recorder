@@ -258,6 +258,17 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(expected, Assert.Single(map.Lines()));
     }
 
+    [Fact]
+    public void AStepWithNoItemInViewWholeOnBothSidesSaysItsShiftIsNotKnown()
+    {
+        var step = new AndroidMapStep("forward", "scroll action forward", "accepted", AndroidScrollOutcome.Scrolled,
+            0, 0, 0, 9, 4, 5, true) { ByPosition = true };
+        var map = new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the main scrolling container (ListView)", [], [step]);
+
+        Assert.Contains("The content moved: 9 new items by Android's item positions appeared, and no item was in view whole both " +
+            "before and after, so how far it moved is not known.", Assert.Single(map.Lines()));
+    }
+
     // Stage 3, step 6: testing a mapped screen whose list input scrolls.
     [Theory]
     [InlineData(false)]
@@ -1055,6 +1066,113 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// Testing began at the top of a list whose labels come round, and input scrolled it far down, so none of the items
+    /// shown at the start of testing is in view, though their labels are: the return goes by Android's item positions
+    /// to the items themselves, not to others with the same labels.
+    /// </summary>
+    [Theory]
+    [InlineData(2000)]
+    [InlineData(2120)]
+    public async Task WhenInputScrolledAListWhoseLabelsComeRoundFarFromWhereTestingBeganTheReturnReachesTheItemsThemselves(int by)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true, ScrollEvents = true, Overshoot = 7 };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(0, list.Offset);
+        var current = service.Capture()!;
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 1)
+                {
+                    list.Move(by);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("the items shown at the start of testing were where they were", Assert.Single(report.ListScrolling));
+        Assert.Equal(0, list.Offset);
+    }
+
+    /// <summary>
+    /// A list whose labels come round, with no scroll events: input scrolled it four pages down, and the return's second
+    /// step back runs it a page forward instead, silently, to items the return has seen already, though not where it
+    /// began. The words are no help, as every label was seen; the item positions show nothing new, so the return stops
+    /// there rather than going on through items it has been to.
+    /// </summary>
+    [Fact]
+    public async Task AReturnStepThatBringsBackOnlyItemPositionsSeenOnTheWayEndsTheReturn()
+    {
+        var token = TestContext.Current.CancellationToken;
+        // The mapping's own way back sends the first backward action while the list is not at its start, so the third is
+        // the return's second.
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true, RunsOnBack = 3 };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(0, list.Offset);
+        var current = service.Capture()!;
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 1)
+                {
+                    list.Move(1520);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+        var actions = list.Actions;
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        Assert.Contains("after 3 setup steps to return it the items shown at the start of testing were not where they were", report.Status);
+        // Back to 1140 and 760, then run on to 1140 again, where the return stopped.
+        Assert.Equal(1140, list.Offset);
+        Assert.Equal(3, list.Actions - actions);
+    }
+
+    /// <summary>
+    /// Every drag carries the list 30 pixels past where the finger left it, and a drag that goes further than sent teaches
+    /// the recorder nothing: the drags go past where testing began one way and then the other, each closer than the drag
+    /// before but none closer than the closest yet, so the return ends after two of them rather than going on.
+    /// </summary>
+    [Fact]
+    public async Task DragsThatGoPastWhereTestingBeganOneWayAndThenTheOtherEndOnceTwoComeNoCloserThanTheClosestYet()
+    {
+        var list = new ScrollingList(items: 30)
+        {
+            ScrollEvents = true, Overshoot = 30,
+            Before = (list, _) => Assert.True(list.Drags.Count < 40, "The drags went on.")
+        };
+        var before = 0;
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count);
+
+        Assert.Contains("the items shown at the start of testing were not where they were", report.Status);
+        // A drag 200 pixels up carries the list to 230, 30 past; then twice a drag away and one back, which go past by 30
+        // the other way and then this way again, with the items never closer than 30 pixels.
+        Assert.Equal(230, list.Offset);
+        Assert.Equal(5, list.Drags.Count - before);
+    }
+
+    /// <summary>
     /// Testing began with the list less than a step down, input scrolled it back to its top, and no drag could be sent,
     /// as while TalkBack's touch exploration is on, and the items have no words to measure by: a whole step forward goes
     /// past where testing began, the way turns, and the stop says the setup steps went past rather than calling them
@@ -1582,6 +1700,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// </summary>
         internal int Slop { get; init; }
 
+        /// <summary>
+        /// How much further than the finger's travel the content moves after a drag that moved it, as a list that carries
+        /// on a little after the finger lifts; 0 for none.
+        /// </summary>
+        internal int Overshoot { get; init; }
+
         /// <summary>When true, a drag is not sent, as while TalkBack's touch exploration is on.</summary>
         internal bool TouchExploration { get; set; }
 
@@ -1673,7 +1797,8 @@ public sealed partial class AndroidInteractionExplorationTests
 
         /// <summary>
         /// The backward scroll action, counted from 1 among those sent while the list was not at its start, that instead
-        /// runs the list forward a page with Android's scroll events, as a list that moves on by itself does; 0 for none.
+        /// runs the list forward a page, with Android's scroll events where <see cref="ScrollEvents"/>, as a list that
+        /// moves on by itself does; 0 for none.
         /// </summary>
         internal int RunsOnBack { get; init; }
 
@@ -1805,10 +1930,16 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             if (back && Offset > 0 && ++_backs == RunsOnBack)
             {
-                Scrolled();
+                if (ScrollEvents)
+                {
+                    Scrolled();
+                }
                 Offset = Math.Clamp(Offset + Length, 0, End);
                 Show();
-                Scrolled();
+                if (ScrollEvents)
+                {
+                    Scrolled();
+                }
                 return Reply("accepted");
             }
             if (!Moves)
@@ -1853,7 +1984,8 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             var travel = to.Y - from.Y;
             var was = Offset;
-            Offset = Math.Clamp(Offset - Math.Sign(travel) * Math.Max(0, Math.Abs(travel) - Slop), 0, End);
+            var carried = Math.Abs(travel) > Slop ? Math.Abs(travel) - Slop + Overshoot : 0;
+            Offset = Math.Clamp(Offset - Math.Sign(travel) * carried, 0, End);
             Show();
             // As Android does, a list that a drag moved sends its scroll event.
             if (ScrollEvents && Offset != was)
