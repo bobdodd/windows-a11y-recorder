@@ -198,6 +198,26 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// </summary>
     internal IReadOnlySet<(int Row, int Column)> MappedPlaces { get; init; } = new HashSet<(int Row, int Column)>();
 
+    /// <summary>
+    /// For a report's summary: how many segments mapping took and, when testing scrolled the list further and its views
+    /// were added as segments, how many it added and how many placed segments the stitched screen has, so the count agrees
+    /// with the stitched screen's.
+    /// </summary>
+    public string SegmentCount
+    {
+        get
+        {
+            var mapped = Segments.Count == 1 ? "1 segment" : $"{Segments.Count} segments";
+            if (Stitch is not { } stitch || stitch.Segments.Count(segment => segment.Found is not null) is not (> 0 and var added))
+            {
+                return mapped;
+            }
+            var placed = stitch.Segments.Count(segment => segment.Placed);
+            return $"{mapped}, and testing scrolled the list further, adding {(added == 1 ? "1 segment" : $"{added} segments")}, so " +
+                $"the stitched screen has {(placed == 1 ? "1 placed segment" : $"{placed} placed segments")}";
+        }
+    }
+
     public string Summary
     {
         get

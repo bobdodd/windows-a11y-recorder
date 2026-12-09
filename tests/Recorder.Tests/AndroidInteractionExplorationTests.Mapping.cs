@@ -750,6 +750,18 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(stitch.Lines(), line => line.StartsWith($"Segment {found[0].Number} is a view testing scrolled the list to, the last " +
             $"tree read after {found[0].Found}: it is placed ", StringComparison.Ordinal));
         Assert.Contains(stitch.Lines(), line => line.StartsWith("Testing input scrolled the list to ", StringComparison.Ordinal));
+        // Fix after run 154954: the summary's count agrees with the stitched screen's, naming the segments testing added.
+        var placed = stitch.Segments.Count(segment => segment.Placed);
+        Assert.Equal($"{map.Segments.Count} segments, and testing scrolled the list further, adding " +
+            $"{(found.Length == 1 ? "1 segment" : $"{found.Length} segments")}, so the stitched screen has {placed} placed segments",
+            map.SegmentCount);
+        Assert.Equal($"{map.Segments.Count} segments", (map with { Stitch = AndroidScreenStitch.Build(map.Pieces, map.Axis) }).SegmentCount);
+        // A segment that could not be placed is not counted in the stitched screen.
+        var unplaced = stitch with
+        {
+            Segments = [.. stitch.Segments.Select(segment => segment.Number == 2 ? segment with { PlacedBy = AndroidSegmentPlacing.NotPlaced } : segment)]
+        };
+        Assert.EndsWith($"so the stitched screen has {placed - 1} placed segments", (map with { Stitch = unplaced }).SegmentCount);
     }
 
     /// <summary>
@@ -1438,6 +1450,8 @@ public sealed partial class AndroidInteractionExplorationTests
     [InlineData("forwards")]
     [InlineData("through the list")]
     [InlineData("not focusable")]
+    [InlineData("held")]
+    [InlineData("never moved")]
     public async Task OnAFeedJudgedToKeepLoadingAFocusableTargetAfterTheListTheTabKeysNeverReachedIsCheckedByShiftTab(string sweep)
     {
         var token = TestContext.Current.CancellationToken;
@@ -1459,6 +1473,11 @@ public sealed partial class AndroidInteractionExplorationTests
             "forwards" => [() => list.FocusOn(0), () => list.FocusOn(1)],
             // An item past the last one the Tab pass reached: the keys were moving through the list, not round the order.
             "through the list" => [() => list.FocusOn(tabs + 1)],
+            // Fix after run 154954: a list that keeps Shift+Tab to itself moves up through its items, and at its first item
+            // takes input focus and hands it straight back, so focus stays where it was, key after key.
+            "held" => [() => list.FocusOn(3), () => list.FocusOn(0), () => list.FocusOn(0), () => list.FocusOn(0)],
+            // Keys that never gave a stop say nothing of the app: the first key's tree shows focus with no focus event.
+            "never moved" => [() => { list.Focus = 0; list.Reread(); }, () => list.FocusOn(0), () => list.FocusOn(0)],
             _ => Array.Empty<Action>()
         });
         // How far down the list was when the Tab keys left it, and when each Shift+Tab key was sent.
@@ -1500,8 +1519,16 @@ public sealed partial class AndroidInteractionExplorationTests
             Assert.Equal(0, shiftedAt[0]);
         }
         var gap = "the Tab keys ended in a list mapping judged to keep loading more before reaching it";
-        var keys = "Shift+Tab keys sent with the list back at its start, which go back through the Tab order and round from its start " +
-            "to its end";
+        var keys = "Shift+Tab keys sent with the list back at its start, to go back through the Tab order";
+        if (sweep is not ("not focusable" or "unsupported"))
+        {
+            // Going round is not stated as fact: the summary says why it may not happen and lists each key's stop.
+            Assert.DoesNotContain("round from its start to its end", report.Tab);
+            Assert.Contains("Where Android's own focus search moves input focus, Shift+Tab from the first stop goes round to the last " +
+                "(from Android's source), but a view can handle the key itself, as a list does by moving its selection, so whether the " +
+                "keys went round is judged from their stops: Shift+Tab 1 ", report.Tab);
+            Assert.Contains(" (observation from the events and trees). The keys ended when ", report.Tab);
+        }
         switch (sweep)
         {
             case "not focusable":
@@ -1517,19 +1544,20 @@ public sealed partial class AndroidInteractionExplorationTests
                 Assert.Contains(target.Tab, line => line.StartsWith($"Checked after the pass, as {gap}: the matched Android node was reached on Shift+Tab 2, one of the " +
                     $"{keys}; input focus (event ", StringComparison.Ordinal));
                 Assert.Contains("Of the one target outside the list that Android reports can take input focus and the keys did not reach, " +
-                    $"it was checked after the pass by 2 {keys}, and the keys ended when every target checked was reached: 1 reached; " +
-                    "see each target's details.", report.Tab);
+                    $"it was checked after the pass by 2 {keys}. ", report.Tab);
+                Assert.Contains("The keys ended when every target checked was reached: 1 reached; see each target's details.", report.Tab);
                 break;
             case "round":
                 Assert.Equal(2, modes.ShiftTabs);
                 Assert.Equal(AndroidReachOutcome.NotReached, target.TabOutcome);
                 Assert.Null(target.TabReason);
-                Assert.Contains(target.Tab, line => line.StartsWith($"Checked after the pass, as {gap}: the {keys}, went round and on until " +
-                    "Shift+Tab 2 went back to ", StringComparison.Ordinal) && line.EndsWith(", a stop the Tab pass had reached, in the list, " +
+                Assert.Contains(target.Tab, line => line.StartsWith($"Checked after the pass, as {gap}: the {keys}, went round, from the " +
+                    "start of the Tab order to its end (inference from the keys' stops), and on until Shift+Tab 2 went back to ",
+                    StringComparison.Ordinal) && line.EndsWith(", a stop the Tab pass had reached, in the list, " +
                     "without reaching it, so it is in neither part of the Tab order outside the list (inference from the keys' stops).",
                     StringComparison.Ordinal));
-                Assert.Contains(": 0 reached, and 1 not reached, as the keys went round all of the Tab order outside the list; see each " +
-                    "target's details.", report.Tab);
+                Assert.Contains(": 0 reached, and 1 not reached, as the keys went round all of the Tab order outside the list (inference " +
+                    "from the keys' stops); see each target's details.", report.Tab);
                 break;
             case "unsupported":
                 Assert.Equal(0, modes.ShiftTabs);
@@ -1544,6 +1572,30 @@ public sealed partial class AndroidInteractionExplorationTests
                 Assert.StartsWith($"{gap}, and the {keys}, did not reach it before Shift+Tab 2 moved input focus forwards, to ", target.TabReason);
                 Assert.EndsWith(", the stop after the one before it in the order the Tab pass found, as Tab does", target.TabReason);
                 Assert.Contains("and 1 not tested by Tab, as the keys ended before going round all of the Tab order outside the list", report.Tab);
+                break;
+            case "held":
+                Assert.Equal(4, modes.ShiftTabs);
+                Assert.Equal(AndroidReachOutcome.NotReached, target.TabOutcome);
+                Assert.Null(target.TabReason);
+                Assert.Contains(": Shift+Tab 1 moved input focus to Item 4 (", report.Tab);
+                Assert.Contains("; Shift+Tab 2 moved input focus to Item 1 (", report.Tab);
+                Assert.Matches(@"; Shift\+Tab 3 left input focus on Item 1 \(\w+\), where it was before the key \(tree \d+\), after " +
+                    @"Android's input-focus events on Item 1 \(\w+\) \(event \d+\); Shift\+Tab 4 left input focus on Item 1", report.Tab);
+                Assert.Contains("The keys ended when Shift+Tab 3 and Shift+Tab 4 each left input focus on Item 1", report.Tab);
+                Assert.Contains("where it was before them, so the keys could not go back past it: 0 reached, and 1 not reached, as Shift+Tab " +
+                    "could not go back past Item 1", report.Tab);
+                Assert.Contains(target.Tab, line => line.StartsWith($"Checked after the pass, as {gap}: the {keys}, did not reach it before " +
+                    "Shift+Tab 3 and Shift+Tab 4 each left input focus on Item 1", StringComparison.Ordinal) && line.EndsWith(
+                    "so the keys could not go back past it (observation from the trees). With the Tab keys going on through the list and " +
+                    "Shift+Tab held there, keys from the list reached it in neither direction, so it may not be reachable by keyboard " +
+                    "(inference from the keys' stops).", StringComparison.Ordinal));
+                break;
+            case "never moved":
+                Assert.Equal(AndroidReachOutcome.NotRun, target.TabOutcome);
+                Assert.Equal(3, modes.ShiftTabs);
+                Assert.Contains(": Shift+Tab 1 established no input-focus or list-selection stop (tree ", report.Tab);
+                Assert.EndsWith("Shift+Tab 2 and Shift+Tab 3 each left input focus on Item 1 (item), where it was before them, and no key " +
+                    "had yet given a stop, so whether the keys were acted on is not known", target.TabReason);
                 break;
             case "through the list":
                 Assert.Equal(1, modes.ShiftTabs);

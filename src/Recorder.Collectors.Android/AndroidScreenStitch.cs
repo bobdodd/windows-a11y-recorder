@@ -166,7 +166,8 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             ContainerBounds(pair.First), across ? pair.Second.OffsetX!.Value : pair.Second.OffsetY!.Value,
             place == 0 ? [] : [.. pair.First.Nodes.Where(node => parts[place].Inside.Contains(node.Index) && node.VisibleToUser &&
                 sticky.Contains(Identity(node))).Select(node => node.Bounds)],
-            [.. pair.First.Nodes.Where(node => overlays[place].Contains(node.Index)).Select(node => node.Bounds)])).ToArray();
+            [.. pair.First.Nodes.Where(node => overlays[place].Contains(node.Index)).Select(node => node.Bounds)],
+            Highlight(pair.First))).ToArray();
         return stitch with
         {
             Picture = AndroidStitchedPicture.Join(sources, axis, stitch.Extra), Tested = tested?.Count ?? 0, TestedWithin = within,
@@ -386,6 +387,23 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         var piece = new Piece(0, nodes, target, []);
         var over = Overlays(piece, Parts(piece).Inside);
         return [.. nodes.Where(node => over.Contains(node.Index)).Select(node => node.Bounds)];
+    }
+
+    /// <summary>
+    /// The box of the node a screen reader's focus is on in a segment's tree, cut to the container's box, with its name:
+    /// Android draws the focus highlight inside that box, so the segment's picture there is not the app's alone. Null when
+    /// no single node shown in the container's window has that focus, or its box misses the container's.
+    /// </summary>
+    private static (AndroidNodeBounds Box, string Name)? Highlight(Piece piece)
+    {
+        if (AndroidScrollContainers.Locate(piece.Nodes, piece.Target, exactBounds: false) is not { } container ||
+            piece.Nodes.Where(node => node.AccessibilityFocused && node.VisibleToUser && node.WindowId == container.WindowId).Take(2)
+                .ToArray() is not [var focused] ||
+            AndroidInteractionInventory.Intersection(focused.Bounds, container.Bounds) is not { } box)
+        {
+            return null;
+        }
+        return (box, AndroidTalkBackExploration.ItemLabel(focused));
     }
 
     /// <summary>Whether a node over the container lies nearer its start than its end, along the way it scrolls.</summary>
@@ -737,20 +755,24 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             }
             var drew = seam.From is { } from && seam.To is { } to ?
                 $"adds pixels {from} to {to} {way} the stitched picture" : "fell wholly where the pictures before it had drawn";
-            yield return seam == picture.Seams[0] ?
+            var lit = seam.Highlighted is not { } name ? "" : $" A screen reader's focus was on {name} in this segment's tree, and " +
+                "Android draws the focus highlight inside that node's box, so the box was left out of the comparison and " +
+                (seam.HighlightDrawn ? "drawn from this segment only where no other segment's picture showed it, where it may show the " +
+                    "highlight (observation from the tree)." : "drawn from other segments' pictures, which showed it (observation from the tree).");
+            yield return (seam == picture.Seams[0] ?
                 $"Segment {seam.Segment}'s picture, from recording frame {frame}, is the stitched picture's start: the screen as first seen, " +
                     "with its parts outside the container placed around the content." :
                 $"Segment {seam.Segment}'s picture, from recording frame {frame}, {drew}" + seam switch
                 {
                     { Overlap: 0 } => "; it does not overlap the pictures before it, so they cannot check its placing.",
-                    { Differing: null } => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, sticky nodes or nodes drawn over the " +
-                        "container cover every point, so they cannot check its placing.",
+                    { Differing: null } => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, sticky nodes, nodes drawn over the " +
+                        "container or a screen reader's focus highlight cover every point, so they cannot check its placing.",
                     { Agrees: true } => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, {Share(seam.Differing!.Value)} of the " +
                         "points compared differ, so the pictures agree with its placing (measurement from the pictures).",
                     _ => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, {Share(seam.Differing!.Value)} of the points " +
                         "compared differ, more than 5%: its placing may be off, or the content changed between the segments (inference " +
                         "from the pictures).",
-                };
+                }) + lit;
         }
         if (picture.Unseen > 0)
         {

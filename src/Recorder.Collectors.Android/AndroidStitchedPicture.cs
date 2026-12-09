@@ -8,8 +8,12 @@ namespace Recorder.Collectors.Android;
 /// <paramref name="Overlap"/> is how many of its lines fell where an earlier segment had drawn already, and
 /// <paramref name="Differing"/> the share of the points compared there that differ, or null when none was compared.
 /// <paramref name="Frame"/> is null when the segment had no picture that lines up with the phone's screen.
+/// <paramref name="Highlighted"/> names the node a screen reader's focus was on in the segment's tree, whose box was left
+/// out of the comparison as the screen reader draws its focus highlight there, or is null for none; <paramref
+/// name="HighlightDrawn"/> is whether some of that box was drawn from this segment, as no other segment showed it.
 /// </summary>
-public sealed record AndroidPictureSeam(int Segment, ulong? Frame, int? From, int? To, int Overlap, double? Differing)
+public sealed record AndroidPictureSeam(int Segment, ulong? Frame, int? From, int? To, int Overlap, double? Differing,
+    string? Highlighted = null, bool HighlightDrawn = false)
 {
     /// <summary>Where the segment overlapped what was drawn before, its picture matched it.</summary>
     public bool? Agrees => Differing is { } share ? share <= AndroidStitchedPicture.SamePicture : null;
@@ -24,7 +28,10 @@ public sealed record AndroidPictureSeam(int Segment, ulong? Frame, int? From, in
 /// the first segment. Nodes drawn over the container's box, as an app's bars over a list are, are left out of every
 /// segment, so what they hide comes from a segment that showed it clear, and are drawn once from the first segment,
 /// over the content: at their place when they lie nearer the container's start, moved on by the stitched length when
-/// nearer its end. Points that no segment drew are mid grey.
+/// nearer its end. The box of a node a screen reader's focus is on is left out of the comparison and drawn only where no
+/// other segment showed it: Android draws the screen reader's focus highlight inside that box (View's accessibility
+/// focus drawable, set to the view's bounds), at a colour and thickness the user can choose, so the box's points are
+/// not the app's alone. Points that no segment drew are mid grey.
 /// </summary>
 /// <remarks><paramref name="Sideways"/> is true when the container scrolls across, so the picture is stitched along its width.</remarks>
 public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemory<byte> Rgb, bool Sideways, int ScreenLength,
@@ -66,10 +73,12 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
 
     /// <summary>
     /// One segment for joining: its number, picture, the container's bounds on its screen, its offset, its sticky nodes,
-    /// and the nodes drawn over the container's box on its screen.
+    /// the nodes drawn over the container's box on its screen, and the box of the node a screen reader's focus is on, cut
+    /// to the container, with the node's name, or null for none.
     /// </summary>
     internal sealed record Source(int Number, AndroidLivePreviewFrame? Frame, AndroidNodeBounds Container, int Offset,
-        IReadOnlyList<AndroidNodeBounds> Sticky, IReadOnlyList<AndroidNodeBounds> Overlays);
+        IReadOnlyList<AndroidNodeBounds> Sticky, IReadOnlyList<AndroidNodeBounds> Overlays,
+        (AndroidNodeBounds Box, string Name)? Highlight = null);
 
     /// <summary>
     /// Joins the segments' pictures, the first segment's first. Null when the first segment has no picture: the
@@ -100,18 +109,19 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
                 Draw(first, line, canvas, width, line < start ? line : line + extra, across, [], drawn, breadth);
             }
         }
-        var seams = new List<AndroidPictureSeam>();
-        foreach (var source in sources)
+        var seams = new AndroidPictureSeam?[sources.Count];
+        var reach = new (int? From, int? To)[sources.Count];
+        foreach (var (source, place) in sources.Select((source, place) => (source, place)))
         {
             if (source.Frame is not { } frame || frame.Width != first.Width || frame.Height != first.Height || !Whole(frame))
             {
-                seams.Add(new(source.Number, null, null, null, 0, null));
+                seams[place] = new(source.Number, null, null, null, 0, null);
                 continue;
             }
             var (from, to) = Span(source.Container, frame, across);
             int? drewFrom = null, drewTo = null;
             var (overlap, compared, differing) = (0, 0L, 0L);
-            AndroidNodeBounds[] left = [.. source.Sticky, .. source.Overlays];
+            AndroidNodeBounds[] left = [.. source.Sticky, .. source.Overlays, .. source.Highlight is { } lit ? [lit.Box] : Array.Empty<AndroidNodeBounds>()];
             for (var line = from; line < to; line++)
             {
                 var at = line + source.Offset;
@@ -133,7 +143,40 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
                     drewTo = at + 1;
                 }
             }
-            seams.Add(new(source.Number, frame.Sequence, drewFrom, drewTo, overlap, compared > 0 ? (double)differing / compared : null));
+            reach[place] = (drewFrom, drewTo);
+            seams[place] = new(source.Number, frame.Sequence, drewFrom, drewTo, overlap, compared > 0 ? (double)differing / compared : null,
+                source.Highlight?.Name);
+        }
+        // The boxes the screen reader's focus highlight is drawn in, from their own segment only where no segment showed
+        // the point clear, after every segment has drawn what it showed clear.
+        foreach (var (source, place) in sources.Select((source, place) => (source, place)))
+        {
+            if (source.Highlight is not { } lit || seams[place] is not { Frame: not null } seam)
+            {
+                continue;
+            }
+            var frame = source.Frame!;
+            var (from, to) = Span(source.Container, frame, across);
+            AndroidNodeBounds[] left = [.. source.Sticky, .. source.Overlays];
+            var (boxStart, boxEnd) = across ? (lit.Box.Left, lit.Box.Right) : (lit.Box.Top, lit.Box.Bottom);
+            var cover = across ? (lit.Box.Top, lit.Box.Bottom) : (lit.Box.Left, lit.Box.Right);
+            var (drewFrom, drewTo) = reach[place];
+            var filled = false;
+            for (var line = Math.Max(from, boxStart); line < Math.Min(to, boxEnd); line++)
+            {
+                var at = line + source.Offset;
+                if (at < start || at >= end + extra)
+                {
+                    continue;
+                }
+                if (Fill(frame, line, canvas, width, at, across, cover, Excluded(left, line, across), drawn, breadth))
+                {
+                    filled = true;
+                    drewFrom = Math.Min(drewFrom ?? at, at);
+                    drewTo = Math.Max(drewTo ?? at + 1, at + 1);
+                }
+            }
+            seams[place] = seam with { From = drewFrom, To = drewTo, HighlightDrawn = filled };
         }
         // The nodes drawn over the container, once, from the first segment's picture, over the content.
         var container = sources[0].Container;
@@ -155,7 +198,7 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
                 unseen++;
             }
         }
-        return new(width, height, canvas, across, screenLength, seams, unseen);
+        return new(width, height, canvas, across, screenLength, [.. seams.OfType<AndroidPictureSeam>()], unseen);
     }
 
     private static bool Whole(AndroidLivePreviewFrame frame) =>
@@ -206,6 +249,26 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
                 drawn[(long)at * breadth + point] = true;
             }
         }
+    }
+
+    // Draws the points of a line inside the span given and outside those left out, where no segment drew; true when it drew any.
+    private static bool Fill(AndroidLivePreviewFrame frame, int line, byte[] canvas, int width, int at, bool across, (int From, int To) span,
+        (int From, int To)[] skip, bool[] drawn, int breadth)
+    {
+        var source = frame.Rgb.Span;
+        var drew = false;
+        for (var point = Math.Max(0, span.From); point < Math.Min(breadth, span.To); point++)
+        {
+            var place = (long)at * breadth + point;
+            if (drawn[place] || Skipped(skip, point))
+            {
+                continue;
+            }
+            Set(source, Index(frame.Width, line, point, across), canvas, Index(width, at, point, across));
+            drawn[place] = true;
+            drew = true;
+        }
+        return drew;
     }
 
     // Draws the points of a line inside the spans given, over whatever was drawn there.

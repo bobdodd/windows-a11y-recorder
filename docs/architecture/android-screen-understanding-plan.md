@@ -2289,7 +2289,9 @@ report wording.
     is see-through or the item's words are clear of it.
   - Tab keys alone do not reach content after a list that keeps
     loading (inference from the map and the tree). Slice 11 checks it by
-    Shift+Tab, which goes round the Tab order from its start to its end.
+    Shift+Tab, which goes round the Tab order from its start to its end
+    where Android's own focus search moves input focus. Slice 14 stops
+    taking that for granted, as a list can keep the keys to itself.
   - The swipe check after the pass starts from Explore by Touch, so it
     shows that a swipe right reaches the target from the stop before
     it, not that right swipes from the start of the screen do.
@@ -2518,6 +2520,87 @@ results table's word.
   checks that the keys go on. A theory checks which boxes come before
   others, above or on the left. The investigation tests check the
   Explore by Touch lines' words.
+
+### As built: slice 14, Shift+Tab stops, held focus, segment count and the focus highlight (2026-12-09)
+
+Slice 14 fixes five issues found in the report of run 154954 on the
+feed, where the Shift+Tab check after the Tab pass marked "Newest" as
+not tested.
+
+- **What the run showed.**
+  - Android's focus search goes round within a window: Shift+Tab from
+    the first focusable gives the last (`FocusFinder`, previous
+    focusable), and `ViewRootImpl` maps Tab to forward and Shift+Tab to
+    backward (**checked** from Android's source).
+  - A `ListView` handles Tab and Shift+Tab itself, as moving down or up
+    through its items; only when it cannot move does the window's
+    focus search take over (**checked** from Android's source).
+  - The 7 Shift+Tab keys went to the last item in view, then up the
+    list item by item to its first. The last two keys each moved input
+    focus to the list, which handed it straight back to its first item
+    (**observed** from Android's events and trees). The keys never went
+    round, and never reached "Newest".
+  - With the Tab keys going on through the endless list, and Shift+Tab
+    held at its first item, "Newest" may not be reachable by keyboard
+    from the list (**inference** from the keys' stops).
+- **Issue 1: going round stated as fact** (`AndroidAfterListChecks.cs`).
+  The report said that the keys "go back through the Tab order and
+  round from its start to its end". Now the keys are sent "to go back
+  through the Tab order". The summary says that going round happens
+  where Android's own focus search moves input focus, that a view can
+  handle the key itself, as a list does, and so going round is judged
+  from the keys' stops. A target found to be in neither part of the
+  order says that the keys went round as an inference.
+- **Issue 2: held focus is not reached, not "not tested".** When two
+  keys in a row each leave input focus on the node it was on before
+  them, by the trees read before and after each key, the keys are held
+  there and cannot go back past it. A target they did not reach is then
+  not reached, with a note that neither Tab nor Shift+Tab from the list
+  reached it, so it may not be reachable by keyboard (inference). This
+  holds whatever focus events come between, such as a list taking focus
+  and handing it back. It holds only once a key has given a stop: keys
+  that never gave one may not have been acted on, so the target is
+  still not tested by Tab, with that reason.
+- **Issue 3: each key's stop.** The summary lists what each Shift+Tab
+  key did: the stop it moved input focus to or selected, with its event
+  and tree; that it left input focus where it was, with Android's
+  input-focus events between; or that it gave no stop.
+- **Issue 4: the focus highlight at a join** (`AndroidStitchedPicture.cs`,
+  `AndroidScreenStitch.Highlight`).
+  - Segment 23, a view testing scrolled to after TalkBack swipe 224,
+    differed by 8% where it overlapped segment 22. Measured from the
+    two recording frames: TalkBack's green outline made about 77% of
+    the differing points, a button's drop shadow, which Android draws
+    by the view's place on the screen, about 17%, and the list's scroll
+    bar in segment 22's frame about 6%. The placing was right; without
+    the outline 2.1% differ (**observed**, measurement from the frames).
+  - Android draws the screen reader's focus highlight inside the box of
+    the node with accessibility focus (View's accessibility focus
+    drawable, set to the view's bounds), at a colour and thickness the
+    user can choose. So that node's box, cut to the container, is left
+    out of the comparison and drawn from its segment only where no other
+    segment's picture showed it, after all the others have drawn. The
+    stitch line names the node, and says whether the box was drawn from
+    other segments or from this one, where it may show the highlight.
+- **Issue 5: the summary's segment count.** "Mapped by scrolling in 22
+  segments" now goes on to say that testing scrolled the list further,
+  adding 1 segment, so the stitched screen has 23 placed segments
+  (`AndroidScreenMap.SegmentCount`).
+- **Limits.**
+  - The scroll bar and position-dependent shadows are still compared;
+    in this run they stayed under 5%.
+  - A box drawn from its own segment can show the highlight in the
+    stitched picture; the stitch line says so.
+  - Held focus is judged from the trees, so a tree read before Android
+    moved focus could look held; two keys in a row are needed.
+  - Not yet tested on a phone.
+- **Tests.** The Shift+Tab theory checks the new wording and each key's
+  stop, and adds a list that holds focus at its first item and keys
+  that never give a stop. A stitch theory paints a highlight ring in a
+  focused item's box, inside and outside the overlap, and checks the
+  comparison, where the box is drawn from and the stitch line. The feed
+  test checks the summary's segment count with and without testing's
+  segments.
 
 ### Run 092252 at 0344689 (2026-12-07)
 

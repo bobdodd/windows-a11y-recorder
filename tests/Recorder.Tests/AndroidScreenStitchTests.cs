@@ -266,6 +266,48 @@ public sealed class AndroidScreenStitchTests
             "them, for 550 pixels, 0% of the points compared differ, so the pictures agree with its placing (measurement from the pictures).", lines);
     }
 
+    /// <summary>
+    /// Fix after run 154954: a view testing scrolled to was read with TalkBack's focus on an item, and Android draws the
+    /// focus highlight inside that item's box, so the picture there is not the app's alone. The box is left out of the
+    /// comparison, and drawn from the segment only where no other segment's picture showed it.
+    /// </summary>
+    [Theory]
+    [InlineData("Item 5", false)]
+    [InlineData("Item 9", true)]
+    public void TheBoxOfTheItemAScreenReadersFocusIsOnIsLeftOutOfTheComparisonAndDrawnOnlyWhereNoOtherSegmentShowedIt(string item,
+        bool alone)
+    {
+        var items = Items(11, start: 0);
+        var second = Screen(250, "Ready", items).Select(node => node.Text == item ? node with { AccessibilityFocused = true } : node).ToArray();
+        var box = second.Single(node => node.Text == item).Bounds;
+        // A ring 6 pixels thick, in TalkBack's green, inside the item's box.
+        var ring = Paint(2, 300, 1000, (x, y) => y >= box.Top && y < box.Bottom && (y < box.Top + 6 || y >= box.Bottom - 6 || x < 6 ||
+            x >= 294) ? Highlight : Colour(y, 250));
+
+        var stitch = Build(Piece(1, Screen(0, "Ready", items), Picture(1, 0)), Piece(2, second, ring));
+
+        var seam = stitch.Picture!.Seams[1];
+        Assert.Equal((item, alone), (seam.Highlighted?.Split(' ')[0] + " " + seam.Highlighted?.Split(' ')[1], seam.HighlightDrawn));
+        Assert.Equal(0, seam.Differing);
+        Assert.Equal((900, 1150), (seam.From, seam.To));
+        // The ring's top edge at the stitched line where the box begins: from the other segment where it showed it.
+        var at = box.Top + 250 + 2;
+        Assert.Equal(alone ? Highlight : Content(at - 100), Pixel(stitch.Picture, 150, at));
+        Assert.Contains(stitch.Lines(), line => line.StartsWith("Segment 2's picture, from recording frame 2, adds pixels 900 to 1150 down " +
+            "the stitched picture; where it overlaps them, for 550 pixels, 0% of the points compared differ, so the pictures agree with its " +
+            $"placing (measurement from the pictures). A screen reader's focus was on {item} ", StringComparison.Ordinal) && line.EndsWith(
+            "in this segment's tree, and Android draws the focus highlight inside that node's box, so the box was left out of the " +
+            "comparison and " + (alone ? "drawn from this segment only where no other segment's picture showed it, where it may show the " +
+                "highlight (observation from the tree)." : "drawn from other segments' pictures, which showed it (observation from the tree)."),
+            StringComparison.Ordinal));
+        // Without the focus, the same ring is compared and differs, where the box lies in the overlap.
+        var unfocused = Build(Piece(1, Screen(0, "Ready", items), Picture(1, 0)), Piece(2, Screen(250, "Ready", items), ring)).Picture!.Seams[1];
+        Assert.Null(unfocused.Highlighted);
+        Assert.Equal(!alone, unfocused.Differing > 0);
+    }
+
+    private static readonly (byte, byte, byte) Highlight = (110, 201, 69);
+
     [Fact]
     public void APictureThatDoesNotMatchWhereItOverlapsSaysThePlacingMayBeOff()
     {
@@ -327,8 +369,8 @@ public sealed class AndroidScreenStitchTests
             Piece(2, Screen(760, "Ready", items, header), Picture(2, 760, sticky: 40), Event(760)));
 
         Assert.Equal(new AndroidPictureSeam(2, 2, 900, 1660, 40, null), stitch.Picture!.Seams[1]);
-        Assert.Contains(stitch.Lines(), line => line.EndsWith("; where it overlaps them, for 40 pixels, sticky nodes or nodes drawn over the " +
-            "container cover every point, so they cannot check its placing.", StringComparison.Ordinal));
+        Assert.Contains(stitch.Lines(), line => line.EndsWith("; where it overlaps them, for 40 pixels, sticky nodes, nodes drawn over the " +
+            "container or a screen reader's focus highlight cover every point, so they cannot check its placing.", StringComparison.Ordinal));
     }
 
     [Fact]

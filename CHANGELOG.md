@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: Shift+Tab stops, held focus, segment count and the focus highlight
+
+- The Shift+Tab check no longer states that the keys go round the Tab
+  order: a view such as a list can keep the keys to itself, so going
+  round is judged from the keys' stops, and the summary lists what each
+  key did.
+- When two keys in a row leave input focus where it was, the keys are
+  held there, and a target they did not reach is not reached, with a
+  note that it may not be reachable by keyboard.
+- The report's summary counts the segments testing added, so it agrees
+  with the stitched screen.
+- The box of the node a screen reader's focus is on is left out of the
+  picture comparison at a join, and drawn from its segment only where
+  no other segment showed it, as Android draws the focus highlight
+  there.
+
 ### Stage 3: the Tab order going round, and Explore by Touch wording
 
 - On a list that scrolls, the Tab pass ends when a key goes round the
