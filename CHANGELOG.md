@@ -8,6 +8,19 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a swipe the app undid, stop names and summary wording
+
+- A swipe that moved TalkBack's focus, after which the app's content
+  changed and Android put the focus back where it was, now counts the
+  stop it reached, and the swipes go on. When the same thing happens
+  on a stop already reached, the swipes in that direction end there.
+- The swipe summary names the starting TalkBack focus.
+- A stop with no words of its own is named by the words inside it, and
+  a repeated label, such as a button in each item of a list, is named
+  with its item and Android's position for it.
+- The summary sentences on targets after the list checked after a pass
+  read plainly, with "was" or "were" agreeing with the count.
+
 ### Stage 3: Shift+Tab stops, held focus, segment count and the focus highlight
 
 - The Shift+Tab check no longer states that the keys go round the Tab

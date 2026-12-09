@@ -2602,6 +2602,81 @@ not tested.
   test checks the summary's segment count with and without testing's
   segments.
 
+### As built: slice 15, a swipe the app undid, stop names and summary wording (2026-12-09)
+
+Slice 15 fixes eight issues found in the report of run 165735 on the
+feed, where the swipe pass ended one row before the end of the mapped
+list, so "Newest", after the list, was never checked.
+
+- **What the run showed.**
+  - Swipe 267 (right) moved TalkBack's focus from the row of Story 143
+    to its "Read story" button. The app then loaded 10 more items, with
+    two content-change events, and Android's next focus event put the
+    focus back on the row. The tree read after the swipe showed the
+    row focused, as before the swipe (**observed** from the events and
+    the tree).
+  - The swipe check needs exactly one focus event to verify a stop, so
+    with two it found none. With no stop, the final right sweep ended,
+    one row before the mapped list's last row, so the swipes never
+    reached past the mapped part, and the check after the pass for a
+    target after the list never ran (**checked** from the code).
+  - The list moved the focus back as it laid out its items again after
+    its data changed (**inference**).
+- **Issues 1, 2 and 4: a swipe whose move the app undid**
+  (`AndroidSwipeInvestigation.Undone`). When a swipe gives no verified
+  stop, and its timed TalkBack focus events in the app's window are
+  two, the first going to a node shown in the tree read after them,
+  another stop than the one focused before the swipe, then a content
+  change or scroll in the window, then the second putting the focus
+  back on the stop focused before the swipe, where the tree read finds
+  it, the swipe reached the first stop.
+  - When that stop is new, it is counted, with its target lines saying
+    the focus was then put back, and the swipes go on from where the
+    focus was put back, passing again the stops after it, as after a
+    touch puts the focus back. The summary says what happened, with the
+    events and the tree.
+  - When that stop was reached already, the swipe brought no new stop,
+    so the swipes in that direction end there, as after any swipe with
+    no new stop. This is the guard against the same undone move coming
+    round again.
+  - Content-change events of every kind are now kept for this
+    (`AndroidTalkBackSignals.ContentChangesAfter`); before, only text
+    and description changes were kept. When some may have been missed,
+    the swipe is not counted.
+  - With no content change between the two focus events, nothing shows
+    the app laid its content out again, so the swipe is not counted.
+- **Issue 5: the starting focus is named.** The summary's last sentence
+  names the starting TalkBack focus, and when no swipe returned to it,
+  says so.
+- **Issues 6 and 7: stop names** (`AndroidTalkBackExploration.StopLabel`).
+  A node with no words of its own is named by the words of the nodes
+  inside it, as a screen reader speaks them, for example
+  `Unlabelled LinearLayout holding "Story 143: ..." and "Read story"`.
+  A node whose label another node in its window shares is named with
+  the item it is in, the nearest node Android gives an item position,
+  by the item's words and that position. Used for the Shift+Tab steps,
+  the focus highlight at a join, the past-mapped lines of the swipe and
+  Tab passes, the undone swipe and the starting focus.
+- **Issue 8: summary wording** (`AndroidAfterListChecks.cs`). "The one
+  target outside the list that Android reports can take input focus,
+  and that the keys did not reach, was checked after the pass by ..."
+  and "The one target outside the list that the swipes did not reach
+  was checked after the pass by Explore by Touch, a swipe left and a
+  swipe right back, and was reached by that swipe right". For several
+  targets, the counts agree with "was" or "were".
+- **Limits.**
+  - Exactly two focus events are needed; with more, which stop the
+    swipe reached is left open, and the swipe is not counted.
+  - Not yet tested on a phone.
+- **Tests.** A feed theory has a swipe whose move the app undid after a
+  content change: it is counted and the swipes reach past the mapped
+  part, so the target after the list is checked and reached; when the
+  undone move comes again on a stop already reached, the right swipes
+  end there; with no content change, the swipe is not counted. A unit
+  test checks the stop names. Mutations removing the content-change
+  requirement, the passing reset and the new-stop guard each fail a
+  test; without the guard the repeated case never ends.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

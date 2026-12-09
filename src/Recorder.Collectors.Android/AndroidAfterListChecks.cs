@@ -48,18 +48,25 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         var checkedCount = due.Length - unshown;
+        const string How = "checked after the pass by Explore by Touch, a swipe left and a swipe right back";
+        if (due.Length == 1)
+        {
+            return (current, "The one target outside the list that the swipes did not reach was " + (checkedCount == 1 ?
+                $"{How}, and {(reached == 1 ? "was" : "was not")} reached by that swipe right" :
+                "not shown on screen to be checked, so it was not tested by swipe") + "; see its details.");
+        }
         var parts = new List<string>();
         if (checkedCount > 0)
         {
-            parts.Add($"{checkedCount} checked after the pass by Explore by Touch, a swipe left and a swipe right back, of which {reached} " +
+            parts.Add($"{checkedCount} {(checkedCount == 1 ? "was" : "were")} {How}, of which {reached} " +
                 $"{(reached == 1 ? "was" : "were")} reached by that swipe right");
         }
         if (unshown > 0)
         {
-            parts.Add($"{unshown} not shown on screen to be checked, so not tested by swipe");
+            parts.Add($"{unshown} {(unshown == 1 ? "was" : "were")} not shown on screen to be checked, so not tested by swipe");
         }
-        return (current, $"Of the {(due.Length == 1 ? "one target" : $"{due.Length} targets")} outside the list that the swipes did " +
-            $"not reach, {string.Join(", and ", parts)}; see each target's details.");
+        return (current, $"Of the {due.Length} targets outside the list that the swipes did not reach, {string.Join(", and ", parts)}; " +
+            "see each target's details.");
     }
 
     /// <summary>
@@ -87,16 +94,15 @@ public sealed partial class AndroidInteractionExploration
         }
         var gap = $"the Tab keys ended in {viewport.ListGoesOn} before reaching it";
         const string Sweep = "Shift+Tab keys sent with the list back at its start, to go back through the Tab order";
-        var opening = $"Of the {(due.Length == 1 ? "one target" : $"{due.Length} targets")} outside the list that Android reports can " +
-            "take input focus and the keys did not reach, ";
+        var opening = $"The {(due.Length == 1 ? "one target" : $"{due.Length} targets")} outside the list that Android reports can " +
+            $"take input focus, and that the keys did not reach, {(due.Length == 1 ? "was" : "were")} ";
         if (await modes.ShiftTabUnsupportedAsync(token).ConfigureAwait(false) is { } unsupported)
         {
             foreach (var row in due)
             {
                 row.TabUntested($"{gap}, and {unsupported}");
             }
-            return (current, opening + $"{(due.Length == 1 ? "it was" : "they were")} not tested by Tab, as {unsupported}; see each " +
-                "target's details.");
+            return (current, opening + $"not tested by Tab, as {unsupported}; see each target's details.");
         }
         // With the list back at its start, keys going back from the first stops go round to the end of the Tab order, not
         // through items past the mapped part.
@@ -130,7 +136,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 // Input focus is where it was before the key: the key did not move it back, whatever focus events came
                 // between, such as a list taking focus and handing it straight back to its first item.
-                var keptLabel = AndroidTalkBackExploration.ItemLabel(kept);
+                var keptLabel = AndroidTalkBackExploration.StopLabel(kept, nodes);
                 var moves = events.Where(entry => Timed(entry, sent.Started) && entry.WindowId == sent.Before.App.Window.Id &&
                     entry.EventTypeName == InputFocus && entry.Source is not null).ToArray();
                 steps.Add($"Shift+Tab {keys} left input focus on {keptLabel}, where it was before the key (tree " +
@@ -165,7 +171,7 @@ public sealed partial class AndroidInteractionExploration
             }
             unverified = 0;
             var key = viewport.StopKey(at.Node, nodes);
-            var label = AndroidTalkBackExploration.ItemLabel(at.Node);
+            var label = AndroidTalkBackExploration.StopLabel(at.Node, nodes);
             steps.Add($"Shift+Tab {keys} {(at.Selection ? "selected" : "moved input focus to")} {label} (event {at.Event}, tree {at.Tree})");
             if (!stops.Add(key))
             {
@@ -237,7 +243,7 @@ public sealed partial class AndroidInteractionExploration
             $", and {missed} not reached, as Shift+Tab could not go back past {held}" : complete ?
             $", and {missed} not reached, as the keys went round all of the Tab order outside the list (inference from the keys' stops)" :
             $", and {missed} not tested by Tab, as the keys ended before going round all of the Tab order outside the list";
-        return (current, opening + $"{(due.Length == 1 ? "it was" : "all were")} checked after the pass by " +
+        return (current, opening + "checked after the pass by " +
             $"{(keys == 1 ? "1 Shift+Tab key" : $"{keys} Shift+Tab keys")} sent with the list back at its start, to go back through " +
             "the Tab order. Where Android's own focus search moves input focus, Shift+Tab from the first stop goes round to the last " +
             "(from Android's source), but a view can handle the key itself, as a list does by moving its selection, so whether the " +

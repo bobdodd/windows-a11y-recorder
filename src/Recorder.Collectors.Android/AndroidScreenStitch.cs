@@ -403,7 +403,7 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         {
             return null;
         }
-        return (box, AndroidTalkBackExploration.ItemLabel(focused));
+        return (box, AndroidTalkBackExploration.StopLabel(focused, piece.Nodes));
     }
 
     /// <summary>Whether a node over the container lies nearer its start than its end, along the way it scrolls.</summary>

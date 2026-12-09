@@ -1423,8 +1423,8 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.Contains("in an item of the mapped list that mapping never saw", report.Swipe);
         Assert.Equal(1, checks);
-        Assert.Contains("Of the one target outside the list that the swipes did not reach, 1 checked after the pass by Explore by Touch, a swipe left and a swipe right " +
-            "back, of which 1 was reached by that swipe right; see each target's details.", report.Swipe);
+        Assert.Contains("The one target outside the list that the swipes did not reach was checked after the pass by Explore by Touch, a swipe left and a " +
+            "swipe right back, and was reached by that swipe right; see its details.", report.Swipe);
         var target = report.Findings.Single(finding => finding.Item.Label == "Compare");
         Assert.Equal(AndroidReachOutcome.Reached, target.SwipeOutcome);
         var inList = report.Findings.Single(finding => finding.Item.Label == "Item 2");
@@ -1433,6 +1433,126 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(target.Swipe, line => line.StartsWith("Checked after the pass, as the right swipes ended in a list mapping judged " +
             "to keep loading more before reaching it: Explore by Touch at (", StringComparison.Ordinal) &&
             line.Contains("and a swipe right moved it back to the matched Android node", StringComparison.Ordinal));
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+    }
+
+    /// <summary>
+    /// Fix after run 165735: a swipe right moved TalkBack's focus to the next stop, the list's content then changed, as a
+    /// feed's does when it loads more items, and Android's next focus event put the focus back where it was before the swipe,
+    /// so the tree read after it showed no move. The swipe's stop is counted and the swipes go on from where the focus was
+    /// put back, so they still reach past the mapped part and the target after the list is checked after the pass. When the
+    /// same undone move comes again on a stop already reached, the swipe brought no new stop, so the right swipes end there
+    /// rather than going round it. With no content change between the two focus events, nothing shows the app laid its
+    /// content out again, so the swipe is not counted as reaching the first.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task ASwipeWhoseMoveTheAppUndidAfterItsContentChangedIsCountedAndTheSwipesGoOnFromWhereTheFocusWasPutBack(bool repeats,
+        bool changes)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true, ItemPositions = true, TalkBack = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        list.FocusOn(0);
+        var current = service.Capture()!;
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var (at, rights, checks, undone) = (0, 0, 0, 0);
+        var fromCompare = false;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Explore && rights > 0 && point.X >= compare.Bounds.Left && point.X < compare.Bounds.Right &&
+                point.Y >= compare.Bounds.Top && point.Y < compare.Bounds.Bottom)
+            {
+                checks++;
+                list.Rig.Event(AndroidInteractionExploration.ExploreStart, null, Started + 5_000_000);
+                list.FocusCompare();
+                list.Rig.Event(AndroidInteractionExploration.ExploreEnd, null, Started + 20_000_000);
+                list.Reread();
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started));
+        }, () => modes, _ => Task.CompletedTask,
+            (right, _, _) =>
+            {
+                if (list.OnCompare)
+                {
+                    if (!right)
+                    {
+                        fromCompare = true;
+                        list.FocusOn(list.Offset / 50 + 6);
+                    }
+                }
+                else if (right && fromCompare)
+                {
+                    fromCompare = false;
+                    list.FocusCompare();
+                }
+                else
+                {
+                    rights += right ? 1 : 0;
+                    if (right && at == 3 && (repeats || undone == 0))
+                    {
+                        // The swipe moves the focus to the next item, the list's content changes, and the focus goes back.
+                        undone++;
+                        list.FocusOn(4);
+                        if (changes)
+                        {
+                            list.Rig.Event(AndroidTalkBackSignals.ContentChanged, Node(1, ListBox) with { ClassName = "android.widget.ListView" },
+                                Started + 10_000_000, contentChanges: 1);
+                        }
+                        list.FocusOn(3);
+                    }
+                    else if (right || at > 0)
+                    {
+                        at += right ? 1 : -1;
+                        list.FocusOn(at);
+                    }
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            }, settleMotion: _ => Task.CompletedTask);
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        var target = report.Findings.Single(finding => finding.Item.Label == "Compare");
+        if (!changes)
+        {
+            Assert.DoesNotContain("moved TalkBack's focus to Item 5", report.Swipe);
+            Assert.DoesNotContain("in an item of the mapped list that mapping never saw", report.Swipe);
+            Assert.Equal(0, checks);
+            Assert.Equal(AndroidReachOutcome.NotReached, target.SwipeOutcome);
+            return;
+        }
+        Assert.Matches(@"Swipe \d+ \(right\) moved TalkBack's focus to Item 5 \(\w+\) \(event \d+\), and after the screen's content " +
+            @"changed \(event \d+\), Android's next focus event put it back on Item 4 \(\w+\), where it was before the swipe \(event \d+, " +
+            @"tree \d+\) \(observation from the events and the tree\)\. The app moved the focus back as it laid out its content again", report.Swipe);
+        if (repeats)
+        {
+            Assert.Equal(2, undone);
+            Assert.Contains("That was a stop these swipes had reached already, so the swipe brought no new stop and the right swipes " +
+                "ended there.", report.Swipe);
+            Assert.DoesNotContain("in an item of the mapped list that mapping never saw", report.Swipe);
+            Assert.Equal(0, checks);
+            Assert.Equal(AndroidReachOutcome.NotReached, target.SwipeOutcome);
+        }
+        else
+        {
+            Assert.Equal(1, undone);
+            Assert.Contains("The swipes went on from there, passing again the stops after it.", report.Swipe);
+            Assert.Contains("in an item of the mapped list that mapping never saw", report.Swipe);
+            Assert.Equal(1, checks);
+            Assert.Contains("The one target outside the list that the swipes did not reach was checked after the pass by Explore by Touch, " +
+                "a swipe left and a swipe right back, and was reached by that swipe right; see its details.", report.Swipe);
+            Assert.Equal(AndroidReachOutcome.Reached, target.SwipeOutcome);
+        }
         Assert.Equal("Investigation finished on the selected viewport.", report.Status);
     }
 
@@ -1543,8 +1663,8 @@ public sealed partial class AndroidInteractionExplorationTests
                 Assert.Equal(AndroidReachOutcome.Reached, target.TabOutcome);
                 Assert.Contains(target.Tab, line => line.StartsWith($"Checked after the pass, as {gap}: the matched Android node was reached on Shift+Tab 2, one of the " +
                     $"{keys}; input focus (event ", StringComparison.Ordinal));
-                Assert.Contains("Of the one target outside the list that Android reports can take input focus and the keys did not reach, " +
-                    $"it was checked after the pass by 2 {keys}. ", report.Tab);
+                Assert.Contains("The one target outside the list that Android reports can take input focus, and that the keys did not reach, " +
+                    $"was checked after the pass by 2 {keys}. ", report.Tab);
                 Assert.Contains("The keys ended when every target checked was reached: 1 reached; see each target's details.", report.Tab);
                 break;
             case "round":
@@ -1564,7 +1684,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 Assert.Equal(AndroidReachOutcome.NotRun, target.TabOutcome);
                 Assert.Equal($"{gap}, and the phone's Android (API level 32) sends a key combination with no Shift state on the Tab key, " +
                     "as Android does before Android 13, so Shift+Tab was not sent", target.TabReason);
-                Assert.Contains("and the keys did not reach, it was not tested by Tab, as the phone's Android (API level 32)", report.Tab);
+                Assert.Contains("and that the keys did not reach, was not tested by Tab, as the phone's Android (API level 32)", report.Tab);
                 break;
             case "forwards":
                 Assert.Equal(2, modes.ShiftTabs);

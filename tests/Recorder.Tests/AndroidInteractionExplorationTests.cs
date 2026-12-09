@@ -996,7 +996,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("on swipe 2 (left)", Assert.Single(report.Findings[0].Swipe, line => line.Contains("left", StringComparison.Ordinal)));
         Assert.Contains("on swipe 6 (right); accessibility focus", Assert.Single(report.Findings[1].Swipe));
         Assert.Equal(AndroidReachOutcome.Reached, report.Findings[1].SwipeOutcome);
-        Assert.EndsWith("The left swipes ended without reaching the starting TalkBack focus, so right swipes returned to it.",
+        // The starting focus is named, so a reader knows which item the swipes returned to.
+        Assert.Matches(@"The left swipes ended without reaching the starting TalkBack focus, [^,]+ \(\w+\), so right swipes returned to it\.$",
             report.Swipe);
 
         void Focus(int index)

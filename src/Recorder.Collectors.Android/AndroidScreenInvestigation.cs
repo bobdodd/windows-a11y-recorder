@@ -842,7 +842,7 @@ public sealed partial class AndroidInteractionExploration
                             // items of the kinds tested already, for as long as the list goes on; past it on a list whose
                             // content repeats, only items with the words tested already.
                             var reached = $"Tab {step} moved {(stops[^1].Selection ? "the list's selection" : "input focus")} to " +
-                                $"{AndroidTalkBackExploration.ItemLabel(stops[^1].Node)} (tree {stops[^1].Tree}), ";
+                                $"{AndroidTalkBackExploration.StopLabel(stops[^1].Node, nodes)} (tree {stops[^1].Tree}), ";
                             keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} " + (past.Place is { } at ?
                                 reached + $"{AndroidPastMapped.Repeating(at, viewport.List!.Repeats!)} Further keys would reach only items with the words " +
                                     "mapped already, for as long as the list goes on, so the pass ended there, and anything after the list in " +
@@ -2104,7 +2104,12 @@ public sealed partial class AndroidInteractionExploration
         /// Shown on screen by the focus event, while the tree read after it showed nothing of the window but its root:
         /// the stop is taken at the event's place.
         /// </summary>
-        ReadUnshown
+        ReadUnshown,
+        /// <summary>
+        /// The focus event's item, shown in the tree read after it, while a later focus event, after the screen's content
+        /// changed, put the focus back where it was before the input: the stop is the first event's.
+        /// </summary>
+        Undone
     }
 
     /// <summary>
@@ -2132,6 +2137,8 @@ public sealed partial class AndroidInteractionExploration
         FocusMatch.ReadUnshown => " The tree read after the focus event reported nothing of the app's window as shown but its " +
             "root, while the focus event reported this item shown on screen, so the stop is taken at the event's place " +
             "(observation from the event; the tree read disagreed with it).",
+        FocusMatch.Undone => " After the screen's content changed, Android's next focus event put the focus back where it was " +
+            "before the swipe, so the tree read shows it there; see the pass summary (observation from the events and the tree).",
         _ => ""
     };
 

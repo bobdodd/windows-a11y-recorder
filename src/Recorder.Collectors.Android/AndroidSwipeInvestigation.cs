@@ -31,6 +31,7 @@ public sealed partial class AndroidInteractionExploration
         var right = true;
         var starting = before.App.Items!.Nodes.Single(node => node.VisibleToUser && node.AccessibilityFocused);
         var startKey = viewport.StopKey(starting, before.App.Items.Nodes);
+        var startLabel = AndroidTalkBackExploration.StopLabel(starting, before.App.Items.Nodes);
         var seen = new HashSet<NodeKey> { startKey };
         // The stops of the current direction in the order they were first reached, and those a swipe may reach again
         // without ending the pass after TalkBack's focus was put back on an earlier stop.
@@ -104,6 +105,35 @@ public sealed partial class AndroidInteractionExploration
             {
                 hit = null;
             }
+            // A swipe whose move the app undid, as a list can when it loads more items and lays them out: the stop the swipe
+            // reached is counted when it is new, and the swipes go on from where the app put the focus back, passing again
+            // the stops after it. When the stop was reached already, the swipe brought no progress, so the swipes in this
+            // direction end, as they do after any swipe that reaches no new stop, and cannot go round the same undone move.
+            int? undoneNote = null;
+            NodeKey? undoneFrom = null;
+            if (hit is null && previous.Length == 1 &&
+                Undone(viewport, after, before, events, reply.Started, !proposalsOnly, _signals.ContentChangesAfter) is { } undone)
+            {
+                var nodes = after.App.Items!.Nodes;
+                var way = useRight ? "right" : "left";
+                var note = $"Swipe {step} ({way}) moved TalkBack's focus to {AndroidTalkBackExploration.StopLabel(undone.Went, nodes)} " +
+                    $"(event {undone.WentEvent}), and after the screen's content changed (event {undone.Changed}), Android's next focus " +
+                    $"event put it back on {AndroidTalkBackExploration.StopLabel(undone.Back, nodes)}, where it was before the swipe " +
+                    $"(event {undone.BackEvent}, tree {undone.Tree}) (observation from the events and the tree). The app moved the focus " +
+                    "back as it laid out its content again, as a list can when it loads more items (inference).";
+                if (!seen.Contains(viewport.StopKey(undone.Went, nodes)))
+                {
+                    hit = (undone.Went, undone.WentEvent, undone.Tree, FocusMatch.Undone);
+                    undoneFrom = viewport.StopKey(previous[0], before.App.Items!.Nodes);
+                    undoneNote = recovered.Count;
+                    recovered.Add(note);
+                }
+                else
+                {
+                    recovered.Add(note + $" That was a stop these swipes had reached already, so the swipe brought no new stop and the " +
+                        $"{way} swipes ended there.");
+                }
+            }
             var moved = false;
             var hiddenHit = false;
             if (hit is { } focus)
@@ -132,7 +162,8 @@ public sealed partial class AndroidInteractionExploration
                     // the kinds tested already, for as long as the list goes on, and past it on a list whose content repeats,
                     // only items with the words tested already: the right sweep ends here, as at its end.
                     moved = false;
-                    var reached = $"Swipe {step} (right) reached {AndroidTalkBackExploration.ItemLabel(focus.Node)} (tree {focus.Tree}), ";
+                    var reached = $"Swipe {step} (right) reached {AndroidTalkBackExploration.StopLabel(focus.Node, after.App.Items!.Nodes)} " +
+                        $"(tree {focus.Tree}), ";
                     recovered.Add(past.Place is { } at ?
                         reached + $"{AndroidPastMapped.Repeating(at, viewport.List!.Repeats!)} Right swipes on from there would reach only " +
                             "items with the words mapped already, for as long as the list goes on, so they ended there, and anything after " +
@@ -141,6 +172,12 @@ public sealed partial class AndroidInteractionExploration
                             "of the same kinds. Right swipes on from there would reach only more items of the kinds mapped already, for as long as the list " +
                             "goes on, so they ended there, and anything after the list in TalkBack's order was not reached by these swipes (inference from the map).");
                     viewport.SwipesEndedInList = true;
+                }
+                if (moved && undoneFrom is { } from && undoneNote is { } noteAt)
+                {
+                    var back = order.IndexOf(from);
+                    passing = back < 0 ? [] : order.Skip(back + 1).ToHashSet();
+                    recovered[noteAt] += " The swipes went on from there, passing again the stops after it.";
                 }
             }
             else if (HiddenFocus(after, before, events, reply.Started, explore: true, compareLayer: !proposalsOnly) is { } offScreen &&
@@ -237,9 +274,9 @@ public sealed partial class AndroidInteractionExploration
             if (returning && (startReached || !moved))
             {
                 Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
-                    (startReached ? "The left swipes ended without reaching the starting TalkBack focus, so right swipes " +
-                        "returned to it." : "The left swipes ended without reaching the starting TalkBack focus, and right " +
-                        "swipes did not return to it. This is not proof of a traversal boundary."));
+                    (startReached ? $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, so right " +
+                        "swipes returned to it." : $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, " +
+                        "and right swipes did not return to it, so no swipe reached it. This is not proof of a traversal boundary."));
                 return await FinishAsync(after).ConfigureAwait(false);
             }
             if (!moved && !right && !startReached && observed > 0)
@@ -608,6 +645,56 @@ public sealed partial class AndroidInteractionExploration
     /// TalkBack's focus in <paramref name="current"/> when no item of the app shown on screen has it: on one item Android
     /// reports as not visible, or on none. Null while a shown item has it.
     /// </summary>
+    /// <summary>
+    /// A swipe whose move the app undid. TalkBack's timed focus events in the app's window after the swipe are two: the
+    /// first went to an item shown, by its key, in the tree read after them, a stop other than the one focused before the
+    /// swipe; then the window's content changed or scrolled; then the second put the focus back on the stop focused before
+    /// the swipe, where the tree read finds it. The swipe did move the focus, as a screen reader user would hear it, and
+    /// the app's relayout moved it back, as a list can when it loads more items. Null otherwise, and when the events
+    /// leave which stop the swipe reached open.
+    /// </summary>
+    private static (AndroidTreeNode Went, long WentEvent, long Changed, AndroidTreeNode Back, long BackEvent, long Tree)? Undone(
+        InvestigationViewport viewport, AndroidInteractionSnapshot after, AndroidInteractionSnapshot before,
+        IReadOnlyList<AndroidAccessibilityEvent> events, long started, bool compareLayer,
+        Func<long, (AndroidAccessibilityEvent[] Events, bool Complete)> contentChangesAfter)
+    {
+        if (after.App.Items is not { } items || items.SnapshotIndex <= before.App.Items!.SnapshotIndex ||
+            !SameWindow(before, after.App, compareLayer) || !after.App.Window.AccessibilityFocused ||
+            before.App.Items.Nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray() is not [var was] ||
+            items.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray() is not [var now] || !now.VisibleToUser ||
+            now.PackageName != before.PackageName ||
+            viewport.StopKey(now, items.Nodes) != viewport.StopKey(was, before.App.Items.Nodes))
+        {
+            return null;
+        }
+        var focus = events.Where(entry => Timed(entry, started) && entry.WindowId == before.App.Window.Id &&
+            entry.PackageName == before.PackageName && entry.Source is not null && entry.EventTypeName == AndroidTalkBackSignals.Focus &&
+            entry.ReceivedPhoneNanoseconds <= items.StartedPhoneNanoseconds).OrderBy(entry => entry.Index).ToArray();
+        if (focus is not [var went, var back] || Shown(went.Source!) is not { } node || Shown(back.Source!)?.Index != now.Index ||
+            viewport.StopKey(node, items.Nodes) == viewport.StopKey(now, items.Nodes) ||
+            contentChangesAfter(went.Index) is not { Complete: true } contentChanges ||
+            contentChanges.Events.Concat(events.Where(entry => entry.EventTypeName == AndroidTalkBackSignals.Scrolled))
+                .Where(entry => entry.Index > went.Index && entry.Index < back.Index && entry.WindowId == before.App.Window.Id)
+                .MinBy(entry => entry.Index) is not { } changed)
+        {
+            return null;
+        }
+        return (node, went.Index, changed.Index, now, back.Index, items.SnapshotIndex);
+
+        // The one node shown in the tree read with the event source's key, or failing that, with its key but for its place.
+        AndroidTreeNode? Shown(AndroidAccessibilityNode source)
+        {
+            var shown = items.Nodes.Where(each => each.VisibleToUser).ToArray();
+            var key = NodeKey.Of(source);
+            if (shown.Where(each => NodeKey.Of(each) == key).Take(2).ToArray() is [var exact])
+            {
+                return exact;
+            }
+            var unplaced = Unplaced(source);
+            return shown.Where(each => Unplaced(each) == unplaced).Take(2).ToArray() is [var only] ? only : null;
+        }
+    }
+
     private static (AndroidTreeNode? Node, bool None)? LostFocus(AndroidInteractionSnapshot current)
     {
         var focused = current.App.Items?.Nodes.Where(node => node.AccessibilityFocused).Take(2).ToArray() ?? [];

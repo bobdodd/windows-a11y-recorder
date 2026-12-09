@@ -71,6 +71,23 @@ internal sealed class AndroidTalkBackSignals
         }
     }
 
+    // Android's content-change events of every kind, kept apart too, for telling when the app laid its content out again
+    // between two of TalkBack's focus events, as after a swipe whose move the app undid.
+    private readonly Queue<AndroidAccessibilityEvent> _contentChanges = new();
+
+    /// <summary>
+    /// Content-change events of every kind with an event index after <paramref name="eventIndex"/>, oldest first. Complete
+    /// is false when events were missed after it or older ones were dropped to stay within the capacity.
+    /// </summary>
+    public (AndroidAccessibilityEvent[] Events, bool Complete) ContentChangesAfter(long eventIndex)
+    {
+        lock (_gate)
+        {
+            var dropped = _contentChanges.Count == ChangeCapacity && _contentChanges.Peek().Index > eventIndex + 1;
+            return (_contentChanges.Where(item => item.Index > eventIndex).ToArray(), !dropped && _changeGapAt <= eventIndex);
+        }
+    }
+
     // Android's scroll events, kept apart too, for the quiet watch's scrollbar rule, for telling picture changes caused by
     // input from an area's own, and for finding where a list was: the main queue can lose them to busy focus traffic.
     internal const string Scrolled = "TYPE_VIEW_SCROLLED";
@@ -116,6 +133,14 @@ internal sealed class AndroidTalkBackSignals
                     _focus.Dequeue();
                 }
                 _focus.Enqueue(item);
+            }
+            if (item is not null && item.EventTypeName == ContentChanged)
+            {
+                if (_contentChanges.Count == ChangeCapacity)
+                {
+                    _contentChanges.Dequeue();
+                }
+                _contentChanges.Enqueue(item);
             }
             if (item is not null && item.EventTypeName == Scrolled)
             {
@@ -599,6 +624,80 @@ public sealed class AndroidTalkBackExploration
         }
         var label = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return $"{(label.Length <= 160 ? label : label[..160] + "…")} ({role})";
+    }
+
+    /// <summary>
+    /// The node's label as <see cref="ItemLabel(AndroidAccessibilityNode)"/> gives it, made specific from the tree it is in,
+    /// so a reader can tell which item it is. A node with no words of its own is named with the words of the nodes inside
+    /// it, which a screen reader speaks for it. A node whose label another node of its window shares, as the buttons of a
+    /// list's items do, is named with the item it is in: the nearest node, itself or one holding it, that Android gives an
+    /// item position, by that position and the item's first words that are not the node's own.
+    /// </summary>
+    internal static string StopLabel(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var label = ItemLabel(node);
+        if (node.Password)
+        {
+            return label;
+        }
+        var window = nodes.Where(other => other.WindowId == node.WindowId).ToArray();
+        if (Own(node) is null)
+        {
+            var held = Within(window, node).Skip(1).Select(Own).OfType<string>().Distinct().ToArray();
+            return held.Length == 0 ? label : $"{label} holding {string.Join(" and ", held.Take(3).Select(words => $"\"{words}\""))}" +
+                (held.Length > 3 ? " and more" : "");
+        }
+        if (!window.Any(other => other.Index != node.Index && ItemLabel(other) == label))
+        {
+            return label;
+        }
+        var byIndex = new Dictionary<int, AndroidTreeNode>();
+        foreach (var each in window)
+        {
+            byIndex.TryAdd(each.Index, each);
+        }
+        AndroidTreeNode? item = node;
+        while (item is not null && item.CollectionItemInfo is null)
+        {
+            item = item.Parent is { } up && byIndex.TryGetValue(up, out var parent) ? parent : null;
+        }
+        if (item?.CollectionItemInfo is not { } info)
+        {
+            return label;
+        }
+        var place = info.ColumnIndex == 0 ? $"{info.RowIndex}" : $"row {info.RowIndex}, column {info.ColumnIndex}";
+        if (item.Index == node.Index)
+        {
+            return $"{label}, the item at Android's item position {place}";
+        }
+        var mine = Within(window, node).Select(Own).OfType<string>().ToHashSet();
+        var words = Within(window, item).Select(Own).OfType<string>().FirstOrDefault(each => !mine.Contains(each));
+        return $"{label} in the item {(words is null ? "" : $"\"{words}\" ")}at Android's item position {place}";
+
+        static string? Own(AndroidTreeNode each)
+        {
+            if (new[] { each.ContentDescription, each.Text, each.Hint }.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) is not { } text)
+            {
+                return null;
+            }
+            var clean = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return clean.Length <= 160 ? clean : clean[..160] + "…";
+        }
+    }
+
+    /// <summary>The node and the nodes inside it, in tree order.</summary>
+    private static List<AndroidTreeNode> Within(IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode top)
+    {
+        var within = new HashSet<int> { top.Index };
+        var found = new List<AndroidTreeNode>();
+        foreach (var node in nodes)
+        {
+            if (node.Index == top.Index || node.Parent is { } up && within.Contains(up) && within.Add(node.Index))
+            {
+                found.Add(node);
+            }
+        }
+        return found;
     }
 
     private static string ReplyReason(string status) => status switch

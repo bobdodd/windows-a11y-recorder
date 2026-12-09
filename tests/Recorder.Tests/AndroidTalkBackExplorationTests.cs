@@ -6,6 +6,43 @@ namespace Recorder.Tests;
 
 public sealed class AndroidTalkBackExplorationTests
 {
+    /// <summary>
+    /// Fix after run 165735: a stop is named so a reader can tell which item it is. A row with no words of its own is named
+    /// by the words inside it, which a screen reader speaks for it, and a button whose label each item of a list repeats is
+    /// named with its item, by the item's words and Android's position for it. A label no other node shares is left alone.
+    /// </summary>
+    [Fact]
+    public void AStopIsNamedByTheWordsInsideItAndARepeatedLabelByItsItem()
+    {
+        AndroidTreeNode Make(int index, int? parent, string className, string? text, int? row = null) => new()
+        {
+            Index = index, Parent = parent, WindowId = 11, VisibleToUser = true, PackageName = "com.example", ClassName = className, Checked = "unchecked",
+            Text = text, Bounds = new(0, index * 10, 100, index * 10 + 10),
+            CollectionItemInfo = row is { } at ? new(at, 1, 0, 1, false, null, null) : null
+        };
+        AndroidTreeNode[] nodes =
+        [
+            Make(0, null, "android.widget.ListView", null),
+            Make(1, 0, "android.widget.LinearLayout", null, row: 0),
+            Make(2, 1, "android.widget.TextView", "Story 1: The rivers"),
+            Make(3, 1, "android.widget.Button", "Read story"),
+            Make(4, 0, "android.widget.LinearLayout", null, row: 1),
+            Make(5, 4, "android.widget.TextView", "Story 2: The trains"),
+            Make(6, 4, "android.widget.Button", "Read story"),
+            Make(7, null, "android.widget.Button", "Compare"),
+            Make(8, 0, "android.widget.TextView", "Tip", row: 2),
+            Make(9, 0, "android.widget.TextView", "Tip", row: 3)
+        ];
+
+        Assert.Equal("Unlabelled LinearLayout holding \"Story 2: The trains\" and \"Read story\"",
+            AndroidTalkBackExploration.StopLabel(nodes[4], nodes));
+        Assert.Equal("Read story (Button) in the item \"Story 2: The trains\" at Android's item position 1",
+            AndroidTalkBackExploration.StopLabel(nodes[6], nodes));
+        Assert.Equal("Tip (TextView), the item at Android's item position 3", AndroidTalkBackExploration.StopLabel(nodes[9], nodes));
+        Assert.Equal("Compare (Button)", AndroidTalkBackExploration.StopLabel(nodes[7], nodes));
+        Assert.Equal("Story 1: The rivers (TextView)", AndroidTalkBackExploration.StopLabel(nodes[2], nodes));
+    }
+
     [Fact]
     public async Task Sweep_UsesBothDirections_KeepsOrderAndDoesNotFailUnreachedNodes()
     {
