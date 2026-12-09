@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: cut items, scrolled places and touch wording
+
+- A scroll is measured by an item whole in one tree and cut by the
+  list's edge in the other, by the edge the list did not cut, so a step
+  of nearly a whole page can be measured and placed.
+- Once a scrolling container's content has moved, a stop in it is no
+  longer tied to a target by its place, so an item that scrolled to a
+  target's place is not credited to it.
+- A target not tapped reads "Skipped: reason.", the results table's
+  word.
+
 ### Stage 3: Shift+Tab after an endless list, and the report's format
 
 - After the Tab keys end in a list judged to keep loading, focusable

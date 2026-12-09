@@ -352,7 +352,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var frame = stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Frame).Select(node => node.Bounds).ToArray();
         Assert.Contains(new AndroidNodeBounds(0, 60, 300, 440 + 1120), frame);
         var lines = stitch.Lines();
-        Assert.Equal("Segment 2 is placed 253 pixels down the content by the shift of 1 item matched across the steps from the segment " +
+        Assert.Equal("Segment 2 is placed 253 pixels down the content by the shift of 3 items matched across the steps from the segment " +
             "before (observation from the tree); Android's scroll events gave the same distance, 253 pixels (observation from the events).",
             lines[1]);
         var tree = lines.Single(line => line.StartsWith("The stitched tree holds ", StringComparison.Ordinal));
@@ -439,7 +439,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.NotNull(map);
         var forward = Assert.Single(map.Steps, step => step.Purpose == "forward");
         Assert.Equal((0, -253, true), (forward.ShiftX, forward.ShiftY, forward.ByPosition));
-        Assert.Contains(map.Lines(), line => line.Contains("1 item matched by Android's item positions shifted 253 pixels up.",
+        // The items cut by the list's edges are matched too, by the edge the list did not cut.
+        Assert.Contains(map.Lines(), line => line.Contains("3 items matched by Android's item positions shifted 253 pixels up.",
             StringComparison.Ordinal));
         // The drags back to the start are measured by the positions too.
         Assert.Contains(map.Steps, step => step.Method.Contains("drag", StringComparison.Ordinal));
@@ -1155,6 +1156,38 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.DoesNotContain("changes by itself", report.Tab);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Read story")]
+    public async Task ATabStopOnAnotherItemThatScrolledToATargetsPlaceIsNotCreditedToTheTarget(string? button)
+    {
+        // The keys go past "Item 7" and on down the list, which scrolls by whole items, so "Item 9" and later items come
+        // to the very place "Item 7" had. Android gives no item positions, and "Item 9" was not in the starting tree, so
+        // only its place could tie it to a target; with a "Read story" button in each item, the later buttons have the
+        // target's words and its very place. Once the list's content has moved, a place says nothing of which item is
+        // there.
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, Button = button };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var order = Enumerable.Range(0, 30).Where(item => item != 6).ToArray();
+        var tabs = 0;
+        var modes = new ModeRig { OnTab = () => list.FocusOn(order[tabs++ % order.Length]) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var item = current.App.Items!.Nodes.Single(node => node.Text == "Item 7");
+        var target = button is null ? item : current.App.Items.Nodes.Single(node => node.Parent == item.Index && node.Text == button);
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal(target.Text, target.Bounds)], new("Fixture tree", [Match(target)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        var finding = Assert.Single(report.Findings);
+        Assert.True(finding.TabOutcome != AndroidReachOutcome.Reached, string.Join(" | ", finding.Tab));
+        // Every item but "Item 7" was a stop of its own.
+        Assert.Contains("29 items verified.", report.Tab, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task OnAFeedJudgedToKeepLoadingRightSwipesEndAtTheFirstItemMappingNeverSawAndLeftSwipesGoBack()
     {
@@ -1331,11 +1364,18 @@ public sealed partial class AndroidInteractionExplorationTests
             "through the list" => [() => list.FocusOn(tabs + 1)],
             _ => Array.Empty<Action>()
         });
+        // How far down the list was when the Tab keys left it, and when each Shift+Tab key was sent.
+        var (tabbedTo, shiftedAt) = (0, new List<int>());
         var modes = new ModeRig
         {
-            OnTab = () => list.FocusOn(tabs++),
+            OnTab = () =>
+            {
+                list.FocusOn(tabs++);
+                tabbedTo = list.Offset;
+            },
             OnShiftTab = () =>
             {
+                shiftedAt.Add(list.Offset);
                 if (shifts.TryDequeue(out var next))
                 {
                     next();
@@ -1355,6 +1395,13 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal("Investigation finished on the selected viewport.", report.Status);
         Assert.Contains("in an item of the mapped list that mapping never saw", report.Tab);
         var target = Assert.Single(report.Findings);
+        if (sweep is not ("not focusable" or "unsupported"))
+        {
+            // The Tab keys left the list scrolled down, and it was put back at its start before the first Shift+Tab key, as
+            // the keys go back round from the start of the Tab order.
+            Assert.True(tabbedTo > 0, $"The Tab keys left the list at {tabbedTo}.");
+            Assert.Equal(0, shiftedAt[0]);
+        }
         var gap = "the Tab keys ended in a list mapping judged to keep loading more before reaching it";
         var keys = "Shift+Tab keys sent with the list back at its start, which go back through the Tab order and round from its start " +
             "to its end";

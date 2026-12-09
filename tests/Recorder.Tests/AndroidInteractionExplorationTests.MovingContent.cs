@@ -1519,7 +1519,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 StringComparison.Ordinal));
         Assert.Contains(finding.DirectTouch, line => line.StartsWith("The recorder waited ", StringComparison.Ordinal));
         Assert.DoesNotContain(finding.ExploreByTouch, line => line.StartsWith("Not sampled", StringComparison.Ordinal));
-        Assert.DoesNotContain(finding.DirectTouch, line => line.StartsWith("Not tapped", StringComparison.Ordinal));
+        Assert.DoesNotContain(finding.DirectTouch, line => line.StartsWith("Skipped", StringComparison.Ordinal));
     }
 
     /// <summary>

@@ -772,6 +772,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("click on the matched node", Assert.Single(report.Findings[0].DirectTouch));
         Assert.Contains("click on another starting node", Assert.Single(report.Findings[1].DirectTouch));
         Assert.Contains("overlaps proposal 1", Assert.Single(report.Findings[2].DirectTouch));
+        // A target not tapped is led by the word the results table gives it.
+        Assert.StartsWith("Skipped: ", report.Findings[2].DirectTouch[0], StringComparison.Ordinal);
         Assert.All(rig.Markers, marker => Assert.DoesNotContain("Fixture other", marker));
 
         // The structured outcomes behind the summary come from the same observations, not from the text.
@@ -1728,7 +1730,7 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             Assert.Empty(taps);
             Assert.All(report.Findings, finding =>
-                Assert.Equal("Not tapped: the picture at this point changed outside detected motion.", Assert.Single(finding.DirectTouch)));
+                Assert.Equal("Skipped: the picture at this point changed outside detected motion.", Assert.Single(finding.DirectTouch)));
         }
     }
 

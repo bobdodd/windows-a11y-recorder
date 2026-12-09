@@ -2298,7 +2298,8 @@ report wording.
   - Where Android gives no item positions, the existing fallback that
     matches a focus stop to a target at the same place can credit a
     target in a scrolled list with a stop on another item that took its
-    place (checked in a test fixture); not changed in this slice.
+    place (checked in a test fixture); not changed in this slice
+    (fixed in slice 12).
   - Not yet tested on a phone.
 - **Tests.** A theory covers the last item cut, under a node drawn over
   the list, or both, by positions and by rows, seen clear or passed. A
@@ -2386,7 +2387,8 @@ Word document a table of contents and numbered headings.
     puts input focus once the list is back at its start, not the keys a
     keyboard user sends from the start of the screen.
   - A late view is placed only by items whole in both views; a row
-    whole in one view and cut in the other does not place it.
+    whole in one view and cut in the other does not place it (lifted
+    in slice 12).
   - The table of contents lists every vision target of a screen, so it
     is long for a screen with many targets.
   - Not yet tested on a phone.
@@ -2397,6 +2399,70 @@ Word document a table of contents and numbered headings.
   level rule. A stitching test places a view that shares items only
   with views read after it, and the view after it. Mutants of each rule
   were run and caught.
+
+### As built: slice 12, cut items, scrolled places and touch wording (2026-12-09)
+
+Slice 12 measures a scroll by the edge of an item that the list did
+not cut, stops tying a stop to a target by its place once the content
+round it has scrolled, and leads a target's touch line with the
+results table's word.
+
+- **Why.** Slice 11 left three limits. An item whole in one tree and
+  cut by the list's edge in the other was never paired, so a step of
+  nearly a whole page, which leaves only such an item in both, could
+  not be measured or placed. Without Android's item positions, a stop
+  whose words were in no node of the starting tree was tied to the
+  starting node at the same place, so after the list scrolled by whole
+  items another item could be credited to a target it had come to the
+  place of. A target not tapped read "Not tapped: reason." while the
+  results table said "Skipped".
+- **Rule 1: the edge the list did not cut**
+  (`AndroidScrollMovement.Compare` in `AndroidScrollContainers.cs`).
+  - Android gives an item's bounds cut to what is on screen, so an
+    item that meets an end of its container may be cut there.
+  - Along each way, an item the same size in both trees is measured by
+    its start, as before, unless it meets one end before and only the
+    opposite end after, where it may be two cut parts of one item.
+  - An item of different sizes is measured by the edge that met no end
+    of the container in either tree: an item whole in one tree and cut
+    by the top in the other is measured by its bottom. Where both edges
+    met an end, or neither did, as an item whose size changed, it is
+    not paired.
+  - The same pairs serve mapping's steps, placing segments and placing
+    views testing scrolled to.
+- **Rule 2: no place once the content has scrolled** (`ScrolledAround`,
+  `FocusTargets` and `FocusRow` in `AndroidScreenInvestigation.cs`).
+  - A stop inside a scrolling container is matched to a starting node by
+    its bounds, or by its place alone, only when the content round it is
+    shown not to have moved: the container is where it was, and every
+    other node shown in it, apart from the stop's own node, the nodes
+    that hold it and the nodes inside it, has a node with the same
+    identity and place in the starting tree. A node the quiet watch saw
+    changing by itself is known by its place alone.
+  - Otherwise, the stop is matched only by its identity apart from
+    position, when one starting node has it, as for moving content, and
+    no target is credited when none does.
+  - Where Android's item positions say which item a stop is in, they
+    decide, as before.
+- **Rule 3: touch wording.** A target not tapped is led by the results
+  table's word: "Skipped: reason.", as in "Skipped: overlaps proposal 1
+  without a clearly separate touch target.", or "Not tested in this
+  run.".
+- **Limits.**
+  - Content that changes by itself inside a scrolling container, and
+    that the quiet watch did not see change, now makes the place
+    unusable, so a stop whose words changed there is not credited.
+  - An item cut by an edge that is not the container's, as by a
+    parent's padding, is still not paired when its size differs.
+  - Not yet tested on a phone.
+- **Tests.** A theory covers an item whole before and cut after, cut
+  before and whole after, cut by the same end in both, cut by opposite
+  ends, and grown. Mapping and stitching tests now count the cut items
+  paired. A Tab test has the keys skip a target in a list with no item
+  positions while later items scroll to its place, and checks that the
+  target is not reached. The Shift+Tab theory checks that the list is
+  back at its start before the first key. The investigation test checks
+  the touch line's word. Mutants of each rule were run and caught.
 
 ### Run 092252 at 0344689 (2026-12-07)
 

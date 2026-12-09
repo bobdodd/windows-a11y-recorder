@@ -144,6 +144,29 @@ public sealed class AndroidScrollContainersTests
         Assert.False(movement.Moved);
     }
 
+    [Theory]
+    // Whole before, cut by the list's top after: its bottom says how far it moved.
+    [InlineData(300, 350, 100, 120, -230)]
+    // Cut by the list's bottom before, whole after: its top says.
+    [InlineData(870, 900, 400, 450, -470)]
+    // Cut by the list's top on both sides, by different amounts: its bottom says.
+    [InlineData(100, 140, 100, 120, -20)]
+    // Cut by the list's top before and its bottom after: no edge was whole on both sides.
+    [InlineData(100, 130, 880, 900, null)]
+    // Whole on both sides but of another size, as an item that grew: neither edge can say.
+    [InlineData(300, 350, 300, 380, null)]
+    public void AnItemCutOnOneSideOrBothIsMatchedByTheEdgeTheListCutOnNeither(int top, int bottom, int topAfter, int bottomAfter,
+        int? shift)
+    {
+        AndroidTreeNode[] Tree(int start, int end) =>
+            [.. List(("Item", 0)).Select(node => node.Index == 2 ? node with { Bounds = new(0, start, 300, end) } : node)];
+        var before = Tree(top, bottom);
+
+        var movement = AndroidScrollMovement.Compare(before, Tree(topAfter, bottomAfter), AndroidScrollContainers.TargetOf(before, 1));
+
+        Assert.Equal(shift is null ? (0, 0) : (1, shift.Value), (movement.Matched, movement.ShiftY));
+    }
+
     [Fact]
     public void NewWordsBesideItemsThatStayedPutAreAChangeNotAScroll()
     {
@@ -212,7 +235,8 @@ public sealed class AndroidScrollContainersTests
     public void ItemsWhoseLabelsComeRoundAreNotPairedByWordsWhenTheOnlyPositionOnBothSidesIsCut()
     {
         // A step of nearly the list's length: row 6, whole before, is cut by the list's top after, and rows 7 to 12
-        // follow. By words, Green and Blue moved 150 pixels up; by Android's positions, row 6 moved more than 600.
+        // follow. By words, Green and Blue moved 150 pixels up; by Android's positions, row 6 moved 630, as its bottom,
+        // which the list did not cut, says.
         var before = Placed(List(BeforeLoop), 0, 1, 2, 3, 4, 5, 6);
         var after = Placed(List(("Orange", 100), ("Yellow", 150), ("Green", 250), ("Blue", 350), ("Red", 450), ("Orange", 550),
             ("Yellow", 650)), 6, 7, 8, 9, 10, 11, 12).Select(node => node.Index == 2 ? node with { Bounds = new(0, 100, 300, 120) } : node)
@@ -220,7 +244,7 @@ public sealed class AndroidScrollContainersTests
 
         var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
 
-        Assert.Equal((0, 0, true), (movement.Matched, movement.ShiftY, movement.ByPosition));
+        Assert.Equal((1, -630, true), (movement.Matched, movement.ShiftY, movement.ByPosition));
         Assert.Equal((6, 6), (movement.Arrived, movement.Left));
         Assert.True(movement.Moved);
     }
@@ -274,9 +298,10 @@ public sealed class AndroidScrollContainersTests
     }
 
     [Fact]
-    public void ItemsWithNoWordsAreMatchedByTheirPositionsAndOneCutByTheContainerIsLeftOut()
+    public void ItemsWithNoWordsAreMatchedByTheirPositionsAndOneCutByTheContainerByTheEdgeItDidNotCut()
     {
-        // Two picture cards with no words; after the step the first is cut by the container's top.
+        // Two picture cards with no words; after the step the first is cut by the container's top, so its bottom, not
+        // its top, says how far it moved.
         static AndroidTreeNode[] Cards(params int[] tops) =>
             Placed([.. List(tops.Select(top => ("", top)).ToArray()).Select(node => node.Parent == 1 ? node with { Text = null } : node)],
                 0, 1);
@@ -285,7 +310,7 @@ public sealed class AndroidScrollContainersTests
 
         var movement = AndroidScrollMovement.Compare(before, after, AndroidScrollContainers.TargetOf(before, 1));
 
-        Assert.Equal((1, -30, true), (movement.Matched, movement.ShiftY, movement.ByPosition));
+        Assert.Equal((2, 2, -30, true), (movement.Matched, movement.Agreeing, movement.ShiftY, movement.ByPosition));
         Assert.True(movement.Moved);
     }
 

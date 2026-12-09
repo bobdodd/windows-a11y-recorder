@@ -263,8 +263,10 @@ internal static class AndroidScrollContainers
 /// </summary>
 /// <param name="Found">False when the container itself could not be found again after the step.</param>
 /// <param name="Matched">
-/// Items found before and after, wholly inside the container and the same size both times: matched by Android's item
-/// positions where <paramref name="ByPosition"/>, otherwise items with words of their own, unique on both sides.
+/// Items found before and after inside the container whose edges say how far they moved: the same size both times, or
+/// whole in one tree and cut by an end of the container in the other, or cut by the same end in both, moved by the edge
+/// no end cut. They are matched by Android's item positions where <paramref name="ByPosition"/>, otherwise items with
+/// words of their own, unique on both sides.
 /// </param>
 /// <param name="Agreeing">Matched items that moved by the shift, give or take 2 pixels.</param>
 /// <param name="Arrived">
@@ -275,8 +277,8 @@ internal static class AndroidScrollContainers
 /// <param name="ByPosition">
 /// True when the items were matched by the row and column Android gives each of the container's items, not by their
 /// words: words repeat, as in a list whose labels come round again, and a label unique on each side can still be two
-/// different items. Then <paramref name="Matched"/> is 0 when no item is in view whole on both sides, and the shift is
-/// not known.
+/// different items. Then <paramref name="Matched"/> is 0 when no item in view on both sides has an edge that says how far
+/// it moved, and the shift is not known.
 /// </param>
 internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreeing, int ShiftX, int ShiftY, int Arrived, int Left,
     bool ByPosition = false)
@@ -315,10 +317,9 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         {
             return new(true, 0, 0, 0, 0, arrived, left, byPosition is not null);
         }
-        var shiftX = Median(pairs.Select(pair => pair.After.Bounds.Left - pair.Before.Bounds.Left));
-        var shiftY = Median(pairs.Select(pair => pair.After.Bounds.Top - pair.Before.Bounds.Top));
-        var agreeing = pairs.Count(pair => Math.Abs(pair.After.Bounds.Left - pair.Before.Bounds.Left - shiftX) <= 2 &&
-            Math.Abs(pair.After.Bounds.Top - pair.Before.Bounds.Top - shiftY) <= 2);
+        var shiftX = Median(pairs.Select(pair => pair.ShiftX));
+        var shiftY = Median(pairs.Select(pair => pair.ShiftY));
+        var agreeing = pairs.Count(pair => Math.Abs(pair.ShiftX - shiftX) <= 2 && Math.Abs(pair.ShiftY - shiftY) <= 2);
         return new(true, pairs.Length, agreeing, shiftX, shiftY, arrived, left, byPosition is not null);
     }
 
@@ -341,12 +342,12 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     /// The container's items paired by the row and column Android gives each of them, with how many positions came into
     /// view and how many went, or null when the positions cannot be trusted to follow the items: either side has no item
     /// with a position, two items on one side give the same position, or an item at the same position has other words
-    /// after than before, as when an app numbers the rows on screen rather than the items. The pairs are only those whose
-    /// items are in view whole on both sides, and may be none, as when a step moved the content by nearly the
-    /// container's length. Only the container's own children count; a position belongs to the collection the item is in,
+    /// after than before, as when an app numbers the rows on screen rather than the items. The pairs are only those that can
+    /// say how far the content moved (see <see cref="Whole"/>), and may be none, as when a step moved the content by nearly
+    /// the container's length. Only the container's own children count; a position belongs to the collection the item is in,
     /// and an item inside one of the container's items belongs to another.
     /// </summary>
-    private static ((AndroidTreeNode Before, AndroidTreeNode After)[] Pairs, int Arrived, int Left)? Placed(
+    private static ((AndroidTreeNode Before, AndroidTreeNode After, int ShiftX, int ShiftY)[] Pairs, int Arrived, int Left)? Placed(
         IReadOnlyList<AndroidTreeNode> before, AndroidTreeNode first, IReadOnlyList<AndroidTreeNode> after, AndroidTreeNode second)
     {
         if (Positions(before, first) is not { Count: > 0 } earlier || Positions(after, second) is not { Count: > 0 } later)
@@ -393,28 +394,47 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
             (node.Text, node.ContentDescription);
 
     /// <summary>
-    /// The pairs whose items are wholly inside the container on both sides and the same size both times. Android gives an
-    /// item's bounds cut to what is on the screen, so an item that meets one of the container's edges before the step and
-    /// the opposite edge after it may be two different cut parts of one item that happen to be the same size, as the
-    /// bottom of an item before and its top after a step of nearly its own length; such a pair cannot say how far the
-    /// content moved, so it is left out.
+    /// The pairs that can say how far the content moved, each with that distance across and down. Android gives an
+    /// item's bounds cut to what is on the screen, so an item that meets an edge of its container may be cut there. Along
+    /// each way, a pair the same size both times moves by its start, unless it meets one end of the container before and
+    /// only the opposite end after: then it may be two different cut parts of one item that happen to be the same size,
+    /// as the bottom of an item before and its top after a step of nearly its own length, and it is left out. A pair of
+    /// different sizes was cut on one side or both, and moves by the edge that met no end of the container on either
+    /// side, as an item whole in one tree and cut by the container's top in the other moves by its bottom; where both
+    /// edges met an end, or neither did, as an item whose size changed, it is left out.
     /// </summary>
-    private static (AndroidTreeNode Before, AndroidTreeNode After)[] Whole(
-        IEnumerable<(AndroidTreeNode Before, AndroidTreeNode After)> pairs, AndroidTreeNode first, AndroidTreeNode second) =>
-        pairs.Where(pair => Inside(pair.Before.Bounds, first.Bounds) && Inside(pair.After.Bounds, second.Bounds) &&
-                Height(pair.Before.Bounds) == Height(pair.After.Bounds) && Width(pair.Before.Bounds) == Width(pair.After.Bounds) &&
-                !EdgeToEdge(pair.Before.Bounds, first.Bounds, pair.After.Bounds, second.Bounds))
-            .ToArray();
-
-    // Whether an item meets only one end of its container before and only the opposite end after, down or across. An
-    // item that meets both ends, as a row the width of its list does across it, is not cut along that way.
-    private static bool EdgeToEdge(AndroidNodeBounds before, AndroidNodeBounds first, AndroidNodeBounds after, AndroidNodeBounds second)
+    private static (AndroidTreeNode Before, AndroidTreeNode After, int ShiftX, int ShiftY)[] Whole(
+        IEnumerable<(AndroidTreeNode Before, AndroidTreeNode After)> pairs, AndroidTreeNode first, AndroidTreeNode second)
     {
+        var kept = new List<(AndroidTreeNode Before, AndroidTreeNode After, int ShiftX, int ShiftY)>();
+        foreach (var (before, after) in pairs)
+        {
+            var (was, now, box, boxNow) = (before.Bounds, after.Bounds, first.Bounds, second.Bounds);
+            if (!Inside(was, box) || !Inside(now, boxNow) ||
+                Shift(was.Left, was.Right, box.Left, box.Right, now.Left, now.Right, boxNow.Left, boxNow.Right) is not { } x ||
+                Shift(was.Top, was.Bottom, box.Top, box.Bottom, now.Top, now.Bottom, boxNow.Top, boxNow.Bottom) is not { } y)
+            {
+                continue;
+            }
+            kept.Add((before, after, x, y));
+        }
+        return [.. kept];
+
         static bool Meets(int one, int other) => Math.Abs(one - other) <= 1;
-        static bool Opposite(bool beforeStart, bool beforeEnd, bool afterStart, bool afterEnd) =>
-            (beforeEnd && !beforeStart && afterStart && !afterEnd) || (beforeStart && !beforeEnd && afterEnd && !afterStart);
-        return Opposite(Meets(before.Top, first.Top), Meets(before.Bottom, first.Bottom), Meets(after.Top, second.Top), Meets(after.Bottom, second.Bottom)) ||
-            Opposite(Meets(before.Left, first.Left), Meets(before.Right, first.Right), Meets(after.Left, second.Left), Meets(after.Right, second.Right));
+
+        // How far an item moved along one way, from its start and end and the container's before and after.
+        static int? Shift(int start, int end, int boxStart, int boxEnd, int startNow, int endNow, int boxStartNow, int boxEndNow)
+        {
+            var (atStart, atEnd) = (Meets(start, boxStart), Meets(end, boxEnd));
+            var (atStartNow, atEndNow) = (Meets(startNow, boxStartNow), Meets(endNow, boxEndNow));
+            if (end - start == endNow - startNow)
+            {
+                return (atEnd && !atStart && atStartNow && !atEndNow) || (atStart && !atEnd && atEndNow && !atStartNow) ?
+                    null : startNow - start;
+            }
+            var (startCut, endCut) = (atStart || atStartNow, atEnd || atEndNow);
+            return startCut == endCut ? null : startCut ? endNow - end : startNow - start;
+        }
     }
 
     /// <summary>
@@ -482,17 +502,12 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         }
         return keyed;
     }
-
     // Android clips an item's bounds to what is on screen, so an item cut at
-    // the container's edge ends on that edge; the same-size test above, not
-    // this one, keeps a cut item from being paired across a scroll.
+    // the container's edge ends on that edge; the edge test above, not this
+    // one, says which of a cut item's edges shows how far it moved.
     private static bool Inside(AndroidNodeBounds item, AndroidNodeBounds container) =>
         item.Left >= container.Left && item.Top >= container.Top && item.Right <= container.Right && item.Bottom <= container.Bottom &&
         item.Right > item.Left && item.Bottom > item.Top;
-
-    private static int Height(AndroidNodeBounds box) => box.Bottom - box.Top;
-
-    private static int Width(AndroidNodeBounds box) => box.Right - box.Left;
 
     private static int Median(IEnumerable<int> values)
     {

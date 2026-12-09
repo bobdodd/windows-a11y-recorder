@@ -938,32 +938,32 @@ public sealed partial class AndroidInteractionExploration
                         is { } restriction)
                     {
                         skipped++;
-                        NoteTap(targets, $"Not tapped: {restriction}.", AndroidTouchOutcome.Skipped, restriction);
+                        NoteTap(targets, $"Skipped: {restriction}.", AndroidTouchOutcome.Skipped, restriction);
                         continue;
                     }
                     if (overlapping.Any(row => row.Candidate.Item.Enabled == false))
                     {
                         skipped++;
-                        NoteTap(targets, "Not tapped: the location overlaps a disabled Android item.", AndroidTouchOutcome.Skipped, "the location overlaps a disabled Android item");
+                        NoteTap(targets, "Skipped: the location overlaps a disabled Android item.", AndroidTouchOutcome.Skipped, "the location overlaps a disabled Android item");
                         continue;
                     }
                     if (overlapping.Any(row => SensitiveAction(row.Candidate.Item.Label) ||
                         (row.Candidate.VisionLabel is { } label && SensitiveAction(label))))
                     {
                         skipped++;
-                        NoteTap(targets, "Not tapped: label suggests a consequential action.", AndroidTouchOutcome.Skipped, "label suggests a consequential action");
+                        NoteTap(targets, "Skipped: label suggests a consequential action.", AndroidTouchOutcome.Skipped, "label suggests a consequential action");
                         continue;
                     }
                     if (modelProposalsOnly && TreeTapRestriction(before, at) is { } treeRestriction)
                     {
                         skipped++;
-                        NoteTap(targets, $"Not tapped: {treeRestriction}.", AndroidTouchOutcome.Skipped, treeRestriction);
+                        NoteTap(targets, $"Skipped: {treeRestriction}.", AndroidTouchOutcome.Skipped, treeRestriction);
                         continue;
                     }
                     if (!TryPoint(before, box, out var point))
                     {
                         skipped++;
-                        NoteTap(targets, "Not tapped: the point was covered or outside the app.", AndroidTouchOutcome.Skipped, "the point was covered or outside the app");
+                        NoteTap(targets, "Skipped: the point was covered or outside the app.", AndroidTouchOutcome.Skipped, "the point was covered or outside the app");
                         continue;
                     }
                     var pointProblem = modelProposalsOnly ? viewport.PointProblem(before, box, targets) :
@@ -991,7 +991,7 @@ public sealed partial class AndroidInteractionExploration
                     if (pointProblem is not null)
                     {
                         skipped++;
-                        NoteTap(targets, $"Not tapped: {pointProblem}.", AndroidTouchOutcome.Skipped, pointProblem);
+                        NoteTap(targets, $"Skipped: {pointProblem}.", AndroidTouchOutcome.Skipped, pointProblem);
                         continue;
                     }
                     var beforeMotion = viewport.Motion;
@@ -2378,7 +2378,7 @@ public sealed partial class AndroidInteractionExploration
     {
         if (!proposalsOnly)
         {
-            return [FocusRow(findings, original, focused, ByItemPosition(focused, tree, original.Nodes, viewport?.List))];
+            return [FocusRow(findings, original, focused, ByItemPosition(focused, tree, original.Nodes, viewport?.List), tree)];
         }
         if (ByItemPosition(focused, tree, original.Nodes, viewport?.List) is { Decided: true } positioned)
         {
@@ -2387,15 +2387,18 @@ public sealed partial class AndroidInteractionExploration
                 finding.Candidate.Item.NodeIndex == same.Index && finding.Candidate.Item.Role != "Inline link").ToArray();
         }
         Func<AndroidAccessibilityNode, NodeKey> keyOf = viewport is null ? NodeKey.Of : viewport.Key;
+        // In a scrolling container whose content has moved since the starting tree, a place says nothing of which item
+        // is there: another item can have scrolled to the very place a starting one was.
+        var moved = ScrolledAround(focused, tree, original.Nodes, keyOf);
         var key = keyOf(focused);
-        var nodes = original.Nodes.Where(node => node.VisibleToUser && keyOf(node) == key).Take(2).ToArray();
+        var nodes = moved ? [] : original.Nodes.Where(node => node.VisibleToUser && keyOf(node) == key).Take(2).ToArray();
         if (nodes.Length == 0)
         {
             // Moving content moves its nodes after the starting tree: one node with the same identity apart from position.
             var unplaced = Unplaced(focused);
             nodes = original.Nodes.Where(node => node.VisibleToUser && Unplaced(node) == unplaced).Take(2).ToArray();
         }
-        if (nodes.Length == 0)
+        if (nodes.Length == 0 && !moved)
         {
             // Content that changes by itself changes its words after the starting tree: one node at the same place.
             var place = AndroidQuietWatch.PlaceOf(focused);
@@ -2403,6 +2406,66 @@ public sealed partial class AndroidInteractionExploration
         }
         return nodes.Length != 1 ? [] : findings.Where(finding => finding.Candidate.Item.NodeIndex == nodes[0].Index &&
             finding.Candidate.Item.Role != "Inline link").ToArray();
+    }
+
+    /// <summary>
+    /// True when <paramref name="focused"/> is inside a scrolling container in <paramref name="tree"/> whose content may
+    /// have moved since the starting tree: the container is not found there at the same place, or a node shown inside it,
+    /// other than the focused node, the nodes that hold it and the nodes inside it, has no node with the same identity
+    /// and place inside it in the starting tree, or no such node is shown, so nothing shows the content stayed put. A
+    /// node the quiet watch saw changing by itself is known by its place alone (<paramref name="keyOf"/>). False when the
+    /// node is in no scrolling container, or the tree is not known.
+    /// </summary>
+    internal static bool ScrolledAround(AndroidTreeNode focused, IReadOnlyList<AndroidTreeNode>? tree,
+        IReadOnlyList<AndroidTreeNode> original, Func<AndroidAccessibilityNode, NodeKey> keyOf)
+    {
+        if (tree is null)
+        {
+            return false;
+        }
+        var byIndex = new Dictionary<int, AndroidTreeNode>();
+        foreach (var each in tree)
+        {
+            byIndex.TryAdd(each.Index, each);
+        }
+        var holding = new HashSet<int> { focused.Index };
+        AndroidTreeNode? box = null;
+        for (var at = focused; at.Parent is { } parent && byIndex.TryGetValue(parent, out var up) && holding.Count < 64; at = up)
+        {
+            if (up.Scrollable)
+            {
+                box = up;
+                break;
+            }
+            holding.Add(up.Index);
+        }
+        if (box is null)
+        {
+            return false;
+        }
+        if (AndroidScrollContainers.Locate(original, AndroidScrollContainers.TargetOf(tree, box.Index), exactBounds: false) is not { } then ||
+            then.Bounds != box.Bounds)
+        {
+            return true;
+        }
+        var before = Below(original, then.Index).Where(node => node.VisibleToUser).Select(node => keyOf(node)).ToHashSet();
+        var inFocused = Below(tree, focused.Index).Select(node => node.Index).ToHashSet();
+        var others = Below(tree, box.Index).Where(node => node.VisibleToUser && !holding.Contains(node.Index) &&
+            !inFocused.Contains(node.Index)).ToArray();
+        return others.Length == 0 || others.Any(node => !before.Contains(keyOf(node)));
+
+        // The nodes inside a node, at any depth.
+        static IEnumerable<AndroidTreeNode> Below(IReadOnlyList<AndroidTreeNode> nodes, int top)
+        {
+            var within = new HashSet<int> { top };
+            foreach (var node in nodes)
+            {
+                if (node.Index != top && node.Parent is { } up && within.Contains(up) && within.Add(node.Index))
+                {
+                    yield return node;
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -2510,17 +2573,19 @@ public sealed partial class AndroidInteractionExploration
     }
 
     private static Finding FocusRow(List<Finding> rows, AndroidLiveTreeItems original, AndroidTreeNode node,
-        (bool Decided, AndroidTreeNode? Node) positioned = default)
+        (bool Decided, AndroidTreeNode? Node) positioned = default, IReadOnlyList<AndroidTreeNode>? tree = null)
     {
         var key = NodeKey.Of(node);
-        var matching = positioned.Decided ? positioned.Node is { } same ? [same] : [] :
+        // As in FocusTargets, a place says nothing of which item is there once a scrolling container's content has moved.
+        var moved = !positioned.Decided && ScrolledAround(node, tree, original.Nodes, NodeKey.Of);
+        var matching = positioned.Decided ? positioned.Node is { } same ? [same] : [] : moved ? [] :
             original.Nodes.Where(item => NodeKey.Of(item) == key).Take(2).ToArray();
         if (matching.Length == 0 && !positioned.Decided)
         {
             var unplaced = Unplaced(node);
             matching = original.Nodes.Where(item => Unplaced(item) == unplaced).Take(2).ToArray();
         }
-        if (matching.Length == 0 && !positioned.Decided)
+        if (matching.Length == 0 && !positioned.Decided && !moved)
         {
             var place = AndroidQuietWatch.PlaceOf(node);
             matching = original.Nodes.Where(item => AndroidQuietWatch.PlaceOf(item) == place).Take(2).ToArray();
@@ -2719,9 +2784,8 @@ public sealed partial class AndroidInteractionExploration
             return new(Candidate.Item,
                 Explore.Count > 0 ? Explore : [Candidate.SampleByTouch ? "Not sampled in this run." : "Not sampled for this item."],
                 Tab.Count > 0 ? Tab : [Unverified(tab, "Tab")],
-                Touch.Count > 0 ? Touch : [Candidate.TapSkipReason is { } reason ? $"Not tapped: {reason}." :
-                    Candidate.Item.Enabled == false ? "Not tapped: Android reports disabled." :
-                    Candidate.Tap ? "Not tested in this run." : "Not a direct-tap candidate."])
+                Touch.Count > 0 ? Touch : [touch.Reason is { } reason ? $"{AndroidInvestigationSummary.Word(touch.Outcome)}: {reason}." :
+                    "Not tested in this run."])
             {
                 ProposalIndex = Candidate.ProposalIndex,
                 Behind = Candidate.Behind,
