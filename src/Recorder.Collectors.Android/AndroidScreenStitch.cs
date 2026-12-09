@@ -43,6 +43,12 @@ public enum AndroidStitchedRole
     /// sticks to the top of a list does.
     /// </summary>
     Sticky,
+    /// <summary>
+    /// Outside the container and the nodes that hold it, in its window, but over its box, as an app's bar drawn over the
+    /// top or bottom of a list is: kept once, as the first segment showed it, at its place when it lies nearer the
+    /// container's start and after the content when it lies nearer its end.
+    /// </summary>
+    Overlay,
 }
 
 /// <summary>
@@ -112,14 +118,41 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         var placed = pieces.Zip(segments).Where(pair => pair.Second.Placed).ToArray();
         var parts = placed.Select(pair => Parts(pair.First)).ToArray();
         var sticky = Sticky(placed, parts);
-        var stitch = new AndroidScreenStitch(segments, Join(placed, parts, sticky, axis));
+        var overlays = placed.Select((pair, place) => Overlays(pair.First, parts[place].Inside)).ToArray();
+        var stitch = new AndroidScreenStitch(segments, Join(placed, parts, sticky, overlays.Length > 0 ? overlays[0] : [], axis));
         var across = axis == AndroidScrollAxis.Horizontal;
         var sources = placed.Select((pair, place) => new AndroidStitchedPicture.Source(pair.Second.Number, pair.First.Frame,
             ContainerBounds(pair.First), across ? pair.Second.OffsetX!.Value : pair.Second.OffsetY!.Value,
             place == 0 ? [] : [.. pair.First.Nodes.Where(node => parts[place].Inside.Contains(node.Index) && node.VisibleToUser &&
-                sticky.Contains(Identity(node))).Select(node => node.Bounds)])).ToArray();
+                sticky.Contains(Identity(node))).Select(node => node.Bounds)],
+            [.. pair.First.Nodes.Where(node => overlays[place].Contains(node.Index)).Select(node => node.Bounds)])).ToArray();
         return stitch with { Picture = AndroidStitchedPicture.Join(sources, axis, stitch.Extra) };
     }
+
+    /// <summary>
+    /// The places of the nodes in a segment's tree drawn over the container: in the container's window and shown, not in
+    /// the container's content, and over part of the container's box. One over all of its box is taken as one that holds
+    /// the screen's parts, as a frame that holds a floating button does, since one that hid all of the box would hide the
+    /// list; so are the container and the nodes that hold it. Android's own bars are in windows of their own, so they are
+    /// never among them.
+    /// </summary>
+    private static HashSet<int> Overlays(Piece piece, HashSet<int> inside)
+    {
+        if (AndroidScrollContainers.Locate(piece.Nodes, piece.Target, exactBounds: false) is not { } container)
+        {
+            return [];
+        }
+        var box = container.Bounds;
+        return [.. piece.Nodes.Where(node => node.WindowId == container.WindowId && node.VisibleToUser && !inside.Contains(node.Index) &&
+            Math.Max(node.Bounds.Left, box.Left) < Math.Min(node.Bounds.Right, box.Right) &&
+            Math.Max(node.Bounds.Top, box.Top) < Math.Min(node.Bounds.Bottom, box.Bottom) &&
+            !(node.Bounds.Left <= box.Left && node.Bounds.Top <= box.Top && node.Bounds.Right >= box.Right && node.Bounds.Bottom >= box.Bottom))
+            .Select(node => node.Index)];
+    }
+
+    /// <summary>Whether a node over the container lies nearer its start than its end, along the way it scrolls.</summary>
+    internal static bool Leading(AndroidNodeBounds bounds, AndroidNodeBounds container, bool across) => across ?
+        bounds.Left + bounds.Right < container.Left + container.Right : bounds.Top + bounds.Bottom < container.Top + container.Bottom;
 
     private static AndroidNodeBounds ContainerBounds(Piece piece) =>
         AndroidScrollContainers.Locate(piece.Nodes, piece.Target, exactBounds: false)?.Bounds ?? piece.Target.Bounds;
@@ -220,10 +253,13 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
     /// inside the container that is the only one with its kind and words on both sides of a step that moved the content,
     /// and stayed at the same place on the screen, is kept once, as the first segment showed it, and marked sticky.
     /// Nodes below or right of the container that are fixed or changed are moved by the stitched length, so they follow
-    /// the content as they would on a screen shown whole.
+    /// the content as they would on a screen shown whole. Nodes drawn over the container's box come from the first
+    /// segment, at their place when they lie nearer its start and moved by the stitched length when nearer its end, as
+    /// the joined picture draws them.
     /// </summary>
     private static IReadOnlyList<AndroidStitchedNode> Join((Piece First, AndroidStitchedSegment Second)[] placed,
-        (HashSet<int> Inside, HashSet<int> Frame)[] parts, HashSet<(string?, string?, string?, string?, int?, int?)> sticky, AndroidScrollAxis axis)
+        (HashSet<int> Inside, HashSet<int> Frame)[] parts, HashSet<(string?, string?, string?, string?, int?, int?)> sticky,
+        HashSet<int> overlays, AndroidScrollAxis axis)
     {
         if (placed.Length == 0)
         {
@@ -242,6 +278,14 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             if (parts[0].Frame.Contains(node.Index))
             {
                 nodes.Add(new(node, Grown(node.Bounds, container, extraX, extraY, frame: true), placed[0].Second.Number, AndroidStitchedRole.Frame));
+                continue;
+            }
+            if (overlays.Contains(node.Index))
+            {
+                var (dx, dy) = Leading(node.Bounds, container, axis == AndroidScrollAxis.Horizontal) ? (0, 0) :
+                    axis == AndroidScrollAxis.Horizontal ? (Math.Max(0, extraX), 0) : (0, Math.Max(0, extraY));
+                nodes.Add(new(node, new(node.Bounds.Left + dx, node.Bounds.Top + dy, node.Bounds.Right + dx, node.Bounds.Bottom + dy),
+                    placed[0].Second.Number, AndroidStitchedRole.Overlay));
                 continue;
             }
             var unmoved = placed.Skip(1).Select((pair, place) => (pair, parts[place + 1])).All(entry => entry.pair.First.Nodes.Any(other =>
@@ -367,6 +411,10 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
                 "same place on the screen while its content moved, as a sticky header does" : "") +
             (count(AndroidStitchedRole.Changed) > 0 ? $", {Plural(count(AndroidStitchedRole.Changed), "node")} outside it that changed between " +
                 "segments, kept as the first segment showed them" : "") +
+            (count(AndroidStitchedRole.Overlay) > 0 ? $", {Plural(count(AndroidStitchedRole.Overlay), "node")} outside it drawn over its box, as " +
+                "an app's bars over a list are" + (OverlayWords() is { Length: > 0 } words ? $", such as {string.Join(", ", words)}" : "") +
+                ", kept once as the first segment showed them, at their place where they lie nearer the container's start and after the " +
+                "content where nearer its end" : "") +
             ", and the container with the nodes that hold it (observation from the trees, placed as above).");
         if (Segments.Any(segment => segment.Placed))
         {
@@ -387,6 +435,12 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         yield return $"The segments' pictures were joined into one picture of {picture.Width} by {picture.Height} pixels, in " +
             $"{(parts == 1 ? "1 part" : $"{parts} parts")} one screen long (measurement from the pictures).";
         var way = picture.Sideways ? "along" : "down";
+        if (Nodes.Any(node => node.Role == AndroidStitchedRole.Overlay))
+        {
+            yield return "Where nodes outside the container were drawn over its box, each segment's picture was left out under them, so " +
+                "they are neither repeated at each seam nor compared, and they are drawn once from the first segment's picture, where " +
+                "the stitched tree places them (measurement from the pictures, placed by the trees).";
+        }
         foreach (var seam in picture.Seams)
         {
             if (seam.Frame is not { } frame)
@@ -403,8 +457,8 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
                 $"Segment {seam.Segment}'s picture, from recording frame {frame}, {drew}" + seam switch
                 {
                     { Overlap: 0 } => "; it does not overlap the pictures before it, so they cannot check its placing.",
-                    { Differing: null } => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, sticky nodes cover every point, so " +
-                        "they cannot check its placing.",
+                    { Differing: null } => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, sticky nodes or nodes drawn over the " +
+                        "container cover every point, so they cannot check its placing.",
                     { Agrees: true } => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, {Share(seam.Differing!.Value)} of the " +
                         "points compared differ, so the pictures agree with its placing (measurement from the pictures).",
                     _ => $"; where it overlaps them, for {Plural(seam.Overlap, "pixel")}, {Share(seam.Differing!.Value)} of the points " +
@@ -419,6 +473,9 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
     }
 
     private static string Share(double share) => $"{Math.Round(share * 100, 1).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%";
+
+    private string[] OverlayWords() => [.. Nodes.Where(node => node.Role == AndroidStitchedRole.Overlay && Words(node.Node) is not null)
+        .Select(node => $"\"{Words(node.Node)}\"").Distinct().Take(3)];
 
     private static string? Words(AndroidTreeNode node) =>
         !string.IsNullOrWhiteSpace(node.Text) ? node.Text : !string.IsNullOrWhiteSpace(node.ContentDescription) ? node.ContentDescription : null;

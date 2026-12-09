@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: bars drawn over a list in its stitched picture
+
+- Nodes drawn over a mapped list's box, as an app's bars over the top
+  and bottom of a list are, are left out of every segment's picture,
+  so they are neither repeated at each seam nor compared, and are drawn
+  once: at their place near the list's start, after the content near
+  its end. The stitched tree places them the same way. Android's own
+  bars are not affected.
+
 ### Stage 3: mapping steps that overlap
 
 - Mapping steps a list forward by measured slow drags, at most two

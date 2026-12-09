@@ -2054,6 +2054,94 @@ overlap and slices 5 and 6 can place and join them.
     not built.
   - Not yet tested on a phone.
 
+### As built: slice 8, leaving out what is drawn over the list (2026-12-08)
+
+Slice 8 changes how the stitch treats nodes drawn over a list's box, as
+an app's bars over the top and bottom of a list are.
+
+- **Why.** On run 213914, the fixture's feed was mapped in 6 segments,
+  all placed by items, and the pictures were joined into one of 1080 by
+  9645 pixels. Every overlap differed by 30% to 45%, more than the 5%
+  for agreeing, though the placings by items were right to within
+  about 2 pixels (observation from the report, measurement from the
+  joined picture).
+  The screen runs, top to bottom: Android's status bar, from 0 to 161;
+  the app's "Feed" bar, from 161 to 270; the list's items in the clear,
+  from 270 to 2147; the app's "Newest" bar, from 2147 to 2287; and
+  Android's navigation bar, from 2287 to 2404 (measurement from the
+  first screen's picture). The list's box runs from 161 to 2287, under
+  both of the app's bars: the fixture draws them over a list that fills
+  the window and is padded clear of them (checked in the fixture's
+  source). So each segment's picture drew the "Newest" bar at its seam,
+  hiding an item there, and the 249 pixels of the two bars were
+  compared as content. The two bars account for the share of each
+  overlap that differed (inference from the overlap arithmetic).
+  Android's own bars lie outside the list's box, so they were already
+  drawn once, at the start and end of the picture.
+- **Which nodes are drawn over the list** (`AndroidScreenStitch.Overlays`).
+  In each placed segment's tree, a node is taken as drawn over the
+  container when it is:
+  - in the container's window and shown to the user;
+  - not in the container's content;
+  - over part of the container's box.
+  A node over all of the box is taken as one that holds the screen's
+  parts, as a frame that holds a floating button does, since one that
+  hid all of the box would hide the list; so are the container and the
+  nodes that hold it. A segment's tree is the app's window only, so
+  Android's own bars are never among these nodes. Android's tree orders
+  a view's children by their place on the screen, not by the order they
+  are drawn in, so a node over the box may be drawn under the list.
+  Leaving it out costs only that its place is taken from another
+  segment.
+- **The picture** (`AndroidStitchedPicture.Join`).
+  - In every segment, the first included, the places of the nodes drawn
+    over the container are left out of both drawing and comparing, as a
+    later segment's sticky nodes already were. What one segment's bar
+    hid is drawn from a segment that showed it clear.
+  - Segments are now drawn point by point, not line by line, so a line
+    can be drawn partly from one segment and partly from another, as
+    beside a floating button. A line counts as overlapping where any of
+    its points fell where a segment had drawn already.
+  - The first segment's nodes drawn over the container are then drawn
+    once, from its picture, over the content: at their place when they
+    lie nearer the container's start along the way it scrolls, moved on
+    by the stitched length when nearer its end. So a top bar stays at
+    the top and a bottom bar or floating button follows the content, as
+    on a screen shown whole.
+  - A line counts as grey, unseen, only where no point of it was drawn.
+    Before, a line wholly under a sticky node counted as drawn though it
+    stayed grey.
+- **The tree.** The same nodes, from the first segment, take the new
+  role `Overlay`, placed as the picture draws them. Before, a node over
+  the box was fixed or changed, and one over its far end stayed where
+  it was on the first screen, in the middle of the stitched content.
+- **Report.** The stitched tree's line counts the nodes drawn over the
+  container, with up to three of their words, and the picture's lines
+  say that the segments' pictures were left out under them and that
+  they are drawn once.
+- **Limits.**
+  - An app that draws its list under Android's own bars, edge to edge,
+    has those bars over the list's box, but they are in windows of their
+    own, so they are not left out and are drawn at each seam.
+  - Nodes drawn over the list only in later segments, as a button that
+    appears once the list has moved, are left out of those segments'
+    pictures but not drawn, since the stitched screen is the first
+    segment's.
+  - A node over the list with no node of its own in the tree, as a
+    shadow or a bar drawn by the list's parent, is not seen.
+  - Points that every segment had under a node drawn over the list stay
+    grey where the node is drawn elsewhere, as along a side index that
+    runs the list's whole length.
+  - Not yet tested on a phone.
+- **Tests.** Unit tests join pictures with bars over the top and bottom
+  of a list, down and sideways, with a floating button in a frame over
+  the whole screen, and with a node in another window and one not shown
+  over the list. In the simulated list mapped by drags, a button over
+  the list's bottom edge is now drawn over it. Mutants of the rules
+  were run against the tests; one clause, for the container and the
+  nodes that hold it, was removed, since the rule for a node over all of
+  the box already covers them.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

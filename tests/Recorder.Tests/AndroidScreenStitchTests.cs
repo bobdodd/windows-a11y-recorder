@@ -327,8 +327,8 @@ public sealed class AndroidScreenStitchTests
             Piece(2, Screen(760, "Ready", items, header), Picture(2, 760, sticky: 40), Event(760)));
 
         Assert.Equal(new AndroidPictureSeam(2, 2, 900, 1660, 40, null), stitch.Picture!.Seams[1]);
-        Assert.Contains(stitch.Lines(), line => line.EndsWith("; where it overlaps them, for 40 pixels, sticky nodes cover every point, so " +
-            "they cannot check its placing.", StringComparison.Ordinal));
+        Assert.Contains(stitch.Lines(), line => line.EndsWith("; where it overlaps them, for 40 pixels, sticky nodes or nodes drawn over the " +
+            "container cover every point, so they cannot check its placing.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -393,6 +393,128 @@ public sealed class AndroidScreenStitchTests
         Assert.Equal(Content(900), (part.Rgb.Span[200 * 250 * 3], part.Rgb.Span[200 * 250 * 3 + 1], part.Rgb.Span[200 * 250 * 3 + 2]));
         Assert.Contains(stitch.Lines(), line => line.Contains("adds pixels 900 to 1150 along the stitched picture"));
     }
+
+    [Fact]
+    public void AppBarsDrawnOverTheListAreLeftOutOfEverySegmentAndDrawnOnceAtTheStartAndAfterTheContent()
+    {
+        var items = Items(11, start: 0);
+
+        var stitch = Build(Piece(1, Barred(Screen(0, "Ready", items)), BarredPicture(1, 0)),
+            Piece(2, Barred(Screen(250, "Ready", items)), BarredPicture(2, 250)));
+
+        var picture = stitch.Picture!;
+        Assert.Equal(250, stitch.Extra);
+        // The top bar once at its place; the bottom bar once, after the content.
+        Assert.Equal(TopBar, Pixel(picture, 150, 120));
+        Assert.Equal(BottomBar, Pixel(picture, 150, 1120));
+        // Where the first segment's bottom bar hid the content, the second segment shows it.
+        Assert.All(new[] { 150, 849, 850, 899, 1099 }, y => Assert.Equal(Content(y - 100), Pixel(picture, 150, y)));
+        Assert.Equal(Status("Ready"), Pixel(picture, 150, 1175));
+        // The bars are neither drawn at the seam nor compared, so the pictures agree.
+        Assert.Equal(new AndroidPictureSeam(2, 2, 850, 1100, 500, 0), picture.Seams[1]);
+        Assert.Equal(0, picture.Unseen);
+        var feed = Single(stitch, "Feed");
+        Assert.Equal((AndroidStitchedRole.Overlay, new AndroidNodeBounds(0, 100, 300, 150), 1), (feed.Role, feed.Bounds, feed.Segment));
+        Assert.Equal((AndroidStitchedRole.Overlay, new AndroidNodeBounds(0, 1100, 300, 1150)), (Single(stitch, "Newest").Role, Single(stitch, "Newest").Bounds));
+        var lines = stitch.Lines();
+        Assert.Contains(", 2 nodes outside it drawn over its box, as an app's bars over a list are, such as \"Feed\", \"Newest\", kept once " +
+            "as the first segment showed them, at their place where they lie nearer the container's start and after the content where " +
+            "nearer its end,", lines.Single(line => line.StartsWith("The stitched tree holds ", StringComparison.Ordinal)));
+        Assert.Contains("Where nodes outside the container were drawn over its box, each segment's picture was left out under them, so they " +
+            "are neither repeated at each seam nor compared, and they are drawn once from the first segment's picture, where the stitched " +
+            "tree places them (measurement from the pictures, placed by the trees).", lines);
+    }
+
+    [Fact]
+    public void ANodeOverAllOfTheListsBoxHoldsTheScreensPartsAndOnlyWhatItHoldsIsLeftOut()
+    {
+        var items = Items(11, start: 0);
+        AndroidTreeNode[] Held(AndroidTreeNode[] nodes) =>
+        [
+            .. nodes,
+            Node(nodes.Length, 0, new(0, 0, 300, 1000)) with { ClassName = "android.widget.FrameLayout" },
+            Node(nodes.Length + 1, nodes.Length, new(200, 800, 280, 880)) with { ClassName = "android.widget.ImageButton", ContentDescription = "Add" },
+        ];
+        AndroidLivePreviewFrame Floating(ulong sequence, int offset) => Paint(sequence, 300, 1000, (x, y) =>
+            x >= 200 && x < 280 && y >= 800 && y < 880 ? TopBar : Colour(y, offset));
+
+        var stitch = Build(Piece(1, Held(Screen(0, "Ready", items)), Floating(1, 0)), Piece(2, Held(Screen(250, "Ready", items)), Floating(2, 250)));
+
+        var picture = stitch.Picture!;
+        Assert.Equal(AndroidStitchedRole.Overlay, stitch.Nodes.Single(node => node.Node.ContentDescription == "Add").Role);
+        Assert.DoesNotContain(stitch.Nodes, node => node.Node.ClassName == "android.widget.FrameLayout" && node.Role == AndroidStitchedRole.Overlay);
+        Assert.Equal(Content(400), Pixel(picture, 100, 500));
+        // Beside the button the content is drawn and compared; under it the second segment shows the content.
+        Assert.Equal(Content(740), Pixel(picture, 240, 840));
+        Assert.Equal(TopBar, Pixel(picture, 240, 1090));
+        Assert.Equal(0, picture.Seams[1].Differing);
+    }
+
+    [Fact]
+    public void ANodeInAnotherWindowOrNotShownIsNotLeftOut()
+    {
+        var items = Items(11, start: 0);
+        AndroidTreeNode[] Other(AndroidTreeNode[] nodes) =>
+        [
+            .. nodes,
+            Node(nodes.Length, null, new(0, 850, 300, 900)) with { WindowId = WindowId + 1, ClassName = "android.widget.TextView", Text = "Elsewhere" },
+            Node(nodes.Length + 1, 0, new(0, 850, 300, 900)) with { ClassName = "android.widget.TextView", Text = "Hidden", VisibleToUser = false },
+        ];
+
+        var stitch = Build(Piece(1, Other(Screen(0, "Ready", items)), Picture(1, 0)), Piece(2, Other(Screen(250, "Ready", items)), Picture(2, 250)));
+
+        Assert.DoesNotContain(stitch.Nodes, node => node.Role == AndroidStitchedRole.Overlay);
+        Assert.Equal(AndroidStitchedRole.Fixed, Single(stitch, "Title").Role);
+        Assert.Equal(new AndroidPictureSeam(2, 2, 900, 1150, 550, 0), stitch.Picture!.Seams[1]);
+    }
+
+    [Fact]
+    public void ASidewaysListsBarsAreDrawnOnceAtItsStartAndAfterItsContent()
+    {
+        AndroidTreeNode[] Strip(int offset) =>
+        [
+            Node(0, null, new(0, 0, 1000, 400)),
+            Node(1, 0, new(100, 100, 900, 300)) with { ClassName = "android.widget.HorizontalScrollView", Scrollable = true },
+            Node(2, 0, new(100, 100, 150, 300)) with { ClassName = "android.widget.TextView", Text = "Feed" },
+            Node(3, 0, new(850, 100, 900, 300)) with { ClassName = "android.widget.TextView", Text = "Newest" },
+            .. Enumerable.Range(0, 11).Select(item => (Item: item, Left: 100 + item * 100 - offset))
+                .Where(entry => entry.Left + 100 > 100 && entry.Left < 900)
+                .Select((entry, place) => Node(place + 4, 1, new(Math.Max(100, entry.Left), 100, Math.Min(900, entry.Left + 100), 300)) with
+                {
+                    ClassName = "android.widget.TextView", Text = $"Card {entry.Item}"
+                })
+        ];
+        AndroidLivePreviewFrame Frame(ulong sequence, int offset) => Paint(sequence, 1000, 400, (x, y) =>
+            x < 100 ? Title : x >= 900 ? Tabs : y < 100 || y >= 300 ? Content(x - 100 + offset) : x < 150 ? TopBar : x >= 850 ? BottomBar :
+            Content(x - 100 + offset));
+
+        var stitch = AndroidScreenStitch.Build([Piece(1, Strip(0), Frame(1, 0)), Piece(2, Strip(250), Frame(2, 250))], AndroidScrollAxis.Horizontal);
+
+        var picture = stitch.Picture!;
+        Assert.Equal(TopBar, Pixel(picture, 120, 200));
+        Assert.Equal(Content(770), Pixel(picture, 870, 200));
+        Assert.Equal(BottomBar, Pixel(picture, 1120, 200));
+        Assert.Equal(0, picture.Seams[1].Differing);
+        Assert.Equal(new AndroidNodeBounds(1100, 100, 1150, 300), Single(stitch, "Newest").Bounds);
+    }
+
+    private static readonly (byte, byte, byte) TopBar = (240, 240, 20);
+    private static readonly (byte, byte, byte) BottomBar = (20, 240, 240);
+
+    // Screen with an app's bars drawn over the top and bottom of the list, outside it, as siblings of it.
+    private static AndroidTreeNode[] Barred(AndroidTreeNode[] nodes) =>
+    [
+        .. nodes,
+        Node(nodes.Length, 0, new(0, 100, 300, 150)) with { ClassName = "android.widget.TextView", Text = "Feed", Heading = true },
+        Node(nodes.Length + 1, 0, new(0, 850, 300, 900)) with { ClassName = "android.widget.Button", Text = "Newest" },
+    ];
+
+    // The picture of Barred at the offset given: the bars over the list's top and bottom.
+    private static AndroidLivePreviewFrame BarredPicture(ulong sequence, int offset) => Paint(sequence, 300, 1000, (x, y) =>
+        y >= 100 && y < 150 ? TopBar : y >= 850 && y < 900 ? BottomBar : Colour(y, offset));
+
+    private static (byte, byte, byte) Colour(int y, int offset) =>
+        y < 100 ? Title : y < 900 ? Content(y - 100 + offset) : y < 950 ? Status("Ready") : Tabs;
 
     private static readonly (byte, byte, byte) Title = (200, 10, 10);
     private static readonly (byte, byte, byte) Tabs = (10, 10, 200);

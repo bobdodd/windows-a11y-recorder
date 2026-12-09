@@ -264,7 +264,10 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(Enumerable.Range(1, 30).Select(item => $"Item {item}"), content.Select(node => node.Node.Text));
         Assert.Equal(Enumerable.Range(0, 30).Select(item => new AndroidNodeBounds(0, 60 + item * 50, 300, 110 + item * 50)),
             content.Select(node => node.Bounds));
-        Assert.Equal(["Products", "Compare"], stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Fixed).Select(node => node.Node.Text));
+        Assert.Equal(["Products"], stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Fixed).Select(node => node.Node.Text));
+        // The button over the list's bottom edge is drawn over it, so it is kept once, after the content.
+        var compare = stitch.Nodes.Single(node => node.Node.Text == "Compare");
+        Assert.Equal((AndroidStitchedRole.Overlay, new AndroidNodeBounds(100, 320 + 1120, 200, 470 + 1120)), (compare.Role, compare.Bounds));
         var frame = stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Frame).Select(node => node.Bounds).ToArray();
         Assert.Contains(new AndroidNodeBounds(0, 60, 300, 440 + 1120), frame);
         var lines = stitch.Lines();
@@ -272,8 +275,9 @@ public sealed partial class AndroidInteractionExplorationTests
             "before (observation from the tree); Android's scroll events gave the same distance, 253 pixels (observation from the events).",
             lines[1]);
         var tree = lines.Single(line => line.StartsWith("The stitched tree holds ", StringComparison.Ordinal));
-        Assert.Contains("30 nodes in the container's content, 2 nodes outside it that stayed where they were in every segment and are kept " +
-            "once, such as \"Products\", \"Compare\"", tree);
+        Assert.Contains("30 nodes in the container's content, 1 node outside it that stayed where they were in every segment and are kept " +
+            "once, such as \"Products\"", tree);
+        Assert.Contains("1 node outside it drawn over its box, as an app's bars over a list are, such as \"Compare\"", tree);
         // The pictures are joined at the same offsets: each item's shade at its place down the stitched picture.
         var picture = Assert.IsType<AndroidStitchedPicture>(stitch.Picture);
         Assert.Equal((300, 500 + 1120), (picture.Width, picture.Height));

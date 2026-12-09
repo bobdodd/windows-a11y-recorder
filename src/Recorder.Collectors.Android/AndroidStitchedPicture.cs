@@ -19,9 +19,12 @@ public sealed record AndroidPictureSeam(int Segment, ulong? Frame, int? From, in
 /// The placed segments' pictures joined into one picture of the stitched screen, at the phone's pixels: the first
 /// segment's screen with the container's content laid out at full length. Everything outside the container comes from
 /// the first segment, with what lies below or right of it moved on by the stitched length. Each segment's band of the
-/// screen across the container's span is drawn at its offset where no earlier segment drew, so an overlap is drawn
-/// once, from the earlier segment, and is compared with the later one. Sticky nodes are drawn only from the first
-/// segment. Lines that no segment drew are mid grey.
+/// screen across the container's span is drawn at its offset, point by point, where no earlier segment drew, so an
+/// overlap is drawn once, from the earlier segment, and is compared with the later one. Sticky nodes are drawn only from
+/// the first segment. Nodes drawn over the container's box, as an app's bars over a list are, are left out of every
+/// segment, so what they hide comes from a segment that showed it clear, and are drawn once from the first segment,
+/// over the content: at their place when they lie nearer the container's start, moved on by the stitched length when
+/// nearer its end. Points that no segment drew are mid grey.
 /// </summary>
 /// <remarks><paramref name="Sideways"/> is true when the container scrolls across, so the picture is stitched along its width.</remarks>
 public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemory<byte> Rgb, bool Sideways, int ScreenLength,
@@ -61,9 +64,12 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
         return new(0, width, height, pixels);
     }
 
-    /// <summary>One segment for joining: its number, picture, the container's bounds on its screen, its offset, and its sticky nodes.</summary>
+    /// <summary>
+    /// One segment for joining: its number, picture, the container's bounds on its screen, its offset, its sticky nodes,
+    /// and the nodes drawn over the container's box on its screen.
+    /// </summary>
     internal sealed record Source(int Number, AndroidLivePreviewFrame? Frame, AndroidNodeBounds Container, int Offset,
-        IReadOnlyList<AndroidNodeBounds> Sticky);
+        IReadOnlyList<AndroidNodeBounds> Sticky, IReadOnlyList<AndroidNodeBounds> Overlays);
 
     /// <summary>
     /// Joins the segments' pictures, the first segment's first. Null when the first segment has no picture: the
@@ -83,16 +89,15 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
         var canvas = new byte[(long)width * height * 3 is var size && size <= int.MaxValue ? (int)size :
             throw new InvalidOperationException("The stitched picture is too large to hold.")];
         Array.Fill(canvas, Grey);
-        var written = new bool[length];
+        // Which points of the stitched picture have been drawn, line by line along the way the container scrolls.
+        var drawn = new bool[(long)length * breadth];
         var (start, end) = Span(sources[0].Container, first, across);
         // Outside the container, from the first segment: before it in place, after it moved on by the stitched length.
         for (var line = 0; line < screenLength; line++)
         {
             if (line < start || line >= end)
             {
-                var at = line < start ? line : line + extra;
-                Copy(first, line, canvas, width, at, across, []);
-                written[at] = true;
+                Draw(first, line, canvas, width, line < start ? line : line + extra, across, [], drawn, breadth);
             }
         }
         var seams = new List<AndroidPictureSeam>();
@@ -106,6 +111,7 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
             var (from, to) = Span(source.Container, frame, across);
             int? drewFrom = null, drewTo = null;
             var (overlap, compared, differing) = (0, 0L, 0L);
+            AndroidNodeBounds[] left = [.. source.Sticky, .. source.Overlays];
             for (var line = from; line < to; line++)
             {
                 var at = line + source.Offset;
@@ -114,22 +120,42 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
                 {
                     continue;
                 }
-                var skip = Excluded(source.Sticky, line, across);
-                if (written[at])
+                var skip = Excluded(left, line, across);
+                var (drew, landed, points, differ) = Lay(frame, line, canvas, width, at, across, skip, drawn, breadth);
+                if (landed)
                 {
                     overlap++;
-                    var (points, differ) = Compare(frame, line, canvas, width, at, across, skip);
                     (compared, differing) = (compared + points, differing + differ);
-                    continue;
                 }
-                Copy(frame, line, canvas, width, at, across, skip);
-                written[at] = true;
-                drewFrom ??= at;
-                drewTo = at + 1;
+                if (drew)
+                {
+                    drewFrom ??= at;
+                    drewTo = at + 1;
+                }
             }
             seams.Add(new(source.Number, frame.Sequence, drewFrom, drewTo, overlap, compared > 0 ? (double)differing / compared : null));
         }
-        return new(width, height, canvas, across, screenLength, seams, written.Count(line => !line));
+        // The nodes drawn over the container, once, from the first segment's picture, over the content.
+        var container = sources[0].Container;
+        foreach (var box in sources[0].Overlays)
+        {
+            var shift = AndroidScreenStitch.Leading(box, container, across) ? 0 : extra;
+            var (boxStart, boxEnd) = across ? (box.Left, box.Right) : (box.Top, box.Bottom);
+            var cover = new[] { across ? (box.Top, box.Bottom) : (box.Left, box.Right) };
+            for (var line = Math.Max(start, boxStart); line < Math.Min(end, boxEnd); line++)
+            {
+                Paint(first, line, canvas, width, line + shift, across, cover, drawn, breadth);
+            }
+        }
+        var unseen = 0;
+        for (var line = 0; line < length; line++)
+        {
+            if (Array.IndexOf(drawn, true, (int)((long)line * breadth), breadth) < 0)
+            {
+                unseen++;
+            }
+        }
+        return new(width, height, canvas, across, screenLength, seams, unseen);
     }
 
     private static bool Whole(AndroidLivePreviewFrame frame) =>
@@ -140,9 +166,9 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
         (Math.Clamp(container.Left, 0, frame.Width), Math.Clamp(container.Right, 0, frame.Width)) :
         (Math.Clamp(container.Top, 0, frame.Height), Math.Clamp(container.Bottom, 0, frame.Height));
 
-    // The spans across a line that sticky nodes cover on the screen.
-    private static (int From, int To)[] Excluded(IReadOnlyList<AndroidNodeBounds> sticky, int line, bool across) =>
-        [.. sticky.Where(box => across ? box.Left <= line && line < box.Right : box.Top <= line && line < box.Bottom)
+    // The spans across a line that the nodes left out cover on the screen.
+    private static (int From, int To)[] Excluded(IReadOnlyList<AndroidNodeBounds> left, int line, bool across) =>
+        [.. left.Where(box => across ? box.Left <= line && line < box.Right : box.Top <= line && line < box.Bottom)
             .Select(box => across ? (box.Top, box.Bottom) : (box.Left, box.Right))];
 
     private static int Index(int width, int along, int breadth, bool across) =>
@@ -160,48 +186,79 @@ public sealed record AndroidStitchedPicture(int Width, int Height, ReadOnlyMemor
         return false;
     }
 
-    private static void Copy(AndroidLivePreviewFrame frame, int line, byte[] canvas, int width, int at, bool across, (int From, int To)[] skip)
+    private static void Set(ReadOnlySpan<byte> source, int from, byte[] canvas, int to)
+    {
+        canvas[to] = source[from];
+        canvas[to + 1] = source[from + 1];
+        canvas[to + 2] = source[from + 2];
+    }
+
+    // Draws every point of a line, as the parts outside the container are.
+    private static void Draw(AndroidLivePreviewFrame frame, int line, byte[] canvas, int width, int at, bool across, (int From, int To)[] skip,
+        bool[] drawn, int breadth)
     {
         var source = frame.Rgb.Span;
-        var breadth = across ? frame.Height : frame.Width;
-        if (!across && skip.Length == 0)
-        {
-            source.Slice(line * frame.Width * 3, frame.Width * 3).CopyTo(canvas.AsSpan(at * width * 3, frame.Width * 3));
-            return;
-        }
         for (var point = 0; point < breadth; point++)
         {
-            if (Skipped(skip, point))
+            if (!Skipped(skip, point))
             {
-                continue;
+                Set(source, Index(frame.Width, line, point, across), canvas, Index(width, at, point, across));
+                drawn[(long)at * breadth + point] = true;
             }
-            var (from, to) = (Index(frame.Width, line, point, across), Index(width, at, point, across));
-            canvas[to] = source[from];
-            canvas[to + 1] = source[from + 1];
-            canvas[to + 2] = source[from + 2];
         }
     }
 
-    // Points of a line compared with what was drawn there, and how many differ, by the rule mapping uses for pictures.
-    private static (long Points, long Differ) Compare(AndroidLivePreviewFrame frame, int line, byte[] canvas, int width, int at, bool across,
-        (int From, int To)[] skip)
+    // Draws the points of a line inside the spans given, over whatever was drawn there.
+    private static void Paint(AndroidLivePreviewFrame frame, int line, byte[] canvas, int width, int at, bool across, (int From, int To)[] spans,
+        bool[] drawn, int breadth)
     {
         var source = frame.Rgb.Span;
-        var breadth = across ? frame.Height : frame.Width;
-        var (points, differ) = (0L, 0L);
+        foreach (var (from, to) in spans)
+        {
+            for (var point = Math.Max(0, from); point < Math.Min(breadth, to); point++)
+            {
+                Set(source, Index(frame.Width, line, point, across), canvas, Index(width, at, point, across));
+                drawn[(long)at * breadth + point] = true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Lays a line of a segment's content at its place: each point not left out is drawn where no segment drew before, and
+    /// compared, by the rule mapping uses for pictures, where one did. <c>Landed</c> is whether any point of the line,
+    /// left out or not, fell where a segment had drawn already.
+    /// </summary>
+    private static (bool Drew, bool Landed, long Points, long Differ) Lay(AndroidLivePreviewFrame frame, int line, byte[] canvas, int width,
+        int at, bool across, (int From, int To)[] skip, bool[] drawn, int breadth)
+    {
+        var source = frame.Rgb.Span;
+        var (drew, landed, points, differ) = (false, false, 0L, 0L);
         for (var point = 0; point < breadth; point++)
         {
+            var place = (long)at * breadth + point;
+            if (drawn[place])
+            {
+                landed = true;
+                if (Skipped(skip, point))
+                {
+                    continue;
+                }
+                var (from, to) = (Index(frame.Width, line, point, across), Index(width, at, point, across));
+                points++;
+                if (Math.Abs(source[from] - canvas[to]) + Math.Abs(source[from + 1] - canvas[to + 1]) + Math.Abs(source[from + 2] - canvas[to + 2]) >= 30)
+                {
+                    differ++;
+                }
+                continue;
+            }
             if (Skipped(skip, point))
             {
                 continue;
             }
-            var (from, to) = (Index(frame.Width, line, point, across), Index(width, at, point, across));
-            points++;
-            if (Math.Abs(source[from] - canvas[to]) + Math.Abs(source[from + 1] - canvas[to + 1]) + Math.Abs(source[from + 2] - canvas[to + 2]) >= 30)
-            {
-                differ++;
-            }
+            Set(source, Index(frame.Width, line, point, across), canvas, Index(width, at, point, across));
+            drawn[place] = true;
+            drew = true;
         }
-        return (points, differ);
+        return (drew, landed, points, differ);
     }
 }
