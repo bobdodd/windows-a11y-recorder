@@ -19,20 +19,28 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.NotNull(map);
         Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
-        // 30 items of 50 pixels in a 380 pixel box: offsets 0, 380, 760 and the end at 1120.
-        Assert.Equal(4, map.Segments.Count);
+        // 30 items of 50 pixels in a 380 pixel box, stepped by measured drags of two thirds of it that keep the last item
+        // whole in view: offsets 0, 253, 503, 753, 1003 and the end at 1120.
+        Assert.Equal(6, map.Segments.Count);
         Assert.Equal(0, map.Rewound);
         Assert.False(map.NoStart);
         Assert.True(map.BackAtStart);
         Assert.Equal(0, list.Offset);
         Assert.Contains("Item 1", Texts(current));
-        // At the top and at the end, Android refuses the action and the slow drag is tried and does not move.
-        Assert.Equal(2, list.Drags.Count);
+        // Forward, measured drags; at the end the drag moves nothing, and Android refuses the scroll action tried after it,
+        // with no second drag. At the top, Android refuses the action and the slow drag is tried and does not move.
+        Assert.Equal((7, 5), (list.Drags.Count, list.Actions));
+        Assert.Equal([-253, -250, -250, -250, -117], map.Steps.Where(step => step.Purpose == "forward" && step.Moved).Select(step => step.ShiftY));
+        Assert.All(map.Steps.Where(step => step.Purpose == "forward" && step.Moved), step => Assert.StartsWith("measured slow drag up ", step.Method));
+        var last = map.Steps.Where(step => step.Purpose == "forward").TakeLast(2).ToArray();
+        Assert.Equal(("measured slow drag up 233 pixels, so the last item whole in view stays in view whole", AndroidScrollOutcome.AcceptedNotMoved),
+            (last[0].Method, last[0].Outcome));
+        Assert.Equal(("scroll action forward", AndroidScrollOutcome.Refused), (last[1].Method, last[1].Outcome));
         Assert.All(map.Steps.Where(step => step.Method.StartsWith("slow drag", StringComparison.Ordinal)),
             step => Assert.Equal(AndroidScrollOutcome.AcceptedNotMoved, step.Outcome));
-        Assert.Equal(3, map.Steps.Count(step => step.Purpose == "forward" && step.Moved));
+        Assert.Equal(5, map.Steps.Count(step => step.Purpose == "forward" && step.Moved));
         Assert.Equal(3, map.Steps.Count(step => step.Purpose == "back to the start" && step.Moved));
-        Assert.Contains("Mapped in 4 segments", map.Summary);
+        Assert.Contains("Mapped in 6 segments", map.Summary);
         Assert.Contains("Mapping input is setup for testing, not test evidence.", map.Summary);
         Assert.Contains(map.Lines(), line => line.Contains("Android refused the action.", StringComparison.Ordinal));
     }
@@ -48,19 +56,99 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
         Assert.True(map.BackAtStart);
         Assert.Equal(0, list.Offset);
-        Assert.Contains(map.Steps, step => step.Method == "scroll action forward" && step.Outcome == AndroidScrollOutcome.AcceptedNotMoved);
-        Assert.Contains(map.Steps, step => step.Method == "slow drag up" && step.Outcome == AndroidScrollOutcome.Scrolled);
+        // Forward, mapping steps by measured drags, which move it; back, the action moves nothing and the slow drag follows.
+        Assert.All(map.Steps.Where(step => step.Purpose == "forward" && step.Moved),
+            step => Assert.StartsWith("measured slow drag up ", step.Method, StringComparison.Ordinal));
+        Assert.Contains(map.Steps, step => step.Method == "scroll action backward" && step.Outcome == AndroidScrollOutcome.AcceptedNotMoved);
         Assert.Contains(map.Steps, step => step.Method == "slow drag down" && step.Outcome == AndroidScrollOutcome.Scrolled);
-        // The drag up moves the content up, and the drag down moves it down.
-        Assert.Contains(map.Lines(), line => line.Contains("slow drag up.", StringComparison.Ordinal) &&
-            line.Contains("matched items shifted 190 pixels up.", StringComparison.Ordinal));
+        // The drag down moves the content down.
         Assert.Contains(map.Lines(), line => line.Contains("slow drag down.", StringComparison.Ordinal) &&
             line.Contains("matched items shifted 190 pixels down.", StringComparison.Ordinal));
         Assert.DoesNotContain(map.Lines(), line => line.Contains("-", StringComparison.Ordinal));
-        // The drag runs from three quarters to one quarter of the box, beside the button that sits in the middle.
-        var (from, to) = list.Drags.First(drag => drag.From.Y > drag.To.Y);
-        Assert.Equal((345, 155), (from.Y, to.Y));
+        // The slow drag runs from one quarter to three quarters of the box, beside the button that sits in the middle.
+        var (from, to) = list.Drags.First(drag => drag.From.Y < drag.To.Y && drag.To.Y - drag.From.Y == 190);
+        Assert.Equal((155, 345), (from.Y, to.Y));
         Assert.NotEqual(150, from.X);
+        // The measured drag forward runs from an eighth of the box in from its bottom, two thirds of its length.
+        var (up, upTo) = list.Drags.First(drag => drag.From.Y > drag.To.Y);
+        Assert.Equal((393, 140), (up.Y, upTo.Y));
+        Assert.NotEqual(150, up.X);
+    }
+
+    /// <summary>
+    /// A list that takes no drags: the first measured drag forward moves nothing, and the scroll action is sent after it,
+    /// with no second drag. As the action moved it, the rest of the list is mapped by the actions, a whole page at a time.
+    /// </summary>
+    [Fact]
+    public async Task WhereTheMeasuredDragMovesNothingTheScrollActionStepsTheList()
+    {
+        var list = new ScrollingList(items: 30) { Draggable = false };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.Equal(4, map.Segments.Count);
+        var forward = map.Steps.Where(step => step.Purpose == "forward").ToArray();
+        Assert.StartsWith("measured slow drag up 253 pixels", forward[0].Method, StringComparison.Ordinal);
+        Assert.False(forward[0].Moved);
+        Assert.Equal(["scroll action forward"], forward.Skip(1).Select(step => step.Method).Distinct());
+        Assert.Equal(3, forward.Count(step => step.Moved));
+        Assert.DoesNotContain(map.Steps, step => step.Method == "slow drag up");
+    }
+
+    /// <summary>
+    /// With TalkBack's touch exploration on, a slow drag is not sent: once one was not, no measured drag is tried, and
+    /// mapping steps the list by the scroll action. Seen part way down, the list is first scrolled back to its start by the
+    /// action, whose refusal there sends a slow drag, which the phone does not send.
+    /// </summary>
+    [Fact]
+    public async Task OnceADragWasNotSentNoMeasuredDragIsTried()
+    {
+        var list = new ScrollingList(items: 30) { Offset = 760, TouchExploration = true };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        Assert.Contains(map.Steps, step => step.Purpose == "to the start" && step.Method == "slow drag down" && step.Answer != "dispatched");
+        Assert.DoesNotContain(map.Steps, step => step.Method.StartsWith("measured slow drag", StringComparison.Ordinal));
+        Assert.Equal(3, map.Steps.Count(step => step.Purpose == "forward" && step.Moved));
+    }
+
+    /// <summary>
+    /// A measured drag that the phone does not send: mapping steps the list by the scroll action from then on, with no
+    /// other drag tried.
+    /// </summary>
+    [Fact]
+    public async Task AMeasuredDragNotSentIsNotTriedAgain()
+    {
+        var list = new ScrollingList(items: 30) { Before = (list, count) => list.TouchExploration = count >= 2 };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
+        var measured = Assert.Single(map.Steps, step => step.Method.StartsWith("measured slow drag", StringComparison.Ordinal));
+        Assert.NotEqual("dispatched", measured.Answer);
+        Assert.Equal(3, map.Steps.Count(step => step.Purpose == "forward" && step.Moved));
+    }
+
+    /// <summary>A list that took no drags in one mapping is tried with a measured drag again in the next.</summary>
+    [Fact]
+    public async Task EachMappingTriesTheMeasuredDragAfresh()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { Draggable = false };
+        var service = list.Build();
+        await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        list.Draggable = true;
+
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+
+        var forward = map!.Steps.First(step => step.Purpose == "forward");
+        Assert.StartsWith("measured slow drag up 253 pixels", forward.Method, StringComparison.Ordinal);
+        Assert.True(forward.Moved);
     }
 
     [Fact]
@@ -156,19 +244,19 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
-    /// A list of 30 items stepped 300 pixels at a time, so each step leaves items in view whole on both sides: each
+    /// A list of 30 items stepped by measured drags, so each step leaves an item in view whole on both sides: each
     /// segment is placed by their shift, and the stitched tree holds every item once at its place down the content,
     /// with the heading and the button over the list kept once as fixed, and the list grown by the content's length.
     /// </summary>
     [Fact]
     public async Task SegmentsAreStitchedByTheShiftOfItemsMatchedAcrossTheSteps()
     {
-        var list = new ScrollingList(items: 30) { ActionStep = 300, ScrollEvents = true, ScrollDeltas = delta => delta };
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, ScrollDeltas = delta => delta };
 
         var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
 
         var stitch = Assert.IsType<AndroidScreenStitch>(map?.Stitch);
-        Assert.Equal([0, 300, 600, 900, 1120], stitch.Segments.Select(segment => segment.OffsetY!.Value));
+        Assert.Equal([0, 253, 503, 753, 1003, 1120], stitch.Segments.Select(segment => segment.OffsetY!.Value));
         Assert.Equal(AndroidSegmentPlacing.Start, stitch.Segments[0].PlacedBy);
         Assert.All(stitch.Segments.Skip(1), segment => Assert.Equal(AndroidSegmentPlacing.Items, segment.PlacedBy));
         Assert.Equal(1120, stitch.Extra);
@@ -180,8 +268,8 @@ public sealed partial class AndroidInteractionExplorationTests
         var frame = stitch.Nodes.Where(node => node.Role == AndroidStitchedRole.Frame).Select(node => node.Bounds).ToArray();
         Assert.Contains(new AndroidNodeBounds(0, 60, 300, 440 + 1120), frame);
         var lines = stitch.Lines();
-        Assert.Equal("Segment 2 is placed 300 pixels down the content by the shift of 1 item matched across the steps from the segment " +
-            "before (observation from the tree); Android's scroll events gave the same distance, 300 pixels (observation from the events).",
+        Assert.Equal("Segment 2 is placed 253 pixels down the content by the shift of 1 item matched across the steps from the segment " +
+            "before (observation from the tree); Android's scroll events gave the same distance, 253 pixels (observation from the events).",
             lines[1]);
         var tree = lines.Single(line => line.StartsWith("The stitched tree holds ", StringComparison.Ordinal));
         Assert.Contains("30 nodes in the container's content, 2 nodes outside it that stayed where they were in every segment and are kept " +
@@ -199,11 +287,6 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(0, picture.Unseen);
     }
 
-    /// <summary>
-    /// The list stepped a whole page at a time, so no item is in view whole on both sides of a step: with Android's scroll
-    /// distances, each segment is placed by them, as inference; without them, the second is not placed, nor any after it,
-    /// and only the first segment's nodes are in the stitched tree.
-    /// </summary>
     [Fact]
     public async Task AScreenWhoseLayoutChangedAfterItScrolledIsNotStitched()
     {
@@ -219,12 +302,18 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Null(map.Stitch);
     }
 
+    /// <summary>
+    /// With no drags, the list is stepped a whole page at a time by the scroll action, so no item is in view whole on both
+    /// sides of a step: with Android's scroll distances, each segment is placed by them, as inference; without them, the
+    /// second is not placed, nor any after it, and only the first segment's nodes are in the stitched tree.
+    /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task WithNoItemMatchedASegmentIsPlacedByAndroidsScrollDistanceOrNotAtAll(bool distances)
     {
-        var list = new ScrollingList(items: 30) { ScrollEvents = true, ScrollDeltas = distances ? delta => delta : delta => -1 };
+        // With TalkBack's touch exploration on, no drag is sent, and the scroll action steps the list a whole page at a time.
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, ScrollDeltas = distances ? delta => delta : delta => -1, TouchExploration = true };
 
         var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
 
@@ -252,16 +341,16 @@ public sealed partial class AndroidInteractionExplorationTests
     [Fact]
     public async Task AListWhoseLabelsRepeatOnOneScreenIsMeasuredByItsItemPositionsAndMappedBackToItsTrueStart()
     {
-        // Five labels come round every 250 pixels and a scroll action moves 300, so a label unique on each side of the
-        // step is two different items 250 pixels apart; Android's item positions say which item is which.
-        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true, ActionStep = 300 };
+        // Five labels come round every 250 pixels and the measured drag forward moves 253, so a label unique on each side of
+        // the step is two different items 250 pixels apart; Android's item positions say which item is which.
+        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, Rows = true };
 
         var (map, current) = await list.MapAsync(TestContext.Current.CancellationToken);
 
         Assert.NotNull(map);
         var forward = Assert.Single(map.Steps, step => step.Purpose == "forward");
-        Assert.Equal((0, -300, true), (forward.ShiftX, forward.ShiftY, forward.ByPosition));
-        Assert.Contains(map.Lines(), line => line.Contains("1 item matched by Android's item positions shifted 300 pixels up.",
+        Assert.Equal((0, -253, true), (forward.ShiftX, forward.ShiftY, forward.ByPosition));
+        Assert.Contains(map.Lines(), line => line.Contains("1 item matched by Android's item positions shifted 253 pixels up.",
             StringComparison.Ordinal));
         // The drags back to the start are measured by the positions too.
         Assert.Contains(map.Steps, step => step.Method.Contains("drag", StringComparison.Ordinal));
@@ -282,7 +371,7 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
         Assert.Equal(2, map.Rewound);
         Assert.False(map.NoStart);
-        Assert.Equal(4, map.Segments.Count);
+        Assert.Equal(6, map.Segments.Count);
         Assert.True(map.BackAtStart);
         Assert.Equal(0, list.Offset);
         Assert.Contains("Item 1", Texts(current));
@@ -299,11 +388,11 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.NotNull(map);
         // Its child position changed after the first step forward; it is found again by what it is, not lost.
         Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
-        Assert.Equal(4, map.Segments.Count);
+        Assert.Equal(6, map.Segments.Count);
         Assert.True(map.BackAtStart);
         Assert.Equal(0, list.Offset);
         Assert.Contains("Item 1", Texts(current));
-        Assert.Equal(3, map.Steps.Count(step => step.Purpose == "forward" && step.Moved));
+        Assert.Equal(5, map.Steps.Count(step => step.Purpose == "forward" && step.Moved));
         Assert.DoesNotContain(map.Lines(), line => line.Contains("Nothing was seen to move", StringComparison.Ordinal) &&
             line.Contains("scroll action", StringComparison.Ordinal) && !line.Contains("refused", StringComparison.Ordinal));
     }
@@ -331,7 +420,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.NotNull(map);
         Assert.Equal(AndroidMapEnd.LeftScreen, map.End);
         Assert.Contains("another app came to the front", map.Summary);
-        Assert.Equal(3, list.Actions);
+        // The step back and the slow drag after it, then two measured drags forward, the second of them before the other app
+        // came: no input after it.
+        Assert.Equal((1, 3), (list.Actions, list.Drags.Count));
     }
 
     [Fact]
@@ -343,7 +434,7 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.NotNull(map);
         Assert.Equal(AndroidMapEnd.PhysicalInput, map.End);
-        Assert.Equal(3, list.Actions);
+        Assert.Equal((1, 3), (list.Actions, list.Drags.Count));
     }
 
     [Fact]
@@ -636,8 +727,11 @@ public sealed partial class AndroidInteractionExplorationTests
 
         string[] Tabs(int row) => [.. report.Findings.Single(finding => finding.Item.NodeIndex == rows[row].Index).Tab
             .Where(line => line.Contains(" on Tab ", StringComparison.Ordinal))];
-        Assert.True(tabs > 13, report.Tab);
-        // Item 2 shows on rows 1 and 6, Item 1 on rows 0 and 5; Item 4 only on row 3, and again on rows 8 and 13.
+        // Mapping stepped five rows and three pixels and came round at row 12, so Tab 13 ends the pass.
+        Assert.Equal(13, tabs);
+        Assert.Contains("Tab 13 moved input focus to Item 4", report.Tab);
+        Assert.Contains("which mapping never reached", report.Tab);
+        // Item 2 shows on rows 1 and 6, Item 1 on rows 0 and 5; Item 4 only on row 3, and again on row 8.
         Assert.StartsWith("Matched Android node reached on Tab 1; ", Assert.Single(Tabs(1)));
         Assert.StartsWith("Matched Android node reached on Tab 6; ", Assert.Single(Tabs(6)));
         Assert.StartsWith("Matched Android node reached on Tab 5; ", Assert.Single(Tabs(5)));
@@ -722,7 +816,8 @@ public sealed partial class AndroidInteractionExplorationTests
 
         string[] Lefts(int row) => [.. report.Findings.Single(finding => finding.Item.NodeIndex == rows[row].Index).Swipe
             .Where(line => line.Contains(" (left); ", StringComparison.Ordinal))];
-        Assert.True(last > 12, report.Swipe);
+        // Mapping stepped five rows and three pixels and came round at row 12, where the right swipes end.
+        Assert.Equal(12, last);
         Assert.Equal(0, lowest);
         for (var row = 0; row < 6; row++)
         {
@@ -732,14 +827,16 @@ public sealed partial class AndroidInteractionExplorationTests
 
     /// <summary>
     /// An app that numbers the rows it shows: mapping did not trust the positions, so a stop is not credited by them. The
-    /// first key scrolls the list five rows and a pixel, so the row on screen of the item focused, Item 2, is the one Item 2
+    /// first key scrolls the list six rows and a pixel, so the row on screen of the item focused, Item 2, is the one Item 2
     /// had at the start, while the item is another; Item 2 shows twice on the first screen, so its words do not say which.
     /// </summary>
     [Fact]
     public async Task ItemPositionsMappingDidNotTrustDoNotCreditStops()
     {
         var token = TestContext.Current.CancellationToken;
-        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, PositionsOnScreen = true, Rows = true };
+        // Six labels, so the labels do not come round in the five rows a measured drag steps the list: each row on screen
+        // shows other words after a step, which shows the positions do not follow the items.
+        var list = new ScrollingList(items: 1_000_000, labels: 6) { ItemPositions = true, PositionsOnScreen = true, Rows = true };
         var service = list.Build();
         var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
         Assert.Empty(map!.MappedPlaces);
@@ -750,9 +847,9 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 if (tabs++ == 0)
                 {
-                    list.Move(251);
+                    list.Move(301);
                 }
-                list.FocusOn(5 + tabs);
+                list.FocusOn(6 + tabs);
             }
         };
         var (plan, rows) = WholeItems(current, list);
@@ -773,7 +870,9 @@ public sealed partial class AndroidInteractionExplorationTests
     public async Task ItemPositionsThatDoNotFollowTheItemsDoNotEndTheTabPass()
     {
         var token = TestContext.Current.CancellationToken;
-        var list = new ScrollingList(items: 1_000_000, labels: 5) { ItemPositions = true, PositionsOnScreen = true, Rows = true };
+        // Six labels, so the labels do not come round in the five rows a measured drag steps the list: each row on screen
+        // shows other words after a step, which shows the positions do not follow the items.
+        var list = new ScrollingList(items: 1_000_000, labels: 6) { ItemPositions = true, PositionsOnScreen = true, Rows = true };
         var service = list.Build();
         var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
         Assert.Empty(map!.MappedPlaces);
@@ -1072,7 +1171,9 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.NotNull(map);
         Assert.Equal(AndroidMapEnd.ReachedEnd, map.End);
-        Assert.Contains(map.List!.Growth, growth => growth.Contains("\"Loading more\", gave way to new items", StringComparison.Ordinal));
+        // A measured step brings the loading row only part way into view: it gives way while the edge cuts it.
+        Assert.Contains(map.List!.Growth, growth => growth.Contains("cut by the container's edge, \"Loading more\", gave way to new items",
+            StringComparison.Ordinal));
         Assert.Contains(map.List.Lines(), line => line.Contains("no model question was available in this run", StringComparison.Ordinal));
         Assert.True(map.BackAtStart);
         Assert.Equal(0, list.Offset);
@@ -1090,8 +1191,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Empty(list.Questions);
         Assert.Empty(map.List!.Growth);
         Assert.Equal(1, map.List.Kinds);
-        Assert.Equal(3, map.List.SameKindSteps);
-        Assert.Contains(map.List.Lines(), line => line.Contains("3 steps brought only more items of kinds mapped already", StringComparison.Ordinal));
+        Assert.Equal(5, map.List.SameKindSteps);
+        Assert.Contains(map.List.Lines(), line => line.Contains("5 steps brought only more items of kinds mapped already", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1270,6 +1371,51 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.False(watch.Grew);
         Assert.Equal(2, finding.Fresh);
         Assert.Empty(watch.Findings([], null, null).Growth);
+    }
+
+    /// <summary>
+    /// A loading row that the bottom edge cut before a step gave way to new items when, after it, the last whole item is
+    /// still in view, followed by a new item, and no item has the loading row's words; not when an item after the step
+    /// has all its words, as the rest of a cut item coming into view does, nor when the cut item has no words, nor when
+    /// the step took the last whole item out of view, so nothing shows what took the cut item's place.
+    /// </summary>
+    [Theory]
+    [InlineData("Loading more", "Item 13", true, true)]
+    [InlineData("Loading more", "Loading more items", true, false)]
+    [InlineData("Item 13", "Item 13 photo", true, false)]
+    [InlineData(null, "Item 13", true, false)]
+    [InlineData("Loading more", "Item 13", false, false)]
+    public void AnItemCutByTheEdgeGaveWayOnlyWhenNoItemHasItsWords(string? cut, string next, bool lastStays, bool grew)
+    {
+        var box = new AndroidNodeBounds(0, 0, 300, 500);
+        AndroidTreeNode[] Nodes(params (string? Text, int Top, int Bottom)[] rows) =>
+        [
+            Node(0, Viewport),
+            Node(1, box) with
+            {
+                Parent = 0, ClassName = "android.widget.ListView", Scrollable = true,
+                Actions = [new AndroidNodeAction(AndroidScrollContainers.ScrollForwardId, null), new AndroidNodeAction(AndroidScrollContainers.ScrollBackwardId, null)]
+            },
+            .. rows.Select((row, at) => Node(at + 2, new(0, row.Top, 300, row.Bottom)) with
+            {
+                Parent = 1, Text = row.Text, ClassName = "android.widget.TextView"
+            })
+        ];
+        var before = Nodes(("Item 10", 200, 300), ("Item 11", 300, 400), ("Item 12", 400, 480), (cut, 480, 500));
+        var after = lastStays ? Nodes(("Item 11", 0, 100), ("Item 12", 100, 180), (next, 180, 280), ("Item 14", 280, 380)) :
+            Nodes((next, 0, 100), ("Item 14", 100, 200), ("Item 15", 200, 300), ("Item 16", 300, 400));
+        var target = AndroidScrollContainers.TargetOf(before, 1);
+        var watch = new AndroidListWatch();
+        watch.Start(AndroidListWatch.Items(before, target), null);
+
+        watch.Step(AndroidListWatch.Items(after, target), null, [], false, 2);
+
+        Assert.Equal(grew, watch.Grew);
+        if (grew)
+        {
+            Assert.Equal($"on the step to segment 2, the item at the end, cut by the container's edge, \"{cut}\", gave way to new items, " +
+                "as a loading indicator does", Assert.Single(watch.Findings([], null, null).Growth));
+        }
     }
 
     [Fact]
@@ -2266,10 +2412,13 @@ public sealed partial class AndroidInteractionExplorationTests
         internal Func<int, int>? ScrollDeltas { get; init; }
 
         /// <summary>
-        /// When set, once this many scroll actions, either way, have moved the list, each later one sends a content change event from
-        /// the list and no scroll event, as a list moved by its layout does.
+        /// When set, once this many scroll actions or drags, either way, have moved the list, each later one sends a content change
+        /// event from the list and no scroll event, as a list moved by its layout does.
         /// </summary>
         internal int? LayoutAfter { get; init; }
+
+        /// <summary>When false, a drag is sent but does not move the list, as in a list that takes no drags; actions still do.</summary>
+        internal bool Draggable { get; set; } = true;
 
         private int _forwards;
 
@@ -2517,7 +2666,7 @@ public sealed partial class AndroidInteractionExplorationTests
             Drags.Add((from, to));
             _idle = 0;
             _pull = 0;
-            if (Stuck)
+            if (Stuck || !Draggable)
             {
                 return Reply("dispatched");
             }
@@ -2527,8 +2676,12 @@ public sealed partial class AndroidInteractionExplorationTests
             var carried = Math.Abs(travel) > Slop ? Math.Abs(travel) - Slop + past : 0;
             Offset = Math.Clamp(Offset - Math.Sign(travel) * carried, 0, End);
             Show();
+            if (Offset != was && LayoutAfter is { } after && ++_forwards > after)
+            {
+                Rig.Event(AndroidTalkBackSignals.ContentChanged, Node(1, ListBox) with { ClassName = "android.widget.ListView" }, contentChanges: 1);
+            }
             // As Android does, a list that a drag moved sends its scroll event.
-            if (ScrollEvents && Offset != was)
+            else if (ScrollEvents && Offset != was)
             {
                 Scrolled();
             }

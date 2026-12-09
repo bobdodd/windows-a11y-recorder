@@ -8,6 +8,19 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: mapping steps that overlap
+
+- Mapping steps a list forward by measured slow drags, at most two
+  thirds of its length, shortened so the last item in view whole stays
+  in view whole. Each step then leaves an item to place the segments
+  by; Android's own list view moves a whole page for the scroll action.
+  A list that takes no drags is stepped by the action, as before.
+- Once a slow drag is not sent, as with TalkBack's touch exploration
+  on, no measured drag is tried again in that mapping.
+- A loading row that the list's edge cut before a step is reported as
+  giving way to new items when its words are gone after the step and a
+  new item stands after the last whole one.
+
 ### Stage 3: joining a mapped screen's pictures
 
 - The segments' recording frames of a mapped screen are joined into

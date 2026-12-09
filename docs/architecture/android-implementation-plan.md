@@ -1327,6 +1327,11 @@ slice's full test goes into a validation plan,
   bars kept once (`AndroidScreenStitch.cs`), and their pictures are
   joined at the same places and checked where they overlap
   (`AndroidStitchedPicture.cs`).
+  After phone run 190515, mapping steps a list forward by measured slow
+  drags that leave an item in view whole on both sides of each step, so
+  the segments can be placed, with the scroll action for a list that
+  takes no drags, and a loading row the edge cut is seen giving way by
+  its words (`AndroidScreenMapping.cs`, `AndroidEndlessLists.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

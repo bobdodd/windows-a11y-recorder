@@ -1966,6 +1966,94 @@ Slice 6 builds the picture side of step 4, on the placings of slice 5.
   offset, so it is reached only if the container's size changed
   between segments. Not yet tested on a phone.
 
+### As built: slice 7, mapping by measured drags (2026-12-08)
+
+Slice 7 changes how mapping steps a list forward, so that the segments
+overlap and slices 5 and 6 can place and join them.
+
+- **Why.** On run 190515, the fixture's feed was mapped in 3 segments,
+  but only the first was placed. Its second step was the scroll action
+  forward, and no item was in view whole both before and after it;
+  Android's scroll events gave no distance. So segment 2 was not
+  placed, and segment 3 could not be placed after it (observation from
+  the report). Android's own list view moves by a whole page for the
+  action: AbsListView's scroll forward calls `smoothScrollBy` with the
+  list's height less its top and bottom padding
+  ([AOSP AbsListView.java](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/AbsListView.java)),
+  so a step by the action can leave nothing in view on both sides of
+  it.
+- **The measured step.** Each step forward is a slow drag, measured from
+  the tree before it (`Reach`):
+  - It moves the content two thirds of the container's length on
+    screen at most, so the segments' pictures overlap by a third.
+  - It is shortened so the furthest item in view whole lands an eighth
+    of the length in from the edge the content moves to, and so is in
+    view whole on both sides of the step.
+  - An item counts when the movement check could pair it: by Android's
+    item positions where the container's children give them and none
+    repeats, otherwise by words of its own that are unique in the
+    container (`Pairable`). It must be within the container across the
+    way it scrolls and end short of the far end, where the edge would
+    cut it.
+  - An item that would make the step less than a quarter of the length
+    is not kept. Where no item is kept, the step is two thirds of the
+    length, and the step says so.
+  - The drag's time grows with its length: 800 ms for half the length,
+    held between 200 ms and 1200 ms. It starts where the existing
+    measured drags do, an eighth in from the edge, at the place across
+    the container that crosses the fewest controls that respond to a
+    touch.
+- **When a drag does not work.** Where the measured drag moves nothing,
+  the scroll action is sent from the screen as the drag left it, with
+  no second drag. Where the action then moves the content, the list
+  takes no drags, and the rest of that mapping steps it by the action.
+  Where a drag is not sent, as when TalkBack's touch exploration is on,
+  no measured drag is tried again in that mapping. This now holds for
+  the fallback slow drag too, which before did not record that it was
+  not sent. Each mapping tries the measured drag afresh.
+- **Growth seen through a cut row.** Shorter steps often bring a feed's
+  loading row only part way into view, and the rule that a last item
+  "gave way to new items" had left cut items out. A cut item after the
+  last whole one now gave way when, after the step, the last whole item
+  is still in view, followed by a new item, and no item has all the cut
+  item's words. The rest of a cut item coming into view leaves its
+  words all there, with any the edge hid, so it is judged by its words,
+  not its shape, and one with no words is never judged gone. The
+  growth line says the edge cut the item. That the words are the cut
+  item's is inference: Android gives only the parts in view.
+- **Tests that changed with the steps.**
+  - Lists now map in more segments: the 30-item list in 6, not 4.
+  - A list whose labels come round stops sooner, at row 12, not 15,
+    since the first step reaches fewer rows before it brings only words
+    mapped already. The Tab and swipe passes then end where mapping
+    stopped.
+  - The tests of an app that numbers the rows on screen now use six
+    labels. With five, a five-row step brings the same words to each
+    row on screen, and nothing shows that the positions do not follow
+    the items. The whole-page steps had the same blind spot, for steps
+    of a whole number of label cycles.
+  - The tests of segments placed only by Android's scroll distances now
+    run with touch exploration on, so the action steps whole pages.
+  - New tests: the reach rules, a list that takes no drags, a drag not
+    sent at the start and partway, a second mapping, and a cut loading
+    row with its guards. Mutants of the new rules were run against the
+    tests, and two clauses that the quarter-length bound made redundant
+    were removed.
+- **Limits.**
+  - A drag starts on whatever is under the finger, which may be a
+    control, though the start avoids them where it can.
+  - The list must take drags for the steps to overlap; one that takes
+    only the action is stepped a page at a time, as before.
+  - A measured step can stop short of the end of the content, so the
+    end is found, as before, by a step that moves nothing; growth at
+    the end shows through the rules above.
+  - Where an app numbers the rows on screen and its labels come round
+    in a whole number of rows equal to the step, the positions look as
+    if they follow the items. Checking the positions' shift against
+    Android's scroll distance or the pictures would show it; that is
+    not built.
+  - Not yet tested on a phone.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

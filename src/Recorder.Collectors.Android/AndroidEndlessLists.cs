@@ -286,7 +286,7 @@ internal sealed class AndroidListWatch
         Counted(at, rows, scrolls);
         if (GaveWay(all) is { } gone)
         {
-            _growth.Add($"{at}, the item at the end, {Quoted(gone)}, gave way to new items, as a loading indicator does");
+            _growth.Add($"{at}, {Gone(gone)} gave way to new items, as a loading indicator does");
         }
         if (arrivedInPlace)
         {
@@ -324,7 +324,7 @@ internal sealed class AndroidListWatch
             }
             else if (GaveWay(items) is { } gone && whole.Any(item => !_keys.Contains(item.Key) && item.Shape != last.Shape))
             {
-                _growth.Add($"{at}, the item at the end, {Quoted(gone)}, gave way to new items of another kind, as a loading indicator does");
+                _growth.Add($"{at}, {Gone(gone)} gave way to new items of another kind, as a loading indicator does");
             }
         }
         Add(items);
@@ -449,20 +449,40 @@ internal sealed class AndroidListWatch
 
     /// <summary>
     /// The last whole item in view before the step, when after it the item that came just before it is still in view,
-    /// now followed by a new item, whole or cut by the edge, and the last item is gone: it gave way to more items. An
-    /// item cut by the edge before the step is never the last, since the rest of it coming into view is not giving way.
+    /// now followed by a new item, whole or cut by the edge, and the last item is gone: it gave way to more items. Or,
+    /// where an item after the last whole one was in view, which the edge cut, as it cuts a loading indicator a step
+    /// brings only part way into view, that cut item, when after the step the last whole item is still in view, now
+    /// followed by a new item, and no item has all the cut item's words. The rest of a cut item coming into view is not
+    /// giving way: its words then are all still there, with any the edge hid, so the cut item is judged by its words, not
+    /// its shape, which the edge may also have cut, and one with no words is never judged gone. Cut is true for that
+    /// second case.
     /// </summary>
-    private string? GaveWay(IReadOnlyList<AndroidListItem> items)
+    private (string Item, bool Cut)? GaveWay(IReadOnlyList<AndroidListItem> items)
     {
-        if (_view.Count < 2)
+        var after = items.ToList();
+        bool FollowedByNew(AndroidListItem before)
         {
-            return null;
+            var place = after.FindIndex(item => item.Key == before.Key);
+            return place >= 0 && place + 1 < after.Count && !_keys.Contains(after[place + 1].Key);
         }
-        var (previous, last) = (_view[^2], _view[^1]);
-        var place = items.ToList().FindIndex(item => item.Key == previous.Key);
-        return place >= 0 && place + 1 < items.Count && !_keys.Contains(items[place + 1].Key) &&
-            items.All(item => item.Key != last.Key) ? (last.Text.Length > 0 ? last.Text : last.Shape) : null;
+        if (_view.Count >= 2 && FollowedByNew(_view[^2]) && items.All(item => item.Key != _view[^1].Key))
+        {
+            var last = _view[^1];
+            return (last.Text.Length > 0 ? last.Text : last.Shape, false);
+        }
+        if (_view.Count >= 1 && _viewAll.ToList().FindIndex(item => item.Key == _view[^1].Key) is var at and >= 0 &&
+            at + 1 < _viewAll.Count && FollowedByNew(_view[^1]))
+        {
+            var cut = _viewAll[at + 1];
+            var words = cut.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return items.Any(item => words.All(item.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains)) ? null :
+                (cut.Text, true);
+        }
+        return null;
     }
+
+    private static string Gone((string Item, bool Cut) gone) =>
+        gone.Cut ? $"the item at the end, cut by the container's edge, {Quoted(gone.Item)}," : $"the item at the end, {Quoted(gone.Item)},";
 
     private static string Quoted(string text) => $"\"{text}\"";
 

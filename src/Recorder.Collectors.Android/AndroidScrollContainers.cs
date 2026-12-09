@@ -323,6 +323,21 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     }
 
     /// <summary>
+    /// The bounds of the container's items that a step's movement check could pair, as <see cref="Compare"/> does: its own
+    /// children by the positions Android gives them, where they give any and no two give the same one, and otherwise
+    /// the items with words of their own, unique in it. Empty when the container is not found.
+    /// </summary>
+    internal static IReadOnlyList<AndroidNodeBounds> Pairable(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget container)
+    {
+        if (AndroidScrollContainers.Locate(nodes, container, exactBounds: false) is not { } found)
+        {
+            return [];
+        }
+        return Positions(nodes, found) is { Count: > 0 } placed ? [.. placed.Values.Select(node => node.Bounds)] :
+            [.. Items(nodes, found).Values.Select(node => node.Bounds)];
+    }
+
+    /// <summary>
     /// The container's items paired by the row and column Android gives each of them, with how many positions came into
     /// view and how many went, or null when the positions cannot be trusted to follow the items: either side has no item
     /// with a position, two items on one side give the same position, or an item at the same position has other words

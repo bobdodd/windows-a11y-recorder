@@ -472,6 +472,51 @@ public sealed class AndroidScrollContainersTests
         [.. nodes.Select(node => node.Parent == 1 ? node with { CollectionItemInfo = new(rows[node.Index - 2], 1, 0, 1, false, null, null) } : node)];
 
     // A list at 100 to 900 with rows of text 50 pixels tall at the tops given.
+    /// <summary>
+    /// A measured step for a list 800 pixels long: two thirds of it at most, shortened so the furthest item whole in view
+    /// that can still land whole lands an eighth of the length in from the edge the content moves to.
+    /// </summary>
+    [Fact]
+    public void AMeasuredStepLandsTheFurthestItemThatStaysWholeAnEighthInFromTheEdge()
+    {
+        (int, bool) Reach(AndroidTreeNode[] nodes) => AndroidInteractionExploration.Reach(nodes, AndroidScrollContainers.TargetOf(nodes, 1),
+            Page, AndroidScrollAxis.Vertical);
+
+        // The item at 700 lands at 200, an eighth in from the top; the one at 850 meets the bottom, so it is cut, and the one
+        // at 250 would make the step less than a quarter of the length.
+        Assert.Equal((500, true), Reach(List(("Alpha", 250), ("Beta", 500), ("Gamma", 700), ("Delta", 850))));
+        // No step goes further than two thirds of the length.
+        Assert.Equal((533, true), Reach(List(("Alpha", 300), ("Beta", 800))));
+        // With no item that could stay whole, the step is two thirds of the length, and says so.
+        Assert.Equal((533, false), Reach(List(("Alpha", 250), ("Delta", 850))));
+        Assert.Equal((533, false), Reach(List()));
+        // Items with the same words cannot be paired, so they are not kept.
+        Assert.Equal((533, false), Reach(List(("Alpha", 600), ("Alpha", 700))));
+        // A long item that ends short of the bottom is kept and lands whole; one that meets the bottom is cut.
+        var tall = List(("Alpha", 600));
+        tall[2] = tall[2] with { Bounds = new(0, 400, 300, 898) };
+        Assert.Equal((200, true), Reach(tall));
+        tall[2] = tall[2] with { Bounds = new(0, 400, 300, 899) };
+        Assert.Equal((533, false), Reach(tall));
+    }
+
+    /// <summary>A measured step along a row: only items within the row's height count, and lengths are widths.</summary>
+    [Fact]
+    public void AMeasuredStepAlongARowMeasuresItsWidth()
+    {
+        var row = new AndroidNodeBounds(0, 100, 800, 300);
+        AndroidTreeNode[] nodes =
+        [
+            Node(0, null, new(0, 0, 800, 1000)),
+            Node(1, 0, row) with { ClassName = "android.widget.HorizontalScrollView", Scrollable = true },
+            Node(2, 1, new(500, 100, 600, 300)) with { ClassName = "android.widget.TextView", Text = "Alpha" },
+            Node(3, 1, new(700, 50, 780, 300)) with { ClassName = "android.widget.TextView", Text = "Beta" }
+        ];
+
+        Assert.Equal((400, true), AndroidInteractionExploration.Reach(nodes, AndroidScrollContainers.TargetOf(nodes, 1), row,
+            AndroidScrollAxis.Horizontal));
+    }
+
     private static AndroidTreeNode[] List(params (string Text, int Top)[] rows) =>
     [
         Node(0, null, new(0, 0, 300, 1000)),

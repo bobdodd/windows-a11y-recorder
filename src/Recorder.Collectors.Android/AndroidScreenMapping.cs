@@ -415,9 +415,10 @@ public sealed partial class AndroidInteractionExploration
         string? WrongWay = null);
 
     /// <summary>
-    /// Maps the screen before it is tested: steps its main container back to its start, then forward one page at a time
-    /// with the accessibility scroll action, with a slow drag as the fallback, until a step makes no progress, then back
-    /// to that start the same way. Each step is judged by what the trees and pictures show, not by Android's answer.
+    /// Maps the screen before it is tested: steps its main container back to its start, then forward by measured slow
+    /// drags that leave an item in view whole on both sides of each step, so the segments overlap, with the
+    /// accessibility scroll action where a drag moves nothing or is not sent, until a step makes no progress, then back
+    /// to that start. Each step is judged by what the trees and pictures show, not by Android's answer.
     /// There is no page limit; an endless list is mapped until the tester stops. Returns null for the map when the
     /// recorder cannot scroll at all, and the screen as the mapping left it, settled.
     /// </summary>
@@ -434,7 +435,7 @@ public sealed partial class AndroidInteractionExploration
             return (new(AndroidMapEnd.NoContainer, "", [], []) { Others = containers.Count }, start);
         }
         var described = Describe(main, items.Nodes);
-        (_dragsOff, _shownAtStart, _layoutCheck) = (null, null, true);
+        (_dragsOff, _shownAtStart, _layoutCheck, _measuredOff) = (null, null, true, false);
         var steps = new List<AndroidMapStep>();
         var segments = new List<AndroidMapSegment>();
         // Each segment's tree and the container's scroll events since the segment before, for stitching.
@@ -502,7 +503,8 @@ public sealed partial class AndroidInteractionExploration
                 progress?.Report($"Mapping {name} by scrolling: {Count(segments.Count)} so far. Select Stop exploration to end the run.");
                 var cursor = _signals.Cursor;
                 var stepsBefore = steps.Count;
-                var step = await StepAsync(current, target, main.Axis, forward: true, steps, "forward", start, token).ConfigureAwait(false);
+                var step = await StepAsync(current, target, main.Axis, forward: true, steps, "forward", start, token, measured: true)
+                    .ConfigureAwait(false);
                 if (step is null)
                 {
                     end = AndroidMapEnd.ContainerLost;
@@ -969,6 +971,10 @@ public sealed partial class AndroidInteractionExploration
     // exploration is on: no further drag is tried until the next one begins.
     private string? _dragsOff;
 
+    // True once, during the current mapping, a measured drag forward moved nothing and the scroll action after it moved
+    // the content: the list takes no drags, and later steps forward are sent as the action only.
+    private bool _measuredOff;
+
     /// <summary>
     /// Android's item positions in the container: its first item in view and how many are in view, from the items' own
     /// positions in the tree or, where the tree gives none, from the container's last scroll event with item positions up
@@ -1162,6 +1168,35 @@ public sealed partial class AndroidInteractionExploration
             new(after, located, outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused) : null;
     }
 
+    private static AndroidNodeBounds? Box(AndroidInteractionSnapshot current, AndroidScrollTarget target) =>
+        current.Frame is { } frame ? Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) : null;
+
+    /// <summary>
+    /// How far a measured mapping step moves the content: two thirds of the container's length on screen, so the
+    /// segments' pictures overlap by a third, shortened where that would take the last item whole in view out of view
+    /// whole, so it lands an eighth of the length in from the edge the content moves to and is in view whole on both
+    /// sides of the step, for placing the segments by. An item counts when the movement check could pair it, it is
+    /// within the container across the way it scrolls, and it ends short of the container's far end along it, where
+    /// the edge would cut it; one that would make the step less than a quarter of the length is not kept, so a kept
+    /// item starts well clear of the near end and lands whole. Keeps is false when no item is kept.
+    /// </summary>
+    internal static (int Reach, bool Keeps) Reach(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target, AndroidNodeBounds box,
+        AndroidScrollAxis axis)
+    {
+        var across = axis == AndroidScrollAxis.Horizontal;
+        var (low, high) = across ? (box.Left, box.Right) : (box.Top, box.Bottom);
+        var length = high - low;
+        var (most, least, margin) = (length * 2 / 3, length / 4, length / 8);
+        var reaches = AndroidScrollMovement.Pairable(nodes, target)
+            .Where(item => across ? item.Top >= box.Top && item.Bottom <= box.Bottom : item.Left >= box.Left && item.Right <= box.Right)
+            .Select(item => across ? (Start: item.Left, End: item.Right) : (Start: item.Top, End: item.Bottom))
+            .Where(item => item.End < high - 1)
+            .Select(item => item.Start - low - margin)
+            .Where(reach => reach >= least)
+            .ToArray();
+        return reaches.Length > 0 ? (Math.Min(most, reaches.Max()), true) : (most, false);
+    }
+
     private static int? Length(AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis) =>
         current.Frame is { } frame && Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is { } box ?
             axis == AndroidScrollAxis.Horizontal ? box.Right - box.Left : box.Bottom - box.Top : null;
@@ -1188,12 +1223,13 @@ public sealed partial class AndroidInteractionExploration
     /// step, the result says so with the events.
     /// </summary>
     private async Task<MapStepResult?> StepAsync(AndroidInteractionSnapshot before, AndroidScrollTarget target, AndroidScrollAxis axis,
-        bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token)
+        bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token,
+        bool measured = false)
     {
         var cursor = _signals.Cursor;
         var eventIndex = _signals.EventIndex;
         var first = steps.Count;
-        var result = await SendStepAsync(before, target, axis, forward, steps, purpose, start, token).ConfigureAwait(false);
+        var result = await SendStepAsync(before, target, axis, forward, steps, purpose, start, token, measured).ConfigureAwait(false);
         if (result is null || steps.Count == first)
         {
             return result;
@@ -1386,7 +1422,8 @@ public sealed partial class AndroidInteractionExploration
         AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(source.Bounds, target.Bounds)) > 0;
 
     private async Task<MapStepResult?> SendStepAsync(AndroidInteractionSnapshot before, AndroidScrollTarget target, AndroidScrollAxis axis,
-        bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token)
+        bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token,
+        bool measured = false)
     {
         token.ThrowIfCancellationRequested();
         var nodes = before.App.Items!.Nodes;
@@ -1397,6 +1434,48 @@ public sealed partial class AndroidInteractionExploration
         // Named from the tree just read, so the phone app finds it with the bounds it has now.
         target = AndroidScrollContainers.TargetOf(nodes, node.Index);
         var offered = AndroidScrollContainers.Find(nodes).FirstOrDefault(container => container.Node == node.Index);
+        var draggedFirst = false;
+        if (measured && _drag is not null && _dragsOff is null && !_measuredOff && Length(before, target, axis) is { } length &&
+            Box(before, target) is { } box && Reach(nodes, target, box, axis) is var (reach, keeps) &&
+            MeasuredDragPoints(before, target, axis, forward ? -reach : reach) is { } measuredPoints)
+        {
+            // A measured slow drag, so the segments overlap: a scroll action can move the content by a whole page, as
+            // Android's own lists do, leaving no item in view on both sides of the step to place the segments by.
+            var sent = axis == AndroidScrollAxis.Horizontal ? measuredPoints.To.X - measuredPoints.From.X : measuredPoints.To.Y - measuredPoints.From.Y;
+            var duration = TimeSpan.FromMilliseconds(Math.Clamp(DragLength.TotalMilliseconds * Math.Abs(sent) / Math.Max(1, length / 2), 200, 1200));
+            var measuredReply = await AnswerAsync(answer => _drag(before.Scope, measuredPoints.From, measuredPoints.To, duration, answer), token)
+                .ConfigureAwait(false);
+            var (moved, movedSettled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
+            var measuredOutcome = Judge(before, moved, target, measuredReply.Status, out var measuredMovement);
+            steps.Add(Step(purpose, $"measured slow drag {Way(axis, sent)} {Math.Abs(sent)} pixels, " + (keeps ?
+                "so the last item whole in view stays in view whole" : "two thirds of the container, as no item in view could stay in view whole"),
+                measuredReply.Status, measuredOutcome, measuredMovement, moved, movedSettled));
+            if (measuredReply.Status != "dispatched")
+            {
+                _dragsOff = measuredReply.Status;
+            }
+            else if (Retarget(moved, target) is not { } movedTarget)
+            {
+                return null;
+            }
+            else if (measuredOutcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused)
+            {
+                return new(moved, movedTarget, true);
+            }
+            else
+            {
+                draggedFirst = true;
+            }
+            // The drag moved nothing, or was not sent: the scroll action is tried from the screen as the drag left it.
+            before = moved;
+            nodes = before.App.Items!.Nodes;
+            if (AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is not { } again)
+            {
+                return null;
+            }
+            target = AndroidScrollContainers.TargetOf(nodes, again.Index);
+            offered = AndroidScrollContainers.Find(nodes).FirstOrDefault(container => container.Node == again.Index);
+        }
         var first = forward ? null : FirstShown(nodes, target, axis, null);
         if (!forward && AtStartEdge(before, target, axis) is { } seen)
         {
@@ -1440,14 +1519,21 @@ public sealed partial class AndroidInteractionExploration
         var nextTarget = Retarget(after, target);
         if (outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused)
         {
+            // The measured drag moved nothing where the action moved the content: the list takes no drags, so the rest of
+            // the mapping steps it by the action.
+            _measuredOff |= draggedFirst;
             return nextTarget is null ? null : new(after, nextTarget, true);
         }
-        if (_drag is null || nextTarget is null || DragPoints(after, nextTarget, axis, forward) is not { } points)
+        if (_drag is null || draggedFirst || (measured && _measuredOff) || nextTarget is null || DragPoints(after, nextTarget, axis, forward) is not { } points)
         {
             return nextTarget is null ? null : new(after, nextTarget, false);
         }
         var dragReply = await AnswerAsync(answer => _drag(after.Scope, points.From, points.To, DragLength, answer), token)
             .ConfigureAwait(false);
+        if (dragReply.Status != "dispatched")
+        {
+            _dragsOff = dragReply.Status;
+        }
         var (dragged, dragSettled) = await MapSettledAsync(nextTarget, start, token).ConfigureAwait(false);
         var dragOutcome = Judge(after, dragged, nextTarget, dragReply.Status, out var dragMovement);
         var way = axis == AndroidScrollAxis.Horizontal ? forward ? "left" : "right" : forward ? "up" : "down";
