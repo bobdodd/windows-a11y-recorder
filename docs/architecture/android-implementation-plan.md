@@ -1342,6 +1342,11 @@ slice's full test goes into a validation plan,
   mapping's segments where it reaches further (`AndroidScreenMapping.cs`,
   `AndroidEndlessLists.cs`, `AndroidScreenStitch.cs`,
   `AndroidScreenInvestigation.cs`, `AndroidAppExploration.cs`).
+  After phone run 112844, the last item loaded at that judgment counts
+  as seen only when shown whole and clear of nodes drawn over the list,
+  or passed, and targets after a list judged to keep loading are checked
+  by Explore by Touch and a swipe back, or reported as not tested by Tab
+  (`AndroidEndlessLists.cs`, `AndroidAfterListChecks.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

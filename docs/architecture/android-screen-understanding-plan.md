@@ -2228,6 +2228,88 @@ what the stitched screen is built from.
   simulated feed, since one step moves more than three items, and was
   caught at ten items short.
 
+### As built: slice 10, the last item seen whole and targets after an endless list (2026-12-09)
+
+Slice 10 changes when mapping counts the last item a list had loaded as
+seen, what is tested after a list judged to keep loading, and some
+report wording.
+
+- **Why.** On run 112844, the fixture's feed was judged to load more
+  with 34 items loaded, and mapping stopped once Android's last item
+  position in view reached the 34th (checked in the code). In the
+  recording, the tree at that segment shows the 34th item at the list's
+  bottom edge, with 298 of its 521 px inside the list and part of that
+  under the app's Newest bar (observation from the tree). Both TalkBack
+  swipes and Tab keys later ended on that item (observation from the
+  events and the tree), so the pass ended on an item mapping had seen
+  only cut. The report also said little about which inputs tested past
+  the first screen, the target after the list was left as not reached
+  by swipes or keys with no reason given, and some lines used plural
+  wording for one item.
+- **Rule 1: the last item counts as seen only when shown whole and
+  clear** (`AndroidListWatch.Cleared` and `Shown` in
+  `AndroidEndlessLists.cs`, `AndroidScreenStitch.DrawnOver`).
+  - Each step's item positions come from the last scroll event of the
+    step. Where the tree holds as many items as the event's range, each
+    item gets its own position; otherwise only the first and last are
+    known.
+  - An item counts as clear when the container's edge does not cut it
+    and no node outside the container is drawn over it, by the same
+    test that leaves those nodes out of the stitched picture.
+  - The last item loaded at the judgment counts as seen when its
+    position, or row, was clear in some step, or when a later step's
+    first item in view is past it, so it has passed through the view.
+    The scroll range and growth rules are unchanged.
+- **Rule 2: targets after the list** (`AndroidAfterListChecks.cs`,
+  `InvestigationViewport.SwipesEndedInList`, `TabEndedInList` and
+  `OutsideList`).
+  - When the right swipes ended in a list judged to keep loading, each
+    target outside the list that the swipes did not reach is checked
+    after the pass, as a target on a slide is: Explore by Touch on it, a
+    swipe left and a swipe right back. The swipe right that reaches it
+    credits it. A target not shown is not tested by swipe, with the
+    reason.
+  - When the Tab keys ended in such a list, each target outside the
+    list that Android reports can take input focus and that the keys
+    did not reach is not tested by Tab, with the reason: Tab keys move
+    input focus only forwards, and no input the recorder sends puts
+    input focus on a control without pressing it.
+  - A target counts as outside the list when none of its node's parents
+    on the starting screen is the list's container.
+- **Report wording.**
+  - The map note says that Explore by Touch and direct touch tested
+    only the first screen, while TalkBack swipes and Tab keys tested as
+    far as they scrolled the list.
+  - Items past the judgment that mapping never saw are "not mapped",
+    with a note that a TalkBack swipe or Tab pass that scrolls the list
+    ends at the first of them it reaches and no others are tested.
+  - Stitch lines say "it" or "them" by count.
+- **Limits.**
+  - An item under an app's bar counts as not seen, even where the bar
+    is see-through or the item's words are clear of it.
+  - A keyboard user cannot reach content after a list that keeps
+    loading by Tab keys (inference from the map and the tree). An input
+    that moves accessibility or input focus to the target, from the
+    phone app, could test it later; it is not built.
+  - The swipe check after the pass starts from Explore by Touch, so it
+    shows that a swipe right reaches the target from the stop before
+    it, not that right swipes from the start of the screen do.
+  - Item positions assume the step's last scroll event matches the tree
+    read after it.
+  - Where Android gives no item positions, the existing fallback that
+    matches a focus stop to a target at the same place can credit a
+    target in a scrolled list with a stop on another item that took its
+    place (checked in a test fixture); not changed in this slice.
+  - Not yet tested on a phone.
+- **Tests.** A theory covers the last item cut, under a node drawn over
+  the list, or both, by positions and by rows, seen clear or passed. A
+  unit test checks that an item under such a node is covered. One
+  exploration test checks the swipe check on a target after the list,
+  with a target in the list that the swipes missed and that is not
+  checked; another checks a focusable target after the list is not
+  tested by Tab, and a non-focusable one is not given that reason.
+  Mutants of each rule and of the wording were run and caught.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

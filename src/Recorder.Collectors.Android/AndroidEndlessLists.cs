@@ -7,10 +7,11 @@ namespace Recorder.Collectors.Android;
 /// One item of a container's content as the Android tree gives it: its shape (class, view id, and the classes and
 /// order of its children) and its words. <paramref name="Cut"/> says the container's edge may cut it, so its shape and
 /// words may be only the part in view. <paramref name="Place"/> is the row and column Android gives it, when it is one of
-/// the container's own children and Android gives one; null otherwise.
+/// the container's own children and Android gives one; null otherwise. <paramref name="Covered"/> says a node drawn over
+/// the container, as an app's own bar is, lies over part of it, so it was not seen whole on the screen.
 /// </summary>
 internal sealed record AndroidListItem(string Shape, string Text, AndroidNodeBounds Bounds, bool Cut = false,
-    (int Row, int Column)? Place = null)
+    (int Row, int Column)? Place = null, bool Covered = false)
 {
     public string Key => Shape + "\n" + Text;
 }
@@ -230,6 +231,12 @@ internal sealed class AndroidListWatch
     // last row Android gave an item in view; and the farthest scroll position down and along.
     private (int Position, long Event)? _lastPosition;
     private int _lastRow = -1;
+    // The item positions and rows seen whole and clear of anything drawn over the container, with the scroll event that
+    // gave each position; and the farthest the first item in view has been, by position with its event and by row.
+    private readonly Dictionary<int, long> _clearPositions = [];
+    private readonly HashSet<int> _clearRows = [];
+    private (int Position, long Event)? _passedPosition;
+    private int _passedRow = -1;
     private (int Scroll, long Event)? _farthest;
     private (int Scroll, long Event)? _farthestX;
     private int _sameKindSteps;
@@ -299,8 +306,38 @@ internal sealed class AndroidListWatch
         {
             _growth.Add($"{at}, new items arrived at the end of the content while the items before them stayed put");
         }
+        Cleared(all, scrolls);
         Add(all);
         return finding;
+    }
+
+    /// <summary>
+    /// Records the positions of the items seen whole and clear of anything drawn over the container, by the last of
+    /// Android's scroll events from the step that gives the positions in view, and how far along the first in view is.
+    /// Where the tree holds as many items as those positions span, each item has its position in order; otherwise only
+    /// the first and last in view are known to be at the first and last positions.
+    /// </summary>
+    private void Cleared(IReadOnlyList<AndroidListItem> items, IEnumerable<AndroidAccessibilityEvent> scrolls)
+    {
+        if (scrolls.LastOrDefault(scroll => AndroidListMotion.Positions(scroll) && scroll.ToIndex >= scroll.FromIndex) is not { } latest ||
+            items.Count == 0)
+        {
+            return;
+        }
+        if (_passedPosition is not { } passed || latest.FromIndex > passed.Position)
+        {
+            _passedPosition = (latest.FromIndex, latest.Index);
+        }
+        var placed = items.Count == latest.ToIndex - latest.FromIndex + 1 ?
+            items.Select((item, order) => (Item: item, Position: latest.FromIndex + order)) :
+            [(items[0], latest.FromIndex), (items[^1], latest.ToIndex)];
+        foreach (var (item, position) in placed)
+        {
+            if (!item.Cut && !item.Covered)
+            {
+                _clearPositions.TryAdd(position, latest.Index);
+            }
+        }
     }
 
     /// <summary>
@@ -409,20 +446,40 @@ internal sealed class AndroidListWatch
     /// <summary>
     /// Words, with their evidence status, when every item the list had loaded at <paramref name="at"/> has been in view
     /// since: by Android's item positions, the last of the items it counted then; by the rows it gave items, the last of
-    /// its rows then; or by its scroll position, the end of its scroll range then. Where Android gave no measure, the
-    /// list growing again counts, as a list loads more when the end of what it holds comes near. Null otherwise.
+    /// its rows then; or by its scroll position, the end of its scroll range then. The last item counts only once it has
+    /// been seen whole, neither cut by the container's edge nor under anything drawn over the container, or once the first
+    /// item in view is past it, so it has passed through the view. Where Android gave no measure, the list growing again
+    /// counts, as a list loads more when the end of what it holds comes near. Null otherwise.
     /// </summary>
     internal string? Shown(Loaded at)
     {
-        if (at.Items is { } items && _lastPosition is { } last && last.Position >= items - 1)
+        if (at.Items is { } items)
         {
-            return $"Android's scroll event {last.Event} showed position {last.Position} of the list in view, the last of the {items} " +
-                "items Android gave it when it was judged (observation from the events)";
+            if (_clearPositions.TryGetValue(items - 1, out var seen))
+            {
+                return $"Android's scroll event {seen} showed position {items - 1} of the list in view, the last of the {items} items " +
+                    "Android gave it when it was judged, and the tree showed that item whole, neither cut by the container's edge nor " +
+                    "under anything drawn over it (observation from the events and the tree)";
+            }
+            if (_passedPosition is { } passed && passed.Position > items - 1)
+            {
+                return $"Android's scroll event {passed.Event} showed position {passed.Position} first in view, past position {items - 1}, " +
+                    $"the last of the {items} items Android gave the list when it was judged, so that item has passed through the view " +
+                    "(observation from the events)";
+            }
         }
-        if (at.Rows is { } rows && !_placesUntrusted && _lastRow >= rows - 1)
+        if (at.Rows is { } rows && !_placesUntrusted)
         {
-            return $"an item at Android's row {_lastRow} was in view, the last of the {rows} rows Android gave the list when it was " +
-                "judged (observation from the tree)";
+            if (_clearRows.Contains(rows - 1))
+            {
+                return $"an item at Android's row {rows - 1} was in view whole, neither cut by the container's edge nor under anything " +
+                    $"drawn over it, the last of the {rows} rows Android gave the list when it was judged (observation from the tree)";
+            }
+            if (_passedRow > rows - 1)
+            {
+                return $"the first item in view was at Android's row {_passedRow}, past row {rows - 1}, the last of the {rows} rows " +
+                    "Android gave the list when it was judged, so that row has passed through the view (observation from the tree)";
+            }
         }
         if (at.Range is { } range && _farthest is { } far && far.Scroll >= range)
         {
@@ -459,6 +516,10 @@ internal sealed class AndroidListWatch
             if (item.Place is { } place)
             {
                 _lastRow = Math.Max(_lastRow, place.Row);
+                if (!item.Cut && !item.Covered)
+                {
+                    _clearRows.Add(place.Row);
+                }
                 _placesUntrusted |= !inView.Add(place) ||
                     (!item.Cut && !_placeWords.TryAdd(place, item.Key) && _placeWords[place] != item.Key);
                 _places.Add(place);
@@ -476,6 +537,11 @@ internal sealed class AndroidListWatch
                 }
             }
             _hasWords |= item.Text.Length > 0;
+        }
+        if (items.Where(item => item.Place is not null).Select(item => item.Place!.Value.Row).DefaultIfEmpty(-1).Min() is var first &&
+            first > _passedRow)
+        {
+            _passedRow = first;
         }
         _viewAll = items;
         _view = Whole(items);
@@ -597,9 +663,12 @@ internal sealed class AndroidListWatch
         var more = !offersAny || ids.Overlaps([AndroidScrollContainers.ScrollForwardId, AndroidScrollContainers.ScrollDownId]);
         var less = !offersAny || ids.Overlaps([AndroidScrollContainers.ScrollBackwardId, AndroidScrollContainers.ScrollUpId]);
         bool Cut(AndroidTreeNode node) => (less && node.Bounds.Top <= container.Bounds.Top) || (more && node.Bounds.Bottom >= container.Bounds.Bottom);
+        var over = AndroidScreenStitch.DrawnOver(nodes, target);
+        bool Covered(AndroidTreeNode node) => over.Any(bounds => AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(bounds, node.Bounds)) > 0);
         return level.OrderBy(node => node.Bounds.Top).ThenBy(node => node.Bounds.Left)
             .Select(node => new AndroidListItem(Shape(node), string.Join(" ", Words(node)), node.Bounds, Cut(node),
-                node.Parent == container.Index && node.CollectionItemInfo is { } place ? (place.RowIndex, place.ColumnIndex) : null))
+                node.Parent == container.Index && node.CollectionItemInfo is { } place ? (place.RowIndex, place.ColumnIndex) : null,
+                Covered(node)))
             .ToArray();
 
         string Shape(AndroidTreeNode node) =>

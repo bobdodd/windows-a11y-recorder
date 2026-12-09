@@ -157,7 +157,8 @@ internal static class AndroidInteractionReportDocument
     /// <summary>For the summary: how far the screen was mapped by scrolling, when it scrolled.</summary>
     private static string MapNote(AndroidScreenVisit visit) => visit.Map is { LayoutStep: not null } ?
         " Mapping stopped where a step changed the layout rather than scrolling." : visit.Map is { Scrolls: true } map ?
-        $" Mapped by scrolling in {(map.Segments.Count == 1 ? "1 segment" : $"{map.Segments.Count} segments")}; only the first screen was tested." +
+        $" Mapped by scrolling in {(map.Segments.Count == 1 ? "1 segment" : $"{map.Segments.Count} segments")}. Explore by Touch and direct touch tested only the first screen; TalkBack swipes and Tab keys tested as far as " +
+        "they scrolled the list." +
         map.End switch
         {
             AndroidMapEnd.LoadsMore => " It was judged a list that keeps loading more.",

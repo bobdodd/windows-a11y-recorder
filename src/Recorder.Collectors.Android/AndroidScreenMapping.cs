@@ -287,16 +287,20 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     private string Judged() => Loaded switch
     {
         { WentOn: false } judged => $" That judgment came after {Plural(judged.JudgedAt, "segment")}; nothing in the Android tree " +
-            "or events showed how much the list had loaded, so mapping stopped there. Items past the mapped part are not mapped or tested.",
+            $"or events showed how much the list had loaded, so mapping stopped there. Items past the mapped part are not mapped.{PastNote}",
         { Reached: { } reached } judged when Segments.Count > judged.JudgedAt => $" That judgment came after " +
             $"{Plural(judged.JudgedAt, "segment")}; mapping went on until every item the list had loaded then had been in view: " +
             $"{reached}. Mapping stopped there, because further steps would bring only items it loaded after that; those are not " +
-            "mapped or tested.",
+            $"mapped.{PastNote}",
         { Reached: { } reached } => $" When it was judged, every item the list had loaded had been in view: {reached}. Mapping " +
-            "stopped there, because further steps would bring only items it loaded after that; those are not mapped or tested.",
+            $"stopped there, because further steps would bring only items it loaded after that; those are not mapped.{PastNote}",
         _ => " Mapping stopped there, because further steps would bring only more of the kinds of item mapped already; items " +
-            "past the mapped part are not mapped or tested.",
+            $"past the mapped part are not mapped.{PastNote}",
     };
+
+    /// <summary>What testing does with the items past the mapped part of a list that keeps loading, in words.</summary>
+    private const string PastNote = " A TalkBack swipe or Tab pass that scrolls the list ends at the first of them it reaches; " +
+        "no others are tested.";
 
     private static string Plural(int count, string word) => count == 1 ? $"1 {word}" : $"{count} {word}s";
 

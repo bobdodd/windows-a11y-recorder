@@ -543,7 +543,7 @@ public sealed class AndroidScreenStitchTests
         Assert.Contains("Testing input scrolled the list to 4 views, each the last tree read after an input that scrolled it: 2 were added as " +
             "segments 3 to 4, as each showed the list further along than every segment before it, 1 showed no part of the list further " +
             "along than the segments before it, and 1 could not be placed, as no item in it matched a view placed before and Android's " +
-            "scroll events gave no distance, so they are left out (observation from the trees, placed as said).", lines);
+            "scroll events gave no distance, so it is left out (observation from the trees, placed as said).", lines);
     }
 
     [Fact]

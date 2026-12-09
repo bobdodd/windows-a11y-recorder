@@ -331,6 +331,17 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             .Select(node => node.Index)];
     }
 
+    /// <summary>
+    /// The bounds of the nodes in a tree drawn over the container, by the same rule the stitch uses to leave them out of
+    /// its picture: an item under one is not seen whole there.
+    /// </summary>
+    internal static IReadOnlyList<AndroidNodeBounds> DrawnOver(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target)
+    {
+        var piece = new Piece(0, nodes, target, []);
+        var over = Overlays(piece, Parts(piece).Inside);
+        return [.. nodes.Where(node => over.Contains(node.Index)).Select(node => node.Bounds)];
+    }
+
     /// <summary>Whether a node over the container lies nearer its start than its end, along the way it scrolls.</summary>
     internal static bool Leading(AndroidNodeBounds bounds, AndroidNodeBounds container, bool across) => across ?
         bounds.Left + bounds.Right < container.Left + container.Right : bounds.Top + bounds.Bottom < container.Top + container.Bottom;
@@ -600,22 +611,26 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             .Select(node => $"\"{Words(node.Node)}\"").Take(3).ToArray();
         lines.Add($"The stitched tree holds {Plural(Nodes.Count, "node")} from {Plural(Segments.Count(segment => segment.Placed), "placed segment")}" +
             $", {Plural(Extra, "pixel")} longer than the first: {Plural(count(AndroidStitchedRole.Content), "node")} in the container's content, " +
-            $"{Plural(count(AndroidStitchedRole.Fixed), "node")} outside it that stayed where they were in every segment and are kept once" +
+            $"{Plural(count(AndroidStitchedRole.Fixed), "node")} outside it that stayed where " +
+            (count(AndroidStitchedRole.Fixed) == 1 ? "it was in every segment and is kept once" : "they were in every segment and are kept once") +
             (fixedWords.Length > 0 ? $", such as {string.Join(", ", fixedWords)}" : "") +
             (count(AndroidStitchedRole.Sticky) > 0 ? $", {Plural(count(AndroidStitchedRole.Sticky), "node")} in the container that stayed at the " +
                 "same place on the screen while its content moved, as a sticky header does" : "") +
             (count(AndroidStitchedRole.Changed) > 0 ? $", {Plural(count(AndroidStitchedRole.Changed), "node")} outside it that changed between " +
-                "segments, kept as the first segment showed them" : "") +
+                $"segments, kept as the first segment showed {Them(count(AndroidStitchedRole.Changed))}" : "") +
             (count(AndroidStitchedRole.Overlay) > 0 ? $", {Plural(count(AndroidStitchedRole.Overlay), "node")} outside it drawn over its box, as " +
                 "an app's bars over a list are" + (OverlayWords() is { Length: > 0 } words ? $", such as {string.Join(", ", words)}" : "") +
-                ", kept once as the first segment showed them, at their place where they lie nearer the container's start and after the " +
-                "content where nearer its end" : "") +
+                $", kept once as the first segment showed {Them(count(AndroidStitchedRole.Overlay))}, " +
+                (count(AndroidStitchedRole.Overlay) == 1 ? "at its place where it lies" : "at their place where they lie") +
+                " nearer the container's start and after the content where nearer its end" : "") +
             ", and the container with the nodes that hold it (observation from the trees, placed as above).");
         if (Segments.Any(segment => segment.Placed))
         {
             lines.AddRange(PictureLines());
         }
         return lines;
+
+        static string Them(int count) => count == 1 ? "it" : "them";
     }
 
     /// <summary>What became of the views testing scrolled the list to, in words.</summary>
@@ -635,7 +650,7 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         if (TestedNotPlaced > 0)
         {
             parts.Add($"{TestedNotPlaced} could not be placed, as no item in {(TestedNotPlaced == 1 ? "it" : "them")} matched a view placed " +
-                "before and Android's scroll events gave no distance, so they are left out");
+                $"before and Android's scroll events gave no distance, so {(TestedNotPlaced == 1 ? "it is" : "they are")} left out");
         }
         var joined = parts.Count switch
         {
@@ -659,11 +674,12 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         yield return $"The segments' pictures were joined into one picture of {picture.Width} by {picture.Height} pixels, in " +
             $"{(parts == 1 ? "1 part" : $"{parts} parts")} one screen long (measurement from the pictures).";
         var way = picture.Sideways ? "along" : "down";
-        if (Nodes.Any(node => node.Role == AndroidStitchedRole.Overlay))
+        if (Nodes.Count(node => node.Role == AndroidStitchedRole.Overlay) is > 0 and var over)
         {
-            yield return "Where nodes outside the container were drawn over its box, each segment's picture was left out under them, so " +
-                "they are neither repeated at each seam nor compared, and they are drawn once from the first segment's picture, where " +
-                "the stitched tree places them (measurement from the pictures, placed by the trees).";
+            var (they, them, nodes, are) = over == 1 ? ("it", "it", "a node", "is") : ("they", "them", "nodes", "are");
+            yield return $"Where {nodes} outside the container {(over == 1 ? "was" : "were")} drawn over its box, each segment's picture was " +
+                $"left out under {them}, so {they} {are} neither repeated at each seam nor compared, and {they} {are} drawn once from the first " +
+                $"segment's picture, where the stitched tree places {them} (measurement from the pictures, placed by the trees).";
         }
         foreach (var seam in picture.Seams)
         {

@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: the last item seen whole, and targets after an endless list
+
+- Mapping counts the last item a list had loaded at the judgment as
+  seen only when Android showed it whole, neither cut by the list's
+  edge nor under a node drawn over the list, or once a later step has
+  passed it.
+- After TalkBack swipes end in a list judged to keep loading, targets
+  after the list that the swipes did not reach are checked by Explore
+  by Touch, a swipe left and a swipe right back. Focusable targets
+  after such a list that the Tab keys did not reach are reported as not
+  tested by Tab, with the reason.
+- The map note says which inputs tested past the first screen; items
+  mapping never saw are "not mapped"; stitch lines use singular wording
+  for one item.
+
 ### Stage 3: mapping past "loads more" and stitching what testing reached
 
 - Mapping no longer stops at the first judgment that a list loads more.

@@ -593,6 +593,12 @@ public sealed partial class AndroidInteractionExploration
                             (phase, again) = await SwipeToShownAsync(viewport, phase, rows, progress, token).ConfigureAwait(false);
                             swipe += again is null ? "" : " " + again;
                         }
+                        if (swipeCompleted && viewport.SwipesEndedInList)
+                        {
+                            string? after;
+                            (phase, after) = await SwipeAfterListAsync(viewport, phase, rows, progress, token).ConfigureAwait(false);
+                            swipe += after is null ? "" : " " + after;
+                        }
                     }
                 }
             }
@@ -821,6 +827,7 @@ public sealed partial class AndroidInteractionExploration
                                     "more items of the same kinds. Further keys would reach only more items of the kinds mapped already, so the " +
                                     "pass ended there, and anything after the list in the Tab order was not reached by these keys (inference " +
                                     "from the map).");
+                            viewport.TabEndedInList = true;
                             tabCompleted = true;
                             break;
                         }
@@ -840,6 +847,10 @@ public sealed partial class AndroidInteractionExploration
                     (phase, again) = await TabToShownAsync(viewport, phase, rows, original, tabOrder, modes, progress, token)
                         .ConfigureAwait(false);
                     keyboard += again is null ? "" : " " + again;
+                }
+                if (viewport.TabEndedInList && TabAfterList(viewport, rows) is { } afterList)
+                {
+                    keyboard += " " + afterList;
                 }
                 phase = await ListBackAsync(viewport, phase, "direct touch", token).ConfigureAwait(false);
 
@@ -2588,7 +2599,7 @@ public sealed partial class AndroidInteractionExploration
         private (AndroidReachOutcome Outcome, string? Reason) _explore, _swipe, _tab;
         private (AndroidTouchOutcome Outcome, string? Reason) _touch;
         private bool? _touchDeclared;
-        private string? _swipeGap;
+        private string? _swipeGap, _tabGap;
         private string? _swipeHidden, _tabHidden;
 
         public bool SwipeReached => _swipe.Outcome == AndroidReachOutcome.Reached;
@@ -2606,6 +2617,12 @@ public sealed partial class AndroidInteractionExploration
         /// </summary>
         public void SwipeUntested(string reason) => _swipeGap ??= reason;
         public void Tabbed() => Raise(ref _tab, AndroidReachOutcome.Reached, null);
+
+        /// <summary>
+        /// The Tab pass could not reach this target for <paramref name="reason"/>, so a target it did not reach is reported
+        /// as not tested by Tab, not as not reached.
+        /// </summary>
+        public void TabUntested(string reason) => _tabGap ??= reason;
 
         /// <summary>
         /// A swipe or Tab stop reached this target's node while Android reported it as not visible on screen, on
@@ -2681,7 +2698,7 @@ public sealed partial class AndroidInteractionExploration
         public AndroidInvestigationFinding Result(AndroidInteractionSnapshot? picture, bool swipeCompleted, bool tabCompleted)
         {
             var swipe = Traversal(_swipe, swipeCompleted, "swipe", _swipeGap, _swipeHidden);
-            var tab = Traversal(_tab, tabCompleted, "Tab", hidden: _tabHidden);
+            var tab = Traversal(_tab, tabCompleted, "Tab", _tabGap, _tabHidden);
             (AndroidTouchOutcome Outcome, string? Reason) touch = _touch.Outcome != AndroidTouchOutcome.NotRun || _touch.Reason is not null ? _touch :
                 Candidate.TapSkipReason is { } skip ? (AndroidTouchOutcome.Skipped, skip) :
                 Candidate.Item.Enabled == false ? (AndroidTouchOutcome.Skipped, "Android reports disabled") :
@@ -3441,6 +3458,48 @@ public sealed partial class AndroidInteractionExploration
         }
 
         /// <summary>The target's matched node as Android reports it shown now, when it is uniquely there.</summary>
+        /// <summary>
+        /// Set when the right swipes, or the Tab keys, ended on an item past the mapped part of the list, so anything after
+        /// the list in that order was not reached by them.
+        /// </summary>
+        public bool SwipesEndedInList { get; set; }
+        public bool TabEndedInList { get; set; }
+
+        /// <summary>
+        /// True when the target's node on the starting screen lies outside the mapped list's container: the container is not
+        /// among the nodes that hold it. False when there is no mapped list, or no node or container to tell by.
+        /// </summary>
+        public bool OutsideList(Finding target)
+        {
+            var nodes = _originalItems.Nodes;
+            if (List is not { } list || target.Candidate.Item.NodeIndex is not { } id ||
+                AndroidScrollContainers.Locate(nodes, list.Target, exactBounds: false) is not { } container)
+            {
+                return false;
+            }
+            var byIndex = nodes.ToDictionary(node => node.Index);
+            if (!byIndex.ContainsKey(id))
+            {
+                return false;
+            }
+            for (int? at = id; at is { } index && byIndex.TryGetValue(index, out var node); at = node.Parent)
+            {
+                if (index == container.Index)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>The target's node on the starting screen, or null when it has none.</summary>
+        public AndroidTreeNode? Original(Finding target) => target.Candidate.Item.NodeIndex is { } id ?
+            _originalItems.Nodes.FirstOrDefault(node => node.Index == id) : null;
+
+        /// <summary>How the mapped list was found to go on, for the passes that ended in it.</summary>
+        public string ListGoesOn => List is { LoadsMore: true } ? "a list mapping judged to keep loading more" :
+            "a list whose content mapping found repeating";
+
         public AndroidTreeNode? Shown(Finding target) =>
             target.Candidate.Item.NodeIndex is { } id && _matchedTargets.ContainsKey(id) &&
             _original.Node(id) is { } original ? _live.Find(original, _original, Moving) : null;

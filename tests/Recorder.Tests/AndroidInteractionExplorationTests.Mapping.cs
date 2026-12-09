@@ -226,6 +226,87 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(round is not null, finding.ByPositions);
     }
 
+    /// <summary>
+    /// Fix after run 112844: the last item a list had loaded when it was judged to keep loading more counts as shown only
+    /// once it has been in view whole, neither cut by the list's edge nor under a node drawn over the list, or once the first
+    /// item in view is past it; Android's last position in view alone does not count, as it gives the item the edge cuts.
+    /// By Android's item positions from its scroll events, and by the rows it gives the items.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, false, 4, "showed position 7 of the list in view, the last of the 8 items", "showed position 7 of the list in view")]
+    [InlineData(true, false, false, 5, null, "showed position 7 of the list in view, the last of the 8 items")]
+    [InlineData(false, true, false, 5, null, "the tree showed that item whole, neither cut by the container's edge nor under anything drawn over it")]
+    [InlineData(true, false, false, 8, null, "showed position 8 first in view, past position 7, the last of the 8 items Android gave the list " +
+        "when it was judged, so that item has passed through the view (observation from the events)")]
+    [InlineData(true, false, true, 5, null, "an item at Android's row 7 was in view whole, neither cut by the container's edge nor under anything " +
+        "drawn over it, the last of the 8 rows Android gave the list when it was judged (observation from the tree)")]
+    [InlineData(false, true, true, 8, null, "the first item in view was at Android's row 8, past row 7, the last of the 8 rows Android gave " +
+        "the list when it was judged, so that row has passed through the view (observation from the tree)")]
+    public void TheLastItemLoadedAtTheJudgmentIsShownOnlyOnceSeenWholeAndClearOrPassed(bool cut, bool covered, bool rows, int next,
+        string? judged, string then)
+    {
+        // Four items in view at a time, 50 pixels each; the last in view is the one the edge may cut or a bar may cover.
+        AndroidListItem[] View(int from, bool lastCut, bool lastCovered) => [.. Enumerable.Range(from, 4).Select(item => new AndroidListItem(
+            "row", $"Item {item}", new(0, (item - from) * 50, 300, (item - from) * 50 + 50), Cut: item == from + 3 && lastCut,
+            Place: rows ? (item, 0) : null, Covered: item == from + 3 && lastCovered))];
+        var index = 0L;
+        AndroidAccessibilityEvent[] Scroll(int from, int count) => rows ? [] : [new()
+        {
+            Index = ++index, EventType = 4096, EventTypeName = "TYPE_VIEW_SCROLLED", EventTimeMilliseconds = 1, ReceivedPhoneNanoseconds = 1,
+            HandledPhoneNanoseconds = 1, WindowId = 1, ItemCount = count, FromIndex = from, ToIndex = from + 3
+        }];
+        var watch = new AndroidListWatch();
+        watch.Start(View(0, false, false), rows ? 8 : null);
+        watch.Step(View(4, cut, covered), rows ? 8 : null, Scroll(4, 8), false, 2);
+        var loaded = watch.Judge(2);
+
+        Assert.Equal(rows ? (null, 8) : (8, null), (loaded.Items, loaded.Rows));
+        var shown = watch.Shown(loaded);
+        if (judged is null)
+        {
+            Assert.Null(shown);
+            watch.Step(View(next, false, false), rows ? 12 : null, Scroll(next, 12), false, 3);
+            shown = watch.Shown(loaded);
+        }
+        else
+        {
+            Assert.Contains(judged, shown);
+        }
+        Assert.NotNull(shown);
+        Assert.Contains(then, shown);
+    }
+
+    /// <summary>
+    /// An item of the list under a node drawn over the list's box, as an app's bar is, is covered: it was not seen whole on
+    /// the screen. A node inside the list, and the nodes that hold it, cover nothing.
+    /// </summary>
+    [Fact]
+    public void AnItemUnderANodeDrawnOverTheListIsCovered()
+    {
+        AndroidTreeNode[] nodes =
+        [
+            Node(0, Viewport),
+            Node(1, ListBox) with
+            {
+                Parent = 0, ClassName = "android.widget.ListView", Scrollable = true,
+                Actions = [new AndroidNodeAction(AndroidScrollContainers.ScrollForwardId, null)]
+            },
+            Node(2, new(0, 60, 300, 160)) with { Parent = 1, Text = "Item 1" },
+            Node(3, new(200, 70, 290, 100)) with { Parent = 2, Text = "Read story", Clickable = true },
+            Node(4, new(0, 160, 300, 260)) with { Parent = 1, Text = "Item 2" },
+            Node(5, new(0, 260, 300, 360)) with { Parent = 1, Text = "Item 3" },
+            Node(6, new(0, 360, 300, 440)) with { Parent = 1, Text = "Item 4" },
+            Node(7, new(100, 300, 200, 340)) with { Parent = 0, Text = "Newest", Clickable = true, ClassName = "android.widget.Button" },
+        ];
+
+        var items = AndroidListWatch.Items(nodes, AndroidScrollContainers.TargetOf(nodes, 1));
+
+        Assert.Equal(["Item 1 Read story", "Item 2", "Item 3", "Item 4"], items.Select(item => item.Text));
+        Assert.Equal([false, false, true, false], items.Select(item => item.Covered));
+        // The edge cuts the last item, which nothing covers.
+        Assert.Equal([false, false, false, true], items.Select(item => item.Cut));
+    }
+
     /// <summary>The same list with no item positions from Android, or with positions it gives the rows on screen, which
     /// cannot be trusted to follow the items: nothing says the step went further along, so mapping says it brought nothing new.</summary>
     [Theory]
@@ -275,9 +356,13 @@ public sealed partial class AndroidInteractionExplorationTests
             "before (observation from the tree); Android's scroll events gave the same distance, 253 pixels (observation from the events).",
             lines[1]);
         var tree = lines.Single(line => line.StartsWith("The stitched tree holds ", StringComparison.Ordinal));
-        Assert.Contains("30 nodes in the container's content, 1 node outside it that stayed where they were in every segment and are kept " +
+        Assert.Contains("30 nodes in the container's content, 1 node outside it that stayed where it was in every segment and is kept " +
             "once, such as \"Products\"", tree);
-        Assert.Contains("1 node outside it drawn over its box, as an app's bars over a list are, such as \"Compare\"", tree);
+        Assert.Contains("1 node outside it drawn over its box, as an app's bars over a list are, such as \"Compare\", kept once as the " +
+            "first segment showed it, at its place where it lies nearer the container's start", tree);
+        Assert.Contains("Where a node outside the container was drawn over its box, each segment's picture was left out under it, so it " +
+            "is neither repeated at each seam nor compared, and it is drawn once from the first segment's picture, where the stitched " +
+            "tree places it", string.Join("\n", lines));
         // The pictures are joined at the same offsets: each item's shade at its place down the stitched picture.
         var picture = Assert.IsType<AndroidStitchedPicture>(stitch.Picture);
         Assert.Equal((300, 500 + 1120), (picture.Width, picture.Height));
@@ -1118,6 +1203,148 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(0, list.Offset);
     }
 
+    /// <summary>
+    /// Fix after run 112844: right swipes that end in a feed judged to keep loading never reach a target after the list in
+    /// TalkBack's order, so once the pass is over, the target, shown on screen, is checked as one on a slide is: Explore by
+    /// Touch on it, a swipe left to the stop before it, and a swipe right back, which credits it.
+    /// </summary>
+    [Fact]
+    public async Task OnAFeedJudgedToKeepLoadingATargetAfterTheListTheRightSwipesNeverReachedIsCheckedByExploreByTouchAndASwipeBack()
+    {
+        var token = TestContext.Current.CancellationToken;
+        // Android gives each item its position, so a stop on another item scrolled into the second item's place is not
+        // taken for it.
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true, ItemPositions = true, TalkBack = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        list.FocusOn(0);
+        var current = service.Capture()!;
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var (at, rights, checks) = (0, 0, 0);
+        var fromCompare = false;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            // Explore by Touch puts TalkBack's focus on the button once the swipes have begun, so the pass before them
+            // leaves the swipes' start where it was.
+            if (kind == AndroidInvestigationInput.Explore && rights > 0 && point.X >= compare.Bounds.Left && point.X < compare.Bounds.Right &&
+                point.Y >= compare.Bounds.Top && point.Y < compare.Bounds.Bottom)
+            {
+                checks++;
+                list.Rig.Event(AndroidInteractionExploration.ExploreStart, null, Started + 5_000_000);
+                list.FocusCompare();
+                list.Rig.Event(AndroidInteractionExploration.ExploreEnd, null, Started + 20_000_000);
+                list.Reread();
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started));
+        }, () => modes, _ => Task.CompletedTask,
+            (right, _, _) =>
+            {
+                if (list.OnCompare)
+                {
+                    // The button comes after the list: a swipe left from it goes to the last item in view whole.
+                    if (!right)
+                    {
+                        fromCompare = true;
+                        list.FocusOn(list.Offset / 50 + 6);
+                    }
+                }
+                else if (right && fromCompare)
+                {
+                    fromCompare = false;
+                    list.FocusCompare();
+                }
+                else
+                {
+                    rights += right ? 1 : 0;
+                    if (right || at > 0)
+                    {
+                        // TalkBack passes over the second item, so a target in the list goes unreached too; it is in the
+                        // list, not after it, so it is not checked after the pass.
+                        at += right ? 1 : -1;
+                        at += at == 1 ? (right ? 1 : -1) : 0;
+                        list.FocusOn(at);
+                    }
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            }, settleMotion: _ => Task.CompletedTask);
+        var skipped = current.App.Items!.Nodes.Single(node => node.Text == "Item 2");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds), Proposal("Item 2", skipped.Bounds)],
+            new("Fixture tree", [Match(compare), Match(skipped)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Contains("in an item of the mapped list that mapping never saw", report.Swipe);
+        Assert.Equal(1, checks);
+        Assert.Contains("The right swipes ended in a list mapping judged to keep loading more, so anything after the list in TalkBack's " +
+            "order is reached by right swipes only past every item the list goes on to give (inference from the map). Of the one target " +
+            "outside the list that the swipes did not reach, 1 checked after the pass by Explore by Touch, a swipe left and a swipe right " +
+            "back, of which 1 was reached by that swipe right; see each target's details.", report.Swipe);
+        var target = report.Findings.Single(finding => finding.Item.Label == "Compare");
+        Assert.Equal(AndroidReachOutcome.Reached, target.SwipeOutcome);
+        var inList = report.Findings.Single(finding => finding.Item.Label == "Item 2");
+        Assert.Equal(AndroidReachOutcome.NotReached, inList.SwipeOutcome);
+        Assert.DoesNotContain(inList.Swipe, line => line.StartsWith("Checked after the pass", StringComparison.Ordinal));
+        Assert.Contains(target.Swipe, line => line.StartsWith("Checked after the pass, as the right swipes ended in a list mapping judged " +
+            "to keep loading more before reaching it: Explore by Touch at (", StringComparison.Ordinal) &&
+            line.Contains("and a swipe right moved it back to the matched Android node", StringComparison.Ordinal));
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+    }
+
+    /// <summary>
+    /// Fix after run 112844: Tab keys that end in a feed judged to keep loading never reach a target after the list that
+    /// can take input focus, and no input puts input focus on it without pressing it, so it is not tested by Tab, with the
+    /// reason, rather than not reached.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnAFeedJudgedToKeepLoadingAFocusableTargetAfterTheListTheTabKeysNeverReachedIsNotTestedByTab(bool focusable)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true, CompareFocusable = focusable,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        var tabs = 0;
+        var modes = new ModeRig { OnTab = () => list.FocusOn(tabs++) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Contains("in an item of the mapped list that mapping never saw", report.Tab);
+        if (!focusable)
+        {
+            // A control Android reports cannot take input focus is not one the Tab keys could reach anywhere, so the
+            // list is not given as the reason.
+            Assert.DoesNotContain("can take input focus was not reached", report.Tab);
+            Assert.DoesNotContain("past the list", Assert.Single(report.Findings).TabReason ?? "");
+            return;
+        }
+        Assert.Contains("1 target outside the list that Android reports can take input focus was not reached by the keys, and so not " +
+            "tested by Tab: anything after the list in the Tab order is reached by Tab keys only past every item the list goes on to " +
+            "give (inference from the map and the tree).", report.Tab);
+        var target = Assert.Single(report.Findings);
+        Assert.Equal(AndroidReachOutcome.NotRun, target.TabOutcome);
+        Assert.Equal("the Tab keys ended in a list mapping judged to keep loading more before reaching it; Tab keys move input focus " +
+            "only forwards, and no input the recorder sends puts input focus on a control without pressing it, so it could not be " +
+            "tabbed to from past the list", target.TabReason);
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+    }
+
     // Fix after run 134303: the return comes after TalkBack is switched off, when the slow drag can be used.
     [Fact]
     public async Task AListLeftLessThanAStepFromTheStartWithTalkBackOnIsReturnedByDragsOnceTalkBackIsOff()
@@ -1215,8 +1442,8 @@ public sealed partial class AndroidInteractionExplorationTests
         var judged = Assert.IsType<AndroidMapLoaded>(map.Loaded);
         Assert.True(judged.WentOn);
         Assert.True(map.Segments.Count > judged.JudgedAt);
-        // Android's scroll events give the item count and the positions in view: mapping goes on until the last position
-        // in view is the last of the items counted at the judgment, and no further.
+        // Android's scroll events give the item count and the positions in view: mapping goes on until the last of the
+        // items counted at the judgment has been in view whole, not cut by the list's edge, and no further.
         var counted = System.Text.RegularExpressions.Regex.Match(judged.Reached!, @"the last of the (\d+) items Android gave it when it was judged");
         Assert.True(counted.Success, judged.Reached);
         var items = int.Parse(counted.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
@@ -1225,11 +1452,16 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(int.Parse(position.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) >= items - 1, judged.Reached);
         // The list had grown past its first items when it was judged, so the count is the one at the judgment.
         Assert.True(items > 12, $"{items} items when judged");
-        Assert.Contains("(observation from the events)", judged.Reached);
+        Assert.Contains("and the tree showed that item whole, neither cut by the container's edge nor under anything drawn over it " +
+            "(observation from the events and the tree)", judged.Reached);
         Assert.Contains($"That judgment came after {judged.JudgedAt} segments; mapping went on until every item the list had loaded then " +
             "had been in view: Android's scroll event", map.Summary);
-        // Every item Android counted then was mapped, up to one the list's edge cut.
-        Assert.True(map.MappedItems.Count >= items - 1, $"{map.MappedItems.Count} of {items}");
+        // The items it loaded after the judgment are not mapped, and testing ends at the first of them it reaches.
+        Assert.Contains("those are not mapped. A TalkBack swipe or Tab pass that scrolls the list ends at the first of them it reaches; " +
+            "no others are tested.", map.Summary);
+        Assert.DoesNotContain("not mapped or tested", map.Summary);
+        // Every item Android counted then was mapped whole, the last of them too.
+        Assert.True(map.MappedItems.Count >= items, $"{map.MappedItems.Count} of {items}");
         Assert.True(map.BackAtStart);
         Assert.Equal(0, list.Offset);
     }
@@ -1251,7 +1483,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Null(judged.Reached);
         Assert.Equal(judged.JudgedAt, map.Segments.Count);
         Assert.Contains($"That judgment came after {judged.JudgedAt} segments; nothing in the Android tree or events showed how much the " +
-            "list had loaded, so mapping stopped there.", map.Summary);
+            "list had loaded, so mapping stopped there. Items past the mapped part are not mapped. A TalkBack swipe or Tab pass that " +
+            "scrolls the list ends at the first of them it reaches; no others are tested.", map.Summary);
         Assert.True(map.BackAtStart);
     }
 
@@ -2399,6 +2632,7 @@ public sealed partial class AndroidInteractionExplorationTests
         internal void FocusOn(int item)
         {
             Focus = item;
+            OnCompare = false;
             At = TreesBeforeEvents ? Started + 40_000_000 : Started + 100_000_000;
             var top = item * 50;
             if (top < Offset || top + 50 > Offset + Length - 20)
@@ -2415,6 +2649,24 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             Rig.Event(TalkBack ? AndroidTalkBackSignals.Focus : "TYPE_VIEW_FOCUSED", FocusedNode!, Started + 10_000_000);
         }
+
+        /// <summary>
+        /// Moves focus to the "Compare" button, drawn over the list and after it in the window's order, with Android's focus
+        /// event, as Explore by Touch on it or a swipe to it does with TalkBack.
+        /// </summary>
+        internal void FocusCompare()
+        {
+            (Focus, OnCompare) = (null, true);
+            At = Started + 100_000_000;
+            Show();
+            Rig.Event(TalkBack ? AndroidTalkBackSignals.Focus : "TYPE_VIEW_FOCUSED", FocusedNode!, Started + 10_000_000);
+        }
+
+        /// <summary>True while focus is on the "Compare" button.</summary>
+        internal bool OnCompare { get; private set; }
+
+        /// <summary>When true, Android reports that the "Compare" button can take input focus.</summary>
+        internal bool CompareFocusable { get; init; }
 
         /// <summary>
         /// When true, moving focus to an item in view sends Android's scroll event from the list though nothing moved, as a
@@ -2835,8 +3087,16 @@ public sealed partial class AndroidInteractionExplorationTests
                     }
                     : Node(1, ListBox) with { Parent = 0, ClassName = "android.widget.LinearLayout" },
                 Node(2, new(0, 0, 300, 60)) with { Parent = 0, Text = "Products", Heading = true },
-                Node(3, new(100, 320, 200, 470)) with { Parent = 0, Text = "Compare", Clickable = true, ClassName = "android.widget.Button" },
+                Node(3, new(100, 320, 200, 470)) with
+                {
+                    Parent = 0, Text = "Compare", Clickable = true, ClassName = "android.widget.Button", Focusable = CompareFocusable,
+                    Focused = !TalkBack && OnCompare, AccessibilityFocused = TalkBack && OnCompare
+                },
             };
+            if (OnCompare)
+            {
+                FocusedNode = nodes[^1];
+            }
             var picture = Paint();
             _loaderShown = false;
             var first = Offset / 50;
@@ -2891,7 +3151,7 @@ public sealed partial class AndroidInteractionExplorationTests
                     .OrderBy(node => node.Index).ToList();
                 FocusedNode = FocusedNode is { } focused ? nodes.First(node => node.Bounds == focused.Bounds && node.Text == focused.Text) : null;
             }
-            Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && Focus is not null, missingChildren: Incomplete ? 1 : 0);
+            Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && (Focus is not null || OnCompare), missingChildren: Incomplete ? 1 : 0);
             if (ScrollBar && Offset != _drawnAt)
             {
                 // As Android's lists do, a scroll bar shows at the list's edge for a while after it moved, then fades.
