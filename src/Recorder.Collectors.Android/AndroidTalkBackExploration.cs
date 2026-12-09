@@ -629,7 +629,8 @@ public sealed class AndroidTalkBackExploration
     /// <summary>
     /// The node's label as <see cref="ItemLabel(AndroidAccessibilityNode)"/> gives it, made specific from the tree it is in,
     /// so a reader can tell which item it is. A node with no words of its own is named with the words of the nodes inside
-    /// it, which a screen reader speaks for it. A node whose label another node of its window shares, as the buttons of a
+    /// it, which a screen reader speaks for it; not a node Android reports as a list or grid, which a screen reader names
+    /// by its kind and size, not by its items' words. A node whose label another node of its window shares, as the buttons of a
     /// list's items do, is named with the item it is in: the nearest node, itself or one holding it, that Android gives an
     /// item position, by that position and the item's first words that are not the node's own.
     /// </summary>
@@ -641,7 +642,7 @@ public sealed class AndroidTalkBackExploration
             return label;
         }
         var window = nodes.Where(other => other.WindowId == node.WindowId).ToArray();
-        if (Own(node) is null)
+        if (Own(node) is null && node.CollectionInfo is null)
         {
             var held = Within(window, node).Skip(1).Select(Own).OfType<string>().Distinct().ToArray();
             return held.Length == 0 ? label : $"{label} holding {string.Join(" and ", held.Take(3).Select(words => $"\"{words}\""))}" +
@@ -683,6 +684,23 @@ public sealed class AndroidTalkBackExploration
             var clean = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
             return clean.Length <= 160 ? clean : clean[..160] + "…";
         }
+    }
+
+    /// <summary>
+    /// An event source's label as <see cref="StopLabel"/> gives it for the node of the tree read after the event that is
+    /// the source: the one with its key, or failing that, the one with its key but for its place. When no single node is,
+    /// the source's own label, as <see cref="ItemLabel(AndroidAccessibilityNode)"/> gives it.
+    /// </summary>
+    internal static string EventLabel(AndroidAccessibilityNode source, IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var key = NodeKey.Of(source);
+        if (nodes.Where(node => NodeKey.Of(node) == key).Take(2).ToArray() is [var exact])
+        {
+            return StopLabel(exact, nodes);
+        }
+        var unplaced = key with { Bounds = new(0, 0, 0, 0) };
+        return nodes.Where(node => NodeKey.Of(node) with { Bounds = new(0, 0, 0, 0) } == unplaced).Take(2).ToArray() is [var only] ?
+            StopLabel(only, nodes) : ItemLabel(source);
     }
 
     /// <summary>The node and the nodes inside it, in tree order.</summary>

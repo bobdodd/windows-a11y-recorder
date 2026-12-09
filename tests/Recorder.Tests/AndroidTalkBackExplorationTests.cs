@@ -41,6 +41,42 @@ public sealed class AndroidTalkBackExplorationTests
         Assert.Equal("Tip (TextView), the item at Android's item position 3", AndroidTalkBackExploration.StopLabel(nodes[9], nodes));
         Assert.Equal("Compare (Button)", AndroidTalkBackExploration.StopLabel(nodes[7], nodes));
         Assert.Equal("Story 1: The rivers (TextView)", AndroidTalkBackExploration.StopLabel(nodes[2], nodes));
+        // A list is named by its kind, not by its items' words.
+        var list = nodes[0] with { CollectionInfo = new(4, 1, false, 0) };
+        Assert.Equal("Unlabelled ListView", AndroidTalkBackExploration.StopLabel(list, [list, .. nodes.Skip(1)]));
+    }
+
+    /// <summary>
+    /// Fix after run 182457: a focus event's source is named as the node of the tree read after it that is the source, so a
+    /// repeated label is named with its item, and by its own label when no single node of the tree is the source.
+    /// </summary>
+    [Fact]
+    public void AFocusEventsSourceIsNamedAsItsNodeInTheTreeReadAfterIt()
+    {
+        AndroidTreeNode Make(int index, int? parent, string className, string? text, int? row = null) => new()
+        {
+            Index = index, Parent = parent, WindowId = 11, VisibleToUser = true, PackageName = "com.example", ClassName = className,
+            Checked = "unchecked", Text = text, Bounds = new(0, index * 10, 100, index * 10 + 10),
+            CollectionItemInfo = row is { } at ? new(at, 1, 0, 1, false, null, null) : null
+        };
+        AndroidTreeNode[] nodes =
+        [
+            Make(0, null, "android.widget.ListView", null),
+            Make(1, 0, "android.widget.LinearLayout", null, row: 0),
+            Make(2, 1, "android.widget.TextView", "Story 1: The rivers"),
+            Make(3, 1, "android.widget.Button", "Read story"),
+            Make(4, 0, "android.widget.LinearLayout", null, row: 1),
+            Make(5, 4, "android.widget.TextView", "Story 2: The trains"),
+            Make(6, 4, "android.widget.Button", "Read story")
+        ];
+
+        Assert.Equal("Read story (Button) in the item \"Story 1: The rivers\" at Android's item position 0",
+            AndroidTalkBackExploration.EventLabel(nodes[3], nodes));
+        // The source moved before the tree read: matched by its key but for its place.
+        Assert.Equal("Story 2: The trains (TextView)",
+            AndroidTalkBackExploration.EventLabel(nodes[5] with { Bounds = new(0, 500, 100, 510) }, nodes));
+        // Two nodes have its key but for its place, so neither is taken for it.
+        Assert.Equal("Read story (Button)", AndroidTalkBackExploration.EventLabel(nodes[6] with { Bounds = new(0, 500, 100, 510) }, nodes));
     }
 
     [Fact]

@@ -1437,6 +1437,86 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// Fix after run 182457: the swipes began on a target after a feed judged to keep loading, so the first swipe right gave
+    /// no stop, the left swipes went back through the list, and the right swipes, going back to the start, ended past the
+    /// mapped part of the list. The summary says they ended in the list before they could come back to the starting focus,
+    /// not that they did not return to it, and does not say that no swipe reached it, as the check after the pass does.
+    /// </summary>
+    [Fact]
+    public async Task RightSwipesThatEndInAFeedBeforeComingBackToTheStartingFocusSayThatAndTheCheckAfterThePassReachesIt()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true, ItemPositions = true, TalkBack = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
+        list.FocusCompare();
+        var current = service.Capture()!;
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var (at, rights, checks) = (0, 0, 0);
+        var fromCompare = false;
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, point, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Explore && rights > 1 && point.X >= compare.Bounds.Left && point.X < compare.Bounds.Right &&
+                point.Y >= compare.Bounds.Top && point.Y < compare.Bounds.Bottom)
+            {
+                checks++;
+                list.Rig.Event(AndroidInteractionExploration.ExploreStart, null, Started + 5_000_000);
+                list.FocusCompare();
+                list.Rig.Event(AndroidInteractionExploration.ExploreEnd, null, Started + 20_000_000);
+                list.Reread();
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started));
+        }, () => modes, _ => Task.CompletedTask,
+            (right, _, _) =>
+            {
+                rights += right ? 1 : 0;
+                if (list.OnCompare)
+                {
+                    // The button is last in TalkBack's order: a swipe right from it gives no stop, and a swipe left goes
+                    // to the last item in view whole.
+                    if (!right)
+                    {
+                        fromCompare = true;
+                        at = list.Offset / 50 + 6;
+                        list.FocusOn(at);
+                    }
+                }
+                else if (right && fromCompare && checks > 0)
+                {
+                    fromCompare = false;
+                    list.FocusCompare();
+                }
+                else if (right || at > 0)
+                {
+                    at += right ? 1 : -1;
+                    list.FocusOn(at);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            }, settleMotion: _ => Task.CompletedTask);
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
+
+        Assert.Contains("in an item of the mapped list that mapping never saw", report.Swipe);
+        Assert.Matches(@"The left swipes ended without reaching the starting TalkBack focus, Compare \(\w+\), and the right swipes ended " +
+            @"in the list, as said, before they could come back to it\.", report.Swipe);
+        Assert.DoesNotContain("did not return to it", report.Swipe);
+        Assert.DoesNotContain("no swipe reached it", report.Swipe);
+        Assert.DoesNotContain("This is not proof of a traversal boundary", report.Swipe);
+        Assert.Equal(1, checks);
+        Assert.Contains("The one target outside the list that the swipes did not reach was checked after the pass by Explore by Touch, " +
+            "a swipe left and a swipe right back, and was reached by that swipe right; see its details.", report.Swipe);
+        Assert.Equal(AndroidReachOutcome.Reached, report.Findings.Single(finding => finding.Item.Label == "Compare").SwipeOutcome);
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+    }
+
+    /// <summary>
     /// Fix after run 165735: a swipe right moved TalkBack's focus to the next stop, the list's content then changed, as a
     /// feed's does when it loads more items, and Android's next focus event put the focus back where it was before the swipe,
     /// so the tree read after it showed no move. The swipe's stop is counted and the swipes go on from where the focus was

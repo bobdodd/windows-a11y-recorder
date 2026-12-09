@@ -8,6 +8,16 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: how the swipes ended, and focus event names
+
+- When the right swipes end past the mapped part of a list before
+  coming back to the starting focus, the swipe summary says so, rather
+  than that they did not return to it, and no longer says that no
+  swipe reached the starting focus.
+- Focus events between Shift+Tab keys are named as the node in the
+  tree read after them, so a repeated label is named with its item.
+  A list is not named by its items' words.
+
 ### Stage 3: a swipe the app undid, stop names and summary wording
 
 - A swipe that moved TalkBack's focus, after which the app's content

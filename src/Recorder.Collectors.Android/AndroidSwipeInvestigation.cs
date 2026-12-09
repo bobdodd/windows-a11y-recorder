@@ -54,6 +54,8 @@ public sealed partial class AndroidInteractionExploration
         // The starting focus is reached by a swipe only when another swipe returns to it, so if the right sweep could
         // not move off it (it was the last stop), a final right sweep after the left one returns to it.
         var startReached = false;
+        // True when the right swipes ended past the mapped part of a list, not for want of a stop.
+        var endedInList = false;
         var returning = false;
         var matched = 0;
         var observed = 0;
@@ -172,6 +174,7 @@ public sealed partial class AndroidInteractionExploration
                             "of the same kinds. Right swipes on from there would reach only more items of the kinds mapped already, for as long as the list " +
                             "goes on, so they ended there, and anything after the list in TalkBack's order was not reached by these swipes (inference from the map).");
                     viewport.SwipesEndedInList = true;
+                    endedInList = true;
                 }
                 if (moved && undoneFrom is { } from && undoneNote is { } noteAt)
                 {
@@ -275,8 +278,11 @@ public sealed partial class AndroidInteractionExploration
             {
                 Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
                     (startReached ? $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, so right " +
-                        "swipes returned to it." : $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, " +
-                        "and right swipes did not return to it, so no swipe reached it. This is not proof of a traversal boundary."));
+                        "swipes returned to it." :
+                    endedInList ? $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, and the right " +
+                        "swipes ended in the list, as said, before they could come back to it." :
+                    $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, and right swipes did not " +
+                        "return to it. This is not proof of a traversal boundary."));
                 return await FinishAsync(after).ConfigureAwait(false);
             }
             if (!moved && !right && !startReached && observed > 0)

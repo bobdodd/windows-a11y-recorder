@@ -141,7 +141,7 @@ public sealed partial class AndroidInteractionExploration
                     entry.EventTypeName == InputFocus && entry.Source is not null).ToArray();
                 steps.Add($"Shift+Tab {keys} left input focus on {keptLabel}, where it was before the key (tree " +
                     $"{current.App.Items.SnapshotIndex})" + (moves.Length == 0 ? "" : ", after Android's input-focus events on " +
-                        string.Join(" and ", moves.Select(entry => $"{AndroidTalkBackExploration.ItemLabel(entry.Source!)} (event {entry.Index})"))));
+                        string.Join(" and ", moves.Select(entry => $"{AndroidTalkBackExploration.EventLabel(entry.Source!, nodes)} (event {entry.Index})"))));
                 unverified = 0;
                 if (++stayed == 2)
                 {

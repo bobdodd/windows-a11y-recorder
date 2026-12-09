@@ -2677,6 +2677,44 @@ list, so "Newest", after the list, was never checked.
   requirement, the passing reset and the new-stop guard each fail a
   test; without the guard the repeated case never ends.
 
+### As built: slice 16, how the swipes ended, and focus event names (2026-12-09)
+
+Slice 16 fixes three issues found in the report of run 182457 on the
+feed. In that run slice 15 worked: swipe 323's undone move was counted,
+the right swipes ended past the mapped part at swipe 328, and "Newest"
+was checked after the pass and reached by its swipe right (**observed**
+from the report).
+
+- **Issue 1: a contradiction, added in slice 15.** The swipe summary
+  said "right swipes did not return to it, so no swipe reached it",
+  and the next sentence said the check after the pass reached the
+  starting focus by a swipe right (**observed**). The words "so no
+  swipe reached it" are gone: a target's own lines give its outcome.
+- **Issue 2: the wrong reason for the end, older than slice 15**
+  (`AndroidSwipeInvestigation.cs`). Reaching past the mapped part ends
+  the right sweep by treating the swipe as bringing no stop, so the
+  returning right sweep's end read "right swipes did not return to it.
+  This is not proof of a traversal boundary", as in run 154954 too
+  (**checked** from the code). Now, when the right swipes ended past
+  the mapped part, the summary says that they "ended in the list, as
+  said, before they could come back to it".
+- **Issue 3: focus event names** (`AndroidTalkBackExploration.EventLabel`).
+  The input-focus events between Shift+Tab keys were named by their
+  source alone, as "Read story (Button)". Now an event's source is
+  named as the node of the tree read after it that is the source, by
+  its key, or failing that by its key but for its place, with the stop
+  names of slice 15; when no single node is, by its own label. A node
+  Android reports as a list or grid is not named by its items' words,
+  as a screen reader names it by its kind and size.
+- **Limits.** Not yet tested on a phone.
+- **Tests.** A feed test starts the swipes on the target after the list,
+  as in the run, so the left swipes go first and the returning right
+  swipes end past the mapped part, and checks the summary and that the
+  check after the pass reaches the target. Unit tests check focus event
+  names and that a list is not named by its items. Mutations removing
+  the end-in-list flag, the list rule and the stop name of an event's
+  node each fail a test.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did
