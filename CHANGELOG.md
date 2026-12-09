@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: mapping past "loads more" and stitching what testing reached
+
+- Mapping no longer stops at the first judgment that a list loads more.
+  It goes on until every item the list had loaded then has been in
+  view, by Android's item positions, item rows or scroll range where
+  Android gives them, or else until the list grows again. Where Android
+  gives no measure and the items have no words, it stops at the
+  judgment, and says why.
+- Every view of a mapped list that testing scrolled to, by Tab keys,
+  TalkBack swipes or any other input, is placed against the view before
+  it or the screen as testing began, and joined to the stitched screen
+  when it reaches further along the list than every segment before it.
+  The report says which input each added segment came from and what
+  became of the other views.
+
 ### Stage 3: bars drawn over a list in its stitched picture
 
 - Nodes drawn over a mapped list's box, as an app's bars over the top

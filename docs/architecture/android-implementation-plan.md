@@ -1336,6 +1336,12 @@ slice's full test goes into a validation plan,
   bars are, are left out of each segment's picture and drawn once, at
   the list's start or after its content (`AndroidScreenStitch.cs`,
   `AndroidStitchedPicture.cs`).
+  After phone run 095805, mapping goes on past the judgment that a list
+  loads more until every item it had loaded then has been in view, and
+  every view of the list that testing scrolled to is stitched on after
+  mapping's segments where it reaches further (`AndroidScreenMapping.cs`,
+  `AndroidEndlessLists.cs`, `AndroidScreenStitch.cs`,
+  `AndroidScreenInvestigation.cs`, `AndroidAppExploration.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not

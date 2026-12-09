@@ -130,6 +130,8 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// testing, for recognising the screen later with its list left there.
     /// </summary>
     public IReadOnlySet<string> ListSeen { get; init; } = new HashSet<string>();
+    /// <summary>On a mapped screen, the views of its list that testing scrolled to, for stitching with mapping's segments.</summary>
+    internal IReadOnlyList<AndroidListView> ListViews { get; init; } = [];
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
     /// <summary>What the quiet watch saw change by itself before any input, followed through testing; null when not run.</summary>
     public AndroidQuietWatchReport? QuietWatch { get; init; }
@@ -1256,6 +1258,7 @@ public sealed partial class AndroidInteractionExploration
                 [.. guardedViewport.ListNotes, ListStillNote(listStill)] : guardedViewport.ListNotes.ToArray(),
             ListRanOn = guardedViewport?.RanOn.ToArray() ?? [],
             ListSeen = guardedViewport?.ListSeen.ToHashSet() ?? [],
+            ListViews = guardedViewport?.ListViews.ToArray() ?? [],
             StillScrollNotice = guardedViewport?.StillScrolls is { Count: > 0 } still ?
                 $"Android reported a list scrolling ({Events(still)}) with no scroll distance while the list showed all of its items, " +
                 "and its items had not moved, so testing continued. This is inferred from the event and the tree; picture checks kept running." : null,
@@ -1737,6 +1740,7 @@ public sealed partial class AndroidInteractionExploration
         }
         viewport.Watch?.NoteTree(current.App.Items);
         viewport.NoteListItems(current.App.Items);
+        viewport.NoteListView(current, _lastAction);
         return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor,
             current.FeedsReady, current.EventIndex, current.CapturedAt);
 
@@ -3042,6 +3046,7 @@ public sealed partial class AndroidInteractionExploration
                     return true;
                 }
                 Scrolled = true;
+                _viewScrolls.Add(entry);
                 var input = action ?? "content that moved with no recorder input in flight";
                 _episode ??= (input, entry.Index, input, []);
                 _episode.Value.Inputs.Add(input);
@@ -3144,6 +3149,40 @@ public sealed partial class AndroidInteractionExploration
             }
         }
 
+        /// <summary>
+        /// The views of the mapped list that testing scrolled to, for stitching with mapping's segments: for each input that
+        /// scrolled it, the last tree read after that input that passed every scope check, with its picture where it lines
+        /// up with the phone's screen and the list's scroll events since the view before.
+        /// </summary>
+        public IReadOnlyList<AndroidListView> ListViews => _views;
+        private readonly List<AndroidListView> _views = [];
+        private readonly List<AndroidAccessibilityEvent> _viewScrolls = [];
+        private int _returns;
+
+        /// <summary>
+        /// Notes the screen as a view of the mapped list when <paramref name="action"/> scrolled it, after the tree passed
+        /// the scope checks; a later tree after the same input takes its place, so the view is the list as it settled.
+        /// The recorder's own return to the start is setup and is not noted.
+        /// </summary>
+        public void NoteListView(AndroidInteractionSnapshot current, string? action)
+        {
+            if (List is not { } list || Returning || !Scrolled || action is null || _episode?.Inputs.Contains(action) != true ||
+                current.App.Items is not { } items)
+            {
+                return;
+            }
+            var frame = current.HasScreenCoordinates ? current.Frame : null;
+            if (_views.Count > 0 && _views[^1] is { } last && last.Input == action && last.Episode == _returns)
+            {
+                _views[^1] = last with { Nodes = items.Nodes, Frame = frame, Scrolls = [.. last.Scrolls, .. _viewScrolls] };
+            }
+            else
+            {
+                _views.Add(new(action, _returns, items.Nodes, list.Target, frame, [.. _viewScrolls], _originalItems.Nodes));
+            }
+            _viewScrolls.Clear();
+        }
+
         /// <summary>Notes a run-on after the recorder's own scroll back to the start of testing, for manual review.</summary>
         public void SetupRanOn(string? note)
         {
@@ -3221,6 +3260,8 @@ public sealed partial class AndroidInteractionExploration
         {
             Scrolled = false;
             _listNow = null;
+            _returns++;
+            _viewScrolls.Clear();
             _returnedAt = current.Frame?.ShownPhoneNanoseconds ?? _returnedAt;
             Motion = null;
             _listNotes.Add((_episode is null ? "" : Episode() + " ") + (inputs == 0 ?

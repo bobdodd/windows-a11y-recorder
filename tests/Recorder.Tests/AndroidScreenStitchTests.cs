@@ -498,6 +498,77 @@ public sealed class AndroidScreenStitchTests
         Assert.Equal(new AndroidNodeBounds(1100, 100, 1150, 300), Single(stitch, "Newest").Bounds);
     }
 
+    [Fact]
+    public void ViewsTestingScrolledToArePlacedInTurnAndThoseFurtherAlongThanEverySegmentAreAdded()
+    {
+        var items = Items(40, start: 0);
+        var start = Screen(0, "Ready", items);
+        AndroidListView View(string input, int episode, int offset, IReadOnlyList<AndroidTreeNode> from, params AndroidAccessibilityEvent[] scrolls)
+        {
+            var nodes = Screen(offset, "Ready", items);
+            return new(input, episode, nodes, AndroidScrollContainers.TargetOf(nodes, 1), null, scrolls, from);
+        }
+        // A later episode began from a screen that matches nothing stitched, so its view has nothing to be placed against.
+        var lost = Screen(3000, "Ready", items);
+        AndroidListView[] tested =
+        [
+            View("Tab 3", 1, 600, start),
+            View("Tab 4", 1, 400, start),
+            // No item is whole both here and in the view before, so Android's distance places it.
+            View("Tab 5", 1, 1200, start, Scrolled(800)),
+            View("Swipe 2", 2, 3400, lost),
+        ];
+
+        var stitch = AndroidScreenStitch.Build([Piece(1, Screen(0, "Ready", items)), Piece(2, Screen(250, "Ready", items))],
+            AndroidScrollAxis.Vertical, tested);
+
+        Assert.Equal(new[] { 1, 2, 3, 4 }, stitch.Segments.Select(segment => segment.Number));
+        Assert.Equal(new int?[] { 0, 250, 600, 1200 }, stitch.Segments.Select(segment => segment.OffsetY));
+        Assert.Equal(new[] { AndroidSegmentPlacing.Start, AndroidSegmentPlacing.Items, AndroidSegmentPlacing.Items, AndroidSegmentPlacing.Android },
+            stitch.Segments.Select(segment => segment.PlacedBy));
+        Assert.Equal(new[] { null, null, "Tab 3", "Tab 5" }, stitch.Segments.Select(segment => segment.Found));
+        Assert.Equal(new[] { null, null, "the screen as testing began", "the view after Tab 4" }, stitch.Segments.Select(segment => segment.Against));
+        Assert.Equal((4, 1, 1), (stitch.Tested, stitch.TestedWithin, stitch.TestedNotPlaced));
+        Assert.Equal(1200, stitch.Extra);
+        // The stitched tree holds every item the views showed, once, from the first segment that had it whole.
+        Assert.Equal(20, stitch.Nodes.Count(node => node.Node.Text?.StartsWith("Item ", StringComparison.Ordinal) == true));
+        Assert.Equal(4, Single(stitch, "Item 19").Segment);
+        Assert.DoesNotContain(stitch.Nodes, node => node.Node.Text == "Item 30");
+        var lines = stitch.Lines();
+        Assert.Contains("Segment 3 is a view testing scrolled the list to, the last tree read after Tab 3: it is placed 600 pixels down the " +
+            "content by the shift of 2 items matched with the screen as testing began (observation from the tree).", lines);
+        Assert.Contains("Segment 4 is a view testing scrolled the list to, the last tree read after Tab 5: it is placed 1200 pixels down the " +
+            "content by the distance Android's scroll events from the container gave since the view after Tab 4, as no item was in view " +
+            "whole in both (inference from Android's report).", lines);
+        Assert.Contains("Testing input scrolled the list to 4 views, each the last tree read after an input that scrolled it: 2 were added as " +
+            "segments 3 to 4, as each showed the list further along than every segment before it, 1 showed no part of the list further " +
+            "along than the segments before it, and 1 could not be placed, as no item in it matched a view placed before and Android's " +
+            "scroll events gave no distance, so they are left out (observation from the trees, placed as said).", lines);
+    }
+
+    [Fact]
+    public void AViewWithNoViewBeforeItToFollowIsPlacedAgainstAnySegmentThatSharesItsItems()
+    {
+        var items = Items(40, start: 0);
+        var start = Screen(0, "Ready", items);
+        AndroidListView View(string input, int offset)
+        {
+            var nodes = Screen(offset, "Ready", items);
+            return new(input, 1, nodes, AndroidScrollContainers.TargetOf(nodes, 1), null, [], start);
+        }
+
+        // The first view matches nothing and Android gave no distance, so it is not placed; the one after it has no view
+        // before it to follow, and is placed against the segment it shares items with.
+        var stitch = AndroidScreenStitch.Build([Piece(1, Screen(0, "Ready", items)), Piece(2, Screen(500, "Ready", items))],
+            AndroidScrollAxis.Vertical, [View("Tab 2", 1500), View("Tab 3", 700)]);
+
+        Assert.Equal(new int?[] { 0, 500, 700 }, stitch.Segments.Select(segment => segment.OffsetY));
+        Assert.Equal((2, 0, 1), (stitch.Tested, stitch.TestedWithin, stitch.TestedNotPlaced));
+        Assert.Equal(("Tab 3", "segment 2", AndroidSegmentPlacing.Items),
+            (stitch.Segments[2].Found, stitch.Segments[2].Against, stitch.Segments[2].PlacedBy));
+        Assert.DoesNotContain(stitch.Nodes, node => node.Node.Text == "Item 20");
+    }
+
     private static readonly (byte, byte, byte) TopBar = (240, 240, 20);
     private static readonly (byte, byte, byte) BottomBar = (20, 240, 240);
 

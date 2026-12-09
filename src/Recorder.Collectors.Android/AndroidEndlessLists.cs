@@ -225,6 +225,13 @@ internal sealed class AndroidListWatch
     private int _rows;
     private int _itemCount;
     private int _maxScroll;
+    private int _maxScrollX;
+    // The farthest Android showed the list: the last item position in view by its scroll events, with the event; the
+    // last row Android gave an item in view; and the farthest scroll position down and along.
+    private (int Position, long Event)? _lastPosition;
+    private int _lastRow = -1;
+    private (int Scroll, long Event)? _farthest;
+    private (int Scroll, long Event)? _farthestX;
     private int _sameKindSteps;
     private int _newKindSteps;
     private bool _hasWords;
@@ -360,8 +367,79 @@ internal sealed class AndroidListWatch
                         $"up from {_maxScroll}");
                 }
                 _maxScroll = Math.Max(_maxScroll, scroll.MaxScrollY);
+                if (_farthest is not { } far || scroll.ScrollY > far.Scroll)
+                {
+                    _farthest = (scroll.ScrollY, scroll.Index);
+                }
+            }
+            if (scroll.MaxScrollX > 0)
+            {
+                _maxScrollX = Math.Max(_maxScrollX, scroll.MaxScrollX);
+                if (_farthestX is not { } far || scroll.ScrollX > far.Scroll)
+                {
+                    _farthestX = (scroll.ScrollX, scroll.Index);
+                }
+            }
+            if (AndroidListMotion.Positions(scroll) && scroll.ToIndex >= scroll.FromIndex &&
+                (_lastPosition is not { } last || scroll.ToIndex > last.Position))
+            {
+                _lastPosition = (scroll.ToIndex, scroll.Index);
             }
         }
+    }
+
+    /// <summary>
+    /// What the list had loaded when it was judged to keep loading more, by Android's own measures where it gives them
+    /// and also shows how far along them the list is in view: its item count from its scroll events, which also give the
+    /// positions in view; its row count from its collection information, where its items give their rows and those can
+    /// be trusted; and its scroll range down and along, where its scroll events give the scroll position. A measure with
+    /// nothing to check it against is left out. With how many signs of growth had been seen then, and after how many segments.
+    /// </summary>
+    internal sealed record Loaded(int? Items, int? Rows, int? Range, int? RangeX, int Growth, int Segments)
+    {
+        /// <summary>True when Android gave any measure of how much the list had loaded.</summary>
+        public bool Measured => Items is not null || Rows is not null || Range is not null || RangeX is not null;
+    }
+
+    /// <summary>What the list had loaded now, for the judgment that it keeps loading more after <paramref name="segments"/>.</summary>
+    internal Loaded Judge(int segments) => new(_itemCount > 0 && _lastPosition is not null ? _itemCount : null,
+        _rows > 0 && _lastRow >= 0 && !_placesUntrusted ? _rows : null, _maxScroll > 0 && _farthest is not null ? _maxScroll : null,
+        _maxScrollX > 0 && _farthestX is not null ? _maxScrollX : null, _growth.Count, segments);
+
+    /// <summary>
+    /// Words, with their evidence status, when every item the list had loaded at <paramref name="at"/> has been in view
+    /// since: by Android's item positions, the last of the items it counted then; by the rows it gave items, the last of
+    /// its rows then; or by its scroll position, the end of its scroll range then. Where Android gave no measure, the
+    /// list growing again counts, as a list loads more when the end of what it holds comes near. Null otherwise.
+    /// </summary>
+    internal string? Shown(Loaded at)
+    {
+        if (at.Items is { } items && _lastPosition is { } last && last.Position >= items - 1)
+        {
+            return $"Android's scroll event {last.Event} showed position {last.Position} of the list in view, the last of the {items} " +
+                "items Android gave it when it was judged (observation from the events)";
+        }
+        if (at.Rows is { } rows && !_placesUntrusted && _lastRow >= rows - 1)
+        {
+            return $"an item at Android's row {_lastRow} was in view, the last of the {rows} rows Android gave the list when it was " +
+                "judged (observation from the tree)";
+        }
+        if (at.Range is { } range && _farthest is { } far && far.Scroll >= range)
+        {
+            return $"Android's scroll event {far.Event} showed the list scrolled {far.Scroll} pixels down, the end of the {range}-pixel " +
+                "scroll range Android gave it when it was judged (observation from the events)";
+        }
+        if (at.RangeX is { } across && _farthestX is { } farX && farX.Scroll >= across)
+        {
+            return $"Android's scroll event {farX.Event} showed the list scrolled {farX.Scroll} pixels along, the end of the " +
+                $"{across}-pixel scroll range Android gave it when it was judged (observation from the events)";
+        }
+        if (!at.Measured && _growth.Count > at.Growth)
+        {
+            return $"the list grew again: {_growth[at.Growth]} (observation), which is taken to show that the end of what it had " +
+                "loaded then was reached (inference)";
+        }
+        return null;
     }
 
     internal AndroidListFindings Findings(IReadOnlyList<AndroidListAnswer> answers, string? cameRound, string? notAsked,
@@ -380,6 +458,7 @@ internal sealed class AndroidListWatch
         {
             if (item.Place is { } place)
             {
+                _lastRow = Math.Max(_lastRow, place.Row);
                 _placesUntrusted |= !inView.Add(place) ||
                     (!item.Cut && !_placeWords.TryAdd(place, item.Key) && _placeWords[place] != item.Key);
                 _places.Add(place);

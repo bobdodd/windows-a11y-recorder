@@ -382,6 +382,13 @@ public sealed partial class AndroidInteractionExploration
             touchOnly: resume, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null,
             list: AndroidTestedList.Of(visit.Map)).ConfigureAwait(false);
         graph.SeenInList(screen, report.ListSeen);
+        if (visit.Map is { Pieces.Count: > 0, LayoutStep: null } screenMap && report.ListViews.Count > 0)
+        {
+            // Every view testing scrolled the list to is stitched with mapping's segments, so the stitched screen holds
+            // all of the list the run reached, on this visit and the ones before.
+            IReadOnlyList<AndroidListView> views = [.. screenMap.Tested, .. report.ListViews];
+            visit = visit with { Map = screenMap with { Tested = views, Stitch = AndroidScreenStitch.Build(screenMap.Pieces, screenMap.Axis, views) } };
+        }
         if (restart)
         {
             report = report with { Interruption = visit.Interrupted?.Appeared };

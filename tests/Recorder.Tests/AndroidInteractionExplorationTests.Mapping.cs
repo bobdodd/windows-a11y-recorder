@@ -618,6 +618,55 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// On a feed judged to keep loading, the Tab pass scrolls the list to items mapping never saw. The stitched screen in
+    /// the exploration's report holds that view too, as a segment testing found, placed against the screen as testing began
+    /// or the view before it, and says so.
+    /// </summary>
+    [Fact]
+    public async Task AViewTestingScrolledAFeedToPastWhatMappingSawIsStitchedOnToTheScreen()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, Rows = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
+        };
+        var service = list.Build();
+        var tabs = 0;
+        var modes = new ModeRig { OnTab = () => list.FocusOn(tabs++) };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            {
+                var compare = snapshot.App.Items!.Nodes.Single(node => node.Text == "Compare");
+                return Task.FromResult(new AndroidScreenDiscovery([Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]), null));
+            },
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree",
+                [Match(snapshot.App.Items!.Nodes.Single(node => node.Text == "Compare"))])),
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+
+        var map = Assert.IsType<AndroidScreenMap>(report.Screens[0].Map);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map.End);
+        Assert.Contains("so the pass ended there", report.Screens[0].Input!.Tab);
+        var stitch = Assert.IsType<AndroidScreenStitch>(map.Stitch);
+        var found = stitch.Segments.Where(segment => segment.Found is not null).ToArray();
+        Assert.NotEmpty(found);
+        Assert.All(found, segment => Assert.StartsWith("Tab ", segment.Found!, StringComparison.Ordinal));
+        Assert.All(found, segment => Assert.True(segment.Placed));
+        Assert.Equal(map.Segments.Count + found.Length, stitch.Segments.Count);
+        // The stitched tree reaches past every item mapping saw.
+        var mapped = map.MappedItems.Count;
+        Assert.True(stitch.Nodes.Count(node => node.Node.Text?.StartsWith("Item ", StringComparison.Ordinal) == true) > mapped,
+            $"{mapped} mapped");
+        Assert.True(stitch.Tested >= found.Length);
+        Assert.Contains(stitch.Lines(), line => line.StartsWith($"Segment {found[0].Number} is a view testing scrolled the list to, the last " +
+            $"tree read after {found[0].Found}: it is placed ", StringComparison.Ordinal));
+        Assert.Contains(stitch.Lines(), line => line.StartsWith("Testing input scrolled the list to ", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// A list whose labels come round, so mapping ended where a step brought, at positions not seen before, only words
     /// mapped already: each Tab moves input focus one
     /// item on. Every key before it reaches an item at a position mapping saw; the first at a position mapping never saw,
@@ -1132,15 +1181,78 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.NotEmpty(map.List.Growth);
         Assert.Contains(map.List.Growth, growth => growth.Contains("collection information for the container rose", StringComparison.Ordinal));
         var answer = Assert.Single(map.List.Answers);
-        Assert.Equal(map.Segments.Count, answer.Segments);
+        // Judged once, then mapped on past the judgment: Android gives no item positions here, so until the list grew again.
+        var judged = Assert.IsType<AndroidMapLoaded>(map.Loaded);
+        Assert.Equal(judged.JudgedAt, answer.Segments);
+        Assert.True(map.Segments.Count > judged.JudgedAt);
+        Assert.True(judged.WentOn);
         var question = Assert.Single(list.Questions);
-        Assert.Equal(map.Segments.Count, question.Views);
+        Assert.Equal(judged.JudgedAt, question.Views);
         Assert.Contains("judged a list that loads more", map.Summary);
         Assert.Contains("(inference from the model)", map.Summary);
+        Assert.Contains($"That judgment came after {judged.JudgedAt} segments; mapping went on until every item the list had loaded " +
+            "then had been in view: the list grew again", map.Summary);
+        Assert.Contains("which is taken to show that the end of what it had loaded then was reached (inference)", map.Summary);
         Assert.Contains(map.List.Lines(), line => line.Contains("\"About this feed\"", StringComparison.Ordinal) &&
             line.Contains("review it by hand", StringComparison.Ordinal));
         Assert.True(map.BackAtStart);
         Assert.Equal(0, list.Offset);
+    }
+
+    [Fact]
+    public async Task AFeedJudgedToKeepLoadingIsMappedOnUntilAndroidShowsTheLastItemItHadLoadedThen()
+    {
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Kinds = FeedKinds, ScrollEvents = true,
+            Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"] }
+        };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map.End);
+        var judged = Assert.IsType<AndroidMapLoaded>(map.Loaded);
+        Assert.True(judged.WentOn);
+        Assert.True(map.Segments.Count > judged.JudgedAt);
+        // Android's scroll events give the item count and the positions in view: mapping goes on until the last position
+        // in view is the last of the items counted at the judgment, and no further.
+        var counted = System.Text.RegularExpressions.Regex.Match(judged.Reached!, @"the last of the (\d+) items Android gave it when it was judged");
+        Assert.True(counted.Success, judged.Reached);
+        var items = int.Parse(counted.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var position = System.Text.RegularExpressions.Regex.Match(judged.Reached!, @"showed position (\d+) of the list in view");
+        Assert.True(position.Success, judged.Reached);
+        Assert.True(int.Parse(position.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) >= items - 1, judged.Reached);
+        // The list had grown past its first items when it was judged, so the count is the one at the judgment.
+        Assert.True(items > 12, $"{items} items when judged");
+        Assert.Contains("(observation from the events)", judged.Reached);
+        Assert.Contains($"That judgment came after {judged.JudgedAt} segments; mapping went on until every item the list had loaded then " +
+            "had been in view: Android's scroll event", map.Summary);
+        // Every item Android counted then was mapped, up to one the list's edge cut.
+        Assert.True(map.MappedItems.Count >= items - 1, $"{map.MappedItems.Count} of {items}");
+        Assert.True(map.BackAtStart);
+        Assert.Equal(0, list.Offset);
+    }
+
+    [Fact]
+    public async Task AFeedJudgedToKeepLoadingWithNoMeasureOfWhatItHadLoadedStopsAtTheJudgment()
+    {
+        var list = new ScrollingList(items: 12)
+        {
+            More = 10, Words = false, Ask = _ => new(null, "test model") { LoadsMore = true }
+        };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.LoadsMore, map.End);
+        var judged = Assert.IsType<AndroidMapLoaded>(map.Loaded);
+        Assert.False(judged.WentOn);
+        Assert.Null(judged.Reached);
+        Assert.Equal(judged.JudgedAt, map.Segments.Count);
+        Assert.Contains($"That judgment came after {judged.JudgedAt} segments; nothing in the Android tree or events showed how much the " +
+            "list had loaded, so mapping stopped there.", map.Summary);
+        Assert.True(map.BackAtStart);
     }
 
     [Fact]
@@ -2055,6 +2167,9 @@ public sealed partial class AndroidInteractionExplorationTests
                     {
                         list.Move(380);
                     }
+                    // One item short of where that leaves it, so the kinds of item in view do not begin as they did at the
+                    // start: a tree with the start's shape is the start's screen by the graph's rule, whatever its items say.
+                    list.Move(-50);
                 }
                 return kept;
             }, null, token);

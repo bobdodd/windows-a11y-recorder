@@ -2142,6 +2142,92 @@ an app's bars over the top and bottom of a list are.
   nodes that hold it, was removed, since the rule for a node over all of
   the box already covers them.
 
+### As built: slice 9, mapping past "loads more" and stitching what testing reached (2026-12-09)
+
+Slice 9 changes when mapping stops on a list judged to load more, and
+what the stitched screen is built from.
+
+- **Why.** On run 095805, the fixture's feed was mapped in 2 segments
+  and the stitch covered rows 0 to 12. Testing then showed row 13, by
+  TalkBack swipes and Tab keys, and the list had loaded 24 items, rows 0
+  to 23, of which rows 14 to 23 were never shown (observation from
+  Android's scroll events in the recording). Two rules made the stitch
+  smaller than what the run saw (checked in the code):
+  - Mapping stopped at the first judgment that the list loads more,
+    though the list still held items it had loaded and not shown.
+  - The stitch was built only from mapping's segments, so what testing
+    scrolled to was left out.
+- **Rule 1: mapping goes on past the judgment** (`AndroidScreenMapping.cs`,
+  `AndroidListWatch.Judge` and `Shown` in `AndroidEndlessLists.cs`).
+  When the tree and the model agree that the list loads more, mapping
+  notes what the list had loaded then and goes on stepping, without
+  asking the model again, until every item it had loaded then has been
+  in view. The measures, each kept only when Android also shows how far
+  along it the list is in view:
+  - the item count from Android's scroll events, checked against the
+    last item position in view by those events;
+  - the row count from Android's collection information, checked
+    against the rows Android gave items in view, where those rows can
+    be trusted;
+  - the scroll range down or along, checked against the farthest scroll
+    position the events gave.
+  With none of these, the list growing again counts, as a list loads
+  more when the end of what it holds comes near (inference, said as
+  such). With none of these and no words in the items, nothing can show
+  how much the list had loaded, so mapping stops at the judgment and
+  says so. Mapping still ends on any of its other ends, as when a step
+  brings nothing new, and the summary then says that the judgment came
+  first.
+- **Rule 2: the stitch holds every view testing reached**
+  (`AndroidScreenStitch.Build`, `AndroidListView`,
+  `InvestigationViewport.NoteListView`).
+  - During testing, for each input that scrolled the mapped list, the
+    last tree read after that input that passed every check that the
+    phone was still on the screen is kept as a view, with its picture
+    and the list's scroll events since the view before. The recorder's
+    own returns to the start are setup and are not kept; views between
+    two returns form one chain.
+  - After each visit, the stitch is built again from mapping's segments
+    and every view kept on the screen's visits so far. Each view is
+    placed against the view before it in its chain, or, for the first,
+    against the screen as testing began, which is itself placed against
+    mapping's segments. A view is placed by the shift of the items
+    matched in both, by the sum of the distances Android's scroll
+    events gave where no item matched, or else against any view or
+    segment placed already that shares items with it, latest first.
+  - A placed view becomes a segment when it reaches further along the
+    list than every segment before it. Views that reach no further, and
+    views that cannot be placed, are counted.
+- **Report.** The map's summary says after how many segments the list
+  was judged to load more and what showed that everything it had loaded
+  then had been in view, or why mapping stopped there. Each segment
+  added from testing says which input's tree it is and what it was
+  placed against; one line says how many views testing scrolled to and
+  what became of them.
+- **Limits.**
+  - A view's picture is taken during testing, so it can show TalkBack's
+    focus outline or a keyboard focus highlight, which the overlap check
+    then counts as difference.
+  - Views before the start of the stitch, as when testing scrolled the
+    list back past where mapping began, are not added.
+  - Android's last item position in view counts an item that is only
+    partly in view or under a bar, so mapping can stop with the last
+    item it had loaded only partly seen.
+  - Where a measure Android gave stops being given, as when its scroll
+    events stop, mapping goes on until another of its ends; on a feed
+    that keeps loading, that can be only the tester's stop.
+  - Not yet tested on a phone.
+- **Tests.** Mapping tests cover a feed that gives item positions, one
+  with no measure that grows again, and one with no measure and no
+  words, which stops at the judgment. Unit tests stitch views placed by
+  items, by Android's distance and against a segment, with views that
+  reach no further and one that cannot be placed. An exploration test
+  checks that the Tab pass's view past what mapping saw is stitched on.
+  Mutants of the rules were run against the tests; one, stopping three
+  items short of the count, behaves the same as the rule in the
+  simulated feed, since one step moves more than three items, and was
+  caught at ten items short.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

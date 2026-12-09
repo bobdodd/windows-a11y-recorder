@@ -77,6 +77,14 @@ public sealed record AndroidMapStep(string Purpose, string Method, string Answer
     public bool ByPosition { get; init; }
 }
 
+/// <summary>
+/// When mapping judged the list to keep loading more: after how many segments, and how mapping then saw everything the
+/// list had loaded at that point, in words with their evidence status. <paramref name="Reached"/> is null when mapping
+/// ended another way first, or stopped at the judgment; <paramref name="WentOn"/> is false when it stopped there because
+/// nothing showed how much the list had loaded.
+/// </summary>
+public sealed record AndroidMapLoaded(int JudgedAt, string? Reached, bool WentOn);
+
 /// <summary>One settled view of the container while mapping, with how many items with words it brought that were new.</summary>
 public sealed record AndroidMapSegment(int Number, long? Tree, ulong? Frame, int NewItems);
 
@@ -148,6 +156,15 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// </summary>
     public AndroidScreenStitch? Stitch { get; init; }
 
+    /// <summary>When the list was judged to keep loading more, what mapping did then; null when it was not.</summary>
+    public AndroidMapLoaded? Loaded { get; init; }
+
+    /// <summary>Each segment's tree, picture and scroll events, for stitching again with what testing later scrolled to.</summary>
+    internal IReadOnlyList<AndroidScreenStitch.Piece> Pieces { get; init; } = [];
+
+    /// <summary>The views of the list that testing scrolled to on this screen's visits so far, stitched after mapping's segments.</summary>
+    internal IReadOnlyList<AndroidListView> Tested { get; init; } = [];
+
     /// <summary>True when any step moved the content by scrolling: never when a step was taken as a change of layout.</summary>
     public bool Scrolls => LayoutStep is null && Steps.Any(step => step.Moved);
 
@@ -207,14 +224,13 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 AndroidMapEnd.CameRound => $"Mapped in {count}, stepping {Container} until a step brought again, in the same order, " +
                     $"items mapped already{(List?.CameRoundAt is { } round ? $", starting with \"{round}\"" : "")}: the list comes round to " +
                     "its start, so every item in it was mapped once (observation from the tree).",
-                AndroidMapEnd.LoadsMore => $"Mapped in {count}, stepping {Container} until it was judged a list that loads more as it is " +
+                AndroidMapEnd.LoadsMore => $"Mapped in {count}, stepping {Container}, which was judged a list that loads more as it is " +
                     "scrolled: " + (List is { HasWords: false } ?
                         "its items have no words in the Android tree, and the model judged from the segment pictures that it keeps " +
                             "loading more (inference from the model)." :
                         "the tree showed steps bringing only more items of kinds mapped already, and the list growing (observation), and " +
                             "the model, asked about the segment pictures, judged that it keeps loading more (inference from the model).") +
-                    " Mapping stopped there, because further steps would bring only more of the kinds of item mapped already; items " +
-                    "past the mapped part are not mapped or tested.",
+                    Judged(),
                 AndroidMapEnd.ContainerLost => $"Mapping stopped after {count}: {Container} was not found again in the Android tree " +
                     "after a step, so testing starts from where the phone was left.",
                 AndroidMapEnd.LayoutChanged => $"Mapping stopped at step {LayoutStep}: it moved the items of {Container} in the Android " +
@@ -258,9 +274,31 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 null => "",
             };
             var wrong = WrongWay is { } way ? $" {way}." : "";
+            if (Loaded is { } judged && End != AndroidMapEnd.LoadsMore)
+            {
+                main += $" After {Plural(judged.JudgedAt, "segment")}, the list was judged to keep loading more, and mapping went on to " +
+                    "see everything it had loaded then; it ended as said.";
+            }
             return main + rows + others + above + back + wrong + (Steps.Count > 0 ? " Mapping input is setup for testing, not test evidence." : "");
         }
     }
+
+    /// <summary>How mapping went on after the list was judged to keep loading more, and why it stopped, in words.</summary>
+    private string Judged() => Loaded switch
+    {
+        { WentOn: false } judged => $" That judgment came after {Plural(judged.JudgedAt, "segment")}; nothing in the Android tree " +
+            "or events showed how much the list had loaded, so mapping stopped there. Items past the mapped part are not mapped or tested.",
+        { Reached: { } reached } judged when Segments.Count > judged.JudgedAt => $" That judgment came after " +
+            $"{Plural(judged.JudgedAt, "segment")}; mapping went on until every item the list had loaded then had been in view: " +
+            $"{reached}. Mapping stopped there, because further steps would bring only items it loaded after that; those are not " +
+            "mapped or tested.",
+        { Reached: { } reached } => $" When it was judged, every item the list had loaded had been in view: {reached}. Mapping " +
+            "stopped there, because further steps would bring only items it loaded after that; those are not mapped or tested.",
+        _ => " Mapping stopped there, because further steps would bring only more of the kinds of item mapped already; items " +
+            "past the mapped part are not mapped or tested.",
+    };
+
+    private static string Plural(int count, string word) => count == 1 ? $"1 {word}" : $"{count} {word}s";
 
     /// <summary>After a change of layout, the return to the screen as first seen, in words.</summary>
     private string Restore()
@@ -462,6 +500,9 @@ public sealed partial class AndroidInteractionExploration
         int? layoutStep = null;
         bool? restored = null;
         string? restoreEnded = null;
+        // When the list was judged to keep loading more: what it had loaded then, and words for how mapping saw all of it.
+        AndroidListWatch.Loaded? loaded = null;
+        string? loadedReached = null;
         void Keep(AndroidLivePreviewFrame? picture)
         {
             if (picture is not null)
@@ -554,6 +595,16 @@ public sealed partial class AndroidInteractionExploration
                 pieces.Add(new(segments.Count, nodes, target, [.. Scrolls(pieceCursor, target)], current.HasScreenCoordinates ? current.Frame : null));
                 pieceCursor = _signals.Cursor;
                 Keep(picture);
+                // Judged to load more: mapping goes on until every item the list had loaded then has been in view.
+                if (loaded is not null)
+                {
+                    if (watch.Shown(loaded) is { } shown)
+                    {
+                        (end, loadedReached) = (AndroidMapEnd.LoadsMore, shown);
+                        break;
+                    }
+                    continue;
+                }
                 // Step 3: more of the same kinds and growth in the tree, or no items with words at all, call for the model.
                 // It is asked again only once the map has doubled since it was last asked.
                 if (((watch.Grew && finding.SameKinds) || !watch.HasWords) && segments.Count >= nextAsk)
@@ -568,8 +619,21 @@ public sealed partial class AndroidInteractionExploration
                     answers.Add(answer);
                     if (answer.LoadsMore == true)
                     {
-                        end = AndroidMapEnd.LoadsMore;
-                        break;
+                        // Not the end of mapping: what the list had loaded when it was judged is mapped whole, and only what
+                        // it loads after that is left. Where Android gives no measure of what it had loaded and its items
+                        // have no words, nothing can show how much that is, so mapping stops at the judgment.
+                        loaded = watch.Judge(segments.Count);
+                        if (watch.Shown(loaded) is { } shown)
+                        {
+                            (end, loadedReached) = (AndroidMapEnd.LoadsMore, shown);
+                            break;
+                        }
+                        if (!loaded.Measured && !watch.HasWords)
+                        {
+                            end = AndroidMapEnd.LoadsMore;
+                            break;
+                        }
+                        progress?.Report($"Mapping {name} by scrolling: judged a list that loads more; mapping what it has loaded so far.");
                     }
                 }
             }
@@ -708,6 +772,8 @@ public sealed partial class AndroidInteractionExploration
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked, cameRoundByPositions) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
                 LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded,
+                Loaded = loaded is null ? null : new(loaded.Segments, loadedReached, loaded.Measured || watch.HasWords),
+                Pieces = layoutStep is null ? pieces : [],
                 Stitch = layoutStep is null && pieces.Count > 1 ? AndroidScreenStitch.Build(pieces, main.Axis) : null
             }, current);
         }
