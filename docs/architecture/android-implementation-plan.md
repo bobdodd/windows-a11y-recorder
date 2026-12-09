@@ -1345,8 +1345,11 @@ slice's full test goes into a validation plan,
   After phone run 112844, the last item loaded at that judgment counts
   as seen only when shown whole and clear of nodes drawn over the list,
   or passed, and targets after a list judged to keep loading are checked
-  by Explore by Touch and a swipe back, or reported as not tested by Tab
-  (`AndroidEndlessLists.cs`, `AndroidAfterListChecks.cs`).
+  by Explore by Touch and a swipe back; after phone run 124852, focusable
+  ones are checked by Shift+Tab keys, which go round the Tab order to its
+  end, and views testing scrolled to are also placed against views read
+  after them (`AndroidEndlessLists.cs`, `AndroidAfterListChecks.cs`,
+  `AndroidScreenStitch.cs`).
   Otherwise the run stops on scrolling, lost evidence or physical input
   and does not replay the screen. It temporarily changes only the recognized
   TalkBack service, verifies restoration or reports a warning, and does not
@@ -1378,7 +1381,9 @@ slice's full test goes into a validation plan,
   shared Word writer: headings, a captioned table whose header row repeats
   on each page, and the outlined screenshots embedded as pictures at their
   on-screen width with text alternatives. The summary starts on page 1,
-  with no table of contents or heading numbers. It does not prove completeness
+  with no table of contents or heading numbers; an exploration report's
+  Word document has a table of contents over Heading 1 to 3 and headings
+  numbered by Word's heading styles. It does not prove completeness
   or negative reachability and does not test screen-reader activation,
   off-screen targets or long presses.
 - **Player.** The phone's frame takes the desktop's place, fitted to the

@@ -824,8 +824,8 @@ public sealed partial class AndroidInteractionExploration
                                     "mapped already, for as long as the list goes on, so the pass ended there, and anything after the list in " +
                                     "the Tab order was not reached by these keys (inference from the map and Android's item positions)." :
                                 reached + "in an item of the mapped list that mapping never saw, on a list mapping judged to keep loading " +
-                                    "more items of the same kinds. Further keys would reach only more items of the kinds mapped already, so the " +
-                                    "pass ended there, and anything after the list in the Tab order was not reached by these keys (inference " +
+                                    "more items of the same kinds. Further keys would reach only more items of the kinds mapped already, for as long " +
+                                    "as the list goes on, so the pass ended there, and anything after the list in the Tab order was not reached by these keys (inference " +
                                     "from the map).");
                             viewport.TabEndedInList = true;
                             tabCompleted = true;
@@ -848,9 +848,12 @@ public sealed partial class AndroidInteractionExploration
                         .ConfigureAwait(false);
                     keyboard += again is null ? "" : " " + again;
                 }
-                if (viewport.TabEndedInList && TabAfterList(viewport, rows) is { } afterList)
+                if (viewport.TabEndedInList)
                 {
-                    keyboard += " " + afterList;
+                    string? afterList;
+                    (phase, afterList) = await TabAfterListAsync(viewport, phase, rows, original, tabOrder, modes, modelProposalsOnly,
+                        progress, token).ConfigureAwait(false);
+                    keyboard += afterList is null ? "" : " " + afterList;
                 }
                 phase = await ListBackAsync(viewport, phase, "direct touch", token).ConfigureAwait(false);
 
@@ -2695,6 +2698,16 @@ public sealed partial class AndroidInteractionExploration
             return (completed ? AndroidReachOutcome.NotReached : AndroidReachOutcome.NotRun, null);
         }
 
+        /// <summary>
+        /// The line for a target a pass gave no line of its own, led by the word the results table uses for its outcome.
+        /// </summary>
+        private static string Unverified((AndroidReachOutcome Outcome, string? Reason) result, string pass) => result switch
+        {
+            (var outcome, { } reason) => $"{AndroidInvestigationSummary.Word(outcome)}: {reason}.",
+            (AndroidReachOutcome.NotReached, _) => $"Not reached: the {pass} pass ended without reaching it.",
+            _ => "Not tested in this run."
+        };
+
         public AndroidInvestigationFinding Result(AndroidInteractionSnapshot? picture, bool swipeCompleted, bool tabCompleted)
         {
             var swipe = Traversal(_swipe, swipeCompleted, "swipe", _swipeGap, _swipeHidden);
@@ -2705,15 +2718,14 @@ public sealed partial class AndroidInteractionExploration
                 Candidate.Tap ? (AndroidTouchOutcome.NotRun, null) : (AndroidTouchOutcome.Skipped, "not a direct-tap candidate");
             return new(Candidate.Item,
                 Explore.Count > 0 ? Explore : [Candidate.SampleByTouch ? "Not sampled in this run." : "Not sampled for this item."],
-                Tab.Count > 0 ? Tab : [tab.Item2 is { } tabReason ? $"Not verified by Tab: {tabReason}." : "Not verified by Tab in this run."],
+                Tab.Count > 0 ? Tab : [Unverified(tab, "Tab")],
                 Touch.Count > 0 ? Touch : [Candidate.TapSkipReason is { } reason ? $"Not tapped: {reason}." :
                     Candidate.Item.Enabled == false ? "Not tapped: Android reports disabled." :
                     Candidate.Tap ? "Not tested in this run." : "Not a direct-tap candidate."])
             {
                 ProposalIndex = Candidate.ProposalIndex,
                 Behind = Candidate.Behind,
-                Swipe = Swipe.Count > 0 ? Swipe : [swipe.Item2 is { } swipeReason ? $"Not verified by TalkBack swipe: {swipeReason}." :
-                    "Not verified by TalkBack swipe in this run."],
+                Swipe = Swipe.Count > 0 ? Swipe : [Unverified(swipe, "swipe")],
                 StartingLocation = HasStartingLocation && picture is not null ?
                     AndroidInvestigationPictures.Locate(picture, Candidate.Item.Boxes) : null,
                 TapPictures = Pictures.ToArray(),
@@ -3490,6 +3502,28 @@ public sealed partial class AndroidInteractionExploration
                 }
             }
             return true;
+        }
+
+        /// <summary>True when the node lies in the mapped list's container in the tree.</summary>
+        public bool InMappedList(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> nodes)
+        {
+            if (List is not { } list || AndroidScrollContainers.Locate(nodes, list.Target, exactBounds: false) is not { } container)
+            {
+                return false;
+            }
+            var byIndex = new Dictionary<int, AndroidTreeNode>();
+            foreach (var each in nodes)
+            {
+                byIndex.TryAdd(each.Index, each);
+            }
+            for (int? at = node.Index; at is { } index && byIndex.TryGetValue(index, out var held); at = held.Parent)
+            {
+                if (index == container.Index)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>The target's node on the starting screen, or null when it has none.</summary>

@@ -9,6 +9,17 @@ internal interface IAndroidInvestigationModes
 {
     Task<string?> SetTalkBackAsync(bool on, CancellationToken cancellation);
     Task<string?> TabAsync(CancellationToken cancellation);
+
+    /// <summary>
+    /// Why the phone cannot be sent Shift+Tab, which moves input focus backwards, or null when it can: Android's input
+    /// command gives the later keys of a key combination the state of the modifiers held before them only from Android 13
+    /// (API level 33), and before that sends every key of one with no modifier state, so the Tab would move input focus
+    /// forwards.
+    /// </summary>
+    Task<string?> ShiftTabUnsupportedAsync(CancellationToken cancellation);
+
+    /// <summary>Sends Shift+Tab as one key combination, Shift held while Tab is pressed; null when Android confirmed it.</summary>
+    Task<string?> ShiftTabAsync(CancellationToken cancellation);
     Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation);
     Task<string?> BackAsync(CancellationToken cancellation);
     Task<string?> RestoreAsync();
@@ -127,6 +138,30 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
         var result = await ShellAsync($"[ \"$(am get-current-user)\" = '{_user}' ] && input -d 0 keyevent KEYCODE_TAB",
             cancellation).ConfigureAwait(false);
         return result.ExitCode == 0 && string.IsNullOrWhiteSpace(result.Text) ? null : "Android did not confirm the Tab key command.";
+    }
+
+    public async Task<string?> ShiftTabUnsupportedAsync(CancellationToken cancellation)
+    {
+        var result = await ShellAsync("getprop ro.build.version.sdk", cancellation).ConfigureAwait(false);
+        var level = result.Output.Trim();
+        if (result.ExitCode != 0 || !int.TryParse(level, NumberStyles.None, CultureInfo.InvariantCulture, out var api))
+        {
+            return "the phone's Android version could not be read, so whether it sends Shift+Tab with the Shift state on the Tab key " +
+                "was not known, and it was not sent";
+        }
+        return api >= 33 ? null : $"the phone's Android (API level {api}) sends a key combination with no Shift state on the Tab key, " +
+            "as Android does before Android 13, so Shift+Tab was not sent";
+    }
+
+    public async Task<string?> ShiftTabAsync(CancellationToken cancellation)
+    {
+        if (!await UserAsync(cancellation).ConfigureAwait(false))
+        {
+            return "The active Android user was not verified for Shift+Tab.";
+        }
+        var result = await ShellAsync($"[ \"$(am get-current-user)\" = '{_user}' ] && input -d 0 keycombination KEYCODE_SHIFT_LEFT KEYCODE_TAB",
+            cancellation).ConfigureAwait(false);
+        return result.ExitCode == 0 && string.IsNullOrWhiteSpace(result.Text) ? null : "Android did not confirm the Shift+Tab key command.";
     }
 
     /// <summary>

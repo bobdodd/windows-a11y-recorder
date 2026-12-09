@@ -2287,10 +2287,9 @@ report wording.
 - **Limits.**
   - An item under an app's bar counts as not seen, even where the bar
     is see-through or the item's words are clear of it.
-  - A keyboard user cannot reach content after a list that keeps
-    loading by Tab keys (inference from the map and the tree). An input
-    that moves accessibility or input focus to the target, from the
-    phone app, could test it later; it is not built.
+  - Tab keys alone do not reach content after a list that keeps
+    loading (inference from the map and the tree). Slice 11 checks it by
+    Shift+Tab, which goes round the Tab order from its start to its end.
   - The swipe check after the pass starts from Explore by Touch, so it
     shows that a swipe right reaches the target from the stop before
     it, not that right swipes from the start of the screen do.
@@ -2309,6 +2308,95 @@ report wording.
   checked; another checks a focusable target after the list is not
   tested by Tab, and a non-focusable one is not given that reason.
   Mutants of each rule and of the wording were run and caught.
+
+### As built: slice 11, Shift+Tab after an endless list, late placing and report format (2026-12-09)
+
+Slice 11 checks targets after a list that keeps loading by Shift+Tab,
+places views testing scrolled to against views read after them, makes
+the report's wording consistent and gives the exploration report's
+Word document a table of contents and numbered headings.
+
+- **Why.** On run 124852, the Tab pass ended in the feed, and the
+  Compare button after it was reported as not tested by Tab, because
+  Tab keys move input focus only forwards. Android's focus order goes
+  round: Shift+Tab from its first stop goes to its last (FocusFinder's
+  previous focusable), so a keyboard user can reach that button. Two
+  views the swipe pass scrolled to were not placed: the last scrolling
+  right swipe moved the list a whole page, so the only row seen in both
+  views was whole in one and cut by the list's top edge in the other,
+  and no item matched (observation from the trees). Later Tab views
+  showed rows of that view whole, but placing only looked at views read
+  before it. The pass summaries said the pass had ended in the list
+  twice, and a target with no line of its own read "Not verified by
+  Tab" while the results table said "Not tested".
+- **Rule 1: Shift+Tab after the Tab pass** (`TabAfterListAsync` in
+  `AndroidAfterListChecks.cs`, `ShiftTabAsync` and
+  `ShiftTabUnsupportedAsync` in `AndroidInvestigationModes.cs`).
+  - When the Tab keys ended in a list judged to keep loading, or whose
+    content repeats, each target outside the list that Android reports
+    can take input focus and that the keys did not reach is checked by
+    Shift+Tab keys, sent after the list is put back at its start, with
+    `input keycombination KEYCODE_SHIFT_LEFT KEYCODE_TAB`.
+  - Android before Android 13 (API level 33) sends a key combination
+    with no Shift state on the Tab key (checked in Android's
+    `InputShellCommand` source for Android 12 and 13), so on such a phone
+    no Shift+Tab key is sent and the target is not tested by Tab, with
+    the reason.
+  - Where Android puts input focus as the keys begin is not assumed.
+    Each key's stop is verified as a Tab key's is, and each stop credits
+    the targets it matches.
+  - The keys end, with the sweep complete, when they come back to a stop
+    the Tab pass reached or into the list after going round. They end,
+    with the sweep not complete, when they move input focus forwards, to
+    the stop after the one before in the Tab pass's order, as Tab does;
+    reach an item of the list the Tab pass did not; come back to a stop
+    they reached already before going round; or two keys in a row give
+    no stop. They also end when every target checked is reached.
+  - A target the keys did not reach in a complete sweep is not reached
+    (inference from the keys' stops); otherwise it is not tested by Tab,
+    with the reason.
+- **Rule 2: placing views late** (`PlaceTested` in
+  `AndroidScreenStitch.cs`).
+  - A view testing scrolled to that the in-order pass could not place
+    is tried again once the rest are placed: against the view before it,
+    if that is placed now, or else against any view placed, including
+    views read after it. This repeats until a round places none.
+  - A view placed late becomes a segment, numbered after the others,
+    when it reaches further along the list than every segment; otherwise
+    it is counted as within them.
+- **Report wording.**
+  - The swipe and Tab summaries say once that the pass ended in the
+    list; the endless-list sentence says "for as long as the list goes
+    on" for both passes, and the check after the pass is one sentence
+    that starts with the targets it covers.
+  - A target a pass gave no line of its own reads with the results
+    table's word: "Not tested: reason.", "Not reached: the Tab pass
+    ended without reaching it." or "Not tested in this run."
+  - A view that could not be placed matched no other view mapping or
+    testing placed.
+- **Word document.** The exploration report's Word document has
+  "Contents", over Word's Heading 1 to 3, and headings numbered by
+  Word's heading styles, as the client report has. The list's items,
+  the mapping steps, the stitching and the stitched screen are headings
+  under "Screen map", and each vision target's heading is "Vision target
+  N: label". The screen investigation report keeps no contents or
+  heading numbers, so its summary starts on page 1.
+- **Limits.**
+  - The Shift+Tab check sends keys after the pass, from where Android
+    puts input focus once the list is back at its start, not the keys a
+    keyboard user sends from the start of the screen.
+  - A late view is placed only by items whole in both views; a row
+    whole in one view and cut in the other does not place it.
+  - The table of contents lists every vision target of a screen, so it
+    is long for a screen with many targets.
+  - Not yet tested on a phone.
+- **Tests.** A theory covers the Shift+Tab check reaching the target,
+  going round without it, a phone before Android 13, Shift taken no
+  notice of, keys moving through the list, and a target that cannot
+  take input focus. The modes test checks the key command and the API
+  level rule. A stitching test places a view that shares items only
+  with views read after it, and the view after it. Mutants of each rule
+  were run and caught.
 
 ### Run 092252 at 0344689 (2026-12-07)
 

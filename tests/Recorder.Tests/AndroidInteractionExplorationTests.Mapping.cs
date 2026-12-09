@@ -1281,9 +1281,7 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.Contains("in an item of the mapped list that mapping never saw", report.Swipe);
         Assert.Equal(1, checks);
-        Assert.Contains("The right swipes ended in a list mapping judged to keep loading more, so anything after the list in TalkBack's " +
-            "order is reached by right swipes only past every item the list goes on to give (inference from the map). Of the one target " +
-            "outside the list that the swipes did not reach, 1 checked after the pass by Explore by Touch, a swipe left and a swipe right " +
+        Assert.Contains("Of the one target outside the list that the swipes did not reach, 1 checked after the pass by Explore by Touch, a swipe left and a swipe right " +
             "back, of which 1 was reached by that swipe right; see each target's details.", report.Swipe);
         var target = report.Findings.Single(finding => finding.Item.Label == "Compare");
         Assert.Equal(AndroidReachOutcome.Reached, target.SwipeOutcome);
@@ -1297,26 +1295,55 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
-    /// Fix after run 112844: Tab keys that end in a feed judged to keep loading never reach a target after the list that
-    /// can take input focus, and no input puts input focus on it without pressing it, so it is not tested by Tab, with the
-    /// reason, rather than not reached.
+    /// Fix after run 124852: Tab keys that end in a feed judged to keep loading never reach a target after the list that
+    /// can take input focus, so after the pass, with the list back at its start, Shift+Tab keys go back round the Tab order
+    /// to its end. The target is reached when they reach it; not reached when they come back to the stops the Tab pass
+    /// reached without it; and not tested by Tab, with the reason, when the phone cannot send Shift+Tab or the keys move
+    /// forwards, as when the phone takes no notice of Shift.
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OnAFeedJudgedToKeepLoadingAFocusableTargetAfterTheListTheTabKeysNeverReachedIsNotTestedByTab(bool focusable)
+    [InlineData("reached")]
+    [InlineData("round")]
+    [InlineData("unsupported")]
+    [InlineData("forwards")]
+    [InlineData("through the list")]
+    [InlineData("not focusable")]
+    public async Task OnAFeedJudgedToKeepLoadingAFocusableTargetAfterTheListTheTabKeysNeverReachedIsCheckedByShiftTab(string sweep)
     {
         var token = TestContext.Current.CancellationToken;
         var list = new ScrollingList(items: 12)
         {
-            More = 10, Kinds = FeedKinds, Rows = true, CompareFocusable = focusable,
+            More = 10, Kinds = FeedKinds, Rows = true, CompareFocusable = sweep != "not focusable",
             Ask = _ => new(null, "test model") { LoadsMore = true, Kinds = ["story", "photo", "tip"], After = "" }
         };
         var service = list.Build();
         var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
         Assert.Equal(AndroidMapEnd.LoadsMore, map!.End);
         var tabs = 0;
-        var modes = new ModeRig { OnTab = () => list.FocusOn(tabs++) };
+        // Each Shift+Tab key's stop: the first stop of the Tab order, then the end of the order or, for "round", the last item
+        // in view whole, a stop the Tab pass reached; for "forwards", the stop after the first, as Tab gives.
+        var shifts = new Queue<Action>(sweep switch
+        {
+            "reached" => [() => list.FocusOn(0), list.FocusCompare, () => list.FocusOn(6)],
+            "round" => [() => list.FocusOn(0), () => list.FocusOn(6)],
+            "forwards" => [() => list.FocusOn(0), () => list.FocusOn(1)],
+            // An item past the last one the Tab pass reached: the keys were moving through the list, not round the order.
+            "through the list" => [() => list.FocusOn(tabs + 1)],
+            _ => Array.Empty<Action>()
+        });
+        var modes = new ModeRig
+        {
+            OnTab = () => list.FocusOn(tabs++),
+            OnShiftTab = () =>
+            {
+                if (shifts.TryDequeue(out var next))
+                {
+                    next();
+                }
+            },
+            ShiftTabUnsupported = sweep == "unsupported" ? "the phone's Android (API level 32) sends a key combination with no Shift " +
+                "state on the Tab key, as Android does before Android 13, so Shift+Tab was not sent" : null
+        };
         service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
             kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
             settleMotion: _ => Task.CompletedTask);
@@ -1325,24 +1352,62 @@ public sealed partial class AndroidInteractionExplorationTests
 
         var report = await service.InvestigateMappedAsync(current, plan, map, list.Rig.Marker, token);
 
-        Assert.Contains("in an item of the mapped list that mapping never saw", report.Tab);
-        if (!focusable)
-        {
-            // A control Android reports cannot take input focus is not one the Tab keys could reach anywhere, so the
-            // list is not given as the reason.
-            Assert.DoesNotContain("can take input focus was not reached", report.Tab);
-            Assert.DoesNotContain("past the list", Assert.Single(report.Findings).TabReason ?? "");
-            return;
-        }
-        Assert.Contains("1 target outside the list that Android reports can take input focus was not reached by the keys, and so not " +
-            "tested by Tab: anything after the list in the Tab order is reached by Tab keys only past every item the list goes on to " +
-            "give (inference from the map and the tree).", report.Tab);
-        var target = Assert.Single(report.Findings);
-        Assert.Equal(AndroidReachOutcome.NotRun, target.TabOutcome);
-        Assert.Equal("the Tab keys ended in a list mapping judged to keep loading more before reaching it; Tab keys move input focus " +
-            "only forwards, and no input the recorder sends puts input focus on a control without pressing it, so it could not be " +
-            "tabbed to from past the list", target.TabReason);
         Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("in an item of the mapped list that mapping never saw", report.Tab);
+        var target = Assert.Single(report.Findings);
+        var gap = "the Tab keys ended in a list mapping judged to keep loading more before reaching it";
+        var keys = "Shift+Tab keys sent with the list back at its start, which go back through the Tab order and round from its start " +
+            "to its end";
+        switch (sweep)
+        {
+            case "not focusable":
+                // A control Android reports cannot take input focus is not one the Tab keys could reach anywhere, so no
+                // Shift+Tab key is sent for it, and the list is not given as the reason.
+                Assert.Equal(0, modes.ShiftTabs);
+                Assert.DoesNotContain("Shift+Tab", report.Tab);
+                Assert.DoesNotContain("list", target.TabReason ?? "");
+                break;
+            case "reached":
+                Assert.Equal(2, modes.ShiftTabs);
+                Assert.Equal(AndroidReachOutcome.Reached, target.TabOutcome);
+                Assert.Contains(target.Tab, line => line.StartsWith($"Checked after the pass, as {gap}: the matched Android node was reached on Shift+Tab 2, one of the " +
+                    $"{keys}; input focus (event ", StringComparison.Ordinal));
+                Assert.Contains("Of the one target outside the list that Android reports can take input focus and the keys did not reach, " +
+                    $"it was checked after the pass by 2 {keys}, and the keys ended when every target checked was reached: 1 reached; " +
+                    "see each target's details.", report.Tab);
+                break;
+            case "round":
+                Assert.Equal(2, modes.ShiftTabs);
+                Assert.Equal(AndroidReachOutcome.NotReached, target.TabOutcome);
+                Assert.Null(target.TabReason);
+                Assert.Contains(target.Tab, line => line.StartsWith($"Checked after the pass, as {gap}: the {keys}, went round and on until " +
+                    "Shift+Tab 2 went back to ", StringComparison.Ordinal) && line.EndsWith(", a stop the Tab pass had reached, in the list, " +
+                    "without reaching it, so it is in neither part of the Tab order outside the list (inference from the keys' stops).",
+                    StringComparison.Ordinal));
+                Assert.Contains(": 0 reached, and 1 not reached, as the keys went round all of the Tab order outside the list; see each " +
+                    "target's details.", report.Tab);
+                break;
+            case "unsupported":
+                Assert.Equal(0, modes.ShiftTabs);
+                Assert.Equal(AndroidReachOutcome.NotRun, target.TabOutcome);
+                Assert.Equal($"{gap}, and the phone's Android (API level 32) sends a key combination with no Shift state on the Tab key, " +
+                    "as Android does before Android 13, so Shift+Tab was not sent", target.TabReason);
+                Assert.Contains("and the keys did not reach, it was not tested by Tab, as the phone's Android (API level 32)", report.Tab);
+                break;
+            case "forwards":
+                Assert.Equal(2, modes.ShiftTabs);
+                Assert.Equal(AndroidReachOutcome.NotRun, target.TabOutcome);
+                Assert.StartsWith($"{gap}, and the {keys}, did not reach it before Shift+Tab 2 moved input focus forwards, to ", target.TabReason);
+                Assert.EndsWith(", the stop after the one before it in the order the Tab pass found, as Tab does", target.TabReason);
+                Assert.Contains("and 1 not tested by Tab, as the keys ended before going round all of the Tab order outside the list", report.Tab);
+                break;
+            case "through the list":
+                Assert.Equal(1, modes.ShiftTabs);
+                Assert.Equal(AndroidReachOutcome.NotRun, target.TabOutcome);
+                Assert.EndsWith(", an item of the list the Tab pass had not reached, so the keys were going through the list, not round the " +
+                    "Tab order", target.TabReason);
+                break;
+        }
     }
 
     // Fix after run 134303: the return comes after TalkBack is switched off, when the slow drag can be used.

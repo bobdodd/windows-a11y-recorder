@@ -179,9 +179,12 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
     /// recorder last returned the list to the start, or, for the first, against the screen as testing began, which is
     /// placed against mapping's segments; by the shift of the items matched in both, or, where none matched, by the sum
     /// of the distances Android's scroll events gave since, or else against any view placed already that shares items
-    /// with it, latest first. A placed view becomes a segment when it reaches further along the list than every segment
-    /// before it; the rest are counted. Items are matched as a step's are (see <see cref="AndroidScrollMovement.Compare"/>),
-    /// and a view whose items stayed put is placed where they are.
+    /// with it, latest first. A view none of these placed is tried again once the rest are placed, against the view
+    /// before it if that is placed now, or else against any view placed, later ones too, as a view the next input moved
+    /// the list on from can share items with views read after it that it shares with none read before; this goes on
+    /// until a round places none. A placed view becomes a segment when it reaches further along the list than every
+    /// segment before it; the rest are counted. Items are matched as a step's are (see
+    /// <see cref="AndroidScrollMovement.Compare"/>), and a view whose items stayed put is placed where they are.
     /// </summary>
     private static List<(Piece Piece, AndroidStitchedSegment Segment)> PlaceTested(List<Piece> pieces, List<AndroidStitchedSegment> segments,
         IReadOnlyList<AndroidListView> tested, AndroidScrollAxis axis, out int within, out int notPlaced)
@@ -203,8 +206,31 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         var starts = new Dictionary<IReadOnlyList<AndroidTreeNode>, (int X, int Y)?>(ReferenceEqualityComparer.Instance);
         AndroidListView? before = null;
         (int X, int Y)? beforeAt = null;
-        foreach (var view in tested)
+        var places = new (int X, int Y)?[tested.Count];
+        var inside = 0;
+        var pending = new List<int>();
+        // Counts a placed view, as a segment when it reaches further than every one before it.
+        void Placed(int index, (int X, int Y, int Matched, string Name, AndroidSegmentPlacing By) placedAt)
         {
+            var view = tested[index];
+            places[index] = (placedAt.X, placedAt.Y);
+            known.Add((view.Nodes, view.Target, placedAt.X, placedAt.Y, $"the view after {view.Input}"));
+            if (Along(placedAt.X, placedAt.Y) <= far)
+            {
+                inside++;
+                return;
+            }
+            far = Along(placedAt.X, placedAt.Y);
+            number++;
+            added.Add((new Piece(number, view.Nodes, view.Target, view.Scrolls, view.Frame),
+                new AndroidStitchedSegment(number, placedAt.X, placedAt.Y, placedAt.By, placedAt.Matched, null)
+                {
+                    Found = view.Input, Against = placedAt.Name
+                }));
+        }
+        for (var index = 0; index < tested.Count; index++)
+        {
+            var view = tested[index];
             var chained = before is not null && ReferenceEquals(before.Start, view.Start) && before.Episode == view.Episode;
             (IReadOnlyList<AndroidTreeNode> Nodes, int X, int Y, string Name)? basis = null;
             if (chained && beforeAt is { } at)
@@ -245,26 +271,46 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             }
             before = view;
             beforeAt = place is { } p ? (p.X, p.Y) : null;
-            if (place is not { } placedAt)
+            if (place is { } placedAt)
             {
-                notPlaced++;
-                continue;
+                Placed(index, placedAt);
             }
-            var name = $"the view after {view.Input}";
-            known.Add((view.Nodes, view.Target, placedAt.X, placedAt.Y, name));
-            if (Along(placedAt.X, placedAt.Y) <= far)
+            else
             {
-                within++;
-                continue;
+                pending.Add(index);
             }
-            far = Along(placedAt.X, placedAt.Y);
-            number++;
-            added.Add((new Piece(number, view.Nodes, view.Target, view.Scrolls, view.Frame),
-                new AndroidStitchedSegment(number, placedAt.X, placedAt.Y, placedAt.By, placedAt.Matched, null)
-                {
-                    Found = view.Input, Against = placedAt.Name
-                }));
         }
+        for (var placing = true; placing && pending.Count > 0;)
+        {
+            placing = false;
+            foreach (var index in pending.ToArray())
+            {
+                var view = tested[index];
+                var previous = index > 0 ? tested[index - 1] : null;
+                (int X, int Y, int Matched, string Name, AndroidSegmentPlacing By)? place = null;
+                if (previous is not null && ReferenceEquals(previous.Start, view.Start) && previous.Episode == view.Episode &&
+                    places[index - 1] is { } from)
+                {
+                    var name = $"the view after {previous.Input}";
+                    place = Match(previous.Nodes, view.Nodes, view.Target) is { } shift ?
+                        (from.X - shift.X, from.Y - shift.Y, shift.Matched, name, AndroidSegmentPlacing.Items) :
+                        Summed(view.Scrolls, axis) is { } distance ?
+                            (from.X + (across ? distance : 0), from.Y + (across ? 0 : distance), 0, name, AndroidSegmentPlacing.Android) :
+                            null;
+                }
+                if (place is null && Against(known, view.Nodes, view.Target) is { } other)
+                {
+                    place = (other.X, other.Y, other.Matched, other.Name, AndroidSegmentPlacing.Items);
+                }
+                if (place is { } placedAt)
+                {
+                    pending.Remove(index);
+                    Placed(index, placedAt);
+                    placing = true;
+                }
+            }
+        }
+        (within, notPlaced) = (inside, pending.Count);
         return added;
     }
 
@@ -649,8 +695,8 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         }
         if (TestedNotPlaced > 0)
         {
-            parts.Add($"{TestedNotPlaced} could not be placed, as no item in {(TestedNotPlaced == 1 ? "it" : "them")} matched a view placed " +
-                $"before and Android's scroll events gave no distance, so {(TestedNotPlaced == 1 ? "it is" : "they are")} left out");
+            parts.Add($"{TestedNotPlaced} could not be placed, as no item in {(TestedNotPlaced == 1 ? "it" : "them")} matched any other view " +
+                $"mapping or testing placed, and Android's scroll events gave no distance, so {(TestedNotPlaced == 1 ? "it is" : "they are")} left out");
         }
         var joined = parts.Count switch
         {

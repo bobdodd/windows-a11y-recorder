@@ -255,7 +255,7 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("input focus", Assert.Single(result.Findings[0].Tab));
         Assert.Contains("Android click source", Assert.Single(result.Findings[0].DirectTouch));
         Assert.Contains("touch exploration was observed, but no TalkBack accessibility focus event followed", Assert.Single(result.Findings[1].ExploreByTouch));
-        Assert.Contains("Not verified by Tab", Assert.Single(result.Findings[1].Tab));
+        Assert.Equal("Not reached: the Tab pass ended without reaching it.", Assert.Single(result.Findings[1].Tab));
         Assert.Contains("no Android click was matched", Assert.Single(result.Findings[1].DirectTouch));
         Assert.Equal(1UL, result.StartingPicture?.Sequence);
         Assert.Equal(control.Bounds, Assert.Single(result.Findings[0].StartingLocation!.Outlines));
@@ -553,6 +553,16 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Null(await modes.TabAsync(token));
         Assert.Null(await modes.RestoreAsync());
         Assert.Single(adb.Commands, command => command.EndsWith("input -d 0 keyevent KEYCODE_TAB", StringComparison.Ordinal));
+        Assert.Null(await modes.ShiftTabUnsupportedAsync(token));
+        Assert.Null(await modes.ShiftTabAsync(token));
+        Assert.Single(adb.Commands, command => command.EndsWith("input -d 0 keycombination KEYCODE_SHIFT_LEFT KEYCODE_TAB", StringComparison.Ordinal));
+        adb.Sdk = "33";
+        Assert.Null(await modes.ShiftTabUnsupportedAsync(token));
+        adb.Sdk = "32";
+        Assert.Equal("the phone's Android (API level 32) sends a key combination with no Shift state on the Tab key, as Android does " +
+            "before Android 13, so Shift+Tab was not sent", await modes.ShiftTabUnsupportedAsync(token));
+        adb.Sdk = "unknown";
+        Assert.StartsWith("the phone's Android version could not be read", await modes.ShiftTabUnsupportedAsync(token));
         Assert.All(adb.Commands.Where(command => command.Contains("settings", StringComparison.Ordinal)), command =>
             Assert.Contains("settings --user 10", command));
         Assert.DoesNotContain(adb.Commands, command => command.Contains(" secure accessibility_enabled", StringComparison.Ordinal));
@@ -754,10 +764,10 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal([0, 1, 2], report.Findings.Select(finding => finding.ProposalIndex!.Value));
         Assert.Contains("2 focus stops observed; 1 matched", report.Swipe);
         Assert.Contains("left", Assert.Single(report.Findings[0].Swipe));
-        Assert.Contains("Not verified", Assert.Single(report.Findings[1].Swipe));
+        Assert.Equal("Not reached: the swipe pass ended without reaching it.", Assert.Single(report.Findings[1].Swipe));
         Assert.Contains("reached at", Assert.Single(report.Findings[0].ExploreByTouch));
         Assert.Contains("this proposal was not verified", Assert.Single(report.Findings[2].ExploreByTouch));
-        Assert.Contains("Not verified", Assert.Single(report.Findings[0].Tab));
+        Assert.StartsWith("Not ", Assert.Single(report.Findings[0].Tab));
         Assert.Contains("on Tab 2; input focus", Assert.Single(report.Findings[1].Tab));
         Assert.Contains("click on the matched node", Assert.Single(report.Findings[0].DirectTouch));
         Assert.Contains("click on another starting node", Assert.Single(report.Findings[1].DirectTouch));
@@ -2120,7 +2130,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
         if (kind == "early-unselected")
         {
-            Assert.Equal("Not verified by Tab in this run.", Assert.Single(report.Findings[0].Tab));
+            Assert.Equal("Not reached: the Tab pass ended without reaching it.", Assert.Single(report.Findings[0].Tab));
             Assert.All(report.Findings.Skip(1), finding => Assert.Contains("selected in the list that had input focus", Assert.Single(finding.Tab)));
         }
         else if (inList)
@@ -2136,7 +2146,7 @@ public sealed partial class AndroidInteractionExplorationTests
         else
         {
             // A selection outside the node with input focus is not a Tab stop.
-            Assert.All(report.Findings, finding => Assert.Equal("Not verified by Tab in this run.", Assert.Single(finding.Tab)));
+            Assert.All(report.Findings, finding => Assert.Equal("Not reached: the Tab pass ended without reaching it.", Assert.Single(finding.Tab)));
             Assert.StartsWith("3 Tab keys sent; 1 items verified.", report.Tab);
         }
     }
@@ -3499,6 +3509,21 @@ public sealed partial class AndroidInteractionExplorationTests
             return Task.FromResult<string?>(null);
         }
 
+        public Action? OnShiftTab { get; set; }
+        public int ShiftTabs { get; private set; }
+
+        /// <summary>When set, the reason Shift+Tab is not sent on this phone.</summary>
+        public string? ShiftTabUnsupported { get; set; }
+
+        public Task<string?> ShiftTabUnsupportedAsync(CancellationToken cancellation) => Task.FromResult(ShiftTabUnsupported);
+
+        public Task<string?> ShiftTabAsync(CancellationToken cancellation)
+        {
+            ShiftTabs++;
+            OnShiftTab?.Invoke();
+            return Task.FromResult<string?>(null);
+        }
+
         public Task<string?> RestoreAsync()
         {
             Changes.Add("restored");
@@ -3540,6 +3565,7 @@ public sealed partial class AndroidInteractionExplorationTests
         public string Services { get; set; } = CompanionProtocol.ServiceComponent + ":" + SuiteSibling;
         public List<string> Commands { get; } = [];
         public string Launcher { get; set; } = PackageName + "/.FixtureActivity";
+        public string Sdk { get; set; } = "37";
         public string Path => "fixture-adb";
 
         public Task<AdbResult> RunAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellation)
@@ -3554,6 +3580,9 @@ public sealed partial class AndroidInteractionExplorationTests
                     new(0, SuiteSibling + "\n" + TalkBack + "\n", ""),
                 _ when command.Contains("settings --user 10 put secure", StringComparison.Ordinal) => Write(command),
                 _ when command == """[ "$(am get-current-user)" = '10' ] && input -d 0 keyevent KEYCODE_TAB""" => new(0, "", ""),
+                _ when command == """[ "$(am get-current-user)" = '10' ] && input -d 0 keycombination KEYCODE_SHIFT_LEFT KEYCODE_TAB""" =>
+                    new(0, "", ""),
+                "getprop ro.build.version.sdk" => new(0, Sdk + "\n", ""),
                 _ when command.StartsWith("""[ "$(am get-current-user)" = '10' ] && cmd package resolve-activity --brief --user 10 """ +
                     "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER ", StringComparison.Ordinal) =>
                     new(0, "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n" + Launcher + "\n", ""),

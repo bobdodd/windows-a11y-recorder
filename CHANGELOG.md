@@ -8,6 +8,23 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: Shift+Tab after an endless list, and the report's format
+
+- After the Tab keys end in a list judged to keep loading, focusable
+  targets after the list that the keys did not reach are checked by
+  Shift+Tab keys, which go round the Tab order from its start to its
+  end. A target the keys go round without reaching is not reached. On
+  Android before Android 13, which sends Shift+Tab with no Shift state,
+  no key is sent and the target is not tested by Tab, with the reason.
+- A view testing scrolled to that matched no view before it is placed
+  against views read after it, once they are placed.
+- The pass summaries say once that a pass ended in the list. A target
+  with no line of its own reads with the results table's word, such as
+  "Not reached: the Tab pass ended without reaching it."
+- The exploration report's Word document has a table of contents and
+  numbered headings, with the screen map's parts as headings and each
+  vision target as "Vision target N: label".
+
 ### Stage 3: the last item seen whole, and targets after an endless list
 
 - Mapping counts the last item a list had loaded at the judgment as

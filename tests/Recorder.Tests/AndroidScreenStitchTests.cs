@@ -542,8 +542,8 @@ public sealed class AndroidScreenStitchTests
             "whole in both (inference from Android's report).", lines);
         Assert.Contains("Testing input scrolled the list to 4 views, each the last tree read after an input that scrolled it: 2 were added as " +
             "segments 3 to 4, as each showed the list further along than every segment before it, 1 showed no part of the list further " +
-            "along than the segments before it, and 1 could not be placed, as no item in it matched a view placed before and Android's " +
-            "scroll events gave no distance, so it is left out (observation from the trees, placed as said).", lines);
+            "along than the segments before it, and 1 could not be placed, as no item in it matched any other view mapping or testing " +
+            "placed, and Android's scroll events gave no distance, so it is left out (observation from the trees, placed as said).", lines);
     }
 
     [Fact]
@@ -567,6 +567,34 @@ public sealed class AndroidScreenStitchTests
         Assert.Equal(("Tab 3", "segment 2", AndroidSegmentPlacing.Items),
             (stitch.Segments[2].Found, stitch.Segments[2].Against, stitch.Segments[2].PlacedBy));
         Assert.DoesNotContain(stitch.Nodes, node => node.Node.Text == "Item 20");
+    }
+
+    /// <summary>
+    /// Fix after run 124852: a view the input moved a whole page on from the view before shares no item with any view
+    /// placed before it, but does with a view a later input showed. Once the rest are placed, it is placed against that
+    /// view, and the view after it then follows it.
+    /// </summary>
+    [Fact]
+    public void AViewSharingItemsOnlyWithViewsReadAfterItIsPlacedOnceTheyAreAndTheViewAfterItFollows()
+    {
+        var items = Items(40, start: 0);
+        var start = Screen(0, "Ready", items);
+        AndroidListView View(string input, int episode, int offset)
+        {
+            var nodes = Screen(offset, "Ready", items);
+            return new(input, episode, nodes, AndroidScrollContainers.TargetOf(nodes, 1), null, [], start);
+        }
+
+        var stitch = AndroidScreenStitch.Build([Piece(1, Screen(0, "Ready", items)), Piece(2, Screen(250, "Ready", items))],
+            AndroidScrollAxis.Vertical,
+            [View("Swipe 3", 1, 600), View("Swipe 4", 1, 1500), View("Swipe 5", 1, 1900), View("Tab 9", 2, 1000), View("Tab 10", 2, 1400)]);
+
+        Assert.Equal(new int?[] { 0, 250, 600, 1000, 1400, 1500, 1900 }, stitch.Segments.Select(segment => segment.OffsetY));
+        Assert.Equal(new[] { null, null, "Swipe 3", "Tab 9", "Tab 10", "Swipe 4", "Swipe 5" }, stitch.Segments.Select(segment => segment.Found));
+        Assert.Equal(new[] { "the view after Tab 10", "the view after Swipe 4" }, stitch.Segments.Skip(5).Select(segment => segment.Against));
+        Assert.Equal(new[] { 1, 2, 3, 4, 5, 6, 7 }, stitch.Segments.Select(segment => segment.Number));
+        Assert.Equal((5, 0, 0), (stitch.Tested, stitch.TestedWithin, stitch.TestedNotPlaced));
+        Assert.Equal(7, Single(stitch, "Item 26").Segment);
     }
 
     private static readonly (byte, byte, byte) TopBar = (240, 240, 20);

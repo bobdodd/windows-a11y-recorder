@@ -201,19 +201,21 @@ internal static class AndroidInteractionReportDocument
                 blocks.Paragraph(map.Summary);
                 if (map.List is { Any: true } list)
                 {
-                    blocks.Paragraph("What the mapping showed about the list's items:");
+                    blocks.Heading(level + 2, "What the mapping showed about the list's items");
                     blocks.List(list.Lines());
                 }
                 if (map.Steps.Count > 0)
                 {
+                    blocks.Heading(level + 2, "Mapping steps");
                     blocks.List(map.Lines());
                 }
                 if (map.Stitch is { Segments.Count: > 1 } stitch)
                 {
-                    blocks.Paragraph("How the segments were stitched into one screen:");
+                    blocks.Heading(level + 2, "How the segments were stitched into one screen");
                     blocks.List(stitch.Lines());
                     if (stitch.Picture is { } joined)
                     {
+                        blocks.Heading(level + 2, "The stitched screen");
                         StitchedParts(blocks, joined);
                     }
                 }
@@ -369,8 +371,9 @@ internal static class AndroidInteractionReportDocument
         for (var index = 0; index < proposals.Count; index++)
         {
             var proposal = proposals[index];
-            var title = $"{index + 1}. {proposal.Label}";
-            blocks.Heading(level + 1, title);
+            // The heading is numbered by Word's heading styles too, so the target's number is said in words.
+            var title = $"{index + 1}, {proposal.Label}";
+            blocks.Heading(level + 1, $"Vision target {index + 1}: {proposal.Label}");
             var bounds = proposal.NormalizedBox;
             var caption = $"Model box (0 to 1000): [{bounds.Left}, {bounds.Top}, {bounds.Right}, {bounds.Bottom}].";
             var outline = proposal.ImageBounds(full.Right, full.Bottom);
@@ -571,10 +574,14 @@ internal static class AndroidInteractionReportDocument
         return document;
     }
 
-    /// <summary>The report as a Word document with its pictures embedded and their descriptions as alternative text.</summary>
+    /// <summary>
+    /// The report as a Word document with its pictures embedded and their descriptions as alternative text. An exploration
+    /// report, with a section for each screen, has a table of contents and numbered headings in Word's heading styles; a
+    /// screen investigation report starts with its summary on page 1.
+    /// </summary>
     public static byte[] Word(InvestigationReport report, string title = Title) =>
         WordReport.Write(title, report.Blocks, key => report.Pictures.TryGetValue(key, out var picture)
-            ? new WordPicture(picture.Png, picture.Width / 96) : null, ["Run status:"], contents: false);
+            ? new WordPicture(picture.Png, picture.Width / 96) : null, ["Run status:"], contents: title == ExplorationTitle);
 
     private static Table ResultsTable(string caption, IReadOnlyList<IReadOnlyList<string>> rows)
     {

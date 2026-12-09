@@ -138,8 +138,8 @@ public sealed partial class AndroidInteractionExploration
                             "items with the words mapped already, for as long as the list goes on, so they ended there, and anything after " +
                             "the list in TalkBack's order was not reached by these swipes (inference from the map and Android's item positions)." :
                         reached + "in an item of the mapped list that mapping never saw, on a list mapping judged to keep loading more items " +
-                            "of the same kinds. Right swipes on from there would reach only more items of the kinds mapped already, so they " +
-                            "ended there, and anything after the list in TalkBack's order was not reached by these swipes (inference from the map).");
+                            "of the same kinds. Right swipes on from there would reach only more items of the kinds mapped already, for as long as the list " +
+                            "goes on, so they ended there, and anything after the list in TalkBack's order was not reached by these swipes (inference from the map).");
                     viewport.SwipesEndedInList = true;
                 }
             }
