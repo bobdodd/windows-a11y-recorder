@@ -2464,6 +2464,61 @@ results table's word.
   back at its start before the first key. The investigation test checks
   the touch line's word. Mutants of each rule were run and caught.
 
+### As built: slice 13, the Tab order going round, and Explore by Touch wording (2026-12-09)
+
+Slice 13 ends the Tab pass when the keys come round the Tab order on a
+list that scrolls, and leads a target's Explore by Touch line with the
+results table's word.
+
+- **Why.** On a list that scrolls, the key after the last stop goes
+  round the Tab order to the first, and the list scrolls back to show
+  it, taking the last stop off the screen. The rule that lets the keys
+  go on when a slide takes the focused item away read this as Android
+  putting input focus back on an earlier item, so the keys went round
+  twice more: 88 keys for 29 items in a unit test (**checked**). A
+  target Explore by Touch did not sample read "Not sampled: reason."
+  while the results table said "Skipped".
+- **Rule 1: the order going round** (`AndroidScreenInvestigation.cs`,
+  the Tab pass, `InvestigationViewport.LastScroll`, `Earlier`).
+  - A Tab key that reaches a stop already reached, while the stop the
+    key before reached is no longer shown, ends the pass as a revisit
+    when all of these hold: the mapped list scrolled during this key,
+    by Android's scroll event; the stop now reached was not shown in
+    the tree read just before the key; and it lies wholly above, or on
+    the left of, the place the stop the key before reached had.
+  - Then the key itself scrolled the list back to an earlier stop, as
+    Tab does from the end of its order to its start. When a slide takes
+    the focused item away, the next key goes to an item already shown,
+    with no scroll, so that case still goes on from there, as before.
+  - A key that scrolls on to a later item with an earlier item's words
+    brings it in after the stop before, so it is not taken as the order
+    going round.
+  - The note says what was seen: the scroll event, the two trees, and
+    that ending there is an inference.
+- **Rule 2: Explore by Touch wording.** A target not sampled reads
+  "Skipped: reason.", and one with no line of its own reads with the
+  table's word, as "Not tested in this run.".
+- **Limits.**
+  - A list laid out right to left, whose earlier items are on the
+    right, does not meet the place rule, so it still goes round up to
+    twice more, as before.
+  - The swipe pass has its own recovery rule, which puts TalkBack's
+    focus back when moving content carries it off the screen and the
+    swipe finds nothing to move to. TalkBack swipes do not go round, so
+    it does not meet this case (**inference** from the code).
+  - Not yet tested on a phone.
+- **Tests.** The two Tab tests on lists that scroll now check that the
+  keys go round once: 31 keys for 30 items and 30 keys for 29 items. A
+  new test has the list move on during a key, taking the stop before
+  off the screen, while focus goes back to an item shown all along, and
+  checks that the keys go on. A list whose labels repeat, with item
+  positions that do not follow the items, checks that a key scrolling
+  on to an item with earlier words does not end the pass. A list whose
+  content jumps back to its start with no scroll event from the key
+  checks that the keys go on. A theory checks which boxes come before
+  others, above or on the left. The investigation tests check the
+  Explore by Touch lines' words.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

@@ -1151,8 +1151,12 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(first < 0 || report.Tab[..first].EndsWith("After Tab 31, input focus was on Read story (Button)", StringComparison.Ordinal),
             report.Tab);
         Assert.Contains("A previous stop was revisited.", report.Tab);
-        // Coming round to the first item, the note says what was seen: the list had scrolled.
-        Assert.Contains("The mapped list had scrolled during testing (observation from Android's scroll events)", report.Tab);
+        // Coming round to the first item, the key itself scrolled the list back to it: the order went round once, and the
+        // keys did not go on for another round.
+        Assert.Contains("31 Tab keys sent;", report.Tab);
+        Assert.Contains("the key scrolled the mapped list back to the earlier stop, which came into view above or to the left of the " +
+            "place the other had (observation from Android's scroll event", report.Tab);
+        Assert.DoesNotContain("was not taken as the end of the traversal", report.Tab);
         Assert.DoesNotContain("changes by itself", report.Tab);
     }
 
@@ -1184,8 +1188,101 @@ public sealed partial class AndroidInteractionExplorationTests
 
         var finding = Assert.Single(report.Findings);
         Assert.True(finding.TabOutcome != AndroidReachOutcome.Reached, string.Join(" | ", finding.Tab));
-        // Every item but "Item 7" was a stop of its own.
+        // Every item but "Item 7" was a stop of its own, and the keys went round the order once.
         Assert.Contains("29 items verified.", report.Tab, StringComparison.Ordinal);
+        Assert.Contains("30 Tab keys sent;", report.Tab, StringComparison.Ordinal);
+        Assert.Contains("the key scrolled the mapped list back to the earlier stop", report.Tab, StringComparison.Ordinal);
+        Assert.DoesNotContain("was not taken as the end of the traversal", report.Tab, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnEarlierStopShownByAListThatJumpedBackWithNoScrollFromTheKeyIsNotTakenAsTheOrderGoingRound()
+    {
+        // At Tab 30 the list's content goes back to its start with no scroll event, as an app that replaces its list's
+        // content does, and input focus is on the first item. The scroll events seen were from earlier keys, so this key
+        // is not shown to have scrolled the list back: the keys go on, as when a slide takes the focused item away.
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { ScrollEvents = true };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (tabs++ % 30 == 29)
+                {
+                    list.Offset = 0;
+                }
+                list.FocusOn(tabs % 30 == 0 ? 0 : tabs - 1);
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        Assert.Contains("was not taken as the end of the traversal", report.Tab, StringComparison.Ordinal);
+        Assert.DoesNotContain("the key scrolled the mapped list back to the earlier stop", report.Tab, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 100, 50, 0, 60, 100, 110, true)]
+    [InlineData(0, 0, 100, 50, 110, 0, 210, 50, true)]
+    [InlineData(0, 60, 100, 110, 0, 0, 100, 50, false)]
+    [InlineData(110, 0, 210, 50, 0, 0, 100, 50, false)]
+    [InlineData(0, 0, 100, 50, 0, 30, 100, 80, false)]
+    [InlineData(0, 0, 100, 50, 110, 60, 210, 110, true)]
+    [InlineData(0, 60, 100, 110, 110, 0, 210, 50, false)]
+    public void AStopComesBeforeAnotherWhenItLiesWhollyAboveItOrBesideItOnItsLeft(int left, int top, int right, int bottom,
+        int otherLeft, int otherTop, int otherRight, int otherBottom, bool earlier)
+    {
+        // A list of rows brings an earlier item in above; a list of columns, beside it on its left.
+        Assert.Equal(earlier, AndroidInteractionExploration.Earlier(new(left, top, right, bottom),
+            new(otherLeft, otherTop, otherRight, otherBottom)));
+    }
+
+    [Fact]
+    public async Task ATabThatGoesBackToAStopShownAllAlongAsTheListMovesOnIsNotTakenAsTheOrderGoingRound()
+    {
+        // The list moves back by itself as Tab 16 is sent, taking the item Tab 15 reached off the bottom of the screen, and
+        // input focus goes back to an item above it that was shown all along. The key brought no stop into view, so this
+        // is not the Tab order going round: as when a slide takes the focused item away, the keys go on.
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { ScrollEvents = true };
+        var service = list.Build();
+        var (map, current) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 16)
+                {
+                    list.Move(-100);
+                    list.FocusOn(9);
+                }
+                else
+                {
+                    list.FocusOn(Math.Min(tabs < 16 ? tabs - 1 : tabs - 2, 29));
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var compare = current.App.Items!.Nodes.Single(node => node.Text == "Compare");
+        var plan = AndroidProposalInputPlan.Build(current, [Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]));
+
+        var report = await service.InvestigateMappedAsync(current, plan, map!, list.Rig.Marker, token);
+
+        Assert.Contains("After Tab 16, input focus was on Item 10 (item), a stop already reached, while Item 15 (item), reached on " +
+            "Tab 15, was no longer shown", report.Tab, StringComparison.Ordinal);
+        Assert.Contains("was not taken as the end of the traversal", report.Tab, StringComparison.Ordinal);
+        Assert.DoesNotContain("the key scrolled the mapped list back to the earlier stop", report.Tab, StringComparison.Ordinal);
     }
 
     [Fact]

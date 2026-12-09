@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: the Tab order going round, and Explore by Touch wording
+
+- On a list that scrolls, the Tab pass ends when a key goes round the
+  Tab order and scrolls the list back to a stop already reached, rather
+  than going round twice more.
+- A target Explore by Touch did not sample reads "Skipped: reason.",
+  the results table's word, and one with no line of its own reads "Not
+  tested in this run.".
+
 ### Stage 3: cut items, scrolled places and touch wording
 
 - A scroll is measured by an item whole in one tree and cut by the

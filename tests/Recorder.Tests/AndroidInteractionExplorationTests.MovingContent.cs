@@ -1518,7 +1518,7 @@ public sealed partial class AndroidInteractionExplorationTests
             line.EndsWith("for the slide or page that holds it to be shown again before testing it (observation from the tree and the picture).",
                 StringComparison.Ordinal));
         Assert.Contains(finding.DirectTouch, line => line.StartsWith("The recorder waited ", StringComparison.Ordinal));
-        Assert.DoesNotContain(finding.ExploreByTouch, line => line.StartsWith("Not sampled", StringComparison.Ordinal));
+        Assert.DoesNotContain(finding.ExploreByTouch, line => line.StartsWith("Skipped", StringComparison.Ordinal));
         Assert.DoesNotContain(finding.DirectTouch, line => line.StartsWith("Skipped", StringComparison.Ordinal));
     }
 

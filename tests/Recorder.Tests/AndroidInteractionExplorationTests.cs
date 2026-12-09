@@ -675,7 +675,11 @@ public sealed partial class AndroidInteractionExplorationTests
         }
         else
         {
-            Assert.Equal(0, Assert.Single(report.Findings).ProposalIndex);
+            var finding = Assert.Single(report.Findings);
+            Assert.Equal(0, finding.ProposalIndex);
+            // A pass that never ran gives the word the results table gives it.
+            Assert.Equal(AndroidReachOutcome.NotRun, finding.ExploreOutcome);
+            Assert.Equal(["Not tested in this run."], finding.ExploreByTouch);
         }
 
         async Task<AndroidInvestigationReport> AfterModelAsync()
@@ -1059,6 +1063,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal("Android reported the hover only on a view covering the whole app window", report.Findings[0].ExploreReason);
         Assert.Equal(AndroidReachOutcome.Skipped, report.Findings[1].ExploreOutcome);
         Assert.NotNull(report.Findings[1].ExploreReason);
+        // The skipped target's line leads with the word the results table gives it.
+        Assert.Equal($"{AndroidInvestigationSummary.Word(AndroidReachOutcome.Skipped)}: {report.Findings[1].ExploreReason}.",
+            Assert.Single(report.Findings[1].ExploreByTouch));
     }
 
     private static (AndroidReachOutcome, AndroidReachOutcome, AndroidReachOutcome, AndroidTouchOutcome) Outcomes(

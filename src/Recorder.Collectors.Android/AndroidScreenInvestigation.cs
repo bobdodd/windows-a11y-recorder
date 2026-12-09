@@ -455,7 +455,7 @@ public sealed partial class AndroidInteractionExploration
                         if (problem is not null)
                         {
                             skipped++;
-                            NoteExplore(targets, $"Not sampled: {problem}.", AndroidReachOutcome.Skipped, problem);
+                            NoteExplore(targets, $"Skipped: {problem}.", AndroidReachOutcome.Skipped, problem);
                             continue;
                         }
                         var reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
@@ -469,7 +469,7 @@ public sealed partial class AndroidInteractionExploration
                             if (ExplorePointProblem(viewport, before, box, targets, out point) is { } retryProblem)
                             {
                                 skipped++;
-                                NoteExplore(targets, $"Not sampled: {retryProblem}.", AndroidReachOutcome.Skipped, retryProblem);
+                                NoteExplore(targets, $"Skipped: {retryProblem}.", AndroidReachOutcome.Skipped, retryProblem);
                                 continue;
                             }
                             reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
@@ -786,6 +786,30 @@ public sealed partial class AndroidInteractionExploration
                         }
                         if (!added.Any(fresh => fresh))
                         {
+                            var beforeNodes = before.App.Items!.Nodes;
+                            bool ShownBefore(NodeKey key) =>
+                                beforeNodes.Any(node => node.VisibleToUser && viewport.StopKey(node, beforeNodes) == key);
+                            if (latest is { Shown: true } went && !keys.Contains(went.Key) &&
+                                viewport.LastScroll is { Action: { } scroller } scroll && scroller == _lastAction &&
+                                !ShownBefore(keys[0]) && Earlier(stops[0].Node.Bounds, went.Node.Bounds) &&
+                                !nodes.Any(node => node.VisibleToUser && viewport.StopKey(node, nodes) == went.Key))
+                            {
+                                // The key itself scrolled the mapped list to bring into view, before the place of the stop
+                                // the key before reached, an earlier stop that was not shown: input focus went round the Tab
+                                // order to a stop already reached, as Tab does from the order's end to its start. When focus
+                                // is lost, as when a slide takes the focused item away, the next key goes to an item already
+                                // shown, with no scroll; a key that scrolls on to a later item brings it in after.
+                                keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} After Tab {step}, input " +
+                                    $"focus was on {AndroidTalkBackExploration.ItemLabel(stops[0].Node)}, a stop already reached, which was " +
+                                    $"not shown before the key, and {AndroidTalkBackExploration.ItemLabel(went.Node)}, reached on Tab " +
+                                    $"{went.Step}, was no longer shown: the key scrolled the mapped list back to the " +
+                                    "earlier stop, which came into view above or to the left of the place the other had (observation from Android's scroll event " +
+                                    $"{scroll.Event} and trees {before.App.Items.SnapshotIndex} and {stops[0].Tree}). The keys had gone round " +
+                                    "the Tab order to a stop already reached, as Tab does from the order's end to its start, so the pass " +
+                                    "ended there (inference). A previous stop was revisited.";
+                                tabCompleted = true;
+                                break;
+                            }
                             if (tabRecoveries < FocusRecoveryLimit && latest is { Shown: true } last &&
                                 !keys.Contains(last.Key) &&
                                 !nodes.Any(node => node.VisibleToUser && viewport.StopKey(node, nodes) == last.Key))
@@ -2373,6 +2397,13 @@ public sealed partial class AndroidInteractionExploration
             place : null;
     }
 
+    /// <summary>
+    /// True when the box lies wholly above the other, or beside it on its left, as an item earlier in a list's order does
+    /// once the list has scrolled back to show it.
+    /// </summary>
+    internal static bool Earlier(AndroidNodeBounds box, AndroidNodeBounds other) =>
+        box.Bottom <= other.Top || (box.Right <= other.Left && box.Top < other.Bottom && box.Bottom > other.Top);
+
     private static IReadOnlyList<Finding> FocusTargets(List<Finding> findings, AndroidLiveTreeItems original,
         AndroidTreeNode focused, bool proposalsOnly, InvestigationViewport? viewport = null, IReadOnlyList<AndroidTreeNode>? tree = null)
     {
@@ -2782,7 +2813,7 @@ public sealed partial class AndroidInteractionExploration
                 Candidate.Item.Enabled == false ? (AndroidTouchOutcome.Skipped, "Android reports disabled") :
                 Candidate.Tap ? (AndroidTouchOutcome.NotRun, null) : (AndroidTouchOutcome.Skipped, "not a direct-tap candidate");
             return new(Candidate.Item,
-                Explore.Count > 0 ? Explore : [Candidate.SampleByTouch ? "Not sampled in this run." : "Not sampled for this item."],
+                Explore.Count > 0 ? Explore : [Unverified(_explore, "Explore by Touch")],
                 Tab.Count > 0 ? Tab : [Unverified(tab, "Tab")],
                 Touch.Count > 0 ? Touch : [touch.Reason is { } reason ? $"{AndroidInvestigationSummary.Word(touch.Outcome)}: {reason}." :
                     "Not tested in this run."])
@@ -3085,6 +3116,12 @@ public sealed partial class AndroidInteractionExploration
         /// </summary>
         public bool Scrolled { get; private set; }
 
+        /// <summary>
+        /// The input in flight at the latest scroll of the mapped list during testing, null for none, with Android's scroll
+        /// event; null before any.
+        /// </summary>
+        public (string? Action, long Event)? LastScroll { get; private set; }
+
         /// <summary>True while the recorder scrolls the list back to the start, which is setup, not test evidence.</summary>
         public bool Returning { get; set; }
 
@@ -3139,6 +3176,7 @@ public sealed partial class AndroidInteractionExploration
                     return true;
                 }
                 Scrolled = true;
+                LastScroll = (action, entry.Index);
                 _viewScrolls.Add(entry);
                 var input = action ?? "content that moved with no recorder input in flight";
                 _episode ??= (input, entry.Index, input, []);
