@@ -3330,6 +3330,92 @@ and asked the tester for help after a route went astray twice.
   a visible node not kept, the stack not taking the known steps, and
   the rule not used.
 
+### As built: slice 26, another app's screen opened inside the app (2026-12-10)
+
+Slice 26 fixes issues 1, 2 and 3 found in run 161515 on the real
+transit app, with slice 25 in place. The run reached a sign-in page
+and asked the tester for help there.
+
+- **Issue 1 (old): the launcher entry could not leave a sign-in page.**
+  A tap on a sign-in button opened the app's sign-in library, which
+  opened a browser's Custom Tab (**observed** from the window events).
+  The recorder opened the app again from its launcher entry, as it did
+  for every other app. Android said the intent was delivered to the
+  task's top-most instance, and the browser stayed in front, so the
+  tester was asked (**observed** from the markers and events). A Custom
+  Tab is opened as an activity in the calling app's own task, so the
+  launcher entry brings that task back with the tab still on top, and
+  Back closes the tab (**inference** from
+  [Chrome's Custom Tabs documentation](https://developer.chrome.com/docs/android/custom-tabs)
+  and Android's task model; the phone's task list was not read in that
+  run). The old rule never sent Back on another app's screen
+  (**checked** in the code).
+- **Fix 1.** When an action in the app brings another app's screen to
+  the front, the recorder reads the task in front from Android's
+  activity manager (`dumpsys activity activities`, read only, for the
+  user under test) and parses it (`AndroidFrontTask`). When another
+  app's activity is on top and an activity of the app is listed below
+  it in the same task, the screen was opened inside the app, and Back
+  is sent (`AndroidAppExploration.LeaveOtherAppAsync`), both when a tap
+  under test left the screen and when a route step went astray. Back
+  is sent again only while each one changed what the other app showed
+  and Android still lists the app below it, so a page that keeps Back
+  to itself stops the return. Back is never sent on another app's
+  screen when the app is not listed below it in the same task, because
+  Back there can end the other app's task or reach the launcher; the
+  launcher entry is used then, as before, and also when the task list
+  cannot be read. The edge in the navigation map is recorded as Back.
+- **Issue 2 (old): the tester was told the app may have closed.** With
+  the browser's tab in front, the request said "The app is not in
+  front; it may have closed.", though the app's activities were still
+  in the task below the tab (**inference**, as above).
+- **Fix 2.** The request to the tester now says what Android's task
+  list showed: another app's screen opened inside the app, with
+  closing it by Back or its own close button expected to show the app
+  again (inference), or another app with the app not listed below it,
+  where the app may be in the background or closed. When the task list
+  cannot be read, it says only that another app is in front and the
+  app may be in the background or closed.
+- **Issue 3 (old, minor): the launcher entry was counted as an action
+  that stayed on the other app.** The navigation section said an
+  action stayed on the other app when it was the recorder's own
+  launcher entry, or the tester's return, that did so (**observed** in
+  the report, **checked** in the code).
+- **Fix 3.** Launcher-entry and tester edges are no longer counted as
+  actions that stayed on a screen (`AndroidNavigationGraph.Describe`).
+  They are still recorded and described as returns.
+- **App finding (not a recorder issue).** Back on the app's account
+  dialog was accepted by Android and changed nothing (**observed** from
+  the events), so the dialog ignores Back.
+- **Not fixed (not requested).** Back on the app's own first screen
+  that leaves the app still opens it again from the launcher entry,
+  which is right there, since that Back ends the app's task or reaches
+  the launcher. The keyboard after Tab on a panel (held issue 3 from
+  run 151607) recurred and is still held.
+- **Limits.** The task list is parsed from the text Android prints,
+  whose layout differs between Android versions; when the resumed
+  activity or its task's history lines are not found, or the history
+  does not start with the resumed activity's package, nothing is
+  assumed and the launcher entry is used. Not yet tested on a phone.
+- **Tests.** Task-list text in the Android 12 and later layout and the
+  older one is read as opened inside the app or not; finishing
+  activities are left out and a listed activity is counted once; empty
+  text, a permission error, a task with no history, a history whose top
+  is not the resumed activity and history with no resumed activity give
+  nothing. Explorations check that another app opened inside the task
+  is closed with one Back, or one per page, without the launcher entry
+  or the tester; that a page keeping Back to itself, at once or after
+  another page, stops the Back keys and the tester is told it was
+  opened inside the app; that Back stops when Android no longer lists
+  the app below; that another app in its own task is still left by the
+  launcher entry, the tester is told the app is not below it, and the
+  navigation section does not count the launcher entry as staying on
+  it; that an unreadable task list uses the launcher entry and the
+  tester is not told more; and that a route step going astray into
+  another app inside the task is left with Back. Of 13 mutations, 12
+  fail a test; the one left is the same wording change in the request
+  used when home is a dialog, which no test covers separately.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

@@ -1480,9 +1480,11 @@ public sealed partial class AndroidInteractionExploration
             "another window of this app came to the front" : null;
 
     /// <summary>
-    /// After a tap left the screen under test, opens the app again from its launcher entry, as the apps display does,
-    /// and continues only when the same window, structure and picture are confirmed. Back is never used, because
-    /// Back can end an app, and the app is never force-stopped. Each step is written to the recording markers.
+    /// After a tap left the screen under test, returns to it and continues only when the same window, structure and picture
+    /// are confirmed. In app exploration the host returns: Back on a screen of the app the tap opened, Back on another app's
+    /// screen that Android lists inside the app's own task, and the launcher entry otherwise. On its own, an investigation
+    /// opens the app again from its launcher entry, as the apps display does, and Back is never used, because Back can end
+    /// an app. The app is never force-stopped. Each step is written to the recording markers.
     /// </summary>
     private async ValueTask<(AndroidInteractionSnapshot Verified, AndroidReopenResult Way)> ReturnAsync(InvestigationViewport viewport,
         IAndroidInvestigationModes? modes, AndroidInteractionSnapshot before, AndroidInteractionPoint point, AndroidNodeBounds box,

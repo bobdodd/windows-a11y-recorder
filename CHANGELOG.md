@@ -8,6 +8,19 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: another app's screen opened inside the app
+
+- When a tap or route step in the app opens another app's screen inside
+  the app's own task, as a sign-in page in a browser's Custom Tab,
+  the recorder reads Android's task list and closes that screen with
+  Back, one key per page while each changes what is shown. Another app
+  in its own task, or a task list that cannot be read, still uses the
+  app's launcher entry.
+- The request to the tester says whether Android listed the app below
+  the other app's screen, instead of saying the app may have closed.
+- The navigation section no longer counts the recorder's launcher entry
+  or the tester's return as an action that stayed on a screen.
+
 ### Stage 3: what the user can see, and going on from a known screen
 
 - A screen whose tree arrives with nodes Android reports as not visible

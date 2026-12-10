@@ -22,12 +22,19 @@ internal interface IAndroidInvestigationModes
     Task<string?> ShiftTabAsync(CancellationToken cancellation);
     Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation);
     Task<string?> BackAsync(CancellationToken cancellation);
+
+    /// <summary>
+    /// The task in front and the packages of its activities, top first, as Android's activity manager lists them; null when
+    /// it could not be read. It is only read, never changed.
+    /// </summary>
+    Task<AndroidFrontTask?> FrontTaskAsync(CancellationToken cancellation);
     Task<string?> RestoreAsync();
 }
 
 /// <summary>
-/// The result of opening the app again from its launcher entry. Problem is null when Android accepted the request;
-/// Detail states what Android reported, such as bringing the app's existing task to the front.
+/// The result of returning to the app: by default opening it again from its launcher entry, or Back where the way and
+/// <see cref="ByBack"/> say so. Problem is null when Android accepted the request; Detail states what Android reported,
+/// such as bringing the app's existing task to the front.
 /// </summary>
 internal sealed record AndroidReopenResult(string? Problem, string Detail)
 {
@@ -37,6 +44,7 @@ internal sealed record AndroidReopenResult(string? Problem, string Detail)
     /// <summary>The start of the per-target sentence once the starting screen was confirmed.</summary>
     public string Then { get; init; } = "The app was then opened again from its launcher entry";
 
+    /// <summary>True when the return was made with Back, not the launcher entry.</summary>
     public bool ByBack { get; init; }
 
     /// <summary>
@@ -177,6 +185,17 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
         var result = await ShellAsync($"[ \"$(am get-current-user)\" = '{_user}' ] && input -d 0 keyevent KEYCODE_BACK",
             cancellation).ConfigureAwait(false);
         return result.ExitCode == 0 && string.IsNullOrWhiteSpace(result.Text) ? null : "Android did not confirm the Back key command.";
+    }
+
+    public async Task<AndroidFrontTask?> FrontTaskAsync(CancellationToken cancellation)
+    {
+        if (!await UserAsync(cancellation).ConfigureAwait(false))
+        {
+            return null;
+        }
+        var result = await adb.RunAsync(["-s", serial, "shell", $"[ \"$(am get-current-user)\" = '{_user}' ] && dumpsys activity activities"],
+            LaunchLimit, cancellation).ConfigureAwait(false);
+        return result.ExitCode == 0 ? AndroidFrontTask.Parse(result.Output) : null;
     }
 
     /// <summary>

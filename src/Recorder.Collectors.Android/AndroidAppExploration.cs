@@ -91,6 +91,9 @@ public sealed partial class AndroidInteractionExploration
     private const int TesterAttempts = 3;
     private int _exploring;
 
+    /// <summary>The input controls of the exploration running, for reading which task is in front when the tester is asked.</summary>
+    private IAndroidInvestigationModes? _exploreModes;
+
     /// <summary>
     /// Explores the app from the screen the tester left it on, taken as home. Each screen is investigated with the
     /// model's proposals; a tap that opens another screen of the app adds it to the graph, and Back returns, checked
@@ -124,6 +127,7 @@ public sealed partial class AndroidInteractionExploration
         var stack = new List<AndroidScreenNode> { graph.Home };
         var failures = new Dictionary<AndroidScreenNode, int>();
         var modes = _investigationModes?.Invoke();
+        _exploreModes = modes;
         var tag = Guid.NewGuid().ToString("N")[..8];
         var status = "Exploration finished: every screen found in the app was investigated.";
         string? restoration = null;
@@ -820,6 +824,67 @@ public sealed partial class AndroidInteractionExploration
         return (snapshot, arrived);
     }
 
+    /// <summary>
+    /// Returns to the app from another app's screen that an action in the app brought to the front. When Android lists, in
+    /// the task in front, an activity of the app below the other app's activity, the app opened that screen inside its own
+    /// task, as a browser's in-app tab for a sign-in page is opened. Opening the app from its launcher entry would bring that
+    /// task back as it is, with the other screen still on top, so Back is sent, as a person returns: it finishes the
+    /// activity on top and shows the app's below it. Back is sent again only while each one changed what the other app
+    /// showed and Android still lists the app's activity below it, so a screen that keeps Back to itself stops the return;
+    /// Back is never sent when the app's own activity is not listed below, because there Back can end the other app's task
+    /// or reach the launcher. Otherwise, and when the task cannot be read, the app is opened from its launcher entry.
+    /// </summary>
+    private async Task<AndroidReopenResult> LeaveOtherAppAsync(IAndroidInvestigationModes modes, string package,
+        AndroidInteractionSnapshot shown, CancellationToken token)
+    {
+        if (await modes.FrontTaskAsync(token).ConfigureAwait(false) is not { } task || !task.OpenedInside(package))
+        {
+            return await modes.ReopenAsync(package, token).ConfigureAwait(false);
+        }
+        var backs = 0;
+        var showing = Shown(shown);
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            _lastAction = "Back on the other app's screen opened inside the app's task";
+            if (await modes.BackAsync(token).ConfigureAwait(false) is { } problem)
+            {
+                return new(problem, "");
+            }
+            backs++;
+            await _settle(token).ConfigureAwait(false);
+            var after = await SettledAsync(token).ConfigureAwait(false);
+            if (after is null)
+            {
+                return new("After Back on the other app's screen, the phone's screen could not be read, so no further input was sent.", "");
+            }
+            if (after.PackageName == package)
+            {
+                return new(null, backs == 1 ? "Android accepted the Back key." :
+                    $"Android accepted {backs} Back keys; each one before the last changed what the other app showed.")
+                {
+                    Way = "sent Back on the other app's screen, which Android listed in the app's own task above an activity of the app",
+                    Then = "Back was then sent on the other app's screen, which Android listed in the app's own task above an activity of the app",
+                    ByBack = true
+                };
+            }
+            if (await modes.FrontTaskAsync(token).ConfigureAwait(false) is not { } now || !now.OpenedInside(package))
+            {
+                return new("After Back, Android no longer listed an activity of the app below the screen in front in the same task, " +
+                    "so no further Back was sent.", "");
+            }
+            if (Shown(after) == showing)
+            {
+                return new("Back on the other app's screen, opened inside the app's task, changed nothing it showed, so no " +
+                    "further Back was sent.", "");
+            }
+            showing = Shown(after);
+        }
+
+        static string Shown(AndroidInteractionSnapshot snapshot) =>
+            $"{snapshot.PackageName}|{snapshot.App.Window.Id}|{Sign(snapshot, snapshot.PackageName).Key}";
+    }
+
     /// <summary>The known screen with a mapped list that a screen not found before has the shape of; null otherwise.</summary>
     private static AndroidScreenNode? Scrolled(AndroidNavigationGraph graph, AndroidInteractionSnapshot? snapshot, AndroidScreenNode? screen,
         string package) =>
@@ -831,9 +896,17 @@ public sealed partial class AndroidInteractionExploration
     /// shows none of the list's items seen before, is said to be that, as its list may have been left scrolled there.
     /// </summary>
     private static string Where(AndroidInteractionSnapshot? snapshot, AndroidScreenNode? screen, string package, bool labels,
-        AndroidNavigationGraph? graph = null) =>
+        AndroidNavigationGraph? graph = null, bool? openedInside = null) =>
         snapshot is null ? "The phone's screen could not be read." :
-        snapshot.PackageName != package ? "The app is not in front; it may have closed." :
+        snapshot.PackageName != package ? openedInside switch
+        {
+            true => "Another app's screen is in front, opened inside the app: Android lists an activity of the app below it in the " +
+                "same task (observation from Android's task list). Closing that screen, with Back or its own close button, should " +
+                "show the app again (inference).",
+            false => "Another app is in front, and Android does not list the app below it in the same task (observation from " +
+                "Android's task list); the app may be in the background, or it may have closed.",
+            null => "Another app is in front of the app; the app may be in the background, or it may have closed."
+        } :
         screen is not null ? $"The app is on {screen.Name}" + (labels ? $", \"{screen.Label}\"." : ".") :
         graph?.ScrolledLike(Sign(snapshot, package)) is { } like ? (labels ?
             $"The app is on \"{Label(snapshot, package)}\", which has the shape of {like.Name}, \"{like.Label}\", with its list " +
@@ -891,19 +964,22 @@ public sealed partial class AndroidInteractionExploration
             // A dialog cannot be brought back on request, so while home is the dialog the exploration started on,
             // the tester is asked for a screen of the app, and that screen becomes home.
             var dialog = graph.Home.Kind == AndroidScreenKind.Dialog;
+            // With another app in front, Android's task list says whether the app opened it inside its own task.
+            var inside = snapshot is null || snapshot.PackageName == package || _exploreModes is not { } controls ? (bool?)null :
+                (await controls.FrontTaskAsync(token).ConfigureAwait(false))?.OpenedInside(package);
             marker($"Recorder app exploration {tag}: asked the tester to return the app to " +
                 (dialog ? "a screen of the app." : $"{graph.Home.Name}."));
             progress?.Report("Waiting for the tester to return the app to " + (dialog ? "a screen of the app." : $"{graph.Home.Name}."));
             var message = dialog ?
                 (attempt == 1 ? $"Exploration started on {home}, a dialog, and the recorder cannot bring a dialog back. " :
                     "The app was still not on one of its screens when Continue was selected. ") +
-                Where(snapshot, screen, package, labels: true) +
+                Where(snapshot, screen, package, labels: true, openedInside: inside) +
                 " Please put the app on one of its screens; the recorder takes it as home. If the app has closed, open it from " +
                 "its icon, but do not force-stop it or clear its data. Then select Continue. Select Stop exploration to end it." :
                 (attempt == 1 ?
                     $"Exploration started on {home}, so that screen is home, and the recorder cannot return there safely. " :
                     $"The app was still not on {home} when Continue was selected. ") +
-                Where(snapshot, screen, package, labels: true, graph) +
+                Where(snapshot, screen, package, labels: true, graph, inside) +
                 (Scrolled(graph, snapshot, screen, package) is { } like && ReferenceEquals(like, graph.Home) ?
                     $" Please scroll its list back to the start, so that it shows items seen before, or go to {home} in the app." :
                     Moved(graph.Home, snapshot, screen, package) is { } moved ?
@@ -1063,17 +1139,22 @@ public sealed partial class AndroidInteractionExploration
             }
             if (arrived?.Kind == AndroidScreenKind.OutsideApp)
             {
-                var reopened = await modes.ReopenAsync(package, token).ConfigureAwait(false);
+                var reopened = await LeaveOtherAppAsync(modes, package, snapshot!, token).ConfigureAwait(false);
                 if (reopened.Problem is null)
                 {
                     var (back, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
                     if (screen is not null)
                     {
-                        graph.Record(arrived, "Launcher entry", AndroidNavigationMethod.Launcher, screen);
+                        graph.Record(arrived, reopened.ByBack ? "Back" : "Launcher entry",
+                            reopened.ByBack ? AndroidNavigationMethod.Back : AndroidNavigationMethod.Launcher, screen,
+                            expected: reopened.ByBack ? top : null);
                     }
                     return (false, await PlaceAsync(graph, stack, back, screen, package, askTester, marker, progress, tag, token)
                         .ConfigureAwait(false));
                 }
+                marker($"Recorder app exploration {tag}: the app was not returned to from the other app. {reopened.Problem}");
+                // Back may have been sent before the return stopped, so where the phone is now is read again.
+                (snapshot, arrived) = await LocateAsync(graph, package, token).ConfigureAwait(false);
             }
             return (false, await PlaceAsync(graph, stack, snapshot, arrived, package, askTester, marker, progress, tag, token)
                 .ConfigureAwait(false));
@@ -1317,10 +1398,12 @@ public sealed partial class AndroidInteractionExploration
             }
             if (to.Kind == AndroidScreenKind.OutsideApp)
             {
-                var reopened = await modes.ReopenAsync(package, token).ConfigureAwait(false);
+                // Back when the app opened the other app's screen inside its own task, else the launcher entry.
+                var reopened = await owner.LeaveOtherAppAsync(modes, package, after, token).ConfigureAwait(false);
                 if (reopened.Problem is null)
                 {
-                    Unconfirmed = (to, AndroidNavigationMethod.Launcher, "Launcher entry", null);
+                    Unconfirmed = reopened.ByBack ? (to, AndroidNavigationMethod.Back, "Back", null) :
+                        (to, AndroidNavigationMethod.Launcher, "Launcher entry", null);
                 }
                 return reopened;
             }

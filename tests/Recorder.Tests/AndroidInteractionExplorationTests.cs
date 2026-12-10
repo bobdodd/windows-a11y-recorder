@@ -3445,6 +3445,191 @@ public sealed partial class AndroidInteractionExplorationTests
             "The app is on Screen 4.", report.Status, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Screen 2 of the app has a tap that opens another app's screen inside the app's own task, as a sign-in library opens
+    /// a browser's Custom Tab: Android lists an activity of the app below it, so Back closes it, as the launcher entry
+    /// would not.
+    /// </summary>
+    private static (Rig Rig, FakeApp App, AndroidInteractionExploration Service, ModeRig Modes) InsideTaskRig(string opens)
+    {
+        var (rig, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("account", "Fixture account", "account"));
+        app.Add("account", 30, Viewport, null, "home", ("signin", "Fixture sign in", opens), ("stay", "Fixture stay", null));
+        app.Show("home");
+        return (rig, app, service, modes);
+    }
+
+    [Fact]
+    public async Task AnotherAppOpenedInsideTheAppsTaskIsClosedWithBackNotTheLauncherEntry()
+    {
+        var (rig, app, service, modes) = InsideTaskRig("web");
+        app.AddInside("web", 40, "account");
+        var backsOnWeb = 0;
+        app.Showing = (from, _) => backsOnWeb += from == "web" ? 1 : 0;
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Empty(modes.Reopened);
+        Assert.Equal(0, app.Asked);
+        Assert.Equal(1, backsOnWeb);
+        Assert.Equal(0, app.BackOnHome);
+        var graph = report.Graph!;
+        Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Back &&
+            edge.From.Kind == AndroidScreenKind.OutsideApp && edge.To.Name == "Screen 2" && !edge.Unexpected);
+        Assert.DoesNotContain(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Launcher);
+        Assert.All(graph.Screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp),
+            screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        Assert.Contains(rig.Markers, marker => marker.Contains("sent Back on the other app's screen, which Android " +
+            "listed in the app's own task above an activity of the app", StringComparison.Ordinal) &&
+            marker.Contains("Android accepted the Back key.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnotherAppOpenedInsideTheAppsTaskOnALaterPageTakesOneBackPerPage()
+    {
+        var (rig, app, service, modes) = InsideTaskRig("page2");
+        app.AddInside("page1", 40, "account");
+        app.AddInside("page2", 41, "page1");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Empty(modes.Reopened);
+        Assert.Equal(0, app.Asked);
+        Assert.Contains(report.Graph!.Edges, edge => edge.Method == AndroidNavigationMethod.Back &&
+            edge.From.Kind == AndroidScreenKind.OutsideApp && edge.To.Name == "Screen 2");
+        Assert.Contains(rig.Markers, marker => marker.Contains("Android accepted 2 Back keys; each one before the " +
+            "last changed what the other app showed.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnotherAppOpenedInsideTheAppsTaskThatIgnoresBackIsLeftToTheTesterWhoIsToldWhereItIs()
+    {
+        var (rig, app, service, modes) = InsideTaskRig("web");
+        app.AddInside("web", 40, "web");
+        var backsOnWeb = 0;
+        var back = modes.OnBack!;
+        modes.OnBack = () =>
+        {
+            backsOnWeb += app.Current == "web" ? 1 : 0;
+            back();
+        };
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, backsOnWeb);
+        Assert.Empty(modes.Reopened);
+        Assert.Equal(1, app.Asked);
+        var message = Assert.Single(app.Messages);
+        Assert.Contains("Another app's screen is in front, opened inside the app: Android lists an activity of the app " +
+            "below it in the same task (observation from Android's task list). Closing that screen, with Back or its own " +
+            "close button, should show the app again (inference).", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("may have closed", message, StringComparison.Ordinal);
+        Assert.Contains(rig.Markers, marker => marker.Contains("Back on the other app's screen, opened inside the app's " +
+            "task, changed nothing it showed, so no further Back was sent.", StringComparison.Ordinal));
+        Assert.Equal(AndroidScreenProgress.PartlyInvestigated, report.Graph!.Screens[1].Progress);
+    }
+
+    [Fact]
+    public async Task BackOnAnotherAppsPagesStopsAtTheFirstPageThatKeepsBackToItself()
+    {
+        var (rig, app, service, modes) = InsideTaskRig("page2");
+        app.AddInside("page1", 40, "page1");
+        app.AddInside("page2", 41, "page1");
+        var backsOutside = 0;
+        var back = modes.OnBack!;
+        modes.OnBack = () =>
+        {
+            backsOutside += app.Current.StartsWith("page", StringComparison.Ordinal) ? 1 : 0;
+            back();
+        };
+        await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, backsOutside);
+        Assert.Empty(modes.Reopened);
+        Assert.Equal(1, app.Asked);
+        Assert.Contains(rig.Markers, marker => marker.Contains("changed nothing it showed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task BackStopsWhenAndroidNoLongerListsTheAppBelowTheOtherAppsScreen()
+    {
+        var (rig, app, service, modes) = InsideTaskRig("web");
+        app.AddInside("web", 40, "browser");
+        app.AddOutside("browser", 41);
+        var backsOnBrowser = 0;
+        var back = modes.OnBack!;
+        modes.OnBack = () =>
+        {
+            backsOnBrowser += app.Current == "browser" ? 1 : 0;
+            back();
+        };
+        await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, backsOnBrowser);
+        Assert.Empty(modes.Reopened);
+        Assert.Contains(rig.Markers, marker => marker.Contains("After Back, Android no longer listed an activity of the app " +
+            "below the screen in front in the same task, so no further Back was sent.", StringComparison.Ordinal));
+        Assert.Contains("Android does not list the app below it", Assert.Single(app.Messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnotherAppInItsOwnTaskIsStillLeftByTheLauncherEntryAndTheTesterIsToldTheAppIsNotBelowIt()
+    {
+        var (rig, app, service, modes) = InsideTaskRig("browser");
+        app.AddOutside("browser", 40);
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Single(modes.Reopened);
+        Assert.Equal(1, app.Asked);
+        var message = Assert.Single(app.Messages);
+        Assert.Contains("Another app is in front, and Android does not list the app below it in the same task " +
+            "(observation from Android's task list); the app may be in the background, or it may have closed.", message,
+            StringComparison.Ordinal);
+        var other = Assert.Single(report.Graph!.Describe(), line => line.StartsWith("Other app ", StringComparison.Ordinal));
+        Assert.DoesNotContain("stayed on it", other, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WhenAndroidsTaskListCannotBeReadTheLauncherEntryIsUsedAndTheTesterIsNotToldMoreThanIsKnown()
+    {
+        var (rig, app, service, modes) = InsideTaskRig("web");
+        app.AddInside("web", 40, "account");
+        modes.FrontTask = null;
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Single(modes.Reopened);
+        Assert.Equal(1, app.Asked);
+        var message = Assert.Single(app.Messages);
+        Assert.Contains("Another app is in front of the app; the app may be in the background, or it may have closed.",
+            message, StringComparison.Ordinal);
+        Assert.DoesNotContain("task list", message, StringComparison.Ordinal);
+        Assert.NotNull(report.Graph);
+    }
+
+    [Fact]
+    public async Task ARouteTapThatOpensAnotherAppInsideTheAppsTaskIsLeftWithBack()
+    {
+        var (rig, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("open", "Fixture open detail", "detail"), ("stay", "Fixture stay", null));
+        app.Add("detail", 30, Viewport, null, "home", ("up", "Fixture up", "home"), ("nothing", "Fixture nothing", null));
+        app.AddInside("web", 40, "home");
+        // Once the first visit to detail has gone up to home, the tap that opened detail opens the other app instead.
+        app.Showing = (from, to) =>
+        {
+            if (from == "detail" && to == "home")
+            {
+                app.Retarget("home", 0, "web");
+            }
+        };
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        Assert.Empty(modes.Reopened);
+        Assert.Equal(0, app.Asked);
+        Assert.Equal(0, app.BackOnHome);
+        Assert.Contains(report.Graph!.Edges, edge => edge.Method == AndroidNavigationMethod.Back &&
+            edge.From.Kind == AndroidScreenKind.OutsideApp && edge.To.Name == "Screen 1");
+        Assert.DoesNotContain(rig.Markers, marker => marker.Contains("was not returned to from the other app",
+            StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ARouteTapFindsTheOneMatchingNodeAndRefusesToGuess()
     {
@@ -3467,7 +3652,7 @@ public sealed partial class AndroidInteractionExplorationTests
     {
         var rig = new Rig();
         var app = new FakeApp(rig);
-        var modes = new ModeRig { OnBack = app.Back, OnReopen = () => app.Show(app.ReopensOn ?? app.Current) };
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = () => app.Show(app.ReopensOn ?? app.Current), FrontTask = app.FrontTask };
         var service = rig.Service(() => throw new InvalidOperationException());
         service.ConfigureInvestigation((_, point, kind, _) =>
         {
@@ -3504,12 +3689,30 @@ public sealed partial class AndroidInteractionExplorationTests
         public string? TesterLeaves { get; set; }
         private readonly HashSet<string> _outside = [];
 
+        private readonly HashSet<string> _inside = [];
+
         /// <summary>Adds another app's window, such as the launcher that Back on an app's first screen reveals.</summary>
         public void AddOutside(string name, int window)
         {
             Add(name, window, Viewport, null, null);
             _outside.Add(name);
         }
+
+        /// <summary>
+        /// Adds another app's window that the app opens inside its own task, as a browser's in-app tab: Android lists an
+        /// activity of the app below it, and Back shows <paramref name="back"/>, another of its pages or the app again.
+        /// </summary>
+        public void AddInside(string name, int window, string back)
+        {
+            Add(name, window, Viewport, null, back);
+            _outside.Add(name);
+            _inside.Add(name);
+        }
+
+        /// <summary>The task in front: the other app above the app when opened inside it, else that app or the app alone.</summary>
+        public AndroidFrontTask FrontTask() =>
+            _inside.Contains(Current) ? new(7, [Launcher, PackageName]) :
+            _outside.Contains(Current) ? new(8, [Launcher]) : new(7, [PackageName]);
 
         public void Add(string name, int window, AndroidNodeBounds bounds, string? over, string? back,
             params (string Id, string Label, string? Opens)[] buttons) =>
@@ -3520,8 +3723,16 @@ public sealed partial class AndroidInteractionExplorationTests
                 ClassName = "android.widget.Button"
             }, button.Opens)).ToArray());
 
+        /// <summary>Called before each screen is shown, with the screen in front and the one about to be shown.</summary>
+        public Action<string, string>? Showing { get; set; }
+
+        /// <summary>Points a button of a screen at another screen, as an app whose content changed between visits.</summary>
+        public void Retarget(string screen, int button, string opens) =>
+            _screens[screen].Buttons[button] = (_screens[screen].Buttons[button].Node, opens);
+
         public void Show(string name)
         {
+            Showing?.Invoke(Current, name);
             Current = name;
             var screen = _screens[name];
             var windows = new List<AndroidAccessibilityWindow>();
@@ -3777,6 +3988,16 @@ public sealed partial class AndroidInteractionExplorationTests
 
         public Action? OnBack { get; set; }
         public int Backs { get; private set; }
+
+        /// <summary>The task in front, as Android's task list would give it; unreadable when unset.</summary>
+        public Func<AndroidFrontTask?>? FrontTask { get; set; }
+        public int FrontTaskReads { get; private set; }
+
+        public Task<AndroidFrontTask?> FrontTaskAsync(CancellationToken cancellation)
+        {
+            FrontTaskReads++;
+            return Task.FromResult(FrontTask?.Invoke());
+        }
 
         public Task<string?> BackAsync(CancellationToken cancellation)
         {

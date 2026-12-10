@@ -867,8 +867,10 @@ public sealed class AndroidNavigationGraph
                 $"{screen.Name}: {screen.Signature.PackageName}, {found}; not explored." :
                 $"{screen.Name}, {screen.Label}: {found}; {Word(screen.Progress)}" +
                 (screen.Note is { } note ? $" ({note})." : ".");
-            var stays = _edges.Where(edge => ReferenceEquals(edge.From, screen) && edge.StaysOnScreen).Select(edge => edge.Action).Distinct().Count();
-            // Returns by the launcher entry or the tester are the recorder's, not the app's, so they lead nowhere.
+            // Returns by the launcher entry or the tester are the recorder's, not the app's, so they neither stay on a
+            // screen nor lead anywhere.
+            var stays = _edges.Where(edge => ReferenceEquals(edge.From, screen) && edge.StaysOnScreen && !Returns(edge.Method))
+                .Select(edge => edge.Action).Distinct().Count();
             var leads = _edges.Where(edge => ReferenceEquals(edge.From, screen) && !edge.StaysOnScreen &&
                 edge.Method is not (AndroidNavigationMethod.Launcher or AndroidNavigationMethod.Tester or AndroidNavigationMethod.WithoutInput))
                 .Select(edge => edge.To).Distinct().ToArray();
@@ -961,7 +963,8 @@ public sealed class AndroidNavigationGraph
             {
                 var slideLine = $"{slide.Name}: a slide of {screen.Name}'s slide show {slide.ShowNumber}, shown in its area and " +
                     $"investigated as a child of {screen.Name}; {Word(slide.Progress)}" + (slide.Note is { } slideNote ? $" ({slideNote})." : ".");
-                var slideStays = _edges.Where(edge => ReferenceEquals(edge.From, slide) && edge.StaysOnScreen).Select(edge => edge.Action).Distinct().Count();
+                var slideStays = _edges.Where(edge => ReferenceEquals(edge.From, slide) && edge.StaysOnScreen && !Returns(edge.Method))
+                    .Select(edge => edge.Action).Distinct().Count();
                 var slideLeads = _edges.Where(edge => ReferenceEquals(edge.From, slide) && !edge.StaysOnScreen &&
                     edge.Method is not (AndroidNavigationMethod.Launcher or AndroidNavigationMethod.Tester or AndroidNavigationMethod.WithoutInput))
                     .Select(edge => edge.To).Distinct().ToArray();
@@ -1081,6 +1084,10 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>Notes that the tester put the app back on home when asked, from a screen when one is known.</summary>
     public void TesterReturned(AndroidScreenNode? from) => _testerReturns.Add(from);
+
+    /// <summary>True for the recorder's own returns, by the launcher entry or the tester, which are not the app's actions.</summary>
+    private static bool Returns(AndroidNavigationMethod method) =>
+        method is AndroidNavigationMethod.Launcher or AndroidNavigationMethod.Tester;
 
     /// <summary>Notes that Back on a screen left the app and the launcher entry then opened the app on a screen.</summary>
     public void ReopenedAfterBack(AndroidScreenNode from, AndroidScreenNode arrived) => _reopenedAfterBack.Add((from, arrived));
