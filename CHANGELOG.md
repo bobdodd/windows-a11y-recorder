@@ -8,6 +8,13 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a drag back down from a part-open panel
+
+- A drag no longer starts on a view that changed size when the content
+  moved, such as a map that shrinks as a panel rises over it: for where
+  a drag starts, only items that moved whole with the content count as
+  content.
+
 ### Stage 3: a screen with its panel left elsewhere
 
 - After testing, when the app is on a screen with the shape of a known

@@ -2846,6 +2846,56 @@ scrolled back only a list showing items not seen before.
   matched, the way back reversed, the shape check removed, the moved
   items check removed and the once-per-placement guard removed.
 
+### As built: slice 19, a drag back down from a part-open panel (2026-12-10)
+
+Slice 19 fixes issues 1 to 3 found in run 212354 on the real transit
+app, with slices 17 and 18 in place. The issues are older than slices
+15 to 18 (**checked** from the code): slice 17's rule for where a drag
+starts did not cover this case.
+
+- **Issue 1: drags down from a part-open panel moved nothing.** The
+  move back after testing, and mapping's own return, each ended after
+  13 inputs. Every drag down with the panel part open moved nothing,
+  three times; drags up, and a drag down from fully open, moved it
+  (**observed** from the trees and the screen video).
+- **Issue 2: those drags started on the map.** The container is a
+  scroll view filling the window, so a measured drag down starts an
+  eighth of its length from the top, at y 300. With the panel part
+  open, the map above it runs from the top to y 539 or more, across
+  the whole width, so y 300 is on the map whatever the line across
+  (**checked** from the trees). Which line was used is not recorded
+  (inference: the one at a sixth of the width).
+- **Issue 3: the map was taken as content that moved**
+  (`AndroidScrollMovement.Parts`). The map's top is at the container's
+  top edge. When the panel rose 286 pixels the map shrank from 825 to
+  539 pixels tall. Items are paired as an edge can cut them off, so its
+  move was measured from its bottom edge: 286 pixels up, the content's
+  shift. Slice 17 keeps a start that is on an item that moved, so the
+  drag stayed on the map (**checked** from the code and the trees).
+  Now, for where a drag starts, an item counts as moved with the
+  content only when every edge moved by the shift. One left where it
+  was, or whose edges moved by different amounts, as a view that
+  changed size, counts as not moved, and a start on it is moved along
+  the line to the nearest item that moved whole
+  (`AndroidInteractionExploration.StartOnContent`). A view at the edge
+  that changed size cannot be told by its bounds from an item the edge
+  cuts off, so an item cut off by the edge counts as not moved too; a
+  start on one moves to a whole item along the line, still on the
+  content. When no item that moved whole crosses the line, the start
+  is unchanged, as before.
+- **Limits.** Only where a drag starts changes. Pairing items and
+  naming what moved are unchanged: the line naming the moved content
+  can still name a view that changed size. Not yet tested on a phone.
+- **Tests.** The panel fake gains a map that ends where the panel
+  begins, so it grows and shrinks as the panel moves. A mapping test
+  checks the return drags the panel up from closed starting on the
+  panel, not on the map that grew. A unit test checks that a map at the
+  container's edge that shrank, and an item the bottom edge cuts off,
+  are not taken as moved, that whole items are, and that a drag down
+  from the map starts on the panel's heading. Mutations removing the
+  whole-item check, leaving changed items out of those not moved,
+  ignoring the bottom edge, and keeping every start each fail a test.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

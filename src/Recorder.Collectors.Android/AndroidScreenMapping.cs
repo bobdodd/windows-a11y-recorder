@@ -1954,8 +1954,9 @@ public sealed partial class AndroidInteractionExploration
     /// Where a drag along the line at <paramref name="at"/> across the container starts and ends, so that it starts on
     /// content that moves. A finger moves only what is under it: a container can hold views that its content moves over
     /// or past, as a map behind a panel that slides, and a drag that starts on one moves nothing. When the start is on an
-    /// item that the last step that moved the content left where it was, and not on one that moved with it, it is moved
-    /// along the line to the nearest place on an item that moved, an eighth of the container's length or half the item's
+    /// item that did not move whole with the last step that moved the content, as one it left where it was or one that
+    /// changed size (see <see cref="AndroidScrollMovement.Parts"/>), and not on one that moved whole with it, it is moved
+    /// along the line to the nearest place on an item that moved whole, an eighth of the container's length or half the item's
     /// length in from its ends, whichever is less, and the end goes with it, held a sixteenth of the length inside the
     /// container. Unchanged otherwise, when no item that moved crosses the line, or when holding the end inside the
     /// container would leave the drag no length its own way.

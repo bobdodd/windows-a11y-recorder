@@ -324,15 +324,32 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     }
 
     /// <summary>
-    /// Where a step that moved the content left the container's items, by their bounds after it: those that moved with
-    /// the content, by the shift most of the items paired agree on, and those it left where they were, as a map behind a
-    /// panel that slides, which a finger on it does not move. Null when the step did not shift the items, or the
-    /// container is not found on both sides. Items are paired as <see cref="Compare"/> pairs them.
+    /// Where a step that moved the content left the container's items, by their bounds after it: those that moved whole
+    /// with the content, every edge by the shift most of the items paired agree on, and those that did not, as a map
+    /// behind a panel that slides, which a finger on it does not move. An item left where it was did not move with the
+    /// content, and nor did one whose edges moved by different amounts: a view that touches the container's edge and
+    /// changed size, as a map a panel slides over shrinks, is not told by its bounds alone from an item the edge cuts
+    /// off, so its move, measured from its other edge, is no sign that a finger on it moves the content. Null when the
+    /// step did not shift the items, or the container is not found on both sides. Items are paired as
+    /// <see cref="Compare"/> pairs them.
     /// </summary>
     internal static (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? Parts(
-        IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after, AndroidScrollTarget container) =>
-        Split(before, after, container) is { } split ?
-            ([.. split.Moved.Select(pair => pair.After.Bounds)], [.. split.Stayed.Select(node => node.Bounds)]) : null;
+        IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after, AndroidScrollTarget container)
+    {
+        if (Split(before, after, container) is not { } split)
+        {
+            return null;
+        }
+        var (shiftX, shiftY) = (split.Movement.ShiftX, split.Movement.ShiftY);
+        bool Whole((AndroidTreeNode Before, AndroidTreeNode After) pair)
+        {
+            var (was, now) = (pair.Before.Bounds, pair.After.Bounds);
+            return Math.Abs(now.Left - was.Left - shiftX) <= 2 && Math.Abs(now.Right - was.Right - shiftX) <= 2 &&
+                Math.Abs(now.Top - was.Top - shiftY) <= 2 && Math.Abs(now.Bottom - was.Bottom - shiftY) <= 2;
+        }
+        return ([.. split.Moved.Where(Whole).Select(pair => pair.After.Bounds)],
+            [.. split.Stayed.Select(node => node.Bounds), .. split.Moved.Where(pair => !Whole(pair)).Select(pair => pair.After.Bounds)]);
+    }
 
     /// <summary>
     /// The items of <see cref="Parts"/>: each that moved with the content, before and after, and each left where it was,

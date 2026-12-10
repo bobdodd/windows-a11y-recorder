@@ -176,6 +176,55 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ADragThatWouldStartOnAMapThatGrewAsThePanelFellStartsOnThePanelInstead()
+    {
+        // The map ends where the panel begins, so the step that closed the panel grew it, its bottom edge moving with the
+        // content while its top stayed at the container's edge. The return drags the panel up from closed, from an eighth
+        // of the container's length in from the bottom, which is on the map, and a finger on the map moves nothing.
+        var panel = new SlidingPanel { WholeWindow = true, MapShrinks = true };
+
+        var (map, current) = await panel.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.LayoutChanged, map.End);
+        Assert.True(map.Restored);
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Contains("Nearby stops", Texts(current));
+        Assert.NotEmpty(panel.Drags);
+        // Each drag began on the panel, not on the map above it.
+        Assert.All(panel.Starts, start => Assert.True(start.Y >= start.Top, $"a drag began at y {start.Y}, on the map above the panel at {start.Top}"));
+    }
+
+    [Fact]
+    public void AViewAtTheContainersEdgeThatChangedSizeIsNotTakenAsContentThatMovedButAnItemThatMovedWholeIs()
+    {
+        // A scroll view filling the window holds a map and a panel below it; the panel rises 50 and the map, its top at the
+        // container's top edge, ends where the panel now begins. The panel's last stop is cut off by the container's bottom
+        // edge, so it too changed size.
+        static AndroidTreeNode[] Screen(int top) =>
+        [
+            Node(0, new(0, 0, 300, 500)) with { ClassName = "android.widget.ScrollView", Scrollable = true },
+            Node(1, new(0, 0, 300, top)) with { Parent = 0, ContentDescription = "Map", ClassName = "android.view.View", Clickable = true },
+            Node(2, new(0, top, 300, 500)) with { Parent = 0, ClassName = "android.widget.FrameLayout" },
+            Node(3, new(0, top, 300, top + 40)) with { Parent = 2, Text = "Nearby stops", Heading = true },
+            Node(4, new(0, top + 40, 300, top + 90)) with { Parent = 2, Text = "Stop 1", Clickable = true },
+            Node(5, new(0, top + 90, 300, 500)) with { Parent = 2, Text = "Stop 2", Clickable = true },
+            Node(6, new(240, 440, 290, 490)) with { Parent = 0, ContentDescription = "Locate me", Clickable = true },
+        ];
+        var container = new AndroidScrollTarget([], "android.widget.ScrollView", null, new(0, 0, 300, 500));
+
+        var parts = AndroidScrollMovement.Parts(Screen(300), Screen(250), container);
+
+        Assert.NotNull(parts);
+        Assert.Equal(new AndroidNodeBounds[] { new(0, 250, 300, 290), new(0, 290, 300, 340) }, parts.Value.Moved);
+        Assert.Contains(new AndroidNodeBounds(0, 0, 300, 250), parts.Value.Stayed);
+        Assert.Contains(new AndroidNodeBounds(0, 340, 300, 500), parts.Value.Stayed);
+        Assert.Contains(new AndroidNodeBounds(240, 440, 290, 490), parts.Value.Stayed);
+        // A drag down from y 62 on the shrunk map starts on the panel's heading instead.
+        Assert.Equal((270, 332), AndroidInteractionExploration.StartOnContent(parts.Value, new(0, 0, 300, 500), across: false, at: 150, from: 62, to: 124));
+    }
+
+    [Fact]
     public async Task ADragThatMovedNothingIsNotRepeatedLongerFromTheSamePlace()
     {
         // No drag moves the panel, so no drag can show where moving content is to start on.
@@ -388,6 +437,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// </summary>
         internal bool WholeWindow { get; init; }
 
+        /// <summary>
+        /// With <see cref="WholeWindow"/>, when true the map ends where the panel begins, so it shrinks as the panel rises
+        /// and grows as it falls, as a map a panel slides over can: its top stays at the container's top edge.
+        /// </summary>
+        internal bool MapShrinks { get; init; }
+
         /// <summary>When true, no drag moves the panel, wherever it starts.</summary>
         internal bool DragsMoveNothing { get; init; }
 
@@ -516,7 +571,7 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 Node(0, Viewport),
                 Node(1, new(0, 0, 300, 60)) with { Parent = 0, Text = "Trips", Heading = true },
-                Node(2, new(0, 60, 300, Bottom)) with
+                Node(2, new(0, 60, 300, WholeWindow && MapShrinks ? Math.Max(61, Top) : Bottom)) with
                 {
                     Parent = WholeWindow ? 3 : 0, ContentDescription = "Map", ClassName = "android.view.View", Clickable = WholeWindow
                 },
