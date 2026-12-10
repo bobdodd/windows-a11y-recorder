@@ -3167,6 +3167,97 @@ it for Screen 1 and could not return to Screen 1 from it.
   branches not kept, the branch drawing order ignored, merging without
   the begun check, and the visit history not kept.
 
+### As built: slice 24, a panel's own containers and Android's keyboard (2026-12-10)
+
+Slice 24 fixes issues 1, 5 and 6 of the seven found in run 140529 on the
+real transit app, with slice 23 in place, and reports issue 4. The
+drawer was now recognized as Overlay 2, and the run went much further.
+
+- **Issue 1 (old rule, first reached in slice 23): mapping the drawer
+  scrolled the screen behind it.** A container counted as inside a panel
+  when at least half its area lay inside the panel's area. The screen's
+  scroll view filled the window, and the drawer covered about 86% of its
+  width, so the scroll view counted as the drawer's and was scrolled
+  (**observed** from the trees and markers, **checked** from the code).
+  The scroll view was drawn before the drawer, under the same holder, so
+  it was outside the drawer's part of the tree (**observed**).
+- **Fix 1.** The arrival keeps the node that made the panel a panel: the
+  node with the new pane title, the node that is dismissable or offers
+  the dismiss action, the panel inside a new covering layer, or the new
+  branch drawn over content that stayed (`AndroidInWindowArrival.PanelNode`).
+  The screen keeps it (`AndroidScreenNode.PanelNode`), and mapping an
+  overlay and putting it back where it began look for containers only in
+  that node's part of the tree, wherever their bounds lie, as a list in a
+  drawer can stick out past the drawer's bounds
+  (`AndroidScrollContainers.Find`). When the node is not found in the
+  tree, only containers wholly inside the panel's area count. A panel
+  found only by the area of the nodes added has no node, and the old
+  rule holds. The map says how many containers were left out as the
+  screen's behind the panel (`AndroidScreenMap.Behind`), and when
+  nothing in the panel scrolls it says "nothing in the panel scrolls".
+- **Issue 2 (old): the return to the screen below failed.** It followed
+  from issue 1: the screen below had been scrolled.
+- **Issue 3 (old): Overlay 2 was tested in a changed state, so it was
+  not matched.** It also followed from issue 1.
+- **Issue 4 (old): the keyboard appeared at Tab 1, and no node had input
+  focus or was editable.** Android listed a window of the input-method
+  type, titled with the keyboard's layout, over the lower part of the
+  screen, and its window state change named the framework's soft input
+  window class (**observed** from the window list and events). The app's
+  tree gave no node with input focus and none reported as editable
+  (**observed**), so what raised the keyboard is not known from the tree.
+- **Issue 5 (old): the keyboard's window was taken as a window change,
+  and testing stopped.** **Observed** from the stop and events.
+- **Issue 6 (old): nothing closed the keyboard.** **Checked** from the
+  code: the recorder had no keyboard handling.
+- **Fix 2 (issues 4 to 6).** Android's on-screen keyboard is recognized
+  by Android's own reports, whatever the keyboard's maker and whatever
+  the app: a window listed with the input-method window type (2), and a
+  window state change naming the soft input window class
+  (`AndroidKeyboard`). Before the scope checks, when a keyboard has
+  opened since the investigation began, the recorder notes the input
+  that raised it, the keyboard's window and what the app's tree said it
+  was for (the node with input focus and whether Android reports it as
+  editable, or that no node had input focus and how many nodes were
+  editable), sends Back, which Android gives to a shown keyboard first,
+  and checks that the window closed. The scope checks then run on the
+  screen as it is. When the keyboard's events came before Android listed
+  its window, the recorder waits up to four settle times for it. The
+  keyboard's own events, and layer-only or accessibility-focus-only
+  window changes in the same batch, are not taken as a change of screen.
+  A keyboard open when the investigation began is left alone. When Back
+  cannot be sent, or the window is still listed after it, testing stops
+  and says so. The report lists each keyboard note under the screen's
+  results, and a later visit's notes are added with "Later visit."
+- **Not fixed (not requested).** Issue 7, the keyboard changing the
+  visibility of about 31 nodes of the app's tree, is held: with the
+  keyboard closed before the scope checks, the trees compared have the
+  same shape.
+- **Limits.** A keyboard an app draws itself, as app content rather than
+  in an input-method window, is not recognized as a keyboard; it is
+  judged as any other change in the app. Back closes the keyboard on
+  standard Android; a keyboard that does not close on Back stops
+  testing. Not yet tested on a phone.
+- **Tests.** Synthetic trees check that, in a panel, only containers in
+  the panel's part of the tree are found, wherever their bounds lie, and
+  without the node the old rule holds; that when the node is not found
+  only containers wholly inside count; that a panel with nothing that
+  scrolls leaves the screen's containers behind it and the map says so;
+  that each kind of panel arrival keeps its node; and that exploring a
+  drawer over a screen whose whole window scrolls sends no scrolling
+  input while the drawer is shown. A screen where Tab raises the
+  keyboard checks that testing goes on after Back, with the note's
+  wording for a focused editable field and for no focus, also when the
+  window is listed two settle times after the events; that a keyboard
+  that stays open stops testing; and that one open at the start is left
+  alone. The 14 mutations each fail a test: the exploration, the
+  arrival or the screen not passing the panel's node, the panel's part
+  of the tree not used, the wholly-inside rule not used, no count of
+  containers behind, the sentence for them left out, the keyboard not
+  closed, its events taken as a change of screen, no wait for a late
+  window, keyboards open at the start not kept, the focus wording, no
+  check that the window closed, and no note.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

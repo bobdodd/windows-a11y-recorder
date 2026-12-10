@@ -1846,6 +1846,145 @@ public sealed partial class AndroidInteractionExplorationTests
         }
     }
 
+    private static readonly AndroidAccessibilityWindow Keyboard = App with
+    {
+        Id = 30, Type = 2, TypeName = "TYPE_INPUT_METHOD", Title = "Fixture keyboard", Layer = 1, Active = false, Focused = false,
+        Bounds = new(0, 300, 300, 500),
+        Items = [Node(0, new(0, 300, 300, 500)) with { WindowId = 30, PackageName = "org.example.keyboard" }]
+    };
+
+    /// <summary>
+    /// A screen with a text field, where Tab raises Android's on-screen keyboard, in its own input-method window over the
+    /// lower part of the screen, with the events Android sends as it shows. Back closes it when <paramref name="backCloses"/>.
+    /// </summary>
+    private static (AndroidInteractionExploration Service, AndroidInteractionSnapshot Start, AndroidInvestigationInventory Plan, ModeRig Modes)
+        KeyboardScreen(Rig rig, bool focused, bool backCloses = true, bool openAtStart = false, bool windowLate = false)
+    {
+        var root = Node(0, Viewport);
+        var field = Node(1, new(20, 20, 280, 60)) with
+        {
+            ClassName = "android.widget.EditText", Editable = true, Focusable = true, ViewId = "fixture:id/field"
+        };
+        var button = Node(2, new(100, 100, 200, 140)) with { Text = "Fixture action", Clickable = true };
+        AndroidTreeNode[] nodes = [root, field, button];
+        AndroidTreeNode[] typing = [root, field with { Focused = focused }, button];
+        long tree = 1;
+        ulong frame = 2;
+        void Show(bool keyboard, bool listed, long at = Started + 100_000_000)
+        {
+            rig.Preview.Publish(1, frame++, 300, 500, keyboard ? Paint(Keyboard.Bounds, 60, 60, 60) : Paint(), at);
+            var app = App with { Items = keyboard ? typing : nodes, Focused = true, Layer = 0 };
+            rig.PublishWindows(++tree, keyboard && listed ? [app, Keyboard] : [app]);
+        }
+        Show(openAtStart, listed: true, at: Started - 40_000_000);
+        var raised = openAtStart;
+        var late = windowLate;
+        var settles = 0;
+        var service = rig.Service(() => throw new InvalidOperationException(), _ =>
+        {
+            // Android lists the keyboard's window two settle times after its events: after the settle that follows Tab,
+            // the recorder has seen the keyboard's events but not its window.
+            if (late && raised && ++settles == 2)
+            {
+                late = false;
+                Show(keyboard: true, listed: true);
+            }
+            return Task.CompletedTask;
+        });
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(button.Text, button.Bounds)], new("Fixture tree", [Match(button)]));
+        ModeRig? modes = null;
+        modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (raised)
+                {
+                    return;
+                }
+                raised = true;
+                rig.Event(AndroidAccessibilityRecords.WindowStateChangedName, null, Started + 100_000_000, windowId: Keyboard.Id,
+                    package: "org.example.keyboard", className: "android.inputmethodservice.SoftInputWindow");
+                rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, Started + 100_000_000, windowChanges: 0x1,
+                    windowId: Keyboard.Id, package: "org.example.keyboard");
+                rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, Started + 100_000_000, windowChanges: 0x10);
+                Show(keyboard: true, listed: !late);
+            },
+            OnBack = () =>
+            {
+                if (backCloses && !openAtStart)
+                {
+                    rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, Started + 150_000_000, windowChanges: 0x2,
+                        windowId: Keyboard.Id, package: "org.example.keyboard");
+                    Show(keyboard: false, listed: false);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event("TYPE_VIEW_CLICKED", button, Started + 200_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => modes, _ => Task.CompletedTask, (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+        return (service, start, plan, modes);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AKeyboardThatTabRaisesIsAndroidsAndIsClosedWithBackSoTestingGoesOn(bool focused, bool windowLate)
+    {
+        var rig = new Rig();
+        var (service, start, plan, modes) = KeyboardScreen(rig, focused, windowLate: windowLate);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.True(report.Status.Contains("Investigation finished", StringComparison.Ordinal), report.Status);
+        Assert.True(modes.Backs == 1, string.Join(" | ", report.Keyboard) + " | " + string.Join(" | ", rig.Markers));
+        Assert.Equal(AndroidTouchOutcome.Click, Assert.Single(report.Findings).TouchOutcome);
+        var note = Assert.Single(report.Keyboard);
+        Assert.StartsWith("After Tab", note, StringComparison.Ordinal);
+        Assert.Contains("Android listed an input method window \"Fixture keyboard\" over (0, 300) to (300, 500): the on-screen keyboard " +
+            "(observation from Android's window list).", note, StringComparison.Ordinal);
+        Assert.Contains(focused
+            ? "Android reported input focus on EditText, view id field, which it reports as editable (observation from the tree)."
+            : "No node in the app's tree had input focus, though 1 node was reported as editable, so the tree did not show what " +
+              "the keyboard was for (observation from the tree).", note, StringComparison.Ordinal);
+        Assert.Contains("the keyboard's window closed (observation from Android's window list); testing went on from there", note,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AKeyboardThatStaysOpenAfterBackStopsTheInvestigationAndSaysSo()
+    {
+        var rig = new Rig();
+        var (service, start, plan, modes) = KeyboardScreen(rig, focused: true, backCloses: false);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, modes.Backs);
+        Assert.Contains("but Android still listed the keyboard's window after it. Remaining input was not sent.", report.Status,
+            StringComparison.Ordinal);
+        Assert.Empty(report.Keyboard);
+    }
+
+    [Fact]
+    public async Task AKeyboardAlreadyOpenWhenTheInvestigationBeginsIsLeftAlone()
+    {
+        var rig = new Rig();
+        var (service, start, plan, modes) = KeyboardScreen(rig, focused: true, openAtStart: true);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.True(report.Status.Contains("Investigation finished", StringComparison.Ordinal), report.Status);
+        Assert.Equal(0, modes.Backs);
+        Assert.Empty(report.Keyboard);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

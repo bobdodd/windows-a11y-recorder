@@ -8,6 +8,19 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a panel's own containers and Android's keyboard
+
+- Mapping a panel, such as a drawer, looks for scrolling containers only
+  in the panel's part of the Android tree, so the screen's own scroll
+  view drawn behind it is no longer scrolled. The map says how many
+  containers it left out as the screen's behind the panel.
+- Android's on-screen keyboard is recognized by its input-method window
+  and the soft input window class in its events. When testing raises
+  it, the recorder notes what raised it and what the tree said it was
+  for, closes it with Back, checks that it closed and goes on testing,
+  instead of stopping for a window change. A keyboard already open when
+  testing began is left alone.
+
 ### Stage 3: a drawer opened in the app's own window
 
 - A new node that offers Android's dismiss action is a panel, as one

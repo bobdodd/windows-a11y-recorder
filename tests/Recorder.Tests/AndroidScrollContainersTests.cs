@@ -542,6 +542,57 @@ public sealed class AndroidScrollContainersTests
             AndroidScrollAxis.Horizontal));
     }
 
+    /// <summary>
+    /// A screen whose whole window scrolls, with a drawer drawn over it under the same holder: the drawer covers 250 of the
+    /// window's 300 pixels and holds a list whose bounds stick out past the drawer's own.
+    /// </summary>
+    private static AndroidTreeNode[] DrawerOverPage(bool drawerList = true) =>
+    [
+        Node(0, null, new(0, 0, 300, 1000)),
+        Node(1, 0, new(0, 0, 300, 1000)) with { ClassName = "android.widget.FrameLayout" },
+        Node(2, 1, new(0, 0, 300, 1000)) with { ClassName = "android.widget.ScrollView", Scrollable = true },
+        Node(3, 2, new(0, 0, 300, 2000)) with { ClassName = "android.widget.LinearLayout" },
+        Node(4, 1, new(0, 0, 250, 1000)) with { ClassName = "android.widget.FrameLayout", ViewId = "fixture:id/panel" },
+        .. drawerList ? [Node(5, 4, new(0, 100, 260, 900)) with { ClassName = "android.widget.ListView", Scrollable = true }] :
+            Array.Empty<AndroidTreeNode>()
+    ];
+
+    private static readonly AndroidNodeBounds DrawerArea = new(0, 0, 250, 1000);
+
+    [Fact]
+    public void InAPanelOnlyContainersInThePanelsPartOfTheTreeAreFoundWhereverTheirBoundsLie()
+    {
+        var nodes = DrawerOverPage();
+        var panel = AndroidScrollContainers.TargetOf(nodes, 4);
+        var found = AndroidScrollContainers.Find(nodes, DrawerArea, panel);
+        var list = Assert.Single(found);
+        Assert.Equal(5, list.Node);
+        Assert.True(list.Main);
+        Assert.Equal(1, AndroidScrollContainers.Behind(nodes, DrawerArea, panel));
+        // Without the panel's node the old rule holds: the page's scroll view, mostly under the drawer, is counted.
+        Assert.Contains(AndroidScrollContainers.Find(nodes, DrawerArea), container => container.Node == 2);
+        Assert.Equal(0, AndroidScrollContainers.Behind(nodes, null, panel));
+    }
+
+    [Fact]
+    public void WhenThePanelsNodeIsNotFoundOnlyContainersWhollyInsideThePanelAreFound()
+    {
+        var nodes = DrawerOverPage().Select(node => node.Index == 5 ? node with { Bounds = new(0, 100, 250, 900) } : node).ToArray();
+        // A node of another class at the panel's place, as when the panel was replaced, is not the panel's node.
+        var gone = AndroidScrollContainers.TargetOf(nodes, 4) with { ClassName = "android.widget.TextView", ViewId = "fixture:id/gone" };
+        var found = AndroidScrollContainers.Find(nodes, DrawerArea, gone);
+        Assert.Equal([5], found.Select(container => container.Node));
+    }
+
+    [Fact]
+    public void APanelWithNothingThatScrollsLeavesTheScreensContainersBehindIt()
+    {
+        var nodes = DrawerOverPage(drawerList: false);
+        var panel = AndroidScrollContainers.TargetOf(nodes, 4);
+        Assert.Empty(AndroidScrollContainers.Find(nodes, DrawerArea, panel));
+        Assert.Equal(1, AndroidScrollContainers.Behind(nodes, DrawerArea, panel));
+    }
+
     private static AndroidTreeNode[] List(params (string Text, int Top)[] rows) =>
     [
         Node(0, null, new(0, 0, 300, 1000)),

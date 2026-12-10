@@ -330,6 +330,10 @@ internal static class AndroidInteractionReportDocument
             {
                 blocks.Paragraph(scrolling);
             }
+            foreach (var keyboard in tested.Keyboard)
+            {
+                blocks.Paragraph(keyboard);
+            }
             if (tested.Restoration is { } restoration)
             {
                 blocks.Paragraph(restoration);

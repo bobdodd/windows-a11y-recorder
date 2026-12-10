@@ -315,11 +315,12 @@ public sealed partial class AndroidInteractionExploration
         AndroidScreenVisit visit;
         AndroidInvestigationInventory plan;
         var within = screen.Relation == AndroidScreenRelation.Overlay ? screen.Panel : null;
+        var panelNode = within is null ? null : screen.PanelNode;
         if ((resume || restart) && earlier?.Map is { Scrolls: true })
         {
             // Testing starts from the start, where mapping left the screen; a route back can leave it part way down.
             marker($"Recorder app exploration {tag}: scrolling {screen.Name} back to the start; this input is setup, not test evidence.");
-            (current, var toStart) = await ToStartAsync(current, within, token).ConfigureAwait(false);
+            (current, var toStart) = await ToStartAsync(current, within, token, panelNode).ConfigureAwait(false);
             if (toStart.Count > 0)
             {
                 marker($"Recorder app exploration {tag}: the scroll back to the start ended.{StepsSent(toStart)}");
@@ -345,7 +346,7 @@ public sealed partial class AndroidInteractionExploration
         {
             // Mapped before the model reads it, so the model and the tests start from the top of its content.
             marker($"Recorder app exploration {tag}: mapping {screen.Name} by scrolling; this input is setup, not test evidence.");
-            var (map, mapped) = await MapAsync(current, within, screen.Name, progress, token).ConfigureAwait(false);
+            var (map, mapped) = await MapAsync(current, within, screen.Name, progress, token, panelNode).ConfigureAwait(false);
             current = mapped;
             if (map is not null)
             {
@@ -657,7 +658,8 @@ public sealed partial class AndroidInteractionExploration
             DirectTouch = begun.HasFlag(AndroidInvestigationPasses.DirectTouch) ? $"{first.DirectTouch} Later visit: {later.DirectTouch}" :
                 first.DirectTouch,
             Findings = findings,
-            Restoration = later.Restoration ?? first.Restoration
+            Restoration = later.Restoration ?? first.Restoration,
+            Keyboard = [.. first.Keyboard, .. later.Keyboard.Select(line => "Later visit. " + line)]
         };
         if (!methods)
         {
@@ -727,7 +729,8 @@ public sealed partial class AndroidInteractionExploration
             marker($"Recorder app exploration {tag}: the app is on a screen with the shape of {like.Name} and its list scrolled " +
                 "to items not seen before; scrolling the list back to the start; this input is setup, not test evidence.");
             progress?.Report($"Scrolling the list back to the start to find {like.Name} again.");
-            var (_, toStart) = await ToStartAsync(here, like.Relation == AndroidScreenRelation.Overlay ? like.Panel : null, token)
+            var (_, toStart) = await ToStartAsync(here, like.Relation == AndroidScreenRelation.Overlay ? like.Panel : null, token,
+                like.Relation == AndroidScreenRelation.Overlay ? like.PanelNode : null)
                 .ConfigureAwait(false);
             var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
             marker($"Recorder app exploration {tag}: the scroll back ended. {Where(back, found, package, labels: false, graph)}" +

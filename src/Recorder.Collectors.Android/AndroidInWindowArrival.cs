@@ -28,6 +28,12 @@ public sealed record AndroidInWindowArrival(AndroidScreenRelation Relation, IRea
     /// <summary>For an overlay, the panel's area on the screen, in phone pixels.</summary>
     public AndroidNodeBounds? Panel { get; init; }
 
+    /// <summary>
+    /// For an overlay, the node the panel was recognised by, as the companion finds it again; the panel's part of the
+    /// tree is that node and everything under it. Null when the panel's area came from the new nodes together.
+    /// </summary>
+    internal AndroidScrollTarget? PanelNode { get; init; }
+
     /// <summary>For a tab, the tab that was selected before, which a person taps to go back.</summary>
     public AndroidNavigationControl? ReturnControl { get; init; }
 
@@ -100,11 +106,12 @@ internal static class AndroidInWindow
         var added = Added(was, now);
         var signals = new List<string>();
         AndroidNodeBounds? panel = null;
+        AndroidTreeNode? panelNode = null;
         var titles = was.Select(node => node.PaneTitle).Where(title => !string.IsNullOrWhiteSpace(title)).ToHashSet();
         if (now.FirstOrDefault(node => node.VisibleToUser && !string.IsNullOrWhiteSpace(node.PaneTitle) &&
             !titles.Contains(node.PaneTitle)) is { } titled)
         {
-            panel = Clip(titled.Bounds, window);
+            (panel, panelNode) = (Clip(titled.Bounds, window), titled);
             signals.Add($"a node with the pane title \"{Clean(titled.PaneTitle)}\" appeared (observation from the tree)");
         }
         // Android has two declarations for this: the node's dismissable flag, and the dismiss action, which a drawer or a
@@ -112,7 +119,10 @@ internal static class AndroidInWindow
         var dismissable = was.Where(Dismisses).Select(Identity).ToHashSet();
         if (now.FirstOrDefault(node => node.VisibleToUser && Dismisses(node) && !dismissable.Contains(Identity(node))) is { } dismiss)
         {
-            panel ??= Clip(dismiss.Bounds, window);
+            if (panel is null)
+            {
+                (panel, panelNode) = (Clip(dismiss.Bounds, window), dismiss);
+            }
             signals.Add(dismiss.Dismissable ?
                 $"a node Android reports as dismissable appeared, {Kind(dismiss)} (observation from the tree)" :
                 $"a node that offers Android's dismiss action appeared, {Kind(dismiss)} (observation from the tree)");
@@ -125,7 +135,10 @@ internal static class AndroidInWindow
                 Percent(node.Bounds, content) is > 0 and < PanelPercent).OrderByDescending(node => Area(node.Bounds)).FirstOrDefault();
             if (inner is not null)
             {
-                panel ??= Clip(inner.Bounds, window);
+                if (panel is null)
+                {
+                    (panel, panelNode) = (Clip(inner.Bounds, window), inner);
+                }
                 signals.Add($"a new {Kind(layer)} covering {Percent(layer.Bounds, content)}% of the screen appeared, holding a new " +
                     $"{Kind(inner)} over {Percent(inner.Bounds, content)}% of it (observation from the tree)");
                 break;
@@ -133,7 +146,7 @@ internal static class AndroidInWindow
         }
         if (panel is null && stateChange is not null && OverStayed(now, addedIds) is { } branch)
         {
-            panel = Clip(branch.Root.Bounds, window);
+            (panel, panelNode) = (Clip(branch.Root.Bounds, window), branch.Root);
             signals.Add($"the app reported a window state change in its own window after the tap (observation from event {stateChange.Index})");
             signals.Add($"a new {Kind(branch.Root)} over {Percent(branch.Root.Bounds, content)}% of the screen appeared, drawn over " +
                 $"the {Kind(branch.Parent)}'s content that stayed in the tree (observation from the tree)");
@@ -165,7 +178,11 @@ internal static class AndroidInWindow
         }
         var behind = now.Count(node => node.VisibleToUser && node.ImportantForAccessibility && !addedIds.Contains(node.Index) &&
             !Inside(node.Bounds, panel) && !AndroidInteractionInventory.Contains(node.Bounds, panel));
-        return new(AndroidScreenRelation.Overlay, signals) { Panel = panel, Darkened = darkened, BehindInTree = behind };
+        return new(AndroidScreenRelation.Overlay, signals)
+        {
+            Panel = panel, PanelNode = panelNode is null ? null : AndroidScrollContainers.TargetOf(now, panelNode.Index),
+            Darkened = darkened, BehindInTree = behind
+        };
     }
 
     private const int DismissAction = 0x00100000;

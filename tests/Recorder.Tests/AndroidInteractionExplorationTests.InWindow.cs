@@ -71,6 +71,52 @@ public sealed partial class AndroidInteractionExplorationTests
             line.StartsWith(AndroidInvestigationSummary.TouchMethod, StringComparison.Ordinal)), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A drawer opened over a screen whose whole window scrolls is an overlay, and mapping it sends no scrolling input: the
+    /// screen's scroll view lies mostly under the drawer, but it is outside the drawer's part of the tree, drawn behind it.
+    /// </summary>
+    [Fact]
+    public async Task MappingADrawerOverAScreenThatScrollsLeavesTheScreensScrollViewBehindItAlone()
+    {
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var page = Node(1, Viewport) with
+        {
+            WindowId = 11, Parent = 0, ClassName = "android.widget.ScrollView", ViewId = "fixture:id/page", Scrollable = true,
+            Actions = [new(AndroidScrollContainers.ScrollForwardId, null)]
+        };
+        var menu = app.Button(2, "menu", "Fixture menu", new(10, 20, 290, 70)) with { Parent = 1 };
+        var item = app.Button(3, "item", "Fixture item", new(10, 80, 290, 130)) with { Parent = 1 };
+        // The drawer offers Android's dismiss action and covers 250 of the window's 300 pixels, so the scroll view is
+        // mostly inside the drawer's area.
+        var drawer = Node(4, new(0, 0, 250, 500)) with
+        {
+            WindowId = 11, Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "fixture:id/drawer",
+            Actions = [new(0x00100000, null)]
+        };
+        var close = app.Button(5, "close", "Fixture close menu", new(10, 300, 240, 350)) with { Parent = 4 };
+        app.Add("home", null, page, menu, item);
+        app.Add("drawer", "home", page, menu, item, drawer, close);
+        app.Opens("home", "menu", "drawer");
+        app.Opens("drawer", "close", "home");
+        app.Show("home");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var scrolledOn = new List<string>();
+        var report = await app.ExploreAsync(modes, () => { }, scrolled: scrolledOn.Add);
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe()) + " | " + string.Join(" | ", rig.Markers);
+        var overlay = Assert.Single(graph.Screens, screen => screen.Relation == AndroidScreenRelation.Overlay);
+        Assert.True(scrolledOn.Count > 0, status);
+        Assert.DoesNotContain("drawer", scrolledOn);
+        var map = report.Screens.First(entry => ReferenceEquals(entry.Screen, overlay)).Map!;
+        Assert.Equal(AndroidMapEnd.NoContainer, map.End);
+        Assert.Equal(1, map.Behind);
+        Assert.StartsWith("Not mapped: nothing in the panel scrolls or offers scroll actions in the Android tree", map.Summary,
+            StringComparison.Ordinal);
+        Assert.Contains("1 scrolling container outside the panel, drawn behind it, was left out", map.Summary, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AClosedPanelIsSeenWhenTextOfTheScreenBehindLiesUnderItsMiddle()
     {
@@ -305,10 +351,26 @@ public sealed partial class AndroidInteractionExplorationTests
             BackOnHome++;
         }
 
+        /// <param name="scrolled">
+        /// When set, the recorder can scroll, and each scroll action or drag it sends is given the state shown then; nothing
+        /// moves.
+        /// </param>
         public Task<AndroidAppExplorationReport> ExploreAsync(ModeRig modes, Action asked, CancellationToken? token = null,
-            bool answer = true)
+            bool answer = true, Action<string>? scrolled = null)
         {
             var service = rig.Service(() => throw new InvalidOperationException());
+            if (scrolled is not null)
+            {
+                service.ConfigureScrolling((_, _, _, _) =>
+                    {
+                        scrolled(Current);
+                        return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000));
+                    }, (_, _, _, _, _) =>
+                    {
+                        scrolled(Current);
+                        return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000));
+                    });
+            }
             service.ConfigureInvestigation((_, point, kind, _) =>
             {
                 if (kind == AndroidInvestigationInput.Tap)

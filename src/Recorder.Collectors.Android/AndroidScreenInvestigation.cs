@@ -167,6 +167,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// <summary>The methods that reached the screen behind the panel, in words, for the navigation section.</summary>
     public IReadOnlyList<string> BehindMethods { get; init; } = [];
     /// <summary>
+    /// Each time the on-screen keyboard opened during testing: the input after which Android listed its window, what the
+    /// app's tree said it was for, and the Back the recorder sent to close it, in words.
+    /// </summary>
+    public IReadOnlyList<string> Keyboard { get; init; } = [];
+    /// <summary>
     /// When a check that the screen was still under test stopped testing, and the stop did not come from outside the
     /// recorder's input (such as physical input), the methods that had not begun; None otherwise. The method that was
     /// running when testing stopped is not among them.
@@ -377,6 +382,7 @@ public sealed partial class AndroidInteractionExploration
                 throw new InvestigationStop("The starting app tree or input evidence feed was incomplete. No input was sent.");
             }
 
+            BeginKeyboard(start, modes);
             var viewport = guardedViewport = new InvestigationViewport(start, original, modelProposalsOnly ? rows : null)
             {
                 ProposalFrame = found.ProposalFrame is { } proposalFrame && (proposalFrame.Width, proposalFrame.Height) == (start.Frame?.Width, start.Frame?.Height) ?
@@ -1358,6 +1364,7 @@ public sealed partial class AndroidInteractionExploration
             HiddenStops = hidden.ToArray(),
             BehindPanel = guardedViewport?.Behind.ToArray() ?? [],
             BehindMethods = guardedViewport?.BehindMethods.ToArray() ?? [],
+            Keyboard = _keyboardNotes.ToArray(),
             PassesLeft = passesLeft,
             PassesBegun = begun
         };
@@ -1651,6 +1658,12 @@ public sealed partial class AndroidInteractionExploration
         for (int attempt = 0; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
+            if (await CloseKeyboardAsync(since, token).ConfigureAwait(false))
+            {
+                // The keyboard closed; every check runs on the screen as it is now.
+                attempt--;
+                continue;
+            }
             if (VerifyScope(viewport, since, afterTap, expectedClick, beforeMode, Reread, LaterTree) is not { } current)
             {
                 if (fresh)
@@ -1803,8 +1816,15 @@ public sealed partial class AndroidInteractionExploration
             throw Stop("Accessibility events were missing.");
         }
         var toasts = ToastTimes(viewport.Start);
-        foreach (var entry in batch.Events.OfType<AndroidAccessibilityEvent>())
+        var events = batch.Events.OfType<AndroidAccessibilityEvent>().ToArray();
+        foreach (var entry in events)
         {
+            if (KeyboardEvent(entry, events))
+            {
+                // The keyboard's own window opening or closing, or every window's stack number changing with it, is
+                // Android's keyboard, not a change of the app's screen; a keyboard still shown is closed before these checks.
+                continue;
+            }
             if (IsWindowChange(entry, current, beforeMode, viewport.ProposalsOnly) && !PaneStateChange(entry, viewport.Start, current) &&
                 !ToastWindow(entry, viewport.Start, toasts))
             {

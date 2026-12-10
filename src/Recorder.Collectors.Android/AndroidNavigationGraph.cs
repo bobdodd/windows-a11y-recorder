@@ -166,6 +166,9 @@ public sealed class AndroidScreenNode
     /// <summary>For an overlay, the panel's area on the screen, in phone pixels.</summary>
     public AndroidNodeBounds? Panel { get; internal set; }
 
+    /// <summary>For an overlay, the node the panel was recognised by; mapping scrolls only containers in its part of the tree.</summary>
+    internal AndroidScrollTarget? PanelNode { get; set; }
+
     /// <summary>For a tab, the tab that was selected on its parent, which is tapped to go back.</summary>
     public AndroidNavigationControl? ReturnControl { get; internal set; }
 
@@ -513,6 +516,7 @@ public sealed class AndroidNavigationGraph
         screen.Relation = arrival.Relation;
         screen.Parent = from;
         screen.Panel = arrival.Panel;
+        screen.PanelNode = arrival.PanelNode;
         screen.ReturnControl = arrival.ReturnControl;
         screen.RelationSignals = arrival.Signals;
         screen.Darkened = arrival.Darkened;

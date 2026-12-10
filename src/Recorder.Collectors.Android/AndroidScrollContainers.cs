@@ -64,13 +64,20 @@ internal static class AndroidScrollContainers
     /// container is the largest on screen that is inside no other and does not
     /// scroll only sideways; the others are mapped separately. With
     /// <paramref name="within"/>, as a panel drawn over another screen, only
-    /// containers mostly inside it are counted: the others belong to the
-    /// screen behind.
+    /// containers in it are counted: the others belong to the screen behind.
+    /// With <paramref name="panelNode"/>, the node the panel was recognised
+    /// by, a container is in the panel when it is that node or inside it in
+    /// the tree, wherever its bounds lie, as a list in a drawer is and the
+    /// screen's own list drawn behind the drawer is not. When that node is
+    /// not found in the tree, only containers wholly inside the panel's
+    /// area are counted; without it, those mostly inside it.
     /// </summary>
-    internal static IReadOnlyList<AndroidScrollContainer> Find(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds? within = null)
+    internal static IReadOnlyList<AndroidScrollContainer> Find(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds? within = null,
+        AndroidScrollTarget? panelNode = null)
     {
         var byIndex = nodes.ToDictionary(node => node.Index);
         var children = Children(nodes);
+        var inPanel = within is null || panelNode is null ? null : InPanel(nodes, panelNode, children);
         var found = new List<(AndroidTreeNode Node, AndroidScrollAxis Axis, int? Parent, AndroidScrollAction[] Actions)>();
         var places = new HashSet<int>();
         foreach (var node in nodes.OrderBy(node => node.Index))
@@ -79,7 +86,9 @@ internal static class AndroidScrollContainers
                 .OfType<AndroidScrollAction>().Distinct().ToArray();
             if ((!node.Scrollable && actions.Length == 0 && !node.Actions.Any(action => action.Id == ScrollToPositionId)) ||
                 !node.VisibleToUser || Area(node.Bounds) == 0 ||
-                within is { } area && Area(Intersect(node.Bounds, area)) * 2 < Area(node.Bounds))
+                within is { } area && (inPanel is { } panelled ? !panelled.Contains(node.Index) :
+                    panelNode is not null ? !AndroidInteractionInventory.Contains(area, node.Bounds) :
+                    Area(Intersect(node.Bounds, area)) * 2 < Area(node.Bounds)))
             {
                 continue;
             }
@@ -102,6 +111,33 @@ internal static class AndroidScrollContainers
             entry.Axis, entry.Parent, entry.Node.Index == main, entry.Actions, entry.Node.Scrollable,
             entry.Node.CollectionInfo is { RowCount: >= 0 } rows ? rows.RowCount : null,
             entry.Node.CollectionInfo is { ColumnCount: >= 0 } columns ? columns.ColumnCount : null)).ToArray();
+    }
+
+    /// <summary>
+    /// How many containers the screen has outside the panel: those <see cref="Find"/> leaves out for
+    /// <paramref name="within"/> and <paramref name="panelNode"/>, which belong to the screen behind it.
+    /// </summary>
+    internal static int Behind(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds? within, AndroidScrollTarget? panelNode) =>
+        within is null ? 0 : Find(nodes).Count - Find(nodes, within, panelNode).Count;
+
+    /// <summary>The places of the panel's node and every node under it, or null when the node is not found in the tree.</summary>
+    private static HashSet<int>? InPanel(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget panelNode,
+        IReadOnlyDictionary<int, List<int>> children)
+    {
+        if (Locate(nodes, panelNode, exactBounds: false) is not { } root)
+        {
+            return null;
+        }
+        var found = new HashSet<int>();
+        var stack = new Stack<int>([root.Index]);
+        while (stack.TryPop(out var place))
+        {
+            if (found.Add(place) && children.TryGetValue(place, out var list))
+            {
+                list.ForEach(stack.Push);
+            }
+        }
+        return found;
     }
 
     /// <summary>

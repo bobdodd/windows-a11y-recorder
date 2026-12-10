@@ -105,6 +105,9 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>Other containers on the screen, such as sideways rows, not mapped yet.</summary>
     public int Others { get; init; }
 
+    /// <summary>For a panel over another screen, the scrolling containers outside the panel, left out: they belong to the screen behind.</summary>
+    public int Behind { get; init; }
+
     /// <summary>
     /// What mapping saw drawn over the container in the trees it read, by <see cref="AndroidScrollContainers.BranchesOver"/>,
     /// as a button that shows once the list has scrolled: an arrival with these over the container can still be the screen.
@@ -250,6 +253,8 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
             var count = Segments.Count == 1 ? "1 segment" : $"{Segments.Count} segments";
             var main = End switch
             {
+                AndroidMapEnd.NoContainer when Behind > 0 => "Not mapped: nothing in the panel scrolls or offers scroll actions in the " +
+                    "Android tree, so no scrolling input was sent (observation from the tree).",
                 AndroidMapEnd.NoContainer => "Not mapped: nothing on the screen scrolls or offers scroll actions in the Android tree, so " +
                     "no scrolling input was sent (observation from the tree).",
                 AndroidMapEnd.Unavailable => $"Not mapped: the phone app could not scroll {Container}" +
@@ -294,6 +299,13 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 1 => " 1 other scrolling container on the screen, such as a sideways row, is not mapped yet.",
                 _ => $" {Others} other scrolling containers on the screen, such as sideways rows, are not mapped yet.",
             };
+            // Each is outside the panel's part of the tree, or, where that part is not known, outside the panel's area.
+            var behind = Behind switch
+            {
+                0 => "",
+                1 => " 1 scrolling container outside the panel, drawn behind it, was left out: it belongs to the screen behind (observation from the tree).",
+                _ => $" {Behind} scrolling containers outside the panel, drawn behind it, were left out: they belong to the screen behind (observation from the tree).",
+            };
             var above = LayoutStep is not null ? "" : Rewound switch
             {
                 _ when NoStart => " Stepping back before mapping, a step moved the content but brought nothing new, as in a list " +
@@ -324,7 +336,7 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 main += $" After {Plural(judged.JudgedAt, "segment")}, the list was judged to keep loading more, and mapping went on to " +
                     "see everything it had loaded then; it ended as said.";
             }
-            return main + rows + others + above + back + wrong + (Steps.Count > 0 ? " Mapping input is setup for testing, not test evidence." : "");
+            return main + rows + others + behind + above + back + wrong + (Steps.Count > 0 ? " Mapping input is setup for testing, not test evidence." : "");
         }
     }
 
@@ -530,16 +542,17 @@ public sealed partial class AndroidInteractionExploration
     /// recorder cannot scroll at all, and the screen as the mapping left it, settled.
     /// </summary>
     internal async Task<(AndroidScreenMap? Map, AndroidInteractionSnapshot Current)> MapAsync(AndroidInteractionSnapshot start,
-        AndroidNodeBounds? within, string name, IProgress<string>? progress, CancellationToken token)
+        AndroidNodeBounds? within, string name, IProgress<string>? progress, CancellationToken token, AndroidScrollTarget? panelNode = null)
     {
         if (_scroll is null || start.App.Items is not { } items)
         {
             return (null, start);
         }
-        var containers = AndroidScrollContainers.Find(items.Nodes, within);
+        var containers = AndroidScrollContainers.Find(items.Nodes, within, panelNode);
+        var behind = AndroidScrollContainers.Behind(items.Nodes, within, panelNode);
         if (containers.FirstOrDefault(container => container.Main) is not { } main)
         {
-            return (new(AndroidMapEnd.NoContainer, "", [], []) { Others = containers.Count }, start);
+            return (new(AndroidMapEnd.NoContainer, "", [], []) { Others = containers.Count, Behind = behind }, start);
         }
         var described = Describe(main, items.Nodes);
         (_dragsOff, _shownAtStart, _layoutCheck, _measuredOff, _parts) = (null, null, true, false, null);
@@ -851,11 +864,11 @@ public sealed partial class AndroidInteractionExploration
         (AndroidScreenMap, AndroidInteractionSnapshot) Finish()
         {
             Over(current, startTarget ?? main.Target);
-            var rows = AndroidScrollContainers.Find(current.App.Items?.Nodes ?? items.Nodes, within)
+            var rows = AndroidScrollContainers.Find(current.App.Items?.Nodes ?? items.Nodes, within, panelNode)
                 .FirstOrDefault(container => container.Node == main.Node)?.Rows ?? main.Rows;
             return (new(end, described, segments, steps)
             {
-                Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
+                Others = containers.Count - 1, Behind = behind, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked, cameRoundByPositions) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
                 LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded, RestoredOff = restoredOff, LayoutTarget = layoutStep is null ? null : main.Target,
@@ -926,10 +939,10 @@ public sealed partial class AndroidInteractionExploration
     /// began and ended.
     /// </summary>
     internal async Task<(AndroidInteractionSnapshot Current, IReadOnlyList<AndroidMapStep> Steps)> ToStartAsync(
-        AndroidInteractionSnapshot current, AndroidNodeBounds? within, CancellationToken token)
+        AndroidInteractionSnapshot current, AndroidNodeBounds? within, CancellationToken token, AndroidScrollTarget? panelNode = null)
     {
         if (_scroll is null || current.App.Items is not { } items ||
-            AndroidScrollContainers.Find(items.Nodes, within).FirstOrDefault(container => container.Main) is not { } main)
+            AndroidScrollContainers.Find(items.Nodes, within, panelNode).FirstOrDefault(container => container.Main) is not { } main)
         {
             return (current, []);
         }

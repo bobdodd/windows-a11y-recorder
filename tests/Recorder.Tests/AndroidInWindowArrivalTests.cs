@@ -23,6 +23,7 @@ public sealed class AndroidInWindowArrivalTests
         Assert.Equal(AndroidScreenRelation.Overlay, arrival.Relation);
         Assert.Equal(Card, arrival.Panel);
         Assert.Contains(arrival.Signals, signal => signal.Contains("pane title", StringComparison.Ordinal));
+        Assert.Equal(Card, AndroidScrollContainers.Locate(after.App.Items!.Nodes, arrival.PanelNode!, exactBounds: false)?.Bounds);
         Assert.Equal(0, arrival.BehindInTree);
         Assert.Equal(60, arrival.Darkened);
     }
@@ -36,6 +37,7 @@ public sealed class AndroidInWindowArrivalTests
         Assert.Equal(AndroidScreenRelation.Overlay, arrival.Relation);
         Assert.Equal(Card, arrival.Panel);
         Assert.Contains(arrival.Signals, signal => signal.Contains("covering", StringComparison.Ordinal));
+        Assert.Equal(Card, AndroidScrollContainers.Locate(after.App.Items!.Nodes, arrival.PanelNode!, exactBounds: false)?.Bounds);
         Assert.Contains(arrival.Signals, signal => signal.Contains("darker", StringComparison.Ordinal) &&
             signal.Contains("measurement", StringComparison.Ordinal));
         Assert.True(arrival.BehindInTree > 0);
@@ -306,6 +308,9 @@ public sealed class AndroidInWindowArrivalTests
         Assert.Equal(AndroidScreenRelation.Overlay, arrival.Relation);
         Assert.Equal(BranchBounds, arrival.Panel);
         Assert.Contains(arrival.Signals, signal => signal.Contains("offers Android's dismiss action", StringComparison.Ordinal));
+        // The panel's node is the one that offers the action, so mapping looks for containers under it.
+        var nodes = after.App.Items!.Nodes;
+        Assert.Equal(10, AndroidScrollContainers.Locate(nodes, arrival.PanelNode!, exactBounds: false)?.Index);
     }
 
     [Fact]
@@ -326,6 +331,7 @@ public sealed class AndroidInWindowArrivalTests
         Assert.Contains(arrival.Signals, signal => signal.Contains("window state change", StringComparison.Ordinal) &&
             signal.Contains("event 9", StringComparison.Ordinal));
         Assert.Contains(arrival.Signals, signal => signal.Contains("drawn over", StringComparison.Ordinal));
+        Assert.Equal(10, AndroidScrollContainers.Locate(after.App.Items!.Nodes, arrival.PanelNode!, exactBounds: false)?.Index);
     }
 
     [Fact]
