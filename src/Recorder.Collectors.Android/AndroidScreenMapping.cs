@@ -187,6 +187,13 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     public string? RestoreEnded { get; init; }
 
     /// <summary>
+    /// When the screen was taken as brought back with the first-seen items as close to where they were as the return's
+    /// measured drags had landed them, rather than drag further away and back again: how many pixels they were from
+    /// there. Null otherwise.
+    /// </summary>
+    public int? RestoredOff { get; init; }
+
+    /// <summary>
     /// The container whose step was taken as a change of layout, as first seen, for knowing the screen again with its
     /// content left elsewhere; null when no step was.
     /// </summary>
@@ -341,6 +348,12 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     {
         var sent = Steps.Count(step => step.Purpose == RestorePurpose && step.Outcome != AndroidScrollOutcome.NotSent);
         var inputs = sent == 1 ? "1 input" : $"{sent} inputs";
+        if (Restored == true && RestoredOff is { } off)
+        {
+            return $"The recorder then sent {inputs} back to the screen as first seen, and the items first seen were " +
+                $"{Plural(off, "pixel")} from where they were, as close as its drags had landed them during the return, so it " +
+                "stopped there rather than drag further away and back again, and testing starts from there (observation from the tree).";
+        }
         return Restored == true ?
             $"The recorder then sent {inputs} back to the screen as first seen, and the items first seen were back where they " +
                 "were, so testing starts from the screen as first seen (observation from the tree)." :
@@ -550,6 +563,7 @@ public sealed partial class AndroidInteractionExploration
         int? layoutStep = null;
         bool? restored = null;
         string? restoreEnded = null;
+        int? restoredOff = null;
         // When the list was judged to keep loading more: what it had loaded then, and words for how mapping saw all of it.
         AndroidListWatch.Loaded? loaded = null;
         string? loadedReached = null;
@@ -696,6 +710,9 @@ public sealed partial class AndroidInteractionExploration
                 _setupStep = null;
                 var moves = 0;
                 var edge = false;
+                // What the drags teach is kept for the whole way back, across the steps between approaches. The way back
+                // still ends only with the items where they were or the list at its edge, as said below.
+                var learning = new DragLearning(stopNear: false);
                 // Where the start's item positions are known: from the tree or Android's scroll events, or, where the
                 // step back and the slow drag that followed it moved nothing, from that: a list nothing moves back is
                 // at its own start, where its first item in view is its first item.
@@ -711,8 +728,8 @@ public sealed partial class AndroidInteractionExploration
                     if (_drag is not null && _dragsOff is null && Remaining(top, current, target, main.Axis) is not null)
                     {
                         string? notSent;
-                        (current, target, notSent) = await ApproachAsync(current, target, main.Axis, top, topPicture, steps,
-                            "back to the start", start, token).ConfigureAwait(false);
+                        (current, target, notSent, _) = await ApproachAsync(current, target, main.Axis, top, topPicture, steps,
+                            "back to the start", start, learning, token).ConfigureAwait(false);
                         if (notSent is null)
                         {
                             // Where the drags could bring the items no closer, as when the start was past the edge, the
@@ -782,7 +799,7 @@ public sealed partial class AndroidInteractionExploration
             try
             {
                 progress?.Report($"Mapping {name}: a step changed the layout rather than scrolling; returning to the screen as first seen.");
-                (current, var back2, restoreEnded) = await RestoreAsync(start, layout.Current, layout.Target, layout.Forward, main.Axis,
+                (current, var back2, restoreEnded, restoredOff) = await RestoreAsync(start, layout.Current, layout.Target, layout.Forward, main.Axis,
                     steps, token).ConfigureAwait(false);
                 await _motionSettle(token).ConfigureAwait(false);
                 current = Checked(Capture(), start);
@@ -821,7 +838,7 @@ public sealed partial class AndroidInteractionExploration
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked, cameRoundByPositions) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
-                LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded, LayoutTarget = layoutStep is null ? null : main.Target,
+                LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded, RestoredOff = restoredOff, LayoutTarget = layoutStep is null ? null : main.Target,
                 Loaded = loaded is null ? null : new(loaded.Segments, loadedReached, loaded.Measured || watch.HasWords),
                 Pieces = layoutStep is null ? pieces : [],
                 Stitch = layoutStep is null && pieces.Count > 1 ? AndroidScreenStitch.Build(pieces, main.Axis) : null
@@ -947,6 +964,9 @@ public sealed partial class AndroidInteractionExploration
         bool? way = null;
         var turned = false;
         string? held = null;
+        // What the drags teach is kept for the whole return. Testing's input goes to places planned from the start of
+        // testing, so the approach does not stop with the items merely as close as the drags bring them.
+        var learning = new DragLearning(stopNear: false);
         while (!AtStart(startNodes, startPicture, current, located))
         {
             if (Remaining(startNodes, current, located, axis) is { } remaining)
@@ -955,8 +975,8 @@ public sealed partial class AndroidInteractionExploration
                 if (_drag is not null && _dragsOff is null)
                 {
                     string? notSent;
-                    (current, located, notSent) = await ApproachAsync(current, located, axis, startNodes, startPicture, steps,
-                        "to the start of testing", start, token).ConfigureAwait(false);
+                    (current, located, notSent, _) = await ApproachAsync(current, located, axis, startNodes, startPicture, steps,
+                        "to the start of testing", start, learning, token).ConfigureAwait(false);
                     if (notSent is null)
                     {
                         break;
@@ -1156,21 +1176,22 @@ public sealed partial class AndroidInteractionExploration
     /// the other, or the items measured are not the start's own; when a
     /// drag of the longest length moved nothing before any drag had; when a drag moved nothing and the next would start
     /// at the same place and go the same way, since a finger there moves nothing, as on a view the content moves over,
-    /// however far it goes; or when a drag was not sent, with the phone app's answer.
+    /// however far it goes; or when a drag was not sent, with the phone app's answer. What the drags teach is kept in
+    /// <paramref name="learning"/> for the whole return, across the scroll actions between approaches, as the same
+    /// content answers drags the same way. When <see cref="DragLearning.StopNear"/> is set, the approach also ends before
+    /// a drag further from the start first, when the items are no further from where they were than the closest that a
+    /// drag the way back would go, sent the whole distance corrected by that way's difference and not held to a length or
+    /// shortened to fit, has left them during the return: a drag away and back lands no closer than the drags have.
+    /// Returns, with the screen and the container, the phone app's answer to a drag not sent, and, when the approach
+    /// ended that way, how many pixels the items were from where they were.
     /// </summary>
-    private async Task<(AndroidInteractionSnapshot Current, AndroidScrollTarget Target, string? NotSent)> ApproachAsync(
+    private async Task<(AndroidInteractionSnapshot Current, AndroidScrollTarget Target, string? NotSent, int? Near)> ApproachAsync(
         AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis, IReadOnlyList<AndroidTreeNode> startNodes,
         AndroidLivePreviewFrame? startPicture, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start,
-        CancellationToken token)
+        DragLearning learning, CancellationToken token)
     {
-        // The difference between how far a drag was sent and how far the content went, learnt for each way apart: content can
-        // answer a drag one way differently from the other, as a panel that carries on after the finger lifts one way and
-        // not the other. Until a way has its own difference, from a drag that moved the content or one that moved nothing,
-        // the other way's is the best guess.
-        var extras = new Dictionary<int, int> { [-1] = 0, [1] = 0 };
-        var own = new HashSet<int>();
-        var learnt = new HashSet<int>();
-        int Extra(int way) => own.Contains(way) || !own.Contains(-way) ? extras[way] : extras[-way];
+        var (extras, own, learnt) = (learning.Extras, learning.Own, learning.Learnt);
+        int Extra(int way) => learning.Extra(way);
         var still = 0;
         var away = false;
         int? closest = null;
@@ -1189,12 +1210,29 @@ public sealed partial class AndroidInteractionExploration
             var longest = length * 3 / 4;
             var need = Math.Abs(remaining) + Extra(Math.Sign(remaining));
             var outward = need < shortest && !away;
+            if (outward && learning.StopNear && learning.Landed.TryGetValue(Math.Sign(remaining), out var landed) &&
+                Math.Abs(remaining) <= landed)
+            {
+                // A drag away and back, the way back corrected as each drag that way has been, would land no closer than
+                // the closest they have landed, so the items are as close as the drags bring them.
+                return (current, target, null, Math.Abs(remaining));
+            }
+            if (still >= 2)
+            {
+                // Two drags towards the start in a row left the items no closer than the closest yet. Checked after the
+                // stop above, as items as close as the drags land them are brought back, not short of progress.
+                break;
+            }
             var finger = outward ? -Math.Sign(remaining) * shortest : Math.Sign(remaining) * Math.Min(Math.Max(need, shortest), longest);
             if (MeasuredDragPoints(current, target, axis, finger, _parts) is not { } points)
             {
                 break;
             }
             var sent = axis == AndroidScrollAxis.Horizontal ? points.To.X - points.From.X : points.To.Y - points.From.Y;
+            // A drag towards the start sent the whole distance corrected by its own way's difference, learnt from one that
+            // moved the content: where it lands shows how close the drags that way can bring the items. One held to the
+            // shortest or longest length, or shortened to fit the container, was not sent to land there.
+            var corrected = !outward && learnt.Contains(Math.Sign(remaining)) && Math.Abs(sent) == need;
             if (dead is { } stuck && stuck.From == points.From && stuck.Way == Math.Sign(sent))
             {
                 // The last drag moved nothing from this place this way, so a longer one from it is no progress.
@@ -1215,11 +1253,11 @@ public sealed partial class AndroidInteractionExploration
             if (reply.Status != "dispatched")
             {
                 _dragsOff = reply.Status;
-                return (after, Retarget(after, target) ?? target, reply.Status);
+                return (after, Retarget(after, target) ?? target, reply.Status, null);
             }
             if (Retarget(after, target) is not { } located)
             {
-                return (after, target, null);
+                return (after, target, null, null);
             }
             (current, target) = (after, located);
             var moved = movement.Matched > 0 && movement.Agreeing * 2 >= movement.Matched ?
@@ -1256,20 +1294,54 @@ public sealed partial class AndroidInteractionExploration
             // Progress is judged against the closest the items have been since the approach began, not against the drag
             // before: drags that go past the start one way and then the other can each come closer than the drag before
             // while never coming closer than the closest yet.
-            if (Remaining(startNodes, current, target, axis) is { } now && Math.Abs(now) < closest)
+            var now = Remaining(startNodes, current, target, axis);
+            if (corrected && moved != 0 && now is { } landing)
             {
-                (closest, still) = (Math.Abs(now), 0);
+                learning.Landed[Math.Sign(remaining)] = Math.Min(learning.Landed.GetValueOrDefault(Math.Sign(remaining), int.MaxValue),
+                    Math.Abs(landing));
+            }
+            if (now is { } left && Math.Abs(left) < closest)
+            {
+                (closest, still) = (Math.Abs(left), 0);
             }
             else
             {
                 still++;
             }
-            if (still >= 2)
-            {
-                break;
-            }
         }
-        return (current, target, null);
+        return (current, target, null, null);
+    }
+
+    /// <summary>
+    /// What measured drags taught during one return of content to where it was: for each way, the difference between how
+    /// far a drag was sent and how far the content went, and the closest a drag sent the whole distance corrected by that
+    /// difference left the items. Kept for the whole return, across the scroll actions between approaches.
+    /// </summary>
+    private sealed class DragLearning(bool stopNear)
+    {
+        /// <summary>For each way, the difference added to the next drag that way; taken off when below zero.</summary>
+        internal readonly Dictionary<int, int> Extras = new() { [-1] = 0, [1] = 0 };
+
+        /// <summary>The ways with a difference of their own, from a drag that moved the content or one that moved nothing.</summary>
+        internal readonly HashSet<int> Own = [];
+
+        /// <summary>The ways whose difference was learnt from a drag that moved the content.</summary>
+        internal readonly HashSet<int> Learnt = [];
+
+        /// <summary>
+        /// For each way, the closest, in pixels, a drag sent the whole distance corrected by that way's learnt difference
+        /// left the items.
+        /// </summary>
+        internal readonly Dictionary<int, int> Landed = [];
+
+        /// <summary>Whether an approach ends once the items are as close as the drags bring them, as above.</summary>
+        internal bool StopNear { get; } = stopNear;
+
+        /// <summary>
+        /// The difference for a drag this way: its own, or, until it has one, the other way's, as content can answer
+        /// drags one way differently from the other.
+        /// </summary>
+        internal int Extra(int way) => Own.Contains(way) || !Own.Contains(-way) ? Extras[way] : Extras[-way];
     }
 
     /// <summary>
@@ -1487,10 +1559,13 @@ public sealed partial class AndroidInteractionExploration
     /// back where they were. Where those items are in view, by measured slow drags as on the way back to a start; and
     /// otherwise, or when they do not reach it, by steps the other way from the one that changed the layout, then the
     /// same way. Each way ends when a step moves nothing, leaves none of the items first seen in view, or brings back a
-    /// layout seen already during the return, which is no progress. Returns the screen, whether it was brought back, and
-    /// why the return ended when it was not.
+    /// layout seen already during the return, which is no progress. What the drags teach is kept for the whole return,
+    /// across the steps between approaches, and an approach ends once the items are as close as the drags have landed
+    /// them, which is taken as brought back, as a drag away and back lands no closer. Returns the screen, whether it was
+    /// brought back, why the return ended when it was not, and, when it was brought back that close, how many pixels the
+    /// items were from where they were.
     /// </summary>
-    private Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended)> RestoreAsync(AndroidInteractionSnapshot first,
+    private Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int? Off)> RestoreAsync(AndroidInteractionSnapshot first,
         AndroidInteractionSnapshot current, AndroidScrollTarget target, bool forward, AndroidScrollAxis axis, List<AndroidMapStep> steps,
         CancellationToken token) =>
         RestoreAsync(first.App.Items!.Nodes, Picture(first, Retarget(first, target) ?? target), first, current, target, forward, axis, steps,
@@ -1501,7 +1576,7 @@ public sealed partial class AndroidInteractionExploration
     /// from the first-seen tree's nodes and, where known, its picture of the container, with each check against
     /// <paramref name="scope"/>: the same window, and no physical input since.
     /// </summary>
-    private async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended)> RestoreAsync(IReadOnlyList<AndroidTreeNode> firstNodes,
+    private async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int? Off)> RestoreAsync(IReadOnlyList<AndroidTreeNode> firstNodes,
         AndroidLivePreviewFrame? firstPicture, AndroidInteractionSnapshot first, AndroidInteractionSnapshot current, AndroidScrollTarget target,
         bool forward, AndroidScrollAxis axis, List<AndroidMapStep> steps, CancellationToken token)
     {
@@ -1512,20 +1587,22 @@ public sealed partial class AndroidInteractionExploration
         var seen = new HashSet<string> { Layout(current, target) };
         _layoutCheck = false;
         _setupStep = null;
+        var learning = new DragLearning(stopNear: true);
+        int? off = null;
         async Task<bool> NearAsync()
         {
             if (_drag is null || _dragsOff is not null || Remaining(firstNodes, current, target, axis) is null)
             {
                 return false;
             }
-            (current, target, _) = await ApproachAsync(current, target, axis, firstNodes, firstPicture, steps, purpose, first, token)
-                .ConfigureAwait(false);
+            (current, target, _, off) = await ApproachAsync(current, target, axis, firstNodes, firstPicture, steps, purpose, first,
+                learning, token).ConfigureAwait(false);
             seen.Add(Layout(current, target));
-            return AtStart(firstNodes, firstPicture, current, target);
+            return off is not null || AtStart(firstNodes, firstPicture, current, target);
         }
         if (AtStart(firstNodes, firstPicture, current, target) || await NearAsync().ConfigureAwait(false))
         {
-            return (current, true, null);
+            return (current, true, null, off);
         }
         string? ended = null;
         foreach (var way in new[] { !forward, forward })
@@ -1535,12 +1612,12 @@ public sealed partial class AndroidInteractionExploration
                 var step = await StepAsync(current, target, axis, way, steps, purpose, first, token).ConfigureAwait(false);
                 if (step is null)
                 {
-                    return (current, false, "the container was not found again in the Android tree");
+                    return (current, false, "the container was not found again in the Android tree", null);
                 }
                 (current, target) = (step.Current, step.Target);
                 if (AtStart(firstNodes, firstPicture, current, target))
                 {
-                    return (current, true, null);
+                    return (current, true, null, null);
                 }
                 if (!step.Moved)
                 {
@@ -1559,11 +1636,11 @@ public sealed partial class AndroidInteractionExploration
                 }
                 if (await NearAsync().ConfigureAwait(false))
                 {
-                    return (current, true, null);
+                    return (current, true, null, off);
                 }
             }
         }
-        return (current, false, $"steps both ways were tried, and {ended}");
+        return (current, false, $"steps both ways were tried, and {ended}", null);
     }
 
     /// <summary>
@@ -1571,15 +1648,16 @@ public sealed partial class AndroidInteractionExploration
     /// when the screen was first seen: brings it back as mapping does after a change of layout (see <see cref="RestoreAsync(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidScrollTarget, bool, AndroidScrollAxis, List{AndroidMapStep}, CancellationToken)"/>),
     /// first the way that moves the content back, then the other. Each check is against the screen as read now. Returns
     /// the screen as left, settled, whether the first-seen items are back where they were, why the return ended when
-    /// they are not, how many inputs were sent, and the steps, with where each drag began and ended.
+    /// they are not, how many inputs were sent, the steps, with where each drag began and ended, and, when the return
+    /// ended with the items as close as the drags had landed them, how many pixels they were from where they were.
     /// </summary>
-    internal async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int Inputs, IReadOnlyList<AndroidMapStep> Steps)> RestoreLayoutAsync(
+    internal async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int Inputs, IReadOnlyList<AndroidMapStep> Steps, int? Off)> RestoreLayoutAsync(
         AndroidInteractionSnapshot current, IReadOnlyList<AndroidTreeNode> firstNodes, AndroidScrollTarget target, AndroidScrollAxis axis,
         CancellationToken token)
     {
         if (_scroll is null || current.App.Items is not { } items || Retarget(current, target) is not { } located)
         {
-            return (current, false, "the container was not found in the Android tree", 0, []);
+            return (current, false, "the container was not found in the Android tree", 0, [], null);
         }
         var shift = AndroidScrollMovement.Compare(firstNodes, items.Nodes, located) is var movement && axis == AndroidScrollAxis.Horizontal ?
             movement.ShiftX : movement.ShiftY;
@@ -1589,14 +1667,14 @@ public sealed partial class AndroidInteractionExploration
         {
             // Content further down or right than first seen was moved there by a step back, so the way back is forward;
             // RestoreAsync takes the way the content was moved and tries the opposite way first.
-            var (left, restored, ended) = await RestoreAsync(firstNodes, null, current, current, located, forward: shift < 0, axis, steps, token)
-                .ConfigureAwait(false);
+            var (left, restored, ended, off) = await RestoreAsync(firstNodes, null, current, current, located, forward: shift < 0, axis, steps,
+                token).ConfigureAwait(false);
             await _motionSettle(token).ConfigureAwait(false);
-            return (Capture() ?? left, restored, ended, steps.Count, steps);
+            return (Capture() ?? left, restored, ended, steps.Count, steps, off);
         }
         catch (MapStop stop)
         {
-            return (Capture() ?? current, false, stop.Detail ?? stop.End.ToString(), steps.Count, steps);
+            return (Capture() ?? current, false, stop.Detail ?? stop.End.ToString(), steps.Count, steps, null);
         }
         finally
         {

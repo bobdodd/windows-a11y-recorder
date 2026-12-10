@@ -622,11 +622,15 @@ public sealed partial class AndroidInteractionExploration
                 $"whose content moved since {moved.Name} was first seen{what}; moving it back as mapping does; this input is setup, " +
                 "not test evidence.");
             progress?.Report($"Moving content back to find {moved.Name} again.");
-            var (_, restored, ended, inputs, steps) = await RestoreLayoutAsync(here, moved.Signature.Nodes, target, moved.LayoutAxis,
+            var (_, restored, ended, inputs, steps, off) = await RestoreLayoutAsync(here, moved.Signature.Nodes, target, moved.LayoutAxis,
                 token).ConfigureAwait(false);
             var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+            // Stopped as close as the drags land: how far off is said, as the screen is then found by its shape, not by the
+            // items being exactly where they were.
+            var near = off is { } pixels ? $", with the items first seen {(pixels == 1 ? "1 pixel" : $"{pixels} pixels")} from where " +
+                "they were, as close as the drags had landed them during the move back" : "";
             marker($"Recorder app exploration {tag}: the move back ended after {(inputs == 1 ? "1 input" : $"{inputs} inputs")}" +
-                (restored ? "" : ended is null ? "" : $", as {ended}") + $". {Where(back, found, package, labels: false, graph)}" +
+                near + (restored ? "" : ended is null ? "" : $", as {ended}") + $". {Where(back, found, package, labels: false, graph)}" +
                 StepsSent(steps));
             return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
                 .ConfigureAwait(false);

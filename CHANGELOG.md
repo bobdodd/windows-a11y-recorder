@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: stopping as close as the drags land
+
+- Putting content back after testing, or after a change of layout
+  during mapping, stops once the items are no further off than the
+  closest a drag the way back has landed them, rather than drag away
+  and back again; the marker and summary say how many pixels off.
+- What drags taught about each way is kept across the scroll actions
+  of a return, so drags after a scroll action are corrected too.
+
 ### Stage 3: a correction for each way and drag points
 
 - A measured drag is corrected by what earlier drags the same way

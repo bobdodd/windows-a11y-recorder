@@ -305,6 +305,101 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task APanelWhoseDragsCarryOnADifferentAmountEachTimeIsLeftAsCloseAsTheDragsLandAndTheScreenFound()
+    {
+        // The panel carries on 10, 25 or 5 pixels after the finger lifts, in turn, so where a drag lands is not exactly
+        // where it was sent. Once the panel is no further off than a drag sent the whole distance has landed it, a drag
+        // away and back would land no closer, so the move back stops there, says how far off it ended, and the screen is
+        // found by its shape.
+        var panel = new SlidingPanel();
+        var before = 0;
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () =>
+        {
+            panel.Slide(SlidingPanel.Closed);
+            (panel.CarriesOnDownEach, panel.CarriesOnUpEach) = ([10, 25, 5], [10, 25, 5]);
+            before = panel.Drags.Count;
+        });
+
+        Assert.Empty(asked);
+        Assert.Equal(SlidingPanel.Half + 20, panel.Top);
+        Assert.Equal(4, panel.Drags.Count - before);
+        Assert.Contains(markers, marker => marker.Contains("the move back ended after 4 inputs, with the items first seen 20 pixels " +
+            "from where they were, as close as the drags had landed them during the move back. The app is on Screen 1.",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AMoveBackAsCloseAsItsDragsLandStopsEvenAfterTwoDragsNoCloserThanTheClosest()
+    {
+        // Drags down fall 30 then 5 pixels short, drags up 5 then 20. Two drags towards the start in a row leave the panel
+        // no closer than the closest it has been, which alone would end the drags and turn to scroll actions; but it is
+        // also no further off than a drag sent the whole distance has landed it, so the move back stops there instead.
+        var panel = new SlidingPanel();
+        var before = 0;
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () =>
+        {
+            panel.Slide(SlidingPanel.Closed);
+            (panel.CarriesOnDownEach, panel.CarriesOnUpEach) = ([-30, -5], [-5, -20]);
+            before = panel.Inputs.Count;
+        });
+
+        Assert.Empty(asked);
+        Assert.Equal(SlidingPanel.Half - 15, panel.Top);
+        Assert.Equal(9, panel.Inputs.Count - before);
+        Assert.DoesNotContain(panel.Inputs.Skip(before), input => input.StartsWith("scroll", StringComparison.Ordinal));
+        Assert.Contains(markers, marker => marker.Contains("the move back ended after 9 inputs, with the items first seen 15 pixels " +
+            "from where they were, as close as the drags had landed them during the move back. The app is on Screen 1.",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task MappingsReturnFromAChangeOfLayoutStopsAsCloseAsItsDragsLandAndSaysHowFarOff()
+    {
+        // As above, during mapping: the step back closes the panel, and the return to the screen as first seen stops as
+        // close as its drags have landed it.
+        var panel = new SlidingPanel { CarriesOnDownEach = [10, 25, 5], CarriesOnUpEach = [10, 25, 5] };
+
+        var (map, _) = await panel.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.LayoutChanged, map.End);
+        Assert.True(map.Restored);
+        Assert.Equal(20, map.RestoredOff);
+        Assert.Equal(SlidingPanel.Half + 20, panel.Top);
+        Assert.Contains("The recorder then sent 4 inputs back to the screen as first seen, and the items first seen were 20 pixels from " +
+            "where they were, as close as its drags had landed them during the return, so it stopped there rather than drag further " +
+            "away and back again, and testing starts from there (observation from the tree).", map.Summary);
+        Assert.DoesNotContain("\u2014", map.Summary);
+    }
+
+    [Fact]
+    public async Task WhatDragsTaughtBeforeAScrollActionCorrectsTheDragsAfterIt()
+    {
+        // Each way answers about the same each time: drags down carry on 70, 60 or 80 pixels, drags up fall 5 or 15
+        // pixels short. The first
+        // drags do not bring the panel back, so a scroll action opens it fully, and the drags after it are corrected by
+        // what each way taught before it: the first drag down after it is sent 70 pixels short of the distance.
+        var panel = new SlidingPanel { Snaps = true, Skips = true };
+        var before = 0;
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () =>
+        {
+            panel.Slide(SlidingPanel.Closed);
+            (panel.CarriesOnDownEach, panel.CarriesOnUpEach) = ([70, 60, 80], [-5, -15]);
+            before = panel.Inputs.Count;
+        });
+
+        Assert.Empty(asked);
+        Assert.Equal("scroll Forward", panel.Inputs[before + 8]);
+        Assert.Contains(markers, marker => marker.Contains("the move back ended after 10 inputs, with the items first seen 10 pixels " +
+            "from where they were, as close as the drags had landed them during the move back. The app is on Screen 1.",
+            StringComparison.Ordinal) && marker.Contains("Step 10, back to the screen as first seen: measured slow drag down 120 pixels, " +
+            "for the start's items 190 pixels away", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task APanelThatDragsDoNotMoveIsMovedBackByAStepTheWayBackFirst()
     {
         // With no drag moving the panel, the move back steps by scroll actions; the content is further down than first
@@ -441,6 +536,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, a step forward from closed opens the panel fully, and a step back from fully open closes it.</summary>
         internal bool Skips { get; init; }
 
+        /// <summary>
+        /// When true, a scroll action from a place between closed, half open and fully open moves the panel on to the next
+        /// of them its way, as a panel that settles at set places does, or, with <see cref="Skips"/>, to the far one.
+        /// </summary>
+        internal bool Snaps { get; init; }
+
         /// <summary>When true, a drag is not sent, as while TalkBack's touch exploration is on.</summary>
         internal bool TouchExploration { get; init; }
 
@@ -483,6 +584,29 @@ public sealed partial class AndroidInteractionExplorationTests
 
         /// <summary>As <see cref="CarriesOnDown"/>, for a drag up.</summary>
         internal int CarriesOnUp { get; init; }
+
+        /// <summary>
+        /// When set, how much further than the finger each drag down in turn from then on moves the panel, the list
+        /// repeated, as a panel whose drags carry on a different amount each time does; in place of
+        /// <see cref="CarriesOnDown"/>.
+        /// </summary>
+        internal IReadOnlyList<int>? CarriesOnDownEach
+        {
+            get => _downEach;
+            set => (_downEach, _downs) = (value, 0);
+        }
+
+        /// <summary>As <see cref="CarriesOnDownEach"/>, for drags up; in place of <see cref="CarriesOnUp"/>.</summary>
+        internal IReadOnlyList<int>? CarriesOnUpEach
+        {
+            get => _upEach;
+            set => (_upEach, _ups) = (value, 0);
+        }
+
+        private IReadOnlyList<int>? _downEach;
+        private IReadOnlyList<int>? _upEach;
+        private int _downs;
+        private int _ups;
 
         /// <summary>When true, the panel cannot be moved: scroll actions are refused and drags move nothing.</summary>
         internal bool Locked { get; set; }
@@ -538,8 +662,8 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Reply("refused");
             }
             var to = action == AndroidScrollAction.Forward
-                ? Top == Closed ? Skips ? Full : Half : Top == Half ? Full : Top
-                : Top == Full ? Skips ? Closed : Half : Top == Half ? Closed : Top;
+                ? Top == Closed ? Skips ? Full : Half : Top == Half ? Full : Snaps && Top > Full ? Skips || Top < Half ? Full : Half : Top
+                : Top == Full ? Skips ? Closed : Half : Top == Half ? Closed : Snaps && Top < Closed ? Skips || Top > Half ? Closed : Half : Top;
             if (to == Top)
             {
                 return Reply("refused");
@@ -565,7 +689,9 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Reply("dispatched");
             }
             var travel = to.Y - from.Y;
-            var on = travel > 0 ? CarriesOnDown : CarriesOnUp;
+            var on = travel > 0
+                ? _downEach is { Count: > 0 } downs ? downs[_downs++ % downs.Count] : CarriesOnDown
+                : _upEach is { Count: > 0 } ups ? ups[_ups++ % ups.Count] : CarriesOnUp;
             var moved = Math.Abs(travel) + on > 0 ? Math.Sign(travel) * (Math.Abs(travel) + on) : 0;
             MoveTo(Math.Clamp(Top + moved, Full, Closed));
             return Reply("dispatched");

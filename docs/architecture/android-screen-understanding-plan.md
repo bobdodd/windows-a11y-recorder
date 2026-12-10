@@ -2946,6 +2946,79 @@ to 19, and was exposed by slice 19 once drags both ways moved the panel
   end lines each fail a test. No test reaches the case of a way whose
   first drag moved nothing after the other way had its own difference.
 
+### As built: slice 21, stopping as close as the drags land (2026-12-10)
+
+Slice 21 fixes two causes found in run 103607 on the real transit app,
+with slice 20 in place. Slice 20 worked: each way learnt its own
+difference (**observed** from the step lines). Both issues below are
+old, from before slice 20 (**checked** from the code).
+
+- **Issue 1: the return went away and back whenever it was closer
+  than the shortest drag.** When the items were closer to where they
+  were first seen than the shortest drag, the return dragged further
+  from the start first and then back. On the panel, a drag down of 300
+  pixels moved it about 480, so each trip away undid the progress: the
+  move back took 19 inputs and mapping's return 29, and neither brought
+  the panel back (**checked** from the step lines in the recording and
+  report).
+- **Fix.** For the move back after testing and mapping's return from a
+  change of layout, the recorder keeps, for each way, the closest a
+  drag that way has left the items, counting only drags sent the whole
+  corrected distance (not drags held to the shortest or longest drag,
+  or shortened to fit). When a trip away would be needed and the items
+  are no further off than the closest a drag the way back has landed
+  them, the return stops there: a trip away and back would land them
+  no closer. The marker and the map's summary say how many pixels off
+  the items were (`AndroidScreenMap.RestoredOff`). This stop is checked
+  before the guard that ends the drags after two in a row no closer
+  than the closest yet, as items as close as the drags land them are
+  back, not short of progress.
+- **Issue 2: what drags taught was lost at each scroll action.** When
+  the drags did not bring the content back, the return took a scroll
+  action and started its drags again with nothing learnt, so the first
+  drag each way after it was uncorrected again. In run 103607 the
+  first drag after each scroll action landed from 20 pixels short to
+  190 past (**observed** from the step lines).
+- **Fix.** The move back and mapping's return keep each way's
+  difference, and the closest landings, across their scroll actions.
+  The scroll back to the start before a screen is tested again, and
+  mapping's own return to the start, keep the differences too, but do
+  not stop early: testing's input goes to places planned from the
+  start of testing, so they still need to land exactly.
+- **Replay on run 103607** (**inference**, worked from the recorded
+  drag numbers, as the content would only answer the same way if the
+  drags were the same): the move back's first 5 drags are unchanged,
+  and the new stop ends it 66 pixels off after 5 inputs, where it took
+  19 and did not get back. Mapping's return ends 32 pixels off after 5
+  inputs, where it took 29. In both, the old guard would have ended the
+  drags at that same point and turned to scroll actions, had the stop
+  been checked after it. Whether the screen is then found by its shape
+  at 66 pixels off is not known until a phone run.
+- **Limits.** Stopping early leaves the content up to the closest
+  landing away from where it was first seen, and testing starts from
+  there. Across 200 varied carry-on patterns in the panel fake,
+  checking the stop before the guard changed 7: each ended 3 to 5
+  inputs sooner and found the screen, but 5 of them ended further off
+  than before, 10 to 40 pixels where before 0 to 15 (**checked** in
+  the fake). When carry-on
+  varies at random rather than by way, keeping what was learnt across
+  a scroll action can also hurt; one fake case asked the tester where
+  starting afresh did not (**checked** in the fake; whether real
+  panels do this is not known). The AtStart test still allows 1 pixel
+  (unchanged, old). Not yet tested on a phone.
+- **Tests.** The panel fake gains carry-on that changes each drag in a
+  repeating list for each way, and resting places a scroll action
+  moves to. Tests check a move back that stops 20 pixels off after 4
+  inputs and finds Screen 1, mapping's return stopping 20 pixels off
+  with its summary, a move back whose stop comes after two drags no
+  closer than the closest, and drags after a scroll action corrected by
+  what drags taught before it. Mutations turning the stop off, starting
+  afresh after each scroll action, counting capped or shortened drags
+  as landings, and checking the stop after the guard each fail a test.
+  Turning the stop on for the scroll back to the start during testing
+  fails no test: in 50 generated list patterns it changed one, and both
+  versions ended not back.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did
