@@ -557,6 +557,74 @@ public sealed class AndroidNavigationGraphTests
         Assert.Null(graph.Home.ListTarget);
     }
 
+    /// <summary>
+    /// A screen with a pager of tab pages: the page shown, and, when <paramref name="other"/> is set, another page kept
+    /// beside it, with bounds of no width at the pager's edge, whose own visibility and that of the item in it are given.
+    /// </summary>
+    private static AndroidLiveWindowSnapshot Paged(bool other, bool pageSeen = false, bool itemSeen = false, string? title = "Fixture app")
+    {
+        var pager = new AndroidNodeBounds(0, 1200, 1080, 2400);
+        var edge = new AndroidNodeBounds(1080, 1200, 1080, 2400);
+        return Window(1, title, Display,
+            [Root(), Heading(1, "Lines"),
+             Node(2, 0, "androidx.recyclerview.widget.RecyclerView") with { Bounds = pager, Scrollable = true },
+             Node(3, 2, "android.widget.FrameLayout") with { Bounds = pager },
+             Button(4, "Line 1", parent: 3) with { Bounds = new(0, 1250, 1080, 1400) },
+             .. other ? [Node(5, 2, "android.widget.FrameLayout") with { Bounds = edge, VisibleToUser = pageSeen },
+                 Node(6, 5, "android.widget.ImageView") with { Bounds = edge, VisibleToUser = itemSeen }] :
+                 Array.Empty<AndroidTreeNode>()]);
+    }
+
+    [Fact]
+    public void AScreenWhoseTreeKeepsAPageNobodyCanSeeIsTheSameScreen()
+    {
+        // The screen was first seen with only the page shown; after another tab was opened, the app keeps that tab's
+        // page in the tree beside it, not visible to the user.
+        var graph = new AndroidNavigationGraph(Signature(Paged(other: false)), "Lines");
+        Assert.NotEqual(graph.Home.Signature.Key, Signature(Paged(other: true)).Key);
+        Assert.Same(graph.Home, graph.Find(Signature(Paged(other: false))));
+        Assert.False(graph.Home.MatchedUnseen);
+        Assert.Same(graph.Home, graph.Find(Signature(Paged(other: true))));
+        Assert.True(graph.Home.MatchedUnseen);
+        Assert.Contains(graph.Describe(), line => line.Contains("reported as not visible to the user") &&
+            line.Contains("matched with those nodes left out (inference)"));
+
+        // The other way round: first seen with the hidden page, back without it.
+        var kept = new AndroidNavigationGraph(Signature(Paged(other: true)), "Lines");
+        Assert.Same(kept.Home, kept.Find(Signature(Paged(other: false))));
+        Assert.True(kept.Home.MatchedUnseen);
+    }
+
+    [Fact]
+    public void NodesTheUserCanSeeStillMakeAnotherScreen()
+    {
+        var graph = new AndroidNavigationGraph(Signature(Paged(other: false)), "Lines");
+        // The other page shown, or a node in it shown, is a change the user can see.
+        Assert.Null(graph.Find(Signature(Paged(other: true, pageSeen: true, itemSeen: true))));
+        Assert.Null(graph.Find(Signature(Paged(other: true, pageSeen: false, itemSeen: true))));
+        // So is another window title, with the hidden page left out.
+        Assert.Null(graph.Find(Signature(Paged(other: true, title: "Fixture other"))));
+        Assert.False(graph.Home.MatchedUnseen);
+
+        // A container Android reports as not visible, with a visible node below it, is kept, so another container
+        // round the same visible node is another screen.
+        AndroidLiveWindowSnapshot Wrapped(string container) => Window(1, "Fixture app", Display,
+            [Root(), Node(1, 0, container) with { VisibleToUser = false }, Button(2, "Open", parent: 1)]);
+        var wrapped = new AndroidNavigationGraph(Signature(Wrapped("android.widget.FrameLayout")), "Wrapped");
+        Assert.Null(wrapped.Find(Signature(Wrapped("android.widget.LinearLayout"))));
+    }
+
+    [Fact]
+    public void ATreeWithNothingTheUserCanSeeMatchesNoScreenByWhatIsSeen()
+    {
+        AndroidLiveWindowSnapshot Hidden(int buttons) => Window(1, "Fixture app", Display,
+            [Root() with { VisibleToUser = false },
+             .. Enumerable.Range(1, buttons).Select(at => Button(at, $"B{at}") with { VisibleToUser = false })]);
+        var graph = new AndroidNavigationGraph(Signature(Hidden(1)), "Hidden");
+        Assert.Null(graph.Home.Signature.SeenShape([]));
+        Assert.Null(graph.Find(Signature(Hidden(2))));
+    }
+
     private static AndroidScreenSignature Sig(string shape, AndroidScreenKind kind = AndroidScreenKind.Screen) =>
         new(PackageName, kind, "TYPE_APPLICATION", "Fixture app", shape, Partial: false);
 

@@ -8,6 +8,16 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: what the user can see, and going on from a known screen
+
+- A screen whose tree arrives with nodes Android reports as not visible
+  to the user, such as the page of a tab not selected that the app
+  keeps in the tree, is found as the same screen when what is visible
+  has the same shape. The report says so, as inference.
+- When a route or return lands on a known screen that is not on the
+  way there, and home leads to it along known steps, exploration goes
+  on from it by those steps instead of asking the tester.
+
 ### Stage 3: a panel's own containers and Android's keyboard
 
 - Mapping a panel, such as a drawer, looks for scrolling containers only

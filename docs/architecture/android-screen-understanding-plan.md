@@ -3258,6 +3258,78 @@ drawer was now recognized as Overlay 2, and the run went much further.
   window, keyboards open at the start not kept, the focus wording, no
   check that the window closed, and no note.
 
+### As built: slice 25, what the user can see, and going on from a known screen (2026-12-10)
+
+Slice 25 fixes issues 1 and 2 of the seven found in run 151607 on the
+real transit app, with slice 24 in place. The run reached 16 screens
+and asked the tester for help after a route went astray twice.
+
+- **Issue 1 (old): one tab screen was found as two screens.** The
+  screen's tab pages are pages of a horizontal pager. After another tab
+  had been opened, the app kept that tab's page in the tree beside the
+  page shown, with bounds of no width at the pager's edge, and Android
+  reported its 19 nodes as not visible to the user (**observed** from
+  the trees). The screen's shape counted them, so the same screen,
+  reached the same way, arrived with another shape and was taken as a
+  new screen. The route to the first one then went to the second each
+  time, the first was given up after two failures, and the tester was
+  asked (**observed** from the markers).
+- **Fix 1.** A last match is added after the slide show and list
+  matches (`AndroidNavigationGraph.Find`): a known screen in the same
+  window parts whose shape matches with the nodes Android reports as
+  not visible to the user left out, those with no visible node below
+  them, is the screen (`AndroidScreenSignature.SeenShape`). A container
+  with a visible node below it is kept, so the shape still nests as the
+  tree does. A tree with nothing visible matches nothing this way. The
+  match is made both ways, so a screen first seen with the hidden page
+  is also found without it. The shape used for the screen's identity is
+  unchanged: content off the screen in a scroll view is also reported
+  as not visible, and leaving it out of the identity would make a
+  scrolled screen a new one. The report says when a screen was found
+  this way, as inference.
+- **Issue 2 (old): the tester was asked though Back was known to
+  work.** After the route landed on a screen already investigated that
+  was not on the way there, the recorder asked the tester to return
+  home, though Back on that screen had been seen to return home
+  (**observed** from the markers, **checked** in the code: placing the
+  phone used the stack, a screen not yet investigated, rehoming, a
+  scrolled list or moved content, and otherwise asked the tester).
+- **Fix 2.** When the phone is on a known screen or dialog of the app,
+  off the way there, and home leads to it along known steps, the stack
+  takes those steps, and exploration goes on from there without the
+  tester (`AndroidAppExploration.PlaceAsync`). The next route leaves it
+  as those steps came, by Back or the tab selected before, each checked
+  on arrival. Back is not sent on a screen where it already went
+  elsewhere, and a route that went elsewhere twice is given up, so the
+  tester is still asked when nothing known is left, and this cannot go
+  round without end. A start dialog that has closed still makes the
+  screen it closed onto home first.
+- **Not fixed (not requested).** Issue 3 (new, from slice 24): Back,
+  sent to close a keyboard that opened on a drawer with no focused or
+  editable node in the tree, closed the drawer and left the keyboard
+  open, so the claim above that Android gives Back to a shown keyboard
+  first does not hold here (**observed**). Issues 4 and 5 follow from
+  it. Issue 6 (old): a window state change from a system service's
+  window that Android never listed, arriving with the keyboard's
+  events, stopped testing (**observed**). Issue 7 (inference): the
+  keyboard may appear only because Tab is sent with Android's input
+  command, which Android does not treat as a physical keyboard.
+- **Limits.** Two screens whose visible parts have the same shape and
+  differ only in what Android reports as not visible are taken as one
+  screen (inference, stated in the report). Not yet tested on a phone.
+- **Tests.** Synthetic trees check that a screen first seen without a
+  hidden pager page, or with one, is found again the other way, and
+  says so in the report; that a page or node the user can see, another
+  window title, or another hidden container round a visible node is
+  another screen; and that a tree with nothing visible matches nothing.
+  An exploration where Back on a deeper screen lands on a screen already
+  investigated checks that exploration goes on from it by Back, without
+  the tester, and finishes. The 8 mutations each fail a test: no match
+  by what is seen, no flag for the report, invisible nodes kept, an
+  empty shape matching, the window parts not compared, containers above
+  a visible node not kept, the stack not taking the known steps, and
+  the rule not used.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

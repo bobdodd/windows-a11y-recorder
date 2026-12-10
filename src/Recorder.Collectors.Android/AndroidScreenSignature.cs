@@ -31,7 +31,9 @@ public enum AndroidScreenKind
 /// screen. Android's window number is left out too, because Android gives a new number each time a screen
 /// opens. Two screens with the same window and the same shape are taken to be one screen; the rule is
 /// inference, stated in the report. A screen with a slide show is also matched with the nodes inside the slide
-/// show's area left out (<see cref="ShapeWithout"/>), because each slide can hold different nodes.
+/// show's area left out (<see cref="ShapeWithout"/>), because each slide can hold different nodes, and last with the
+/// nodes Android reports as not visible to the user left out (<see cref="SeenShape"/>), because an app can keep views
+/// nobody can see in its tree, depending on which screens were opened before.
 /// </summary>
 public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKind Kind, string WindowType,
     string? WindowTitle, string Shape, bool Partial)
@@ -115,6 +117,31 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
         }
         left.UnionWith(wholes);
         return Nodes.Where(node => !Out(node.Index)).ToArray();
+    }
+
+    /// <summary>
+    /// The shape of what Android reports the user can see: the nodes <see cref="Kept"/> keeps for <paramref name="areas"/>,
+    /// with every node left out that Android reports as not visible to the user when no node below it is reported visible.
+    /// An app can keep views nobody can see in its tree, as the page of a tab not selected, kept beside the one shown with
+    /// bounds of no width, and whether it does can depend on which tabs were opened before, so the same screen can arrive
+    /// with more nodes than when it was first seen. A container with a visible node below it is kept, so the shape still
+    /// nests as the tree does. Null when no node is left, so a tree with nothing visible matches nothing.
+    /// </summary>
+    internal string? SeenShape(IReadOnlyList<AndroidNodeBounds> areas)
+    {
+        var kept = Kept(areas);
+        var parents = kept.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First().Parent);
+        var shown = new HashSet<int>();
+        foreach (var node in kept.Where(node => node.VisibleToUser))
+        {
+            // A visible node keeps itself and every node above it.
+            int? at = node.Index;
+            while (at is { } here && parents.TryGetValue(here, out var parent) && shown.Add(here))
+            {
+                at = parent;
+            }
+        }
+        return shown.Count == 0 ? null : ShapeOf(kept.Where(node => shown.Contains(node.Index)).ToArray());
     }
 
     public bool Equals(AndroidScreenSignature? other) => other is not null && Key == other.Key && Partial == other.Partial;

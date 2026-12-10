@@ -696,7 +696,11 @@ public sealed partial class AndroidInteractionExploration
     /// Makes the stack match where the phone is: a screen in the stack keeps the screens below it. An app screen or
     /// dialog not yet investigated, with a route from home, takes that route as the screens below it, so it is
     /// investigated where the phone is, before anything else and without the tester; each screen is investigated
-    /// once, so this happens at most once for each. Anywhere else, the tester is asked to put the app on home.
+    /// once, so this happens at most once for each. An app screen or dialog already known, with a route from home,
+    /// takes that route the same way, and the exploration goes on from it without the tester: its next route leaves it
+    /// as those steps came, checked on arrival, and a Back that went elsewhere is not sent again, nor a route that went
+    /// elsewhere twice followed again, so this cannot go round without end. Anywhere else, the tester is asked to put the
+    /// app on home.
     /// </summary>
     private async Task<AndroidInteractionSnapshot> PlaceAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
         AndroidInteractionSnapshot? here, AndroidScreenNode? at, string package, Func<string, CancellationToken, Task<bool>> askTester,
@@ -719,6 +723,19 @@ public sealed partial class AndroidInteractionExploration
         if (TryRehome(graph, stack, here, at, package, marker, tag))
         {
             return here!;
+        }
+        if (here is not null && at is { Kind: not AndroidScreenKind.OutsideApp } && here.PackageName == package &&
+            graph.PathTo(at) is { Count: > 1 } known && ReferenceEquals(known[0], graph.Home))
+        {
+            // A screen already investigated, off the way here, that home leads to along known steps: the exploration goes
+            // on from it, as from any screen on its way, so the next route leaves it as those steps came, by Back or the tab
+            // selected before, each step checked on arrival. Back is not sent where it already went elsewhere; the tester
+            // is asked then, as before.
+            stack.Clear();
+            stack.AddRange(known);
+            marker($"Recorder app exploration {tag}: the app is on {at.Name}, already known, reached from {known[^2].Name}; " +
+                "going on from there.");
+            return here;
         }
         if (!scrolled && here is not null && at is null && here.PackageName == package &&
             graph.ScrolledLike(Sign(here, package)) is { } like)

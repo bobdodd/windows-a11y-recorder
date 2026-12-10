@@ -115,6 +115,12 @@ public sealed class AndroidScreenNode
     /// <summary>Whether an arrival was matched to this screen only with the nodes inside its mapped list left out.</summary>
     public bool MatchedScrolled { get; internal set; }
 
+    /// <summary>
+    /// Whether an arrival was matched to this screen only with the nodes Android reported as not visible to the user left
+    /// out, those with no visible node below them.
+    /// </summary>
+    public bool MatchedUnseen { get; internal set; }
+
     internal void Listed(AndroidScrollTarget target, IReadOnlySet<string> items)
     {
         ListTarget = target;
@@ -378,7 +384,9 @@ public sealed class AndroidNavigationGraph
     /// <summary>
     /// The known screen with this signature, or null; nothing is added. When no screen has the same signature, a
     /// screen with moving areas whose shape matches with the nodes inside those areas left out is the one, as a
-    /// screen showing another slide of its slide show is.
+    /// screen showing another slide of its slide show is. Last, a screen in the same window parts whose shape matches
+    /// with the nodes Android reports as not visible to the user left out, those with no visible node below them, is the
+    /// one (see <see cref="AndroidScreenSignature.SeenShape"/>).
     /// </summary>
     public AndroidScreenNode? Find(AndroidScreenSignature signature)
     {
@@ -404,8 +412,18 @@ public sealed class AndroidNavigationGraph
         if (listed is not null)
         {
             listed.MatchedScrolled = true;
+            return Seen(listed, signature);
         }
-        return listed is null ? null : Seen(listed, signature);
+        // A screen is the same screen when what Android reports the user can see has the same shape: an app can keep views
+        // nobody can see in its tree, as the page of a tab not selected, depending on which screens were opened before.
+        var seen = signature.Kind == AndroidScreenKind.OutsideApp ? null : _screens.FirstOrDefault(screen =>
+            screen.Signature.SameWindow(signature) && screen.Signature.Nodes.Count > 0 &&
+            screen.Signature.SeenShape(screen.MovingAreas) is { } shape && signature.SeenShape(screen.MovingAreas) == shape);
+        if (seen is not null)
+        {
+            seen.MatchedUnseen = true;
+        }
+        return seen is null ? null : Seen(seen, signature);
     }
 
     /// <summary>
@@ -902,6 +920,12 @@ public sealed class AndroidNavigationGraph
             {
                 line += " It was found again with its mapped list scrolled or showing other items, matched with the nodes inside " +
                     "the list left out, because the list showed at least one item mapping saw there (inference).";
+            }
+            if (screen.MatchedUnseen)
+            {
+                line += " It was found again with nodes in its tree that Android reported as not visible to the user, such as the " +
+                    "page of a tab not selected, unlike when first seen, or the other way round; it was matched with those nodes " +
+                    "left out (inference).";
             }
             if (stays > 0)
             {

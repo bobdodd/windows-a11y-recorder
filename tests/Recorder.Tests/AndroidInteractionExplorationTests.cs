@@ -2740,6 +2740,35 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("Screen 1 > Screen 2 > Dialog 3: a dialog opened from Screen 2 by Back.", graph.Hierarchy());
     }
 
+    [Fact]
+    public async Task AReturnThatLandsOnAScreenAlreadyInvestigatedGoesOnFromItWithoutTheTester()
+    {
+        // Home leads to two screens; the first is investigated first. Back on the screen the second's tap opens goes to
+        // the first, not back to the second: the phone is then on a screen already investigated, off the way there.
+        var (rig, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("first", "Fixture open first", "first"), ("second", "Fixture open second", "second"));
+        app.Add("first", 30, Viewport, null, "home", ("stay", "Fixture stay", null));
+        app.Add("second", 31, Viewport, null, "home", ("deeper", "Fixture open deeper", "deeper"));
+        app.Add("deeper", 32, Viewport, null, "first", ("rest", "Fixture rest", null));
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        Assert.Equal("Exploration finished: every screen found in the app was investigated.", report.Status);
+        Assert.Equal(["Screen 1", "Screen 2", "Screen 3", "Screen 4"], graph.Screens.Select(screen => screen.Name));
+        Assert.All(graph.Screens, screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        var unexpected = Assert.Single(graph.Edges, edge => edge.Unexpected);
+        Assert.Equal(("Screen 4", "Screen 2", "Screen 3"), (unexpected.From.Name, unexpected.To.Name, unexpected.Expected!.Name));
+        // The exploration went on from Screen 2 by Back, along the way home first reached it, without asking the tester.
+        Assert.Equal(0, app.Asked);
+        Assert.Equal(0, app.BackOnHome);
+        Assert.Contains(rig.Markers, marker => marker.Contains("the app is on Screen 2, already known, reached from Screen 1; going on from there.",
+            StringComparison.Ordinal));
+        Assert.Contains(graph.Edges, edge => edge is { Method: AndroidNavigationMethod.Back, Unexpected: false, Times: > 1 } &&
+            edge.From.Name == "Screen 2" && edge.To.Name == "Screen 1");
+        Assert.DoesNotContain(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Tester);
+    }
+
     /// <summary>
     /// A screen whose progress line and message count change by themselves, slowly enough that motion is never learned.
     /// Each step moves the progress bar and its text and, every other step, the message count.
