@@ -312,7 +312,11 @@ public sealed partial class AndroidInteractionExploration
         {
             // Testing starts from the start, where mapping left the screen; a route back can leave it part way down.
             marker($"Recorder app exploration {tag}: scrolling {screen.Name} back to the start; this input is setup, not test evidence.");
-            current = await ToStartAsync(current, within, token).ConfigureAwait(false);
+            (current, var toStart) = await ToStartAsync(current, within, token).ConfigureAwait(false);
+            if (toStart.Count > 0)
+            {
+                marker($"Recorder app exploration {tag}: the scroll back to the start ended.{StepsSent(toStart)}");
+            }
         }
         if (restart)
         {
@@ -599,9 +603,11 @@ public sealed partial class AndroidInteractionExploration
             marker($"Recorder app exploration {tag}: the app is on a screen with the shape of {like.Name} and its list scrolled " +
                 "to items not seen before; scrolling the list back to the start; this input is setup, not test evidence.");
             progress?.Report($"Scrolling the list back to the start to find {like.Name} again.");
-            await ToStartAsync(here, like.Relation == AndroidScreenRelation.Overlay ? like.Panel : null, token).ConfigureAwait(false);
+            var (_, toStart) = await ToStartAsync(here, like.Relation == AndroidScreenRelation.Overlay ? like.Panel : null, token)
+                .ConfigureAwait(false);
             var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
-            marker($"Recorder app exploration {tag}: the scroll back ended. {Where(back, found, package, labels: false, graph)}");
+            marker($"Recorder app exploration {tag}: the scroll back ended. {Where(back, found, package, labels: false, graph)}" +
+                StepsSent(toStart));
             return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
                 .ConfigureAwait(false);
         }
@@ -616,16 +622,24 @@ public sealed partial class AndroidInteractionExploration
                 $"whose content moved since {moved.Name} was first seen{what}; moving it back as mapping does; this input is setup, " +
                 "not test evidence.");
             progress?.Report($"Moving content back to find {moved.Name} again.");
-            var (_, restored, ended, inputs) = await RestoreLayoutAsync(here, moved.Signature.Nodes, target, moved.LayoutAxis, token)
-                .ConfigureAwait(false);
+            var (_, restored, ended, inputs, steps) = await RestoreLayoutAsync(here, moved.Signature.Nodes, target, moved.LayoutAxis,
+                token).ConfigureAwait(false);
             var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
             marker($"Recorder app exploration {tag}: the move back ended after {(inputs == 1 ? "1 input" : $"{inputs} inputs")}" +
-                (restored ? "" : ended is null ? "" : $", as {ended}") + $". {Where(back, found, package, labels: false, graph)}");
+                (restored ? "" : ended is null ? "" : $", as {ended}") + $". {Where(back, found, package, labels: false, graph)}" +
+                StepsSent(steps));
             return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
                 .ConfigureAwait(false);
         }
         return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The setup steps sent, in words, with where each drag began and ended, after the line that says how they ended, so
+    /// the recording shows what each input was; empty when none was sent.
+    /// </summary>
+    private static string StepsSent(IReadOnlyList<AndroidMapStep> steps) =>
+        steps.Count == 0 ? "" : " " + string.Join(" ", AndroidScreenMap.StepLines(steps));
 
     /// <summary>
     /// Back on a screen left the app, as Back does on the first screen of an app's task. The app is opened again once

@@ -3972,7 +3972,7 @@ public sealed partial class AndroidInteractionExploration
                     (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
                         "way turned (observation from Android's item positions)" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
-                    Held(back.Held) + ". The exploration looks for the screen from where the list was left.";
+                    Held(back.Held) + $". The exploration looks for the screen from where the list was left.{StepsSent(back.Steps)}";
         }
         catch (MapStop stop)
         {
@@ -4029,7 +4029,8 @@ public sealed partial class AndroidInteractionExploration
         viewport.Returning = true;
         try
         {
-            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned, string? Held) back;
+            (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned, string? Held,
+                IReadOnlyList<AndroidMapStep> Steps) back;
             try
             {
                 back = await ListToStartAsync(phase, viewport.Start, list.Target, list.Axis, token).ConfigureAwait(false);
@@ -4043,7 +4044,8 @@ public sealed partial class AndroidInteractionExploration
                     AndroidMapEnd.PhysicalInput => "Physical phone input was detected.",
                     AndroidMapEnd.LeftScreen => "The active Android app or window changed.",
                     _ => $"The phone app could not scroll the mapped list back to the start ({stop.Detail ?? "no answer"})."
-                } + " Remaining input was not sent.", stop.End == AndroidMapEnd.PhysicalInput, false, phase.Cursor);
+                } + $" Remaining input was not sent.{StepsSent(_listReturnSteps)}", stop.End == AndroidMapEnd.PhysicalInput, false,
+                    phase.Cursor);
             }
             if (!back.AtStart)
             {
@@ -4057,7 +4059,8 @@ public sealed partial class AndroidInteractionExploration
                     (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
                         "way turned (observation from Android's item positions)" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") + Held(back.Held) +
-                    ", so the recorder could not return to the start. Remaining input was not sent.", false, false, phase.Cursor);
+                    $", so the recorder could not return to the start. Remaining input was not sent.{StepsSent(back.Steps)}", false, false,
+                    phase.Cursor);
             }
             viewport.BackAtStart(next, back.Inputs, verified);
             return verified;

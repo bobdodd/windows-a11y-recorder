@@ -62,7 +62,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(map.Steps, step => step.Method == "scroll action backward" && step.Outcome == AndroidScrollOutcome.AcceptedNotMoved);
         Assert.Contains(map.Steps, step => step.Method == "slow drag down" && step.Outcome == AndroidScrollOutcome.Scrolled);
         // The drag down moves the content down.
-        Assert.Contains(map.Lines(), line => line.Contains("slow drag down.", StringComparison.Ordinal) &&
+        // Each drag's line says where it began and ended on the screen.
+        Assert.Contains(map.Lines(), line => line.Contains("slow drag down, from (200, 155) to (200, 345) in screen pixels.",
+            StringComparison.Ordinal) &&
             line.Contains("matched items shifted 190 pixels down.", StringComparison.Ordinal));
         Assert.DoesNotContain(map.Lines(), line => line.Contains("-", StringComparison.Ordinal));
         // The slow drag runs from one quarter to three quarters of the box, beside the button that sits in the middle.
@@ -2576,7 +2578,7 @@ public sealed partial class AndroidInteractionExplorationTests
     {
         var list = new ScrollingList(items: 30)
         {
-            ScrollEvents = true, Overshoots = [30, 90],
+            ScrollEvents = true, Overshoots = [30, 60, 90, 120],
             Before = (list, _) => Assert.True(list.Drags.Count < 40, "The drags went on.")
         };
         var before = 0;
@@ -2584,10 +2586,14 @@ public sealed partial class AndroidInteractionExplorationTests
         var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count);
 
         Assert.Contains("the items shown at the start of testing were not where they were", report.Status);
-        // Each drag back, after one away, ends past where testing began: by 30, then 60, then 60 again, so the last two came
+        // Each drag carries on by a different amount whichever way it goes, so neither way's learning holds. The first drag
+        // back ends 30 past where testing began, and each drag back after one away ends 30 short of it, so the last two came
         // no closer than the closest yet.
-        Assert.Equal(260, list.Offset);
+        Assert.Equal(170, list.Offset);
         Assert.Equal(5, list.Drags.Count - before);
+        // The stop lists each setup step, with where each drag began and ended.
+        Assert.Contains("Remaining input was not sent. Step 1, to the start of testing: measured slow drag up 200 pixels, for the start's " +
+            "items 200 pixels away, from (200, 393) to (200, 193) in screen pixels.", report.Status);
     }
 
     /// <summary>

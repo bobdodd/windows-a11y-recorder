@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a correction for each way and drag points
+
+- A measured drag is corrected by what earlier drags the same way
+  taught, as content can carry on after a drag one way and not the
+  other; before, one correction served both ways.
+- Each drag step says where it began and ended in screen pixels, and
+  the setups after and before testing list their steps on the line
+  that says how they ended.
+
 ### Stage 3: a drag back down from a part-open panel
 
 - A drag no longer starts on a view that changed size when the content

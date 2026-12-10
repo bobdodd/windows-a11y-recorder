@@ -2896,6 +2896,56 @@ starts did not cover this case.
   whole-item check, leaving changed items out of those not moved,
   ignoring the bottom edge, and keeping every start each fail a test.
 
+### As built: slice 20, a correction for each way and drag points (2026-12-10)
+
+Slice 20 fixes the cause found in run 221050 on the real transit app,
+with slice 19 in place. Slice 19 worked: drags down now moved the panel
+(**observed** from the trees). The issue is old, from before slices 15
+to 19, and was exposed by slice 19 once drags both ways moved the panel
+(**checked** from the code).
+
+- **Issue 1: one correction for both ways.** A measured drag adds to
+  the next drag the difference between how far the last drag was sent
+  and how far the content went (`ApproachAsync`). There was one
+  difference for both ways. The panel carried on about 200 pixels after
+  some drags (**observed** from tree timing), so a difference learnt
+  from a drag up was used on the next drag down, and the other way
+  round: a drag down went 664 pixels, and a drag up sent to cover 680
+  went 479, 201 short. The return then came no closer than the closest
+  yet twice and ended, after 21 inputs for mapping's return and 13 for
+  the move back (**checked** from the trees and markers). Testing then
+  started with the panel closed.
+- **Fix.** The difference is now learnt for each way apart. Until a way
+  has its own difference, from a drag that moved the content or one
+  that moved nothing, the other way's is used, as before.
+- **Issue 2: where drags began was not recorded,** so whether a drag
+  that carried on started on the panel's header could only be
+  inferred. Each drag step now records where it began and ended in
+  screen pixels (`AndroidMapStep.DragFrom` and `DragTo`), and each
+  step line says "from (x, y) to (x, y) in screen pixels". The steps
+  of setups not in the report are now listed, with the points, on the
+  lines that say how they ended: the move back after testing ("the
+  move back ended after"), the scroll back to the start before a
+  screen is tested again ("the scroll back to the start ended", a new
+  line) and after testing ("the scroll back ended"), and the return of a mapped list during
+  testing, in the sentence or stop that says it did not get back.
+- **Limits.** When any drag carries content on further than is left to
+  go, no drag can land it, and the return still ends at the
+  no-progress guard; this is unchanged. A drag stays capped at three
+  quarters of the part of the container in view. Not yet tested on a
+  phone.
+- **Tests.** The panel fake gains carrying on by a set amount for each
+  way. A test checks a panel that carries on 60 pixels up and 40 down
+  is moved back to half open in 5 drags; with one difference for both
+  ways it is not. The test of drags that go past the start one way and
+  then the other now has its overshoot vary within each way, as an
+  overshoot that alternated with the drags lined up with their way and
+  so was learnt. Step lines, the move back and the stop of a mapped
+  list's return are checked for the drag points. Mutations sharing the
+  difference, leaving the points out, and leaving the steps off the
+  end lines each fail a test. No test reaches the case of a way whose
+  first drag moved nothing after the other way had its own difference.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

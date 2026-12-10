@@ -271,8 +271,37 @@ public sealed partial class AndroidInteractionExplorationTests
             "whose content moved since Screen 1 was first seen (the content of the FrameLayout (view id panel) holding \"Nearby stops\" " +
             "is 150 pixels further down", StringComparison.Ordinal) && marker.Contains("moving it back as mapping does; this input is setup",
             StringComparison.Ordinal));
+        // The line says how the move back ended, then each input it sent, with where each drag began and ended.
         Assert.Contains(markers, marker => marker.Contains("the move back ended after", StringComparison.Ordinal) &&
-            marker.EndsWith("The app is on Screen 1.", StringComparison.Ordinal));
+            marker.Contains("The app is on Screen 1. Step 1, back to the screen as first seen: measured slow drag up 30 pixels, " +
+                "for the start's items 150 pixels away, from (150, 435) to (150, 405) in screen pixels.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task APanelThatCarriesOnDifferentlyEachWayIsMovedBackByWhatEachWayTaught()
+    {
+        // The panel carries on after the finger lifts, 60 pixels further on a drag up and 40 on a drag down, as a panel can
+        // answer a drag one way differently from the other. Testing slides it closed, 150 pixels below where it was first
+        // seen. The first drag up teaches that drags up carry on 60 pixels, the first drag down that drags down carry on 40,
+        // and each drag after is corrected by what its own way taught: what drags down taught would leave each drag up 20
+        // pixels too long.
+        var panel = new SlidingPanel { CarriesOnDown = 40, CarriesOnUp = 60 };
+        var before = 0;
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () =>
+        {
+            panel.Slide(SlidingPanel.Closed);
+            before = panel.Drags.Count;
+        });
+
+        Assert.Empty(asked);
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Equal(5, panel.Drags.Count - before);
+        // The last drag up, sent 30 pixels for the start's items 90 pixels away, takes off the 60 that drags up taught.
+        Assert.Contains(markers, marker => marker.Contains("the move back ended after 5 inputs. The app is on Screen 1.",
+            StringComparison.Ordinal) && marker.EndsWith("Step 5, back to the screen as first seen: measured slow drag up 30 pixels, " +
+            "for the start's items 90 pixels away, from (150, 428) to (150, 398) in screen pixels. The drag was sent. The content moved: " +
+            "3 matched items shifted 90 pixels up. Tree 15, frame 14.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -293,7 +322,7 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(SlidingPanel.Half, panel.Top);
         Assert.Equal("scroll Forward", panel.Inputs.Skip(before).First(input => input.StartsWith("scroll", StringComparison.Ordinal)));
         Assert.Contains(markers, marker => marker.Contains("the move back ended after", StringComparison.Ordinal) &&
-            marker.EndsWith("The app is on Screen 1.", StringComparison.Ordinal));
+            marker.Contains("The app is on Screen 1. Step 1, ", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -446,6 +475,15 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, no drag moves the panel, wherever it starts.</summary>
         internal bool DragsMoveNothing { get; init; }
 
+        /// <summary>
+        /// How much further than the finger a drag down moves the panel, as a panel that carries on after the finger lifts
+        /// does, or, when below zero, how much less; nothing when the finger moves less than that.
+        /// </summary>
+        internal int CarriesOnDown { get; init; }
+
+        /// <summary>As <see cref="CarriesOnDown"/>, for a drag up.</summary>
+        internal int CarriesOnUp { get; init; }
+
         /// <summary>When true, the panel cannot be moved: scroll actions are refused and drags move nothing.</summary>
         internal bool Locked { get; set; }
 
@@ -526,7 +564,10 @@ public sealed partial class AndroidInteractionExplorationTests
                 // A finger on the map moves the map, not the panel.
                 return Reply("dispatched");
             }
-            MoveTo(Math.Clamp(Top + to.Y - from.Y, Full, Closed));
+            var travel = to.Y - from.Y;
+            var on = travel > 0 ? CarriesOnDown : CarriesOnUp;
+            var moved = Math.Abs(travel) + on > 0 ? Math.Sign(travel) * (Math.Abs(travel) + on) : 0;
+            MoveTo(Math.Clamp(Top + moved, Full, Closed));
             return Reply("dispatched");
         }
 

@@ -52,6 +52,12 @@ public sealed record AndroidMapStep(string Purpose, string Method, string Answer
 {
     public bool Moved => Outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused;
 
+    /// <summary>Where a drag began, in screen pixels; null for a scroll action.</summary>
+    public (int X, int Y)? DragFrom { get; init; }
+
+    /// <summary>Where a drag ended, in screen pixels; null for a scroll action.</summary>
+    public (int X, int Y)? DragTo { get; init; }
+
     /// <summary>
     /// True when Android's scroll events showed the container pulled past its scrolling range during the step, as at an
     /// edge: the step reached the edge, whatever the tree read while it was pulled shows.
@@ -344,13 +350,22 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     }
 
     /// <summary>Each step in words, for the report.</summary>
-    public IReadOnlyList<string> Lines() => Steps.Select((step, place) =>
-        $"Step {place + 1}, {step.Purpose}: {step.Method}. {Answered(step)} {Seen(step)}" +
+    public IReadOnlyList<string> Lines() => StepLines(Steps);
+
+    /// <summary>
+    /// Each of <paramref name="steps"/> in words, numbered from 1: its purpose, what was sent, with where a drag began and
+    /// ended, the phone app's answer, what the trees showed it move, and the tree and frame read after it.
+    /// </summary>
+    internal static IReadOnlyList<string> StepLines(IReadOnlyList<AndroidMapStep> steps) => steps.Select((step, place) =>
+        $"Step {place + 1}, {step.Purpose}: {step.Method}{Points(step)}. {Answered(step)} {Seen(step)}" +
         (step.Settled ? "" : " The container's picture kept changing, so the tree was read without a settled picture.") +
         (step.Android is { } android ? $" {android}." : "") +
         $" Tree {step.Tree?.ToString() ?? "unknown"}, frame {step.Frame?.ToString() ?? "unknown"}.").ToArray();
 
     private static string Answered(AndroidMapStep step) => Answered(step.Answer);
+
+    private static string Points(AndroidMapStep step) => step.DragFrom is { } from && step.DragTo is { } to ?
+        $", from ({from.X}, {from.Y}) to ({to.X}, {to.Y}) in screen pixels" : "";
 
     /// <summary>The phone app's answer to a scroll action or drag, in words.</summary>
     internal static string Answered(string answer) => answer switch
@@ -870,28 +885,30 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// Before a later visit's input: steps the main container back to its start, as mapping left it, when the first
-    /// visit's map showed it scrolls. Returns the screen as it was left, settled.
+    /// visit's map showed it scrolls. Returns the screen as it was left, settled, and the steps, with where each drag
+    /// began and ended.
     /// </summary>
-    internal async Task<AndroidInteractionSnapshot> ToStartAsync(AndroidInteractionSnapshot current, AndroidNodeBounds? within,
-        CancellationToken token)
+    internal async Task<(AndroidInteractionSnapshot Current, IReadOnlyList<AndroidMapStep> Steps)> ToStartAsync(
+        AndroidInteractionSnapshot current, AndroidNodeBounds? within, CancellationToken token)
     {
         if (_scroll is null || current.App.Items is not { } items ||
             AndroidScrollContainers.Find(items.Nodes, within).FirstOrDefault(container => container.Main) is not { } main)
         {
-            return current;
+            return (current, []);
         }
         var start = current;
+        var steps = new List<AndroidMapStep>();
         (_dragsOff, _parts) = (null, null);
         try
         {
-            await BackAsync(current, main.Target, main.Axis, [], "to the start", start, token).ConfigureAwait(false);
+            await BackAsync(current, main.Target, main.Axis, steps, "to the start", start, token).ConfigureAwait(false);
             await _motionSettle(token).ConfigureAwait(false);
-            return Checked(Capture(), start);
+            return (Checked(Capture(), start), steps);
         }
         catch (MapStop)
         {
             // The investigation's own checks then find where the phone is.
-            return Capture() ?? current;
+            return (Capture() ?? current, steps);
         }
     }
 
@@ -903,16 +920,18 @@ public sealed partial class AndroidInteractionExploration
     /// when testing began, and back otherwise, as when Android gives no item positions; once the way turns, the steps went
     /// past the start, which whole steps cannot reach, so the return stops there. Each check is against
     /// <paramref name="start"/>, the screen as testing began: the same window, and no physical input since. Returns the
-    /// screen as it was left, settled, whether it is back at the start, how many inputs were sent, and whether the way
-    /// turned.
+    /// screen as it was left, settled, whether it is back at the start, how many inputs were sent, whether the way
+    /// turned, and the steps, with where each drag began and ended. The steps so far are also kept in
+    /// <see cref="_listReturnSteps"/>, for a return that a stop ends part way.
     /// </summary>
     internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned,
-        string? Held)> ListToStartAsync(AndroidInteractionSnapshot current, AndroidInteractionSnapshot start, AndroidScrollTarget target,
+        string? Held, IReadOnlyList<AndroidMapStep> Steps)> ListToStartAsync(AndroidInteractionSnapshot current, AndroidInteractionSnapshot start, AndroidScrollTarget target,
         AndroidScrollAxis axis, CancellationToken token)
     {
         var startNodes = start.App.Items!.Nodes;
         var startPicture = Picture(start, target);
         var steps = new List<AndroidMapStep>();
+        _listReturnSteps = steps;
         var located = Retarget(current, target) ?? target;
         var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
         // Android's item positions seen on the way, where it gives them: in a list whose labels come round again, a step
@@ -1002,8 +1021,12 @@ public sealed partial class AndroidInteractionExploration
         // A drag the phone app did not send is in the steps, for the report, but is not an input.
         var inputs = steps.Count(step => step.Outcome != AndroidScrollOutcome.NotSent);
         return (current, AtStart(startNodes, startPicture, current, now), inputs, wrongWay,
-            inputs > 0 ? SetupRanOn(located, axis, "return") : null, turned, held);
+            inputs > 0 ? SetupRanOn(located, axis, "return") : null, turned, held, steps);
     }
+
+    // The steps of the latest return of a mapped list to the start of testing, kept as they are sent, so a return that a
+    // stop ends part way can still say what each input was.
+    private IReadOnlyList<AndroidMapStep> _listReturnSteps = [];
 
     // The last setup step back to a start: the event cursor before it, its way, its number and what it was for.
     // Action is true when that step was a scroll action, not a drag.
@@ -1123,7 +1146,9 @@ public sealed partial class AndroidInteractionExploration
     /// the finger. Android takes a touch as a drag only once it has moved a little, and the content follows the finger
     /// less that distance, while some lists carry on a little after the finger lifts, so the difference between how far
     /// each drag that moved the content was sent and how far the content went, short or past, is learnt from it and
-    /// added to the next, or taken off it when the content went further than sent. A drag too
+    /// added to the next the same way, or taken off it when the content went further than sent. It is learnt for each way
+    /// apart, as content can answer drags one way differently from the other, such as a panel that carries on after the
+    /// finger lifts one way but not the other; until a way is learnt, what was learnt the other way is used. A drag too
     /// short to be sure of being taken as a drag, rather than a touch held on an item, is not sent: the list is first
     /// dragged further from the start, then back the whole way. Ends at the start; when the start is further back than
     /// the list's own start and the list shows it is there; when two drags towards the start in a row leave the items no
@@ -1138,9 +1163,15 @@ public sealed partial class AndroidInteractionExploration
         AndroidLivePreviewFrame? startPicture, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start,
         CancellationToken token)
     {
-        var extra = 0;
+        // The difference between how far a drag was sent and how far the content went, learnt for each way apart: content can
+        // answer a drag one way differently from the other, as a panel that carries on after the finger lifts one way and
+        // not the other. Until a way has its own difference, from a drag that moved the content or one that moved nothing,
+        // the other way's is the best guess.
+        var extras = new Dictionary<int, int> { [-1] = 0, [1] = 0 };
+        var own = new HashSet<int>();
+        var learnt = new HashSet<int>();
+        int Extra(int way) => own.Contains(way) || !own.Contains(-way) ? extras[way] : extras[-way];
         var still = 0;
-        var learnt = false;
         var away = false;
         int? closest = null;
         (AndroidInteractionPoint From, int Way)? dead = null;
@@ -1156,7 +1187,7 @@ public sealed partial class AndroidInteractionExploration
             }
             var shortest = Math.Max(1, length / 8);
             var longest = length * 3 / 4;
-            var need = Math.Abs(remaining) + extra;
+            var need = Math.Abs(remaining) + Extra(Math.Sign(remaining));
             var outward = need < shortest && !away;
             var finger = outward ? -Math.Sign(remaining) * shortest : Math.Sign(remaining) * Math.Min(Math.Max(need, shortest), longest);
             if (MeasuredDragPoints(current, target, axis, finger, _parts) is not { } points)
@@ -1176,7 +1207,7 @@ public sealed partial class AndroidInteractionExploration
             var outcome = Judge(current, after, target, reply.Status, out var movement);
             steps.Add(Step(purpose, (outward ? "slow drag further from the start first, " : "measured slow drag ") +
                 $"{Way(axis, sent)} {Math.Abs(sent)} pixels, for the start's items {Math.Abs(remaining)} pixels away",
-                reply.Status, outcome, movement, after, settled));
+                reply.Status, outcome, movement, after, settled, points));
             if (purpose.Contains("to the start", StringComparison.Ordinal))
             {
                 _setupStep = (cursor, sent < 0, steps.Count, purpose, false);
@@ -1195,26 +1226,32 @@ public sealed partial class AndroidInteractionExploration
                 axis == AndroidScrollAxis.Horizontal ? movement.ShiftX : movement.ShiftY : 0;
             dead = outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused ? null : (points.From, Math.Sign(sent));
             away = outward;
+            var way = Math.Sign(sent);
             if (outward)
             {
-                if (moved != 0 && Math.Sign(moved) == Math.Sign(sent))
+                if (moved != 0 && Math.Sign(moved) == way)
                 {
-                    (extra, learnt) = (Math.Abs(sent) - Math.Abs(moved), true);
+                    extras[way] = Math.Abs(sent) - Math.Abs(moved);
+                    learnt.Add(way);
+                    own.Add(way);
                 }
                 continue;
             }
-            if (moved == 0 && !learnt)
+            if (moved == 0 && !learnt.Contains(way))
             {
                 if (Math.Abs(sent) >= longest)
                 {
                     break;
                 }
-                extra = Math.Max(extra * 2, Math.Abs(sent));
+                extras[way] = Math.Max(Extra(way) * 2, Math.Abs(sent));
+                own.Add(way);
                 continue;
             }
-            if (moved != 0 && Math.Sign(moved) == Math.Sign(sent))
+            if (moved != 0 && Math.Sign(moved) == way)
             {
-                (extra, learnt) = (Math.Abs(sent) - Math.Abs(moved), true);
+                extras[way] = Math.Abs(sent) - Math.Abs(moved);
+                learnt.Add(way);
+                own.Add(way);
             }
             // Progress is judged against the closest the items have been since the approach began, not against the drag
             // before: drags that go past the start one way and then the other can each come closer than the drag before
@@ -1263,7 +1300,8 @@ public sealed partial class AndroidInteractionExploration
         var outcome = Judge(current, after, target, reply.Status, out var movement);
         var sent = axis == AndroidScrollAxis.Horizontal ? points.To.X - points.From.X : points.To.Y - points.From.Y;
         steps.Add(Step(purpose, $"slow drag {Way(axis, sent)}, as Android's item positions showed less than a whole step left " +
-            $"(first item in view at position {now.First}, the start's at {at.First}, from {now.Source})", reply.Status, outcome, movement, after, settled));
+            $"(first item in view at position {now.First}, the start's at {at.First}, from {now.Source})", reply.Status, outcome, movement, after, settled,
+            points));
         if (purpose.Contains("to the start", StringComparison.Ordinal))
         {
             _setupStep = (cursor, forward, steps.Count, purpose, false);
@@ -1533,15 +1571,15 @@ public sealed partial class AndroidInteractionExploration
     /// when the screen was first seen: brings it back as mapping does after a change of layout (see <see cref="RestoreAsync(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidScrollTarget, bool, AndroidScrollAxis, List{AndroidMapStep}, CancellationToken)"/>),
     /// first the way that moves the content back, then the other. Each check is against the screen as read now. Returns
     /// the screen as left, settled, whether the first-seen items are back where they were, why the return ended when
-    /// they are not, and how many inputs were sent.
+    /// they are not, how many inputs were sent, and the steps, with where each drag began and ended.
     /// </summary>
-    internal async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int Inputs)> RestoreLayoutAsync(
+    internal async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int Inputs, IReadOnlyList<AndroidMapStep> Steps)> RestoreLayoutAsync(
         AndroidInteractionSnapshot current, IReadOnlyList<AndroidTreeNode> firstNodes, AndroidScrollTarget target, AndroidScrollAxis axis,
         CancellationToken token)
     {
         if (_scroll is null || current.App.Items is not { } items || Retarget(current, target) is not { } located)
         {
-            return (current, false, "the container was not found in the Android tree", 0);
+            return (current, false, "the container was not found in the Android tree", 0, []);
         }
         var shift = AndroidScrollMovement.Compare(firstNodes, items.Nodes, located) is var movement && axis == AndroidScrollAxis.Horizontal ?
             movement.ShiftX : movement.ShiftY;
@@ -1554,11 +1592,11 @@ public sealed partial class AndroidInteractionExploration
             var (left, restored, ended) = await RestoreAsync(firstNodes, null, current, current, located, forward: shift < 0, axis, steps, token)
                 .ConfigureAwait(false);
             await _motionSettle(token).ConfigureAwait(false);
-            return (Capture() ?? left, restored, ended, steps.Count);
+            return (Capture() ?? left, restored, ended, steps.Count, steps);
         }
         catch (MapStop stop)
         {
-            return (Capture() ?? current, false, stop.Detail ?? stop.End.ToString(), steps.Count);
+            return (Capture() ?? current, false, stop.Detail ?? stop.End.ToString(), steps.Count, steps);
         }
         finally
         {
@@ -1608,7 +1646,7 @@ public sealed partial class AndroidInteractionExploration
             var measuredOutcome = Judge(before, moved, target, measuredReply.Status, out var measuredMovement);
             steps.Add(Step(purpose, $"measured slow drag {Way(axis, sent)} {Math.Abs(sent)} pixels, " + (keeps ?
                 "so the last item whole in view stays in view whole" : "two thirds of the container, as no item in view could stay in view whole"),
-                measuredReply.Status, measuredOutcome, measuredMovement, moved, movedSettled));
+                measuredReply.Status, measuredOutcome, measuredMovement, moved, movedSettled, measuredPoints));
             if (measuredReply.Status != "dispatched")
             {
                 _dragsOff = measuredReply.Status;
@@ -1653,7 +1691,7 @@ public sealed partial class AndroidInteractionExploration
             var (neared, nearSettled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
             var nearOutcome = Judge(before, neared, target, nearReply.Status, out var nearMovement);
             steps.Add(Step(purpose, $"slow drag {(axis == AndroidScrollAxis.Horizontal ? "right" : "down")}, as the list's first item was in view",
-                nearReply.Status, nearOutcome, nearMovement, neared, nearSettled));
+                nearReply.Status, nearOutcome, nearMovement, neared, nearSettled, near));
             if (nearReply.Status == "dispatched")
             {
                 return Retarget(neared, target) is { } nearTarget ?
@@ -1696,15 +1734,20 @@ public sealed partial class AndroidInteractionExploration
         var (dragged, dragSettled) = await MapSettledAsync(nextTarget, start, token).ConfigureAwait(false);
         var dragOutcome = Judge(after, dragged, nextTarget, dragReply.Status, out var dragMovement);
         var way = axis == AndroidScrollAxis.Horizontal ? forward ? "left" : "right" : forward ? "up" : "down";
-        steps.Add(Step(purpose, $"slow drag {way}", dragReply.Status, dragOutcome, dragMovement, dragged, dragSettled));
+        steps.Add(Step(purpose, $"slow drag {way}", dragReply.Status, dragOutcome, dragMovement, dragged, dragSettled, points));
         return Retarget(dragged, nextTarget) is { } last ?
             new(dragged, last, dragOutcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused) : null;
     }
 
     private static AndroidMapStep Step(string purpose, string method, string answer, AndroidScrollOutcome outcome,
-        AndroidScrollMovement movement, AndroidInteractionSnapshot after, bool settled) =>
+        AndroidScrollMovement movement, AndroidInteractionSnapshot after, bool settled,
+        (AndroidInteractionPoint From, AndroidInteractionPoint To)? drag = null) =>
         Measured(new(purpose, method, answer, outcome, 0, 0, 0, 0, after.App.Items?.SnapshotIndex, after.Frame?.Sequence, settled),
-            movement);
+            movement) with
+        {
+            DragFrom = drag is { } points ? (points.From.X, points.From.Y) : null,
+            DragTo = drag is { } ends ? (ends.To.X, ends.To.Y) : null
+        };
 
     /// <summary>The step with what the trees showed it move: its shift, the items matched and how, and the items that arrived.</summary>
     private static AndroidMapStep Measured(AndroidMapStep step, AndroidScrollMovement movement) => step with
