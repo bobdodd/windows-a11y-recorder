@@ -3416,6 +3416,107 @@ and asked the tester for help there.
   fail a test; the one left is the same wording change in the request
   used when home is a dialog, which no test covers separately.
 
+### As built: slice 27, vision and touch testing per segment (2026-12-10)
+
+Slice 27 builds plan steps 5 and 6 together: the model reads each mapped
+segment, and Explore by Touch and direct touch test each segment where
+mapping read it.
+
+- **Vision per segment (step 5).** After the model reads the first
+  segment, where testing begins, it reads each later segment placed in
+  the stitched screen, on the picture mapping took there
+  (`AndroidInteractionExploration.SegmentSightsAsync`). No phone input
+  is sent for this. A segment that was not placed, or has no picture
+  lined up with the phone's screen, is not read, and its section says
+  why.
+- **Merging duplicates (step 5).** Each proposal is placed in the
+  stitched screen (`AndroidSegmentTargets.Merge`). A proposal matched
+  to a node inside the mapped container in Android's tree moves with
+  the content, by its segment's offset; one matched to a node outside
+  it, as a button drawn over the list, stays where it was on the
+  phone's screen. Without a single match, the proposal's centre
+  decides: inside the container it moves, outside it, as on a bar, it
+  stays. Two proposals from different segments are one target when they
+  have the same words, ignoring case and spaces at the ends, and overlap
+  by at least half of the smaller one. The one kept is the one the
+  model saw largest, as the one least cut by an edge; on a tie, the
+  earlier segment's. Proposals that followed one later replaced follow
+  the one kept. This is **inference** from the model's boxes, the tree
+  matches and the stitched offsets, and the report says so.
+- **Testing each segment (step 6).** Once the first segment is tested
+  (all four methods, as before), each later segment with targets kept
+  for it is tested in turn (`AndroidInteractionExploration.SegmentsAsync`):
+  TalkBack is turned off, the list is dragged to where mapping read
+  the segment and checked against mapping's tree and picture there
+  (`ListToStartAsync` with that segment as its destination), the
+  segment's proposals are matched to the tree again, and Explore by
+  Touch and direct touch test the targets kept for it. A segment the
+  list could not be brought back to is not tested, and its section
+  says why, with the steps sent. When all segments are done, the list
+  is scrolled back to the start.
+- **Deviation from the plan, recorded.** The plan said the recorder
+  returns to the start before each method. On a long screen the two
+  touch methods now run together on each segment, as one nested
+  investigation started from the placed segment, because the
+  investigation's checks (the screen-change check against its start
+  picture, the tree identities of the targets, the return after input
+  scrolled the list) all need the snapshot testing began from to be
+  where the targets were matched. Placement uses drags, which only work
+  with TalkBack off, because TalkBack takes a one-finger drag for touch
+  exploration; with TalkBack on, only whole scroll actions are possible,
+  and they cannot land on a segment's exact place.
+- **Swipe and Tab, a known gap.** TalkBack swipe and Tab still run once
+  for the whole screen, from its start, as far as they scroll the list.
+  Whether they reached a later segment's targets is not yet matched to
+  those targets: a later segment's table shows "Run from the start" for
+  them, and its counts say where they ran instead. Crediting them is
+  offered as a later fix.
+- **Back to a segment after input scrolled the list.** Inside a
+  segment's testing, input that scrolls the list is followed by a return
+  to where mapping read the segment, not to the start
+  (`ListHomeAsync`), and the notes say so. Where Android gives no item
+  positions, the way is now taken from the words in view: the mapped
+  segment that alone shares the most of them is where the list is, so
+  the way is forward when it is before the goal and back when after it
+  (`AndroidSegmentRuns.Way`); without a single best segment, the way
+  is forward from the start, as before.
+- **Visits.** Segments are tested on the screen's first visit, straight
+  after the first segment. A tap that leaves for a screen Back cannot
+  return from leaves the segment's remaining taps for a later visit, as
+  on the first segment, and the screen stays a route target
+  (`SegmentsPending`); that visit tests only the segments left. A visit
+  that tests none of the segments left makes no progress, so they are
+  finished untested, with the reason. There is no count limit. A screen
+  with no route back finishes its segments untested, with the reason.
+- **Report.** Each later segment has its own section under its screen,
+  with how the list was scrolled there and its own summary and table.
+  Targets tested on another segment are listed under "Tested on another
+  segment" and are not counted. The exploration summary gives a line
+  for each segment.
+- **Limits.** Not yet tested on a phone. The merge relies on the model
+  giving the same words for a target on both segments. A screen mapped
+  in many segments asks the model once per segment, which takes time.
+  Tested only with a vertical list in the fixtures.
+- **Tests.** Merging: an item cut by the list's edge is kept where it
+  was seen largest, ties go to the earlier segment, only the same words
+  at the same stitched place merge, two same-word targets on one
+  segment stay two, a bar outside the list stays in place, the tree
+  decides for a button over the list, and followers of a replaced
+  target follow the one kept. The way to a segment by words: forward,
+  back, and no way on a tie, at the goal, or with no shared words. An
+  exploration of a mapped list, with and without item positions, checks
+  that the model reads each segment once, every later segment is
+  placed exactly and tested on the first visit, every tap lands on an
+  item at a mapped offset, no item is tapped twice, the button over the
+  list is tapped once, on the first segment, TalkBack is turned off for
+  the drags, the list ends at the start, and a later segment's summary
+  leaves out swipe, Tab and the targets tested elsewhere; with a tap
+  that scrolls the list 150 or 600 pixels either way, the list is
+  brought back to the segment before the next tap and the note says
+  so. Of 13 mutations, 12 fail a test; the one left is equivalent (the
+  destination given to a segment's return is its start snapshot either
+  way).
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

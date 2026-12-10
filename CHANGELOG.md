@@ -8,6 +8,19 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: vision and touch testing per segment
+
+- On a screen mapped in more than one segment, the model reads each
+  later segment on the picture mapping took there, and a target seen on
+  more than one segment is tested once, on the segment where it was
+  seen largest.
+- Explore by Touch and direct touch test each later segment once the
+  list is dragged back to exactly where mapping read it, with TalkBack
+  off for the drags, and checked there; the list is scrolled back to
+  the start at the end.
+- Each segment has its own section in the report. TalkBack swipe and
+  Tab still run once for the whole screen from its start.
+
 ### Stage 3: another app's screen opened inside the app
 
 - When a tap or route step in the app opens another app's screen inside

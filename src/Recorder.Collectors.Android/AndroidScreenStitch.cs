@@ -89,7 +89,14 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
     /// before, and its picture where it lines up with the phone's screen.
     /// </summary>
     internal sealed record Piece(int Number, IReadOnlyList<AndroidTreeNode> Nodes, AndroidScrollTarget Target,
-        IReadOnlyList<AndroidAccessibilityEvent> Scrolls, AndroidLivePreviewFrame? Frame = null);
+        IReadOnlyList<AndroidAccessibilityEvent> Scrolls, AndroidLivePreviewFrame? Frame = null)
+    {
+        /// <summary>
+        /// The settled snapshot the segment was read from, for the model to read the segment and for testing to scroll the
+        /// list back to it (stage 3, steps 5 and 6); null where it was not kept.
+        /// </summary>
+        public AndroidInteractionSnapshot? Shot { get; init; }
+    }
 
     /// <summary>The placed segments' pictures joined, or null when the first segment has no picture that lines up with the screen.</summary>
     public AndroidStitchedPicture? Picture { get; init; }

@@ -76,6 +76,18 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
 
     /// <summary>True when mapping ended the visit before any testing input: the phone left the screen, was touched, or the run was stopped.</summary>
     public bool MappingStopped => Map?.End is AndroidMapEnd.LeftScreen or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually;
+
+    /// <summary>
+    /// The mapped segments past the first, each read by the model on mapping's picture and tested once the list was
+    /// scrolled back there (stage 3, steps 5 and 6); empty when the screen was not mapped in more than one segment.
+    /// </summary>
+    public IReadOnlyList<AndroidSegmentVisit> Segments { get; init; } = [];
+
+    /// <summary>
+    /// The first segment's proposals that are the same as one seen more whole on a segment further on, by their place in
+    /// the model's list, with that segment in words: they are tested there, not here.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> Elsewhere { get; init; } = new Dictionary<int, string>();
 }
 
 public sealed record AndroidAppExplorationReport(string Status, AndroidNavigationGraph? Graph,
@@ -158,6 +170,34 @@ public sealed partial class AndroidInteractionExploration
                     await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: true,
                         token).ConfigureAwait(false);
                 }
+                else if (screen.SegmentsPending && screen.Pending.Count == 0 && screen.PendingPasses == AndroidInvestigationPasses.None &&
+                    visits.TryGetValue(screen, out var held))
+                {
+                    // Only segments further down are left: the first segment is not tested again.
+                    progress?.Report($"Returning to {screen.Name} to test the segments further down that are left.");
+                    marker($"Recorder app exploration {tag}: investigating {screen.Name}, remaining segments only.");
+                    screen.Visits++;
+                    var within = screen.Relation == AndroidScreenRelation.Overlay ? screen.Panel : null;
+                    marker($"Recorder app exploration {tag}: scrolling {screen.Name} back to the start; this input is setup, not test evidence.");
+                    var (_, toStart) = await ToStartAsync(current, within, token, within is null ? null : screen.PanelNode).ConfigureAwait(false);
+                    if (toStart.Count > 0)
+                    {
+                        marker($"Recorder app exploration {tag}: the scroll back to the start ended.{StepsSent(toStart)}");
+                    }
+                    var (segmentVisit, segmentAppeared) = await SegmentsAsync(screen, held, navigator, modes, rematch, package, marker, progress,
+                        tag, () => modesTouched = true, token).ConfigureAwait(false);
+                    visits[screen] = segmentVisit;
+                    if (segmentAppeared is { } appeared && navigator.Unconfirmed is null)
+                    {
+                        var (there, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                        var window = there is null ? null : graph.Arrive(Sign(there, package), Label(there, package)).Screen;
+                        if (window is not null && !ReferenceEquals(window, screen))
+                        {
+                            graph.AppearedOver(screen, window, appeared);
+                            marker($"Recorder app exploration {tag}: {window.Name} appeared over {screen.Name} without input.");
+                        }
+                    }
+                }
                 else
                 {
                     var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token)
@@ -169,9 +209,19 @@ public sealed partial class AndroidInteractionExploration
                     visits[screen] = visit;
                     graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
                         report?.QuietWatch?.MovingAreas ?? []));
+                    // The segments further down are tested next, each where mapping read it (stage 3, step 6).
+                    var segmentAppeared = (AndroidWindowAppearance?)null;
+                    if (visit.Segments.Any(segment => !segment.Done) && visit.Input?.Appeared is null && navigator.Unconfirmed is null &&
+                        !navigator.ResumesLater && !visit.MappingStopped && screen.PendingPasses == AndroidInvestigationPasses.None &&
+                        screen.Pending.Count == 0)
+                    {
+                        (visit, segmentAppeared) = await SegmentsAsync(screen, visit, navigator, modes, rematch, package, marker, progress, tag,
+                            () => modesTouched = true, token).ConfigureAwait(false);
+                        visits[screen] = visit;
+                    }
                     // Every slide of the screen's slide shows is a child screen, investigated once, after the screen itself.
                     var slideAppeared = (AndroidWindowAppearance?)null;
-                    if (visit.Input is { Appeared: null } && navigator.Unconfirmed is null && !navigator.ResumesLater &&
+                    if (visit.Input is { Appeared: null } && segmentAppeared is null && navigator.Unconfirmed is null && !navigator.ResumesLater &&
                         screen.Relation != AndroidScreenRelation.Slide && !graph.Slides.Any(slide => ReferenceEquals(slide.Parent, screen)))
                     {
                         var (appearedOnSlide, unconfirmedOnSlide) = await SlidesAsync(graph, screen, visit, stack, visits, order, modes,
@@ -180,6 +230,7 @@ public sealed partial class AndroidInteractionExploration
                         navigator.Unconfirm(unconfirmedOnSlide);
                     }
                     if (screen.Relation == AndroidScreenRelation.Overlay && screen.OutsideTap is null && visit.Input?.Appeared is null &&
+                        segmentAppeared is null && !navigator.ResumesLater &&
                         navigator.Unconfirmed is null && !visit.MappingStopped)
                     {
                         await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: false,
@@ -187,7 +238,7 @@ public sealed partial class AndroidInteractionExploration
                     }
 
                     // A window that appeared without input is a node of its own, investigated next when it is the app's.
-                    if ((visit.Input?.Appeared ?? slideAppeared) is { } appeared && navigator.Unconfirmed is null)
+                    if ((visit.Input?.Appeared ?? segmentAppeared ?? slideAppeared) is { } appeared && navigator.Unconfirmed is null)
                     {
                         var (there, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
                         var window = there is null ? null : graph.Arrive(Sign(there, package), Label(there, package)).Screen;
@@ -371,6 +422,12 @@ public sealed partial class AndroidInteractionExploration
                 graph.Finish(screen, partly: found.Problem is not null, note: found.Problem is null ? null : "model discovery did not complete");
                 return visit with { InputUnavailable = (found.Problem ?? "No model proposals were available.") + " No phone input was sent." };
             }
+            // The model reads each segment further down on mapping's picture there, and targets seen on more than one are
+            // merged, so each is tested once, on the segment where it was seen most whole (stage 3, step 5).
+            var (segments, elsewhere) = await SegmentSightsAsync(screen, map, visit.Discovery, current, discover, marker, progress, tag, token)
+                .ConfigureAwait(false);
+            visit = visit with { Segments = segments, Elsewhere = elsewhere };
+            screen.SegmentsPending = segments.Any(segment => !segment.Done);
             plan = AndroidProposalInputPlan.Build(current, proposals, found.Tree);
         }
         else
@@ -387,6 +444,19 @@ public sealed partial class AndroidInteractionExploration
         if (screen.Relation == AndroidScreenRelation.Overlay && screen.Panel is { } panel && screen.Parent is { } under)
         {
             plan = OnPanel(plan, panel, under, current);
+        }
+        if (visit.Elsewhere.Count > 0)
+        {
+            // Targets seen more whole on a segment further down are tested there.
+            var moved = plan.Candidates.Count(candidate => candidate.ProposalIndex is { } index && visit.Elsewhere.ContainsKey(index));
+            plan = plan with { Candidates = plan.Candidates.Where(candidate =>
+                candidate.ProposalIndex is not { } index || !visit.Elsewhere.ContainsKey(index)).ToArray() };
+            if (plan.Candidates.Count == 0 && moved > 0 && !resume && !methods && !restart)
+            {
+                graph.Finish(screen, partly: false);
+                return visit with { InputUnavailable = "Every target the model saw on the first segment was seen more whole on a " +
+                    "segment further down, where it was tested. No phone input was sent on the first segment." };
+            }
         }
         if (plan.Candidates.Count == 0)
         {

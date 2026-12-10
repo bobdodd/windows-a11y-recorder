@@ -627,7 +627,8 @@ public sealed partial class AndroidInteractionExploration
             var seen = AndroidScrollMovement.Words(top, startTarget);
             var lastPicture = topPicture;
             segments.Add(new(1, reference.App.Items.SnapshotIndex, reference.Frame?.Sequence, seen.Count));
-            pieces.Add(new(1, top, startTarget, [.. Scrolls(pieceCursor, startTarget)], reference.HasScreenCoordinates ? reference.Frame : null));
+            pieces.Add(new(1, top, startTarget, [.. Scrolls(pieceCursor, startTarget)], reference.HasScreenCoordinates ? reference.Frame : null)
+                { Shot = reference });
             pieceCursor = _signals.Cursor;
             watch.Start(AndroidListWatch.Items(top, startTarget), RowsOf(top, startTarget));
             Keep(topPicture);
@@ -687,7 +688,8 @@ public sealed partial class AndroidInteractionExploration
                 seen.UnionWith(words);
                 lastPicture = picture;
                 segments.Add(new(segments.Count + 1, current.App.Items.SnapshotIndex, current.Frame?.Sequence, fresh));
-                pieces.Add(new(segments.Count, nodes, target, [.. Scrolls(pieceCursor, target)], current.HasScreenCoordinates ? current.Frame : null));
+                pieces.Add(new(segments.Count, nodes, target, [.. Scrolls(pieceCursor, target)], current.HasScreenCoordinates ? current.Frame : null)
+                    { Shot = current });
                 pieceCursor = _signals.Cursor;
                 Keep(picture);
                 // Judged to load more: mapping goes on until every item the list had loaded then has been in view.
@@ -968,7 +970,11 @@ public sealed partial class AndroidInteractionExploration
     /// the edge, or a step moves it but brings no words not seen since the return began, as in a list that comes round.
     /// The way is forward when Android's first item in view, from the list's last scroll event, is before the one it was at
     /// when testing began, and back otherwise, as when Android gives no item positions; once the way turns, the steps went
-    /// past the start, which whole steps cannot reach, so the return stops there. Each check is against
+    /// past the start, which whole steps cannot reach, so the return stops there. With <paramref name="destination"/>, a
+    /// segment mapping read further on, the list is brought there instead, the way is forward where Android gives no item
+    /// positions, and <paramref name="place"/> names it in the steps' words (stage 3, step 6). Where Android gives no item
+    /// positions, <paramref name="wayByWords"/>, when given, says the way from the words in view: forward, back, or null
+    /// where they do not tell. Each check is against
     /// <paramref name="start"/>, the screen as testing began: the same window, and no physical input since. Returns the
     /// screen as it was left, settled, whether it is back at the start, how many inputs were sent, whether the way
     /// turned, and the steps, with where each drag began and ended. The steps so far are also kept in
@@ -976,10 +982,14 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned,
         string? Held, IReadOnlyList<AndroidMapStep> Steps)> ListToStartAsync(AndroidInteractionSnapshot current, AndroidInteractionSnapshot start, AndroidScrollTarget target,
-        AndroidScrollAxis axis, CancellationToken token)
+        AndroidScrollAxis axis, CancellationToken token, AndroidInteractionSnapshot? destination = null, string? place = null,
+        Func<HashSet<(string?, string?, string?, string?)>, bool?>? wayByWords = null)
     {
-        var startNodes = start.App.Items!.Nodes;
-        var startPicture = Picture(start, target);
+        // The place to bring the list to: where testing began, or a mapped segment further on (stage 3, step 6).
+        var goal = destination ?? start;
+        var to = place ?? "the start of testing";
+        var startNodes = goal.App.Items!.Nodes;
+        var startPicture = Picture(goal, target);
         var steps = new List<AndroidMapStep>();
         _listReturnSteps = steps;
         var located = Retarget(current, target) ?? target;
@@ -988,10 +998,10 @@ public sealed partial class AndroidInteractionExploration
         // back brings no words not seen already but does bring items at positions not seen.
         var placesSeen = AndroidScrollMovement.Places(current.App.Items.Nodes, located);
         string? wrongWay = null;
-        var startAt = FirstInView(located, start.EventIndex);
-        var startShown = FirstShown(startNodes, located, axis, start.EventIndex);
+        var startAt = FirstInView(located, goal.EventIndex);
+        var startShown = FirstShown(startNodes, located, axis, goal.EventIndex);
         // A whole step can land on the start only where the edge stops it: the start was at the list's start.
-        var startAtEdge = AtStartEdge(start, located, axis) is not null;
+        var startAtEdge = AtStartEdge(goal, located, axis) is not null;
         _setupStep = null;
         (_dragsOff, _parts) = (null, null);
         bool? way = null;
@@ -1009,7 +1019,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     string? notSent;
                     (current, located, notSent, _) = await ApproachAsync(current, located, axis, startNodes, startPicture, steps,
-                        "to the start of testing", start, learning, token).ConfigureAwait(false);
+                        $"to {to}", start, learning, token).ConfigureAwait(false);
                     if (notSent is null)
                     {
                         break;
@@ -1023,7 +1033,7 @@ public sealed partial class AndroidInteractionExploration
                     break;
                 }
             }
-            else if (await NearDragAsync(current, located, axis, startShown, steps, "to the start of testing", start, token)
+            else if (await NearDragAsync(current, located, axis, startShown, steps, $"to {to}", start, token)
                 .ConfigureAwait(false) is { } near)
             {
                 (current, located) = (near.Current, near.Target);
@@ -1033,7 +1043,10 @@ public sealed partial class AndroidInteractionExploration
                 }
                 continue;
             }
-            var forward = startAt is { } at && FirstInView(located, null) is { } inView && inView < at;
+            // Without Android's item positions, the way is from the mapped segment whose words best match what is in view,
+            // where that is known, and otherwise back to a start and forward to a mapped segment further on.
+            var forward = startAt is { } at && FirstInView(located, null) is { } inView ? inView < at :
+                wayByWords?.Invoke(AndroidScrollMovement.Words(current.App.Items!.Nodes, located)) ?? destination is not null;
             if (way is { } before && before != forward)
             {
                 turned = true;
@@ -1041,7 +1054,7 @@ public sealed partial class AndroidInteractionExploration
             }
             way = forward;
             var step = await StepAsync(current, located, axis, forward, steps,
-                forward ? "forward to the start of testing" : "back to the start", start, token).ConfigureAwait(false);
+                forward ? $"forward to {to}" : place is null ? "back to the start" : $"back to {to}", start, token).ConfigureAwait(false);
             if (step is null)
             {
                 break;

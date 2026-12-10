@@ -106,11 +106,12 @@ internal static class AndroidInteractionReportDocument
                 continue;
             }
             // The visit's own proposals and matches: on a slide, only those inside the slide show's area.
-            var summary = AndroidInvestigationSummary.Build(visit.Discovery.Proposals ?? [], visit.Rematch ?? visit.Discovery.Tree, visit.Input, null);
+            var summary = AndroidInvestigationSummary.Build(visit.Discovery.Proposals ?? [], visit.Rematch ?? visit.Discovery.Tree, visit.Input, null,
+                visit.Elsewhere);
             var headline = summary.Headline.EndsWith(AndroidInvestigationSummary.ListedBelow, StringComparison.Ordinal) ?
                 summary.Headline[..^AndroidInvestigationSummary.ListedBelow.Length] + "See its section for which methods did not verify them." :
                 summary.Headline;
-            lines.Add($"{name}: {headline}" + MapNote(visit) + (visit.Interrupted is null ? "" :
+            lines.Add($"{name}: {headline}" + MapNote(visit) + SegmentsNote(visit) + (visit.Interrupted is null ? "" :
                 " A window that appeared without input interrupted the first investigation, so the screen was investigated again from the start."));
         }
         if (lines.Count > 0)
@@ -157,8 +158,9 @@ internal static class AndroidInteractionReportDocument
     /// <summary>For the summary: how far the screen was mapped by scrolling, when it scrolled.</summary>
     private static string MapNote(AndroidScreenVisit visit) => visit.Map is { LayoutStep: not null } ?
         " Mapping stopped where a step changed the layout rather than scrolling." : visit.Map is { Scrolls: true } map ?
-        $" Mapped by scrolling in {map.SegmentCount}. Explore by Touch and direct touch tested only the first screen; TalkBack swipes and Tab keys tested as far as " +
-        "they scrolled the list." +
+        $" Mapped by scrolling in {map.SegmentCount}." + (visit.Segments.Count > 0 ? " Explore by Touch and direct touch tested each segment the " +
+            "model read, once the list was scrolled back there; TalkBack swipes and Tab keys ran once from the start, as far as they scrolled the list." :
+            " Explore by Touch and direct touch tested only the first screen; TalkBack swipes and Tab keys tested as far as they scrolled the list.") +
         map.End switch
         {
             AndroidMapEnd.LoadsMore => " It was judged a list that keeps loading more.",
@@ -167,6 +169,14 @@ internal static class AndroidInteractionReportDocument
             AndroidMapEnd.CameRound => " Its list comes round to its start.",
             _ => "",
         } : "";
+
+    /// <summary>For the summary: how each segment further down was tested, when the screen was tested segment by segment.</summary>
+    private static string SegmentsNote(AndroidScreenVisit visit) => string.Concat(visit.Segments.Select(segment =>
+        segment.Input is { } input && segment.Discovery.Proposals is { } proposals ?
+            $" Segment {segment.Number}: " + AndroidInvestigationSummary.Build(proposals, segment.Rematch ?? segment.Discovery.Tree, input,
+                segment.InputUnavailable, segment.Elsewhere, AndroidSegmentRuns.SwipeAndTab).Headline
+                .Replace(AndroidInvestigationSummary.ListedBelow, "See its section for which methods did not verify them.", StringComparison.Ordinal) :
+            $" Segment {segment.Number}: not tested. {segment.InputUnavailable ?? segment.Discovery.Problem ?? (segment.Done ? "" : "Exploration ended before it was tested.")}".TrimEnd()));
 
     /// <summary>One screen's or slide's section in an exploration report, with its heading at the given level.</summary>
     private static void ComposeVisit(InvestigationReport blocks, AndroidScreenVisit visit, int level)
@@ -235,20 +245,51 @@ internal static class AndroidInteractionReportDocument
                     Status = visit.Input?.Status ?? detail.Status, Input = visit.Input, InputUnavailable = visit.InputUnavailable,
                     Proposals = visit.Discovery.Proposals ?? detail.Proposals,
                     Tree = visit.Rematch ?? visit.Discovery.Tree ?? detail.Tree
-                }, level + 1);
+                }, level + 1, visit.Elsewhere);
             }
             else
             {
                 blocks.Paragraph(visit.InputUnavailable ?? visit.Discovery.Problem ?? "Not investigated.");
             }
+            foreach (var segment in visit.Segments)
+            {
+                // Each segment further down was read by the model on mapping's picture and tested where mapping read it.
+                blocks.Heading(level + 1, $"Segment {segment.Number}");
+                blocks.Paragraph($"The model read segment {segment.Number} on the picture mapping took there. Targets it saw on more than " +
+                    "one segment, with the same words at the same place in the stitched screen, were taken to be one and tested once, on " +
+                    "the segment where the model saw it largest: this is inference from the model's boxes and the stitched offsets. " +
+                    "TalkBack was turned off to scroll the list back there, as TalkBack takes a one-finger drag to explore, and the " +
+                    "list was checked against mapping's tree and picture there before Explore by Touch and direct touch tested the " +
+                    "segment's targets. TalkBack swipes and Tab keys ran once for the whole screen, from its start.");
+                if (segment.Placing.Count > 0)
+                {
+                    blocks.Heading(level + 2, "Scrolling the list to this segment");
+                    blocks.List(segment.Placing);
+                }
+                if (segment.Discovery.Detail is AndroidModelDiscoveryReport seen && segment.Discovery.Proposals is { } proposals)
+                {
+                    ComposeScreen(blocks, seen with
+                    {
+                        Status = segment.Input?.Status ?? seen.Status, Input = segment.Input,
+                        InputUnavailable = segment.InputUnavailable ?? (segment.Done || segment.Input is not null ? null :
+                            "Exploration ended before this segment was tested."),
+                        Proposals = proposals, Tree = segment.Rematch ?? segment.Discovery.Tree ?? seen.Tree
+                    }, level + 2, segment.Elsewhere, AndroidSegmentRuns.SwipeAndTab);
+                }
+                else
+                {
+                    blocks.Paragraph(segment.InputUnavailable ?? segment.Discovery.Problem ?? "Not tested.");
+                }
+            }
         }
     }
 
     /// <summary>One screen's sections, with the top heading at the given level.</summary>
-    private static void ComposeScreen(InvestigationReport blocks, AndroidModelDiscoveryReport report, int level)
+    private static void ComposeScreen(InvestigationReport blocks, AndroidModelDiscoveryReport report, int level,
+        IReadOnlyDictionary<int, string>? elsewhere = null, string? swipeAndTab = null)
     {
         var proposals = report.Proposals ?? [];
-        var summary = AndroidInvestigationSummary.Build(proposals, report.Tree, report.Input, report.InputUnavailable);
+        var summary = AndroidInvestigationSummary.Build(proposals, report.Tree, report.Input, report.InputUnavailable, elsewhere, swipeAndTab);
         blocks.Heading(level, "Summary");
         if (report.Input is { } run)
         {
@@ -305,11 +346,14 @@ internal static class AndroidInteractionReportDocument
         var observed = new Dictionary<int, AndroidInvestigationFinding>();
         if (report.Input is { } tested)
         {
-            blocks.List([
+            blocks.List(swipeAndTab is null ? [
                 $"{AndroidInvestigationSummary.SwipeMethod}: {tested.Swipe}",
                 $"{AndroidInvestigationSummary.ExploreMethod}: {tested.TalkBack}",
                 $"{AndroidInvestigationSummary.TabMethod}: {tested.Tab}",
-                $"{AndroidInvestigationSummary.TouchMethod}: {tested.DirectTouch}"]);
+                $"{AndroidInvestigationSummary.TouchMethod}: {tested.DirectTouch}"] : [
+                $"{AndroidInvestigationSummary.ExploreMethod}: {tested.TalkBack}",
+                $"{AndroidInvestigationSummary.TouchMethod}: {tested.DirectTouch}",
+                $"{AndroidInvestigationSummary.SwipeMethod} and {AndroidInvestigationSummary.TabMethod}: {swipeAndTab}"]);
             if (tested.MotionNotice is { } motion)
             {
                 blocks.Paragraph(motion);

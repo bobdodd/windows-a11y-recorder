@@ -69,6 +69,15 @@ public sealed class AndroidScreenNode
     /// </summary>
     internal List<(AndroidInvestigationPasses Begun, bool Stopped)> LaterMethods { get; } = [];
 
+    /// <summary>
+    /// True while mapped segments further down the screen are still to be tested, as when a tap on one left for a
+    /// screen Back cannot return from. Makes the screen a route target again (stage 3, step 6).
+    /// </summary>
+    public bool SegmentsPending { get; internal set; }
+
+    /// <summary>True when the screen is partly investigated only because segments further down are still to be tested.</summary>
+    internal bool PartlyForSegments { get; set; }
+
     /// <summary>How many times this screen was investigated, including later visits.</summary>
     public int Visits { get; internal set; }
 
@@ -754,7 +763,7 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>
     /// The route from the screens that led to where the phone is (home first) to the nearest screen not yet
-    /// investigated, or partly investigated with taps pending, or null when none is left. The stack must start at home; after an unexpected arrival the
+    /// investigated, or partly investigated with taps, methods or segments pending, or null when none is left. The stack must start at home; after an unexpected arrival the
     /// caller asks the tester to return to home and passes home alone.
     /// </summary>
     public AndroidNavigationRoute? NextRoute(IReadOnlyList<AndroidScreenNode> stack)
@@ -766,7 +775,8 @@ public sealed class AndroidNavigationGraph
         AndroidNavigationRoute? best = null;
         foreach (var target in _screens.Where(screen => screen.Progress == AndroidScreenProgress.NotInvestigated ||
             screen.Progress == AndroidScreenProgress.PartlyInvestigated &&
-                (screen.Pending.Count > 0 || screen.PendingPasses != AndroidInvestigationPasses.None) || screen.OutsidePending))
+                (screen.Pending.Count > 0 || screen.PendingPasses != AndroidInvestigationPasses.None) || screen.OutsidePending ||
+            screen.SegmentsPending))
         {
             var path = PathTo(target);
             if (!ReferenceEquals(path[0], Home))

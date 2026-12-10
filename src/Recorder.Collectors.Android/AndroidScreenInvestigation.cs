@@ -1278,7 +1278,7 @@ public sealed partial class AndroidInteractionExploration
         catch (OperationCanceledException)
         {
             status = "Investigation stopped manually" + (guardedViewport?.StoppedReturning is { } before ?
-                $" while the recorder was scrolling the mapped list back to the start before {before}, which is setup, not test " +
+                $" while the recorder was scrolling the mapped list back to {guardedViewport.Home} before {before}, which is setup, not test " +
                     "evidence" : "") + ". The results below cover what was tested until then.";
         }
         catch (Exception ex) when (ex is IOException or CompanionUnavailableException or ObjectDisposedException)
@@ -3226,6 +3226,12 @@ public sealed partial class AndroidInteractionExploration
         /// </summary>
         public (string? Action, long Event)? LastScroll { get; private set; }
 
+        /// <summary>
+        /// Where testing began, in words, for the notes on scrolling the list back there: the start, or, on a segment further
+        /// down a long screen, where mapping read it.
+        /// </summary>
+        public string Home => List?.Segment is { } segment ? AndroidSegmentRuns.Place(segment) : "the start";
+
         /// <summary>True while the recorder scrolls the list back to the start, which is setup, not test evidence.</summary>
         public bool Returning { get; set; }
 
@@ -3502,7 +3508,7 @@ public sealed partial class AndroidInteractionExploration
             _listNotes.Add((_episode is null ? "" : Episode() + " ") + (inputs == 0 ?
                 $"Before {next}, the items shown at the start of testing were back where they were, so the recorder sent no input to " +
                     "scroll the list back (observation from the tree)." :
-                $"Before {next}, the recorder scrolled the mapped list back to the start with {(inputs == 1 ? "1 input" : $"{inputs} inputs")}, " +
+                $"Before {next}, the recorder scrolled the mapped list back to {Home} with {(inputs == 1 ? "1 input" : $"{inputs} inputs")}, " +
                     "and the items shown at the start of testing were where they were (observation from the tree). This input is setup, " +
                     "not test evidence."));
             _episode = null;
@@ -4019,6 +4025,18 @@ public sealed partial class AndroidInteractionExploration
     private class InvestigationStop(string message) : Exception(message);
 
     /// <summary>
+    /// Brings the mapped list back to where testing began: its start, or, on a segment further down a long screen, where
+    /// mapping read that segment, where Android gives no item positions the way from the mapped segment whose words best
+    /// match what is in view (stage 3, step 6).
+    /// </summary>
+    private Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned, string? Held,
+        IReadOnlyList<AndroidMapStep> Steps)> ListHomeAsync(AndroidInteractionSnapshot current, InvestigationViewport viewport,
+        AndroidTestedList list, CancellationToken token) => list.Segment is { } segment ?
+        ListToStartAsync(current, viewport.Start, list.Target, list.Axis, token, viewport.Start, AndroidSegmentRuns.Place(segment),
+            words => AndroidSegmentRuns.Way(list.SegmentWords, segment, words)) :
+        ListToStartAsync(current, viewport.Start, list.Target, list.Axis, token);
+
+    /// <summary>
     /// After testing stopped while the mapped list was scrolled, and not for physical input, the feeds or the display:
     /// scrolls it back to the start, as before a pass, so the exploration finds the screen as it was mapped, and says in
     /// words whether that worked. Nothing is sent when another window or app is in front or the phone was touched, or
@@ -4046,26 +4064,26 @@ public sealed partial class AndroidInteractionExploration
             }
             if (current.App.Items is not { Truncated: false, MissingChildren: 0 })
             {
-                return $"{after} did not scroll the mapped list back to the start, because the live Android tree was still incomplete.";
+                return $"{after} did not scroll the mapped list back to {viewport.Home}, because the live Android tree was still incomplete.";
             }
-            var back = await ListToStartAsync(current, viewport.Start, list.Target, list.Axis, token).ConfigureAwait(false);
+            var back = await ListHomeAsync(current, viewport, list, token).ConfigureAwait(false);
             viewport.SetupRanOn(back.RanOn);
             var inputs = back.Inputs == 1 ? "1 input" : $"{back.Inputs} inputs";
             return back.AtStart ? back.Inputs == 0 ?
                     $"{after} found the items shown at the start of testing back where they were, so it sent no input to scroll the " +
                         "mapped list back (observation from the tree)." :
-                    $"{after} scrolled the mapped list back to the start with {inputs}, and the items shown at the start of testing were " +
+                    $"{after} scrolled the mapped list back to {viewport.Home} with {inputs}, and the items shown at the start of testing were " +
                         "where they were (observation from the tree). This input is setup, not test evidence." :
-                $"{after} tried to scroll the mapped list back to the start with {inputs}, but the items shown at the start of testing " +
+                $"{after} tried to scroll the mapped list back to {viewport.Home} with {inputs}, but the items shown at the start of testing " +
                     "were not where they were (observation from the tree)" +
                     (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
-                        "way turned (observation from Android's item positions)" : "") +
+                        $"way turned (observation from Android's item positions{(list.Segment is null ? "" : " or, without them, the words in view")})" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
                     Held(back.Held) + $". The exploration looks for the screen from where the list was left.{StepsSent(back.Steps)}";
         }
         catch (MapStop stop)
         {
-            return $"{after} could not scroll the mapped list back to the start: " + stop.End switch
+            return $"{after} could not scroll the mapped list back to {viewport.Home}: " + stop.End switch
             {
                 AndroidMapEnd.PhysicalInput => "physical phone input was detected.",
                 AndroidMapEnd.LeftScreen => "the active Android app or window changed.",
@@ -4074,11 +4092,11 @@ public sealed partial class AndroidInteractionExploration
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            return $"{after} began to scroll the mapped list back to the start, but the tester stopped the exploration.";
+            return $"{after} began to scroll the mapped list back to {viewport.Home}, but the tester stopped the exploration.";
         }
         catch (Exception ex) when (ex is IOException or CompanionUnavailableException or ObjectDisposedException)
         {
-            return $"{after} could not scroll the mapped list back to the start: the phone connection was interrupted.";
+            return $"{after} could not scroll the mapped list back to {viewport.Home}: the phone connection was interrupted.";
         }
         finally
         {
@@ -4111,10 +4129,11 @@ public sealed partial class AndroidInteractionExploration
         if (_scroll is null)
         {
             viewport.ReturnFailed = true;
-            throw new ScopeStop("Input scrolled the mapped list, and the recorder could not scroll it back to the start. " +
+            throw new ScopeStop($"Input scrolled the mapped list, and the recorder could not scroll it back to {viewport.Home}. " +
                 "Remaining input was not sent.", false, false, phase.Cursor);
         }
-        _lastAction = $"the scroll back to the start of the list before {next}";
+        _lastAction = list.Segment is { } segment ? $"the scroll back to {AndroidSegmentRuns.Place(segment)} before {next}" :
+            $"the scroll back to the start of the list before {next}";
         viewport.Returning = true;
         try
         {
@@ -4122,7 +4141,7 @@ public sealed partial class AndroidInteractionExploration
                 IReadOnlyList<AndroidMapStep> Steps) back;
             try
             {
-                back = await ListToStartAsync(phase, viewport.Start, list.Target, list.Axis, token).ConfigureAwait(false);
+                back = await ListHomeAsync(phase, viewport, list, token).ConfigureAwait(false);
                 viewport.SetupRanOn(back.RanOn);
             }
             catch (MapStop stop)
@@ -4132,7 +4151,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     AndroidMapEnd.PhysicalInput => "Physical phone input was detected.",
                     AndroidMapEnd.LeftScreen => "The active Android app or window changed.",
-                    _ => $"The phone app could not scroll the mapped list back to the start ({stop.Detail ?? "no answer"})."
+                    _ => $"The phone app could not scroll the mapped list back to {viewport.Home} ({stop.Detail ?? "no answer"})."
                 } + $" Remaining input was not sent.{StepsSent(_listReturnSteps)}", stop.End == AndroidMapEnd.PhysicalInput, false,
                     phase.Cursor);
             }
@@ -4146,9 +4165,9 @@ public sealed partial class AndroidInteractionExploration
                 throw new ScopeStop($"Input scrolled the mapped list, and after {(back.Inputs == 1 ? "1 setup step" : $"{back.Inputs} setup steps")} " +
                     "to return it the items shown at the start of testing were not where they were (observation from the tree)" +
                     (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
-                        "way turned (observation from Android's item positions)" : "") +
+                        $"way turned (observation from Android's item positions{(list.Segment is null ? "" : " or, without them, the words in view")})" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") + Held(back.Held) +
-                    $", so the recorder could not return to the start. Remaining input was not sent.{StepsSent(back.Steps)}", false, false,
+                    $", so the recorder could not return to {viewport.Home}. Remaining input was not sent.{StepsSent(back.Steps)}", false, false,
                     phase.Cursor);
             }
             viewport.BackAtStart(next, back.Inputs, verified);
@@ -4219,6 +4238,18 @@ internal sealed record AndroidTestedList(AndroidScrollTarget Target, AndroidScro
 
     /// <summary>The positions Android gave the items mapping saw, whole or cut; none when it gave none or they were not trusted.</summary>
     public IReadOnlySet<(int Row, int Column)> Places { get; init; } = new HashSet<(int Row, int Column)>();
+
+    /// <summary>
+    /// When testing began on a segment further down a long screen, scrolled to where mapping read it, that segment's number;
+    /// null when testing began at the start (stage 3, step 6).
+    /// </summary>
+    public int? Segment { get; init; }
+
+    /// <summary>
+    /// The words of the items mapping saw in the list on each of its segments, in order, so a return to a segment can tell
+    /// which way to go from the words in view where Android gives no item positions; empty when not known.
+    /// </summary>
+    public IReadOnlyList<HashSet<(string?, string?, string?, string?)>> SegmentWords { get; init; } = [];
 
     /// <summary>
     /// How mapping ended, in words, when it found the list's content repeating: a step that moved it brought nothing new,

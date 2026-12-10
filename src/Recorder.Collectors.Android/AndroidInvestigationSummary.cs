@@ -20,6 +20,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     public const string ChangesGroup = "Changes without input";
     public const string HiddenGroup = "Reached but not shown on screen";
     public const string BehindGroup = "Reached behind the panel";
+    public const string ElsewhereGroup = "Tested on another segment";
     public const string LookAlikeNote = "Android declares no touch action where these were tapped, and nothing " +
         "responded to the tap. Each may be a control that does not work, or something that should not look like a control.";
 
@@ -27,11 +28,18 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     /// Reads only the structured outcomes the run recorded. A target is listed for review when
     /// a method did not verify it, whether it was not reached, unclear, skipped or not tested.
     /// A target that looks like a control to the model, with no Android touch action at any
-    /// tapped point and no response to the tap, is also listed in its own group.
+    /// tapped point and no response to the tap, is also listed in its own group. On a long screen tested segment by
+    /// segment, <paramref name="elsewhere"/> gives the targets that are the same as one seen more whole on another
+    /// segment, with that segment in words, such as "segment 2": they are tested there, listed in their own group and
+    /// not counted here. <paramref name="swipeAndTab"/>, for a segment further down, says in words where TalkBack swipe
+    /// and Tab ran instead, as they run once for the whole screen from its start; their outcomes are then not counted.
     /// </summary>
     public static AndroidInvestigationSummary Build(IReadOnlyList<AndroidVisionProposal> proposals,
-        AndroidProposalTreeReport? tree, AndroidInvestigationReport? input, string? inputUnavailable)
+        AndroidProposalTreeReport? tree, AndroidInvestigationReport? input, string? inputUnavailable,
+        IReadOnlyDictionary<int, string>? elsewhere = null, string? swipeAndTab = null)
     {
+        var whole = swipeAndTab is null;
+        var elsewhereTargets = new List<string>();
         var findings = new Dictionary<int, AndroidInvestigationFinding>();
         foreach (var finding in input?.Findings ?? [])
         {
@@ -53,12 +61,20 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             var number = index + 1;
             var target = $"{number}. {proposals[index].Label}";
             findings.TryGetValue(index, out var finding);
+            if (elsewhere is not null && elsewhere.TryGetValue(index, out var other))
+            {
+                // The same target, seen more whole on another segment, where it was tested.
+                var there = $"On {other}";
+                rows.Add(new(number, proposals[index].Label, Match(tree, index), there, there, there, there));
+                elsewhereTargets.Add($"{target}: the same target was seen more whole on {other}, so it was tested there.");
+                continue;
+            }
             var swipe = finding?.SwipeOutcome ?? AndroidReachOutcome.NotRun;
             var explore = finding?.ExploreOutcome ?? AndroidReachOutcome.NotRun;
             var keyboard = finding?.TabOutcome ?? AndroidReachOutcome.NotRun;
             var tap = finding?.TouchOutcome ?? AndroidTouchOutcome.NotRun;
             rows.Add(new(number, proposals[index].Label, Match(tree, index),
-                Word(swipe), Word(explore), Word(keyboard), Word(tap)));
+                whole ? Word(swipe) : "Run from the start", Word(explore), whole ? Word(keyboard) : "Run from the start", Word(tap)));
             if (finding?.Behind is { } under)
             {
                 // A target on the screen behind a panel is that screen's, where its taps were tested: whether focus
@@ -75,15 +91,19 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             tabHidden += keyboard == AndroidReachOutcome.ReachedHidden ? 1 : 0;
             clicked += tap == AndroidTouchOutcome.Click ? 1 : 0;
             closedPanel += tap == AndroidTouchOutcome.ClosedPanel ? 1 : 0;
-            review += swipe != AndroidReachOutcome.Reached || explore != AndroidReachOutcome.Reached ||
-                keyboard != AndroidReachOutcome.Reached || !Verified(tap) ? 1 : 0;
+            review += whole && (swipe != AndroidReachOutcome.Reached || keyboard != AndroidReachOutcome.Reached) ||
+                explore != AndroidReachOutcome.Reached || !Verified(tap) ? 1 : 0;
 
-            if (swipe != AndroidReachOutcome.Reached || explore != AndroidReachOutcome.Reached)
+            if (!whole && explore != AndroidReachOutcome.Reached)
+            {
+                talkBack.Add($"{target}: Explore by Touch {Phrase(explore, finding?.ExploreReason)}.");
+            }
+            else if (whole && (swipe != AndroidReachOutcome.Reached || explore != AndroidReachOutcome.Reached))
             {
                 talkBack.Add($"{target}: swipe {Phrase(swipe, finding?.SwipeReason)}; " +
                     $"Explore by Touch {Phrase(explore, finding?.ExploreReason)}.");
             }
-            if (keyboard != AndroidReachOutcome.Reached)
+            if (whole && keyboard != AndroidReachOutcome.Reached)
             {
                 tab.Add($"{target}: {Phrase(keyboard, finding?.TabReason)}.");
             }
@@ -138,6 +158,10 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             groups.Add(new(BehindGroup, [.. behindTargets, .. behind]));
         }
+        if (elsewhereTargets.Count > 0)
+        {
+            groups.Add(new(ElsewhereGroup, elsewhereTargets));
+        }
         var behindNote = behind.Count == 0 ? "" : $" {(behind.Count == 1 ? "1 swipe, Explore by Touch or Tab stop" :
             $"{behind.Count} swipe, Explore by Touch or Tab stops")} landed outside the panel, on the screen behind it, listed " +
             $"under {BehindGroup}.";
@@ -148,8 +172,12 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             $"{behindTargets.Count} vision targets lie")} on the screen behind the panel, where {(behindTargets.Count == 1 ? "its" :
             "their")} taps were tested, so {(behindTargets.Count == 1 ? "it is" : "they are")} listed under {BehindGroup} " +
             "and not counted here.";
-        hiddenNote = targetsNote + hiddenNote;
-        var total = proposals.Count - behindTargets.Count;
+        var elsewhereNote = elsewhereTargets.Count == 0 ? "" : $" {(elsewhereTargets.Count == 1 ? "1 vision target is" :
+            $"{elsewhereTargets.Count} vision targets are")} the same as one seen more whole on another segment, where " +
+            $"{(elsewhereTargets.Count == 1 ? "it was" : "they were")} tested, so {(elsewhereTargets.Count == 1 ? "it is" : "they are")} " +
+            $"listed under {ElsewhereGroup} and not counted here.";
+        hiddenNote = targetsNote + elsewhereNote + hiddenNote;
+        var total = proposals.Count - behindTargets.Count - elsewhereTargets.Count;
         string headline;
         if (proposals.Count == 0)
         {
@@ -159,14 +187,19 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             headline = $"No input was tested on the {Targets(total)}. " + (inputUnavailable ?? "");
         }
+        else if (total == 0 && behindTargets.Count == 0)
+        {
+            headline = "Every vision target here was tested on another segment." + hiddenNote;
+        }
         else if (total == 0)
         {
             headline = "No vision target lies on the panel itself." + hiddenNote;
         }
         else if (review == 0)
         {
-            headline = (total == 1 ? "The 1 vision target was reached by TalkBack swipe, Explore by Touch and Tab, and its tap " :
-                    $"All {total} vision targets were reached by TalkBack swipe, Explore by Touch and Tab, and each tap ") +
+            var methods = whole ? "TalkBack swipe, Explore by Touch and Tab" : "Explore by Touch";
+            headline = (total == 1 ? $"The 1 vision target was reached by {methods}, and its tap " :
+                    $"All {total} vision targets were reached by {methods}, and each tap ") +
                 (closedPanel == 0 ? "produced an Android click on the matched control." : closedPanel == total ?
                     $"closed the panel it was on, which Android reports without a click event." :
                     $"produced an Android click on the matched control or closed the panel it was on.") +
@@ -179,15 +212,15 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
                 (changes.Count > 0 ? $", and so {(changes.Count == 1 ? "does" : "do")} {Changes(changes.Count).ToLowerInvariant()} without input. " :
                     ". ") + ListedBelow + hiddenNote;
         }
-        var counts = total == 0 || input is null ? Array.Empty<string>() : new[]
+        var counts = total == 0 || input is null ? Array.Empty<string>() : new string?[]
         {
-            $"{SwipeMethod}: {swipeReached} of {total} reached{HiddenCount(swipeHidden)}.",
+            whole ? $"{SwipeMethod}: {swipeReached} of {total} reached{HiddenCount(swipeHidden)}." : $"{SwipeMethod} and {TabMethod}: {swipeAndTab}",
             $"{ExploreMethod}: {exploreReached} of {total} reached.",
-            $"{TabMethod}: {tabReached} of {total} reached{HiddenCount(tabHidden)}.",
+            whole ? $"{TabMethod}: {tabReached} of {total} reached{HiddenCount(tabHidden)}." : null,
             $"{TouchMethod}: {clicked} of {total} produced an Android click on the matched control" +
                 (closedPanel == 0 ? "." : $", and {closedPanel} closed the panel {(closedPanel == 1 ? "it was" : "they were")} on."),
             $"{LookAlikeGroup}: {lookAlikes.Count} of {total} had no Android touch action and no response to a tap."
-        };
+        }.OfType<string>().ToArray();
         if (input?.QuietWatch is { InheritedFrom: { } from } && counts.Length > 0)
         {
             counts = [.. counts, $"{ChangesGroup}: not watched again; what changes by itself here is reported once, on {from}."];

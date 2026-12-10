@@ -581,6 +581,114 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(list.Rig.Markers, marker => marker.Contains("not test evidence", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Stage 3, steps 5 and 6: the model reads each mapped segment on mapping's picture there, a target seen on two
+    /// segments is tested once, on the one where it was seen largest, and each later segment is tested once the list was
+    /// dragged back to exactly where mapping read it, with TalkBack off for the drags; the list is at its start at the end.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 150)]
+    [InlineData(false, 600)]
+    [InlineData(false, -600)]
+    [InlineData(false, -150)]
+    [InlineData(true, 150)]
+    public async Task EachMappedSegmentIsReadByTheModelAndTestedWhereMappingReadIt(bool positions, int tapMoves)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { ItemPositions = positions, ScrollEvents = positions, EventPositions = positions };
+        var service = list.Build();
+        var modes = new ModeRig { Switched = on => list.TouchExploration = on };
+        var inputs = new List<(AndroidInvestigationInput Kind, int Y, int Offset)>();
+        var moved = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+            {
+                inputs.Add((kind, point.Y, list.Offset));
+                // The first tap on the second segment scrolls the list, as a tap that opens an item in place can.
+                if (kind == AndroidInvestigationInput.Tap && tapMoves != 0 && list.Offset > 0 && !moved)
+                {
+                    moved = true;
+                    list.Move(tapMoves);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started));
+            }, () => modes, _ => Task.CompletedTask, settleMotion: _ =>
+            {
+                list.Settle();
+                return Task.CompletedTask;
+            });
+        var read = new List<int>();
+        static IReadOnlyList<AndroidTreeNode> Targets(AndroidInteractionSnapshot snapshot) => snapshot.App.Items!.Nodes
+            .Where(node => node.Text is "Compare" || node.Text?.StartsWith("Item ", StringComparison.Ordinal) == true).ToArray();
+
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            {
+                read.Add(list.Offset);
+                var targets = Targets(snapshot);
+                return Task.FromResult(new AndroidScreenDiscovery(targets.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+                    new("Fixture tree", targets.Select(Match).ToArray()), null));
+            },
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", proposals.Select(proposal =>
+                Targets(snapshot).FirstOrDefault(node => node.Text == proposal.Label) is { } node ? Match(node) : NoMatch).ToArray())),
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+
+        var visit = Assert.Single(report.Screens);
+        var map = Assert.IsType<AndroidScreenMap>(visit.Map);
+        Assert.True(map.Pieces.Count > 2, $"{map.Pieces.Count} pieces");
+        // The model read the first segment where testing began, then each later one on mapping's picture: no more input.
+        Assert.Equal(map.Pieces.Count, read.Count);
+        Assert.Equal(map.Pieces.Count - 1, visit.Segments.Count);
+        Assert.All(visit.Segments, segment => Assert.True(segment.Done));
+        Assert.All(visit.Segments, segment => Assert.NotNull(segment.Input));
+        Assert.All(visit.Segments, segment => Assert.Contains("were where they were then", Assert.Single(segment.Placing)));
+        // Every direct tap landed on the item it was planned for, as the list was where mapping read the segment.
+        var taps = inputs.Where(input => input.Kind == AndroidInvestigationInput.Tap).ToArray();
+        Assert.NotEmpty(taps);
+        var stitch = Assert.IsType<AndroidScreenStitch>(map.Stitch);
+        var offsets = stitch.Segments.Where(segment => segment.Found is null).Select(segment => segment.OffsetY).ToHashSet();
+        Assert.All(taps, tap => Assert.Contains(tap.Offset, offsets.Select(offset => (int?)offset)));
+        Assert.Contains(taps, tap => tap.Offset > 0);
+        // Each item is tapped once in the whole screen, and the "Compare" button over the list once, on the first segment.
+        var compare = taps.Where(tap => tap.Y == 395).ToArray();
+        Assert.Equal(0, Assert.Single(compare).Offset);
+        var tapped = taps.Where(tap => tap.Y != 395).Select(tap => (tap.Y - ListBox.Top + tap.Offset) / 50).ToArray();
+        Assert.Equal(tapped.Length, tapped.Distinct().Count());
+        Assert.Contains(29, tapped);
+        Assert.True(tapped.Length >= 25, string.Join(", ", tapped));
+        Assert.All(visit.Segments, segment => Assert.Contains(segment.Elsewhere.Keys, index =>
+            segment.Discovery.Proposals![index].Label == "Compare"));
+        // TalkBack was off for each drag to a segment.
+        Assert.Contains("off", modes.Changes);
+        Assert.Equal(0, list.Offset);
+        Assert.Equal(AndroidScreenProgress.Investigated, visit.Screen.Progress);
+        Assert.False(visit.Screen.SegmentsPending);
+        // The segments were tested on the screen's one visit, straight after the first segment.
+        Assert.Equal(1, visit.Screen.Visits);
+        // A later segment's summary leaves out swipe and Tab, which ran once from the start, and the targets tested elsewhere.
+        var second = visit.Segments[0];
+        var summary = AndroidInvestigationSummary.Build(second.Discovery.Proposals!, second.Rematch, second.Input, second.InputUnavailable,
+            second.Elsewhere, AndroidSegmentRuns.SwipeAndTab);
+        var compareRow = Assert.Single(summary.Rows, row => row.Target == "Compare");
+        Assert.Equal(["On segment 1", "On segment 1", "On segment 1", "On segment 1"], [compareRow.Swipe, compareRow.Explore, compareRow.Tab, compareRow.Touch]);
+        Assert.All(summary.Rows.Where(row => !second.Elsewhere.ContainsKey(row.Number - 1)), row =>
+            Assert.Equal(("Run from the start", "Run from the start"), (row.Swipe, row.Tab)));
+        Assert.Contains($"{AndroidInvestigationSummary.SwipeMethod} and {AndroidInvestigationSummary.TabMethod}: {AndroidSegmentRuns.SwipeAndTab}",
+            summary.Counts);
+        Assert.DoesNotContain(summary.Counts, line => line.StartsWith(AndroidInvestigationSummary.TabMethod + ":", StringComparison.Ordinal));
+        Assert.Contains(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.ElsewhereGroup &&
+            group.Targets.Any(target => target.Contains("Compare: the same target was seen more whole on segment 1", StringComparison.Ordinal)));
+        var counted = summary.Rows.Count - second.Elsewhere.Count;
+        Assert.Contains($"{AndroidInvestigationSummary.ExploreMethod}: ", summary.Counts.First(line =>
+            line.StartsWith(AndroidInvestigationSummary.ExploreMethod, StringComparison.Ordinal)));
+        Assert.EndsWith($" of {counted} reached.", summary.Counts.First(line => line.StartsWith(AndroidInvestigationSummary.ExploreMethod, StringComparison.Ordinal)));
+        if (tapMoves != 0)
+        {
+            // The list was brought back to the segment before the next tap, the right way.
+            Assert.Contains(visit.Segments[0].Input!.ListScrolling, note => note.Contains(
+                "the recorder scrolled the mapped list back to where mapping read segment 2 with ", StringComparison.Ordinal));
+        }
+    }
+
     [Theory]
     [InlineData(0, -1793, 5, 0, "The content moved: 5 matched items shifted 1793 pixels up.")]
     [InlineData(0, 1793, 1, 0, "The content moved: 1 matched item shifted 1793 pixels down.")]
@@ -3230,6 +3338,9 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, the list can no longer be scrolled: the action is refused and a drag does not move it.</summary>
         internal bool Stuck { get; set; }
 
+        /// <summary>When false, Android's scroll events give no item positions, as from a view that is not a list of items.</summary>
+        internal bool EventPositions { get; set; } = true;
+
         /// <summary>Scrolls the list by itself, as input under test can, with Android's scroll event.</summary>
         internal void Move(int by)
         {
@@ -3241,8 +3352,8 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>Android's scroll event from the list, with its item positions as a list view gives them.</summary>
         private void Scrolled(int scrollY = 0)
         {
-            Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: Shown,
-                fromIndex: Offset / 50, toIndex: Math.Min(Shown, (Offset + Length + 49) / 50) - 1, scrollY: scrollY != 0 ? scrollY : _rest,
+            Rig.Event("TYPE_VIEW_SCROLLED", Node(1, ListBox) with { ClassName = "android.widget.ListView" }, itemCount: EventPositions ? Shown : -1,
+                fromIndex: EventPositions ? Offset / 50 : -1, toIndex: EventPositions ? Math.Min(Shown, (Offset + Length + 49) / 50) - 1 : -1, scrollY: scrollY != 0 ? scrollY : _rest,
                 scrollDeltaY: ScrollDeltas is { } delta ? delta(Offset - _reported) : 0);
             _reported = Offset;
         }
