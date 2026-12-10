@@ -661,6 +661,16 @@ public sealed partial class AndroidInteractionExploration
         labels ? $"The app is on \"{Label(snapshot, package)}\", a screen not found before." : "The app is on a screen not found before.";
 
     /// <summary>
+    /// On a screen not found before, in the same window as <paramref name="home"/>: which container's content the trees
+    /// show moved since home was first seen, in words (see <see cref="AndroidScrollMovement.Described"/>), so the tester
+    /// knows what to move back, as a panel that slid. Null otherwise.
+    /// </summary>
+    private static string? Moved(AndroidScreenNode home, AndroidInteractionSnapshot? snapshot, AndroidScreenNode? screen, string package) =>
+        snapshot is { App.Items.Nodes: { } nodes } && screen is null && snapshot.PackageName == package &&
+        home.Kind == AndroidScreenKind.Screen && home.Signature.Nodes.Count > 0 && Sign(snapshot, package).SameWindow(home.Signature) ?
+            AndroidScrollMovement.Described(home.Signature.Nodes, nodes) : null;
+
+    /// <summary>
     /// When the exploration started on a dialog that is no longer in front and the phone is on a screen of the
     /// app, that screen becomes home: a dialog cannot be brought back on request, by Back or by the tester.
     /// </summary>
@@ -715,6 +725,9 @@ public sealed partial class AndroidInteractionExploration
                 Where(snapshot, screen, package, labels: true, graph) +
                 (Scrolled(graph, snapshot, screen, package) is { } like && ReferenceEquals(like, graph.Home) ?
                     $" Please scroll its list back to the start, so that it shows items seen before, or go to {home} in the app." :
+                    Moved(graph.Home, snapshot, screen, package) is { } moved ?
+                    $" Compared with {graph.Home.Name} as first seen, {moved} (observation from the trees). Please move that content " +
+                        $"back to where it was, or go to {home} in the app." :
                     $" Please go to {home} in the app.") +
                 " If the app has closed, open it from its icon, but do not force-stop it " +
                 "or clear its data. Then select Continue. Select Stop exploration to end it.";

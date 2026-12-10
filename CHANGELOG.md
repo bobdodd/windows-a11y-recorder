@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a panel over a map: first step, drag starts and naming what moved
+
+- Mapping's first step is judged for a change of layout when no event
+  came before it, as long as no events were missed from the start of
+  the phone app's connection.
+- A drag that would start on something the content moves over, such as
+  a map behind a sliding panel, starts on the content that moved
+  instead.
+- A drag that moved nothing is not repeated longer from the same place.
+- When testing stops because the app's picture changed, the stop line
+  says which container's content the Android tree shows moved, how far
+  and where.
+- When the tester is asked to return to the start screen from a screen
+  not found before, the request says which content moved and where, so
+  the tester knows what to move back.
+
 ### Stage 3: how the swipes ended, and focus event names
 
 - When the right swipes end past the mapped part of a list before

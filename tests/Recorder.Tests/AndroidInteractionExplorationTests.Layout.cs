@@ -102,10 +102,24 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
-    public async Task AContainerStepWithNoEventBeforeItIsNotJudgedButTheNextIs()
+    public async Task AContainerStepWithNoEventBeforeItIsJudgedFromTheFirstEventTheConnectionSent()
     {
-        // Events missed during the step could not be told from their indices without an event before it.
+        // The phone app numbers each connection's events from 1, so a first event numbered 1 says none were missed before it.
         var panel = new SlidingPanel { EventsBefore = false };
+
+        var (map, _) = await panel.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.True(map.Steps[0].Layout);
+        Assert.Equal(1, map.LayoutStep);
+        Assert.Contains("no scroll event from the container", map.Steps[0].Android);
+    }
+
+    [Fact]
+    public async Task AContainerStepWithNoEventBeforeItIsNotJudgedWhenEventsWereMissedBeforeTheFirstButTheNextIs()
+    {
+        // The first event observed is not number 1, so events were missed before it: a scroll event may have been among them.
+        var panel = new SlidingPanel { EventsBefore = false, MissedFirst = true };
 
         var (map, _) = await panel.MapAsync(TestContext.Current.CancellationToken);
 
@@ -118,6 +132,70 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public void TheStartOfTheEventsIsCompleteOnlyWhenTheFirstThingObservedIsEventNumberOne()
+    {
+        static AndroidAccessibilityEvent Numbered(long index) => new()
+        {
+            Index = index, EventType = 2048, EventTypeName = AndroidTalkBackSignals.ContentChanged, EventTimeMilliseconds = index,
+            ReceivedPhoneNanoseconds = index, HandledPhoneNanoseconds = index, WindowId = 1
+        };
+        var none = new AndroidTalkBackSignals();
+        Assert.True(none.StartComplete);
+        var first = new AndroidTalkBackSignals();
+        first.Observe(Numbered(1));
+        first.Observe(Numbered(3));
+        // A gap after the first event is the gap marker's to say, not the start's.
+        Assert.True(first.StartComplete);
+        Assert.False(first.ChangesAfter(0).Complete);
+        var late = new AndroidTalkBackSignals();
+        late.Observe(Numbered(4));
+        Assert.False(late.StartComplete);
+        var gap = new AndroidTalkBackSignals();
+        gap.Observe(null);
+        gap.Observe(Numbered(1));
+        Assert.False(gap.StartComplete);
+    }
+
+    [Fact]
+    public async Task ADragThatWouldStartOnAViewTheContentMovesOverStartsOnTheContentInstead()
+    {
+        // The container holds the map as well as the panel, as a scroll view filling the window does, and a finger on the
+        // map moves nothing. The return to the screen as first seen drags the panel up from closed, from near the bottom.
+        var panel = new SlidingPanel { Skips = true, WholeWindow = true };
+
+        var (map, current) = await panel.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.LayoutChanged, map.End);
+        Assert.True(map.Restored);
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Contains("Nearby stops", Texts(current));
+        Assert.NotEmpty(panel.Drags);
+        // Each drag began on the panel, not on the map it slides over.
+        Assert.All(panel.Starts, start => Assert.True(start.Y >= start.Top, $"a drag began at y {start.Y}, on the map above the panel at {start.Top}"));
+    }
+
+    [Fact]
+    public async Task ADragThatMovedNothingIsNotRepeatedLongerFromTheSamePlace()
+    {
+        // No drag moves the panel, so no drag can show where moving content is to start on.
+        var panel = new SlidingPanel { Skips = true, WholeWindow = true, DragsMoveNothing = true };
+
+        var (map, _) = await panel.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.LayoutChanged, map.End);
+        Assert.NotEmpty(panel.Drags);
+        // Between two drags from the same place the same way, some other input came: a drag that moved nothing is not
+        // followed by a longer one from where it began.
+        for (var input = 1; input < panel.Inputs.Count; input++)
+        {
+            Assert.False(panel.Inputs[input].StartsWith("drag", StringComparison.Ordinal) && panel.Inputs[input] == panel.Inputs[input - 1],
+                $"input {input + 1} repeated a drag that moved nothing: {panel.Inputs[input]}");
+        }
+    }
+
+    [Fact]
     public async Task AContainerStepAfterMissedEventsIsNotTakenAsAChangeOfLayout()
     {
         // Events were missed during the step, so a scroll event may have been among them.
@@ -127,6 +205,51 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.NotNull(map);
         Assert.Null(map.LayoutStep);
+    }
+
+    [Fact]
+    public async Task TheTesterAskedToReturnHomeIsToldWhichContentMovedSinceHomeWasFirstSeenAndWhere()
+    {
+        // Testing input slides the panel closed, which changes the tree's shape, so the app is on a screen not found
+        // before; the request to the tester says what moved, from the trees, so the tester knows what to move back.
+        var panel = new SlidingPanel();
+        var service = panel.Build();
+        var tabs = 0;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (++tabs == 1)
+                {
+                    panel.Slide(SlidingPanel.Closed);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            settleMotion: _ => Task.CompletedTask);
+        var asked = new List<string>();
+
+        await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            {
+                var heading = snapshot.App.Items!.Nodes.Single(node => node.Text == "Nearby stops");
+                return Task.FromResult(new AndroidScreenDiscovery([Proposal("Nearby stops", heading.Bounds)],
+                    new("Fixture tree", [Match(heading)]), null));
+            },
+            (snapshot, _, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree",
+                [Match(snapshot.App.Items!.Nodes.Single(node => node.Text == "Nearby stops"))])),
+            (message, _) =>
+            {
+                asked.Add(message);
+                return Task.FromResult(false);
+            }, panel.Rig.Marker, null, TestContext.Current.CancellationToken);
+
+        var message = Assert.Single(asked);
+        Assert.Contains("a screen not found before", message);
+        Assert.Contains("Compared with Screen 1 as first seen, the content of the FrameLayout (view id panel) holding \"Nearby stops\" " +
+            "is 150 pixels further down: \"Nearby stops\" had its top at y 250 and now has it at y 400 (observation from the trees). " +
+            "Please move that content back to where it was, or go to", message);
+        Assert.DoesNotContain("\u2014", message);
     }
 
     /// <summary>
@@ -166,9 +289,41 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, events are missed during each move: their indices skip.</summary>
         internal bool Gaps { get; init; }
 
+        /// <summary>When true, the phone app's event feed lost events before the first one the recorder sees.</summary>
+        internal bool MissedFirst { get; init; }
+
+        /// <summary>
+        /// When true, the container fills the window below the title and holds the map as well as the panel, as a scroll
+        /// view holding both does: the map, which takes touches, is one of its items, and a drag that starts on it moves
+        /// nothing.
+        /// </summary>
+        internal bool WholeWindow { get; init; }
+
+        /// <summary>When true, no drag moves the panel, wherever it starts.</summary>
+        internal bool DragsMoveNothing { get; init; }
+
+        /// <summary>Where each drag began, and where the panel's top was then.</summary>
+        internal readonly List<(int Y, int Top)> Starts = [];
+
+        /// <summary>Each input in turn: a scroll action, or a drag with where it began and which way it went.</summary>
+        internal readonly List<string> Inputs = [];
+
         internal Task<(AndroidScreenMap? Map, AndroidInteractionSnapshot Current)> MapAsync(CancellationToken token)
         {
+            var service = Build();
+            return service.MapAsync(service.Capture()!, null, "the screen", null, token);
+        }
+
+        /// <summary>Slides the panel to <paramref name="top"/>, as input during testing can.</summary>
+        internal void Slide(int top) => MoveTo(top);
+
+        internal AndroidInteractionExploration Build()
+        {
             Show();
+            if (MissedFirst)
+            {
+                Rig.Skip(3);
+            }
             if (Events && EventsBefore)
             {
                 // Android's events arrive before mapping, as they do while an app is in use.
@@ -179,13 +334,14 @@ public sealed partial class AndroidInteractionExplorationTests
             service.ConfigureInvestigation((_, _, _, _) => throw new InvalidOperationException("No input is sent while mapping."),
                 () => new ModeRig(), _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
             service.ConfigureScrolling(Scroll, Drag);
-            return service.MapAsync(service.Capture()!, null, "the screen", null, token);
+            return service;
         }
 
         private Task<CompanionNavigationReply> Scroll(AndroidTalkBackScope scope, AndroidScrollTarget target, AndroidScrollAction action,
             CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            Inputs.Add($"scroll {action}");
             var to = action == AndroidScrollAction.Forward
                 ? Top == Closed ? Skips ? Full : Half : Top == Half ? Full : Top
                 : Top == Full ? Skips ? Closed : Half : Top == Half ? Closed : Top;
@@ -206,6 +362,13 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Reply("direct-touch-unavailable");
             }
             Drags.Add((from, to));
+            Starts.Add((from.Y, Top));
+            Inputs.Add($"drag from {from.X},{from.Y} {(to.Y > from.Y ? "down" : "up")}");
+            if (DragsMoveNothing || (WholeWindow && from.Y < Top))
+            {
+                // A finger on the map moves the map, not the panel.
+                return Reply("dispatched");
+            }
             MoveTo(Math.Clamp(Top + to.Y - from.Y, Full, Closed));
             return Reply("dispatched");
         }
@@ -234,7 +397,7 @@ public sealed partial class AndroidInteractionExplorationTests
             }
         }
 
-        private AndroidTreeNode PanelNode() => Node(3, new(0, Top, 300, Bottom)) with
+        private AndroidTreeNode PanelNode() => Node(3, new(0, WholeWindow ? 60 : Top, 300, Bottom)) with
         {
             Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "org.example:id/panel", Scrollable = true,
             // As a panel that slides does, it offers to move only the ways it still can.
@@ -251,7 +414,10 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 Node(0, Viewport),
                 Node(1, new(0, 0, 300, 60)) with { Parent = 0, Text = "Trips", Heading = true },
-                Node(2, new(0, 60, 300, Bottom)) with { Parent = 0, ContentDescription = "Map", ClassName = "android.view.View" },
+                Node(2, new(0, 60, 300, Bottom)) with
+                {
+                    Parent = WholeWindow ? 3 : 0, ContentDescription = "Map", ClassName = "android.view.View", Clickable = WholeWindow
+                },
                 PanelNode(),
                 Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with { Parent = 3, Text = "Nearby stops", Heading = true },
             };

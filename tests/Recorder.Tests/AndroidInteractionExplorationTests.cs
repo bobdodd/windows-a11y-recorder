@@ -1742,6 +1742,56 @@ public sealed partial class AndroidInteractionExplorationTests
         }
     }
 
+    [Fact]
+    public async Task AStopForAPictureChangeNamesTheContainerWhoseContentTheTreeShowsMoved()
+    {
+        // The input moves a container's content, as TalkBack does to bring an item into view, or as a panel that slides.
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var button = Node(1, new(100, 20, 200, 50)) with { Text = "Fixture action", Clickable = true };
+        var page = Node(2, new(0, 60, 300, 460)) with
+        {
+            Parent = 0, ClassName = "android.widget.ScrollView", ViewId = "org.example:id/page", Scrollable = true,
+            Actions = [new AndroidNodeAction(AndroidScrollContainers.ScrollForwardId, null)]
+        };
+        AndroidTreeNode[] Items(int top) =>
+        [
+            Node(3, new(0, top, 100, top + 40)) with { Parent = 2, Text = "Saved" },
+            Node(4, new(100, top, 200, top + 40)) with { Parent = 2, Text = "Times" },
+            Node(5, new(200, top, 300, top + 40)) with { Parent = 2, Text = "Routes" },
+        ];
+        rig.Publish(2, nodes: [root, button, page, .. Items(100)]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(button.Text, button.Bounds)], new("Fixture tree", [Match(button)]));
+        var moved = false;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (moved)
+                {
+                    return;
+                }
+                moved = true;
+                var picture = Paint();
+                Colour(picture, new(0, 60, 300, 460), 190, 190, 190);
+                rig.Preview.Publish(1, 2, 300, 500, picture, Started + 100_000_000);
+                rig.Publish(3, nodes: [root, button, page, .. Items(400)], at: Started + 100_000_000);
+            },
+        };
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+            kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started + 200_000_000)), () => modes, _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.Contains("The app picture changed substantially during input testing.", report.Status);
+        Assert.Contains("Between tree 2, read when the investigation began, and tree 3, the content of the ScrollView (view id page) " +
+            "holding \"Saved\", \"Times\" and \"Routes\" is 300 pixels further down: \"Saved\" had its top at y 100 and " +
+            "now has it at y 400 (observation from the trees).", report.Status);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

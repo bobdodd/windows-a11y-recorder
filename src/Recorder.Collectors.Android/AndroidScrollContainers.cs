@@ -324,6 +324,86 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     }
 
     /// <summary>
+    /// Where a step that moved the content left the container's items, by their bounds after it: those that moved with
+    /// the content, by the shift most of the items paired agree on, and those it left where they were, as a map behind a
+    /// panel that slides, which a finger on it does not move. Null when the step did not shift the items, or the
+    /// container is not found on both sides. Items are paired as <see cref="Compare"/> pairs them.
+    /// </summary>
+    internal static (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? Parts(
+        IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after, AndroidScrollTarget container) =>
+        Split(before, after, container) is { } split ?
+            ([.. split.Moved.Select(pair => pair.After.Bounds)], [.. split.Stayed.Select(node => node.Bounds)]) : null;
+
+    /// <summary>
+    /// The items of <see cref="Parts"/>: each that moved with the content, before and after, and each left where it was,
+    /// after; with the movement. Null when the step did not shift the items, or the container is not found on both sides.
+    /// </summary>
+    internal static (IReadOnlyList<(AndroidTreeNode Before, AndroidTreeNode After)> Moved, IReadOnlyList<AndroidTreeNode> Stayed,
+        AndroidScrollMovement Movement)? Split(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after,
+        AndroidScrollTarget container)
+    {
+        var movement = Compare(before, after, container);
+        if (!movement.Shifted)
+        {
+            return null;
+        }
+        var first = AndroidScrollContainers.Locate(before, container, exactBounds: false)!;
+        var second = AndroidScrollContainers.Locate(after, container, exactBounds: false)!;
+        var later = Items(after, second);
+        var pairs = Placed(before, first, after, second)?.Pairs ?? Whole(Items(before, first)
+            .Where(entry => later.ContainsKey(entry.Key)).Select(entry => (Before: entry.Value, After: later[entry.Key])), first, second);
+        return ([.. pairs.Where(pair => Math.Abs(pair.ShiftX - movement.ShiftX) <= 2 && Math.Abs(pair.ShiftY - movement.ShiftY) <= 2)
+                .Select(pair => (pair.Before, pair.After))],
+            [.. pairs.Where(pair => Math.Abs(pair.ShiftX) <= 1 && Math.Abs(pair.ShiftY) <= 1).Select(pair => pair.After)], movement);
+    }
+
+    /// <summary>
+    /// Which of the screen's scroll containers shows its content moved between two trees of the same window, in words:
+    /// the container, by its class and view id, up to three of the words of the items that moved with its content, how
+    /// far and which way they moved, and where the first of them, the one nearest the start before, had its leading edge
+    /// before and has it now, such as "the content of the ScrollView (view id page) holding "Saved", "Times" and
+    /// "Routes" is 1081 pixels further down: "Saved" had its top at y 1010 and now has it at y 2091". The
+    /// container whose items most agree on the shift is named. Null when no container's items moved together.
+    /// </summary>
+    internal static string? Described(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after)
+    {
+        var best = AndroidScrollContainers.Find(before)
+            .Select(container => (Container: container, Split: Split(before, after, container.Target)))
+            .Where(entry => entry.Split is { Moved.Count: > 0 })
+            .OrderByDescending(entry => entry.Split!.Value.Movement.Agreeing)
+            .FirstOrDefault();
+        if (best.Split is not { } split)
+        {
+            return null;
+        }
+        var node = before.First(entry => entry.Index == best.Container.Node);
+        var kind = node.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "unnamed container";
+        var id = node.ViewId is { Length: > 0 } view ? $" (view id {view[(view.IndexOf('/') + 1)..]})" : "";
+        var across = Math.Abs(split.Movement.ShiftX) > Math.Abs(split.Movement.ShiftY);
+        var ordered = split.Moved.OrderBy(pair => across ? pair.Before.Bounds.Left : pair.Before.Bounds.Top)
+            .ThenBy(pair => across ? pair.Before.Bounds.Top : pair.Before.Bounds.Left).ToArray();
+        static string? Words(AndroidTreeNode item) =>
+            !string.IsNullOrWhiteSpace(item.Text) ? item.Text.Trim() :
+            !string.IsNullOrWhiteSpace(item.ContentDescription) ? item.ContentDescription.Trim() : null;
+        var words = ordered.Select(pair => Words(pair.Before)).OfType<string>().Distinct().Take(3).Select(text => $"\"{text}\"").ToArray();
+        var holding = words.Length switch
+        {
+            0 => "",
+            1 => $" holding {words[0]}",
+            2 => $" holding {words[0]} and {words[1]}",
+            _ => $" holding {words[0]}, {words[1]} and {words[2]}",
+        };
+        var shift = across ? split.Movement.ShiftX : split.Movement.ShiftY;
+        var way = across ? shift > 0 ? "right" : "left" : shift > 0 ? "down" : "up";
+        var lead = ordered[0];
+        var named = Words(lead.Before) is { } text ? $"\"{text}\"" : "its first item";
+        var edge = across ? "left edge at x" : "top at y";
+        var (was, now) = across ? (lead.Before.Bounds.Left, lead.After.Bounds.Left) : (lead.Before.Bounds.Top, lead.After.Bounds.Top);
+        return $"the content of the {kind}{id}{holding} is {Math.Abs(shift)} pixels further {way}: {named} had its {edge} {was} " +
+            $"and now has it at {(across ? "x" : "y")} {now}";
+    }
+
+    /// <summary>
     /// The bounds of the container's items that a step's movement check could pair, as <see cref="Compare"/> does: its own
     /// children by the positions Android gives them, where they give any and no two give the same one, and otherwise
     /// the items with words of their own, unique in it. Empty when the container is not found.

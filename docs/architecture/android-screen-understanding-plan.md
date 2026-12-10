@@ -2041,7 +2041,9 @@ overlap and slices 5 and 6 can place and join them.
     were removed.
 - **Limits.**
   - A drag starts on whatever is under the finger, which may be a
-    control, though the start avoids them where it can.
+    control, though the start avoids them where it can. Since slice 17
+    a start on an item the last movement left in place, such as a map
+    behind a panel, is moved onto content that moved.
   - The list must take drags for the steps to overlap; one that takes
     only the action is stepped a page at a time, as before.
   - A measured step can stop short of the end of the content, so the
@@ -2714,6 +2716,84 @@ from the report).
   names and that a list is not named by its items. Mutations removing
   the end-in-list flag, the list rule and the stop name of an event's
   node each fail a test.
+
+### As built: slice 17, a panel over a map: first step, drag starts and naming what moved (2026-12-09)
+
+Slice 17 fixes five of six issues found in run 195745 on a real transit
+app, whose main container is a scroll view filling the window and
+holding a map and a panel over it. All five are older than slices 15
+and 16 (**checked** from the code). Android sent no scroll event in the
+whole recording, and mapping ended at step 1 as a change of layout
+(**observed** from the recording). The sixth issue, a screen whose
+panel was left in another place taken as a screen not found before, is
+slice 18.
+
+- **Issue 1: the first step was not judged for a change of layout**
+  (`AndroidScreenMapping.LayoutChange`). No event had come before
+  mapping began, and a step with no event before it was not judged,
+  since events missed during it could not be told from their indices
+  (**observed**; a limit stated since stage 3's layout rule). The phone
+  app numbers each connection's events from 1 (**checked** from the
+  phone app's code), so a first event numbered 1 says none were missed
+  before it. The event signals now record whether the first thing
+  observed was a gap or an event numbered other than 1
+  (`AndroidTalkBackSignals.StartComplete`), and a step with no event
+  before it is judged from the first event on when none were missed
+  before or after it.
+- **Issue 2: drags down started on the map** (`DragLine`,
+  `StartOnContent`). A measured drag down starts an eighth of the
+  container's length in from its top, which was on the map whenever
+  the panel's top was lower, and eight drags moved nothing
+  (**observed**). A finger moves only what is under it. Mapping now
+  keeps, from the last step that moved the content, the container's
+  items that moved with it and those it left where they were, as the
+  map. A drag whose start is on an item left where it was, and not on
+  one that moved, starts instead at the nearest place on an item that
+  moved, along the same line, and its end goes with it, held inside the
+  container. The record is kept while later steps move nothing and
+  dropped when a step moved the content without showing which items
+  moved; with no record, drags start as before. A list filling its
+  container, as a feed, has no item left in place under the start, so
+  its drags are unchanged.
+- **Issue 3: a drag that moved nothing was repeated longer from the
+  same place** (`ApproachAsync`). The return to the screen as first
+  seen sent drags of 545, 1090, 1635 and 1803 pixels from the same
+  place on the map (**observed**). A drag that moved nothing is now not
+  followed by another from the same place the same way: the approach
+  ends there, a no-progress guard, and the return goes on with steps.
+- **Issue 4: the stop named only a picture change**
+  (`AndroidScreenInvestigation`). After TalkBack swipe 6 no focus event
+  came and the container's content moved by itself (**observed**);
+  TalkBack had moved it to bring the hidden tabs into view
+  (**inference**). A stop for a picture change now adds, when the tree
+  shows it, which scroll container's content moved since the tree read
+  when the investigation began: the container by its class and view id,
+  up to three words of the items that moved, how far and which way, and
+  where the first of them had its leading edge and has it now, as an
+  observation from the trees.
+- **Issue 6: the request to the tester did not say what moved**
+  (`AndroidAppExploration.AskForHomeAsync`). The request said the app
+  was on a screen not found before and asked for Screen 1. On a screen
+  not found before in home's window, it now says, compared with home
+  as first seen, which container's content moved and where, in the
+  same words as issue 4, and asks the tester to move that content back
+  or go to home.
+- **Limits.** The drag start rule needs a step that moved the content
+  first, so the record of what moved exists; the first drag of a
+  mapping starts as before. An item that moved with the content can
+  lie under one left in place, as a button over a panel; the start is
+  moved only off items left in place and onto ones that moved, so
+  which is drawn on top is not judged. The words name only scroll
+  containers that Android reports. Not yet tested on a phone.
+- **Tests.** A panel fake gains a container filling the window that
+  holds the map, which a drag on moves nothing, and drags that move
+  nothing anywhere. Tests check that a first step with no event before
+  it is judged when the first event is number 1 and not when events
+  were missed before it, the start record, that drags begin on the
+  panel and the return reaches the screen as first seen, that a drag
+  that moved nothing is not repeated from the same place, the stop
+  line naming the moved content, and the request to the tester.
+  Mutations of each rule fail a test.
 
 ### Run 092252 at 0344689 (2026-12-07)
 
@@ -4294,9 +4374,11 @@ A second fix was built as a general rule (2026-12-07):
   returning are not judged for a change of layout. The report says how
   many inputs were sent and whether testing starts from the screen as
   first seen, or why not and that it starts where they ended.
-- **Limits.** Not judged when no event had come before the step, since
-  events missed during it could then not be told from their indices;
-  when no events came during it, as when the event feed is not
+- **Limits.** Not judged when no event had come before the step and
+  events were missed before the first one observed, since events
+  missed during it could then not be told from their indices (before
+  slice 17, never judged with no event before it); when no events came
+  during it, as when the event feed is not
   running; when events were missed; or when the tree shows no items
   moving, as in a canvas. Mapping then goes on as before. A container drawn by a framework that sends no scroll event
   when it scrolls would be taken as a change of layout: mapping would

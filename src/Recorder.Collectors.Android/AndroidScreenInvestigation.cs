@@ -1636,6 +1636,14 @@ public sealed partial class AndroidInteractionExploration
             var where = viewport.Picture?.LastChange is { } change ?
                 $" About {change.Percent}% of sampled app points changed outside detected motion, within ({change.Area.Left}, {change.Area.Top}) to " +
                 $"({change.Area.Right}, {change.Area.Bottom}) in picture pixels." : "";
+            // The tree can say what moved, where the picture only says that it changed: a container whose content moved, as
+            // when TalkBack moves a container to bring an item into view, or a panel slides.
+            if (viewport.Start.App.Items?.Nodes is { } startNodes && current.App.Items?.Nodes is { } nowNodes &&
+                AndroidScrollMovement.Described(startNodes, nowNodes) is { } movedWords)
+            {
+                where += $" Between tree {viewport.Start.App.Items.SnapshotIndex}, read when the investigation began, and tree " +
+                    $"{current.App.Items.SnapshotIndex}, {movedWords} (observation from the trees).";
+            }
             if (beforeInput)
             {
                 throw new ScopeStop("The app picture changed substantially during discovery." + where + " No input was sent.", false, _activating, since);

@@ -30,6 +30,19 @@ internal sealed class AndroidTalkBackSignals
     /// <summary>The index of the last event observed, 0 before the first or after a gap.</summary>
     public long EventIndex { get { lock (_gate) { return _index; } } }
 
+    // Whether anything has been observed yet, and whether the first thing observed was a gap or an event numbered
+    // other than 1: the phone app numbers each connection's events from 1, so its first event says none were missed
+    // before it.
+    private bool _started;
+    private bool _startMissed;
+
+    /// <summary>
+    /// False when events were missed before the first event observed: the first thing observed was a gap, or an event
+    /// numbered other than 1. True before anything is observed. With it, an event index of 0 before the first event
+    /// can be told from one after a gap.
+    /// </summary>
+    internal bool StartComplete { get { lock (_gate) { return !_startMissed; } } }
+
     // Changes Android reports without being asked, for the quiet watch: text, description and state description
     // changes, announcements and toasts. Kept apart from the queue above, so the passes that read it are unchanged.
     private const int ChangeCapacity = 1024;
@@ -112,6 +125,10 @@ internal sealed class AndroidTalkBackSignals
     {
         lock (_gate)
         {
+            if (!_started)
+            {
+                (_started, _startMissed) = (true, item is null || item.Index != 1);
+            }
             if (item is null || (_index > 0 && item.Index != _index + 1))
             {
                 Keep(null);

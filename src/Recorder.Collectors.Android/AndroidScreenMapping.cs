@@ -469,6 +469,11 @@ public sealed partial class AndroidInteractionExploration
     // False while the recorder returns the screen to how it was first seen, when steps are not judged for a change of layout.
     private bool _layoutCheck = true;
 
+    // Where the last step that moved the content left the container's items: those that moved with it and those it left
+    // where they were, for starting drags on content that moves. Kept while later steps move nothing, so the bounds still
+    // hold; null when unknown, as after a step that moved the content without showing which items moved.
+    private (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? _parts;
+
     /// <summary>
     /// One step's result: the screen after it, the container in it, whether the content moved, whether Android showed the
     /// container pulled at an edge, and Android's events in words when the content moved the other way from the step.
@@ -497,7 +502,7 @@ public sealed partial class AndroidInteractionExploration
             return (new(AndroidMapEnd.NoContainer, "", [], []) { Others = containers.Count }, start);
         }
         var described = Describe(main, items.Nodes);
-        (_dragsOff, _shownAtStart, _layoutCheck, _measuredOff) = (null, null, true, false);
+        (_dragsOff, _shownAtStart, _layoutCheck, _measuredOff, _parts) = (null, null, true, false, null);
         var steps = new List<AndroidMapStep>();
         var segments = new List<AndroidMapSegment>();
         // Each segment's tree and the container's scroll events since the segment before, for stitching.
@@ -870,7 +875,7 @@ public sealed partial class AndroidInteractionExploration
             return current;
         }
         var start = current;
-        _dragsOff = null;
+        (_dragsOff, _parts) = (null, null);
         try
         {
             await BackAsync(current, main.Target, main.Axis, [], "to the start", start, token).ConfigureAwait(false);
@@ -913,7 +918,7 @@ public sealed partial class AndroidInteractionExploration
         // A whole step can land on the start only where the edge stops it: the start was at the list's start.
         var startAtEdge = AtStartEdge(start, located, axis) is not null;
         _setupStep = null;
-        _dragsOff = null;
+        (_dragsOff, _parts) = (null, null);
         bool? way = null;
         var turned = false;
         string? held = null;
@@ -1118,8 +1123,9 @@ public sealed partial class AndroidInteractionExploration
     /// the list's own start and the list shows it is there; when two drags towards the start in a row leave the items no
     /// closer than the closest they have been since the approach began, as when drags go past the start one way and then
     /// the other, or the items measured are not the start's own; when a
-    /// drag of the longest length moved nothing before any drag had; or when a drag was not sent, with the phone app's
-    /// answer.
+    /// drag of the longest length moved nothing before any drag had; when a drag moved nothing and the next would start
+    /// at the same place and go the same way, since a finger there moves nothing, as on a view the content moves over,
+    /// however far it goes; or when a drag was not sent, with the phone app's answer.
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, AndroidScrollTarget Target, string? NotSent)> ApproachAsync(
         AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis, IReadOnlyList<AndroidTreeNode> startNodes,
@@ -1131,6 +1137,7 @@ public sealed partial class AndroidInteractionExploration
         var learnt = false;
         var away = false;
         int? closest = null;
+        (AndroidInteractionPoint From, int Way)? dead = null;
         while (_drag is not null && !AtStart(startNodes, startPicture, current, target) &&
             Remaining(startNodes, current, target, axis) is { } remaining && remaining != 0)
         {
@@ -1146,12 +1153,17 @@ public sealed partial class AndroidInteractionExploration
             var need = Math.Abs(remaining) + extra;
             var outward = need < shortest && !away;
             var finger = outward ? -Math.Sign(remaining) * shortest : Math.Sign(remaining) * Math.Min(Math.Max(need, shortest), longest);
-            if (MeasuredDragPoints(current, target, axis, finger) is not { } points)
+            if (MeasuredDragPoints(current, target, axis, finger, _parts) is not { } points)
             {
                 break;
             }
-            var cursor = _signals.Cursor;
             var sent = axis == AndroidScrollAxis.Horizontal ? points.To.X - points.From.X : points.To.Y - points.From.Y;
+            if (dead is { } stuck && stuck.From == points.From && stuck.Way == Math.Sign(sent))
+            {
+                // The last drag moved nothing from this place this way, so a longer one from it is no progress.
+                break;
+            }
+            var cursor = _signals.Cursor;
             var duration = TimeSpan.FromMilliseconds(Math.Clamp(DragLength.TotalMilliseconds * Math.Abs(sent) / Math.Max(1, length / 2), 200, 1200));
             var reply = await AnswerAsync(answer => _drag(current.Scope, points.From, points.To, duration, answer), token).ConfigureAwait(false);
             var (after, settled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
@@ -1175,6 +1187,7 @@ public sealed partial class AndroidInteractionExploration
             (current, target) = (after, located);
             var moved = movement.Matched > 0 && movement.Agreeing * 2 >= movement.Matched ?
                 axis == AndroidScrollAxis.Horizontal ? movement.ShiftX : movement.ShiftY : 0;
+            dead = outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused ? null : (points.From, Math.Sign(sent));
             away = outward;
             if (outward)
             {
@@ -1234,7 +1247,7 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var forward = now.First < at.First;
-        if (DragPoints(current, target, axis, forward) is not { } points)
+        if (DragPoints(current, target, axis, forward, _parts) is not { } points)
         {
             return null;
         }
@@ -1400,14 +1413,16 @@ public sealed partial class AndroidInteractionExploration
     /// scroll event itself whenever a view scrolls (from <c>View.onScrollChanged</c>), so a step whose tree shows the
     /// items moved, with Android's events arriving from event index <paramref name="eventIndex"/> on without a gap but no
     /// scroll event that could be the container's, moved them some other way. The tree alone cannot tell: Android clips
-    /// each node's bounds to what is in view, so a view that grows looks like one scrolled into view. Not judged when no
-    /// event had come before the step, so events missed could not be told by their indices, when none came during it,
-    /// as when the event feed is not running, when events were missed, or when the tree shows no items
-    /// moving, as in a canvas, where only the picture moved.
+    /// each node's bounds to what is in view, so a view that grows looks like one scrolled into view. With no event
+    /// before the step, as when the step is the first input on a quiet screen, its events are judged from the first one
+    /// on: the phone app numbers each connection's events from 1, so they are complete when the first event observed was
+    /// number 1 and none were missed after it. Not judged when events were missed before the first one observed, when
+    /// none came during the step, as when the event feed is not running, when events were missed, or when the tree shows
+    /// no items moving, as in a canvas, where only the picture moved.
     /// </summary>
     private string? LayoutChange(long eventIndex, AndroidScrollTarget before, AndroidScrollTarget after, AndroidMapStep step)
     {
-        if (!step.Moved || (step.Matched == 0 && step.Arrived == 0) || eventIndex <= 0)
+        if (!step.Moved || (step.Matched == 0 && step.Arrived == 0) || (eventIndex <= 0 && !_signals.StartComplete))
         {
             return null;
         }
@@ -1527,7 +1542,7 @@ public sealed partial class AndroidInteractionExploration
         var draggedFirst = false;
         if (measured && _drag is not null && _dragsOff is null && !_measuredOff && Length(before, target, axis) is { } length &&
             Box(before, target) is { } box && Reach(nodes, target, box, axis) is var (reach, keeps) &&
-            MeasuredDragPoints(before, target, axis, forward ? -reach : reach) is { } measuredPoints)
+            MeasuredDragPoints(before, target, axis, forward ? -reach : reach, _parts) is { } measuredPoints)
         {
             // A measured slow drag, so the segments overlap: a scroll action can move the content by a whole page, as
             // Android's own lists do, leaving no item in view on both sides of the step to place the segments by.
@@ -1574,7 +1589,7 @@ public sealed partial class AndroidInteractionExploration
             return new(before, target, false);
         }
         if (!forward && first?.First == 0 && offered?.Backward is not null && _dragsOff is null && _drag is not null &&
-            DragPoints(before, target, axis, forward: false) is { } near)
+            DragPoints(before, target, axis, forward: false, _parts) is { } near)
         {
             // Its first item is in view, so less than a whole step is left to its start: a scroll action of a whole step
             // would reach the edge with distance to go, where a list can be carried past it and thrown back. A slow drag,
@@ -1614,7 +1629,7 @@ public sealed partial class AndroidInteractionExploration
             _measuredOff |= draggedFirst;
             return nextTarget is null ? null : new(after, nextTarget, true);
         }
-        if (_drag is null || draggedFirst || (measured && _measuredOff) || nextTarget is null || DragPoints(after, nextTarget, axis, forward) is not { } points)
+        if (_drag is null || draggedFirst || (measured && _measuredOff) || nextTarget is null || DragPoints(after, nextTarget, axis, forward, _parts) is not { } points)
         {
             return nextTarget is null ? null : new(after, nextTarget, false);
         }
@@ -1648,12 +1663,21 @@ public sealed partial class AndroidInteractionExploration
         snapshot.App.Items?.Nodes is { } nodes && AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is { } node ?
             AndroidScrollContainers.TargetOf(nodes, node.Index) : null;
 
-    private static AndroidScrollOutcome Judge(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidScrollTarget target,
+    private AndroidScrollOutcome Judge(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidScrollTarget target,
         string status, out AndroidScrollMovement movement)
     {
         movement = AndroidScrollMovement.Compare(before.App.Items!.Nodes, after.App.Items!.Nodes, target);
         var after2 = Retarget(after, target) ?? target;
-        return AndroidScrollStep.Judge(status, movement, Changed(Picture(before, target), Picture(after, after2)));
+        var outcome = AndroidScrollStep.Judge(status, movement, Changed(Picture(before, target), Picture(after, after2)));
+        if (movement.Shifted)
+        {
+            _parts = AndroidScrollMovement.Parts(before.App.Items.Nodes, after.App.Items.Nodes, target);
+        }
+        else if (outcome is AndroidScrollOutcome.Scrolled or AndroidScrollOutcome.MovedThoughRefused)
+        {
+            _parts = null;
+        }
+        return outcome;
     }
 
     /// <summary>Sends one request and waits for the phone app's answer, giving up after <see cref="MapAnswer"/>.</summary>
@@ -1773,10 +1797,12 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>
     /// The slow drag's start and end: along the container's axis from three quarters to one quarter of its length, at
     /// the place across it that crosses the fewest controls that respond to a touch, so the finger is least likely to
-    /// start on one. Null when the container is too small to drag in, or the picture cannot be aligned to the phone.
+    /// start on one, and starting on content that moves (see <see cref="StartOnContent"/>). Null when the container is too
+    /// small to drag in, or the picture cannot be aligned to the phone.
     /// </summary>
     internal static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragPoints(AndroidInteractionSnapshot current,
-        AndroidScrollTarget target, AndroidScrollAxis axis, bool forward)
+        AndroidScrollTarget target, AndroidScrollAxis axis, bool forward,
+        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null)
     {
         if (!current.HasScreenCoordinates || current.Frame is not { } frame || current.Display is not { } display ||
             Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is not { } box)
@@ -1793,17 +1819,19 @@ public sealed partial class AndroidInteractionExploration
         var near = (across ? box.Left : box.Top) + length / 4;
         var far = (across ? box.Left : box.Top) + length * 3 / 4;
         var (from, to) = forward ? (far, near) : (near, far);
-        return DragLine(current, box, axis, from, to);
+        return DragLine(current, box, axis, from, to, parts);
     }
 
     /// <summary>
     /// A drag that moves the content by <paramref name="finger"/> pixels along the axis, positive right or down: from an
     /// eighth of the container's length in from the edge it moves away from, held to three quarters of the length, at the
-    /// place across it that crosses the fewest controls that respond to a touch. Null when the container is too small to
-    /// drag in, or the picture cannot be aligned to the phone.
+    /// place across it that crosses the fewest controls that respond to a touch, and starting on content that moves (see
+    /// <see cref="StartOnContent"/>). Null when the container is too small to drag in, or the picture cannot be aligned to
+    /// the phone.
     /// </summary>
     internal static (AndroidInteractionPoint From, AndroidInteractionPoint To)? MeasuredDragPoints(AndroidInteractionSnapshot current,
-        AndroidScrollTarget target, AndroidScrollAxis axis, int finger)
+        AndroidScrollTarget target, AndroidScrollAxis axis, int finger,
+        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null)
     {
         if (!current.HasScreenCoordinates || current.Frame is not { } frame || current.Display is null || finger == 0 ||
             Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is not { } box)
@@ -1819,11 +1847,12 @@ public sealed partial class AndroidInteractionExploration
         }
         var reach = Math.Min(Math.Abs(finger), length * 3 / 4);
         var from = finger > 0 ? low + length / 8 : low + length - length / 8;
-        return DragLine(current, box, axis, from, finger > 0 ? from + reach : from - reach);
+        return DragLine(current, box, axis, from, finger > 0 ? from + reach : from - reach, parts);
     }
 
     private static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragLine(AndroidInteractionSnapshot current,
-        AndroidNodeBounds box, AndroidScrollAxis axis, int from, int to)
+        AndroidNodeBounds box, AndroidScrollAxis axis, int from, int to,
+        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts)
     {
         var frame = current.Frame!;
         var display = current.Display!;
@@ -1858,9 +1887,60 @@ public sealed partial class AndroidInteractionExploration
         {
             return null;
         }
+        if (parts is { } seen)
+        {
+            (from, to) = StartOnContent(seen, box, across, at, from, to);
+        }
         AndroidInteractionPoint Point(int along) => across ?
             new(along, at, frame.Width, frame.Height, display.Rotation) : new(at, along, frame.Width, frame.Height, display.Rotation);
         return (Point(from), Point(to));
+    }
+
+    /// <summary>
+    /// Where a drag along the line at <paramref name="at"/> across the container starts and ends, so that it starts on
+    /// content that moves. A finger moves only what is under it: a container can hold views that its content moves over
+    /// or past, as a map behind a panel that slides, and a drag that starts on one moves nothing. When the start is on an
+    /// item that the last step that moved the content left where it was, and not on one that moved with it, it is moved
+    /// along the line to the nearest place on an item that moved, an eighth of the container's length or half the item's
+    /// length in from its ends, whichever is less, and the end goes with it, held a sixteenth of the length inside the
+    /// container. Unchanged otherwise, when no item that moved crosses the line, or when holding the end inside the
+    /// container would leave the drag no length its own way.
+    /// </summary>
+    internal static (int From, int To) StartOnContent((IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed) parts,
+        AndroidNodeBounds box, bool across, int at, int from, int to)
+    {
+        bool On(AndroidNodeBounds item, int along) => across ?
+            item.Left <= along && along < item.Right && item.Top <= at && at < item.Bottom :
+            item.Top <= along && along < item.Bottom && item.Left <= at && at < item.Right;
+        if (!parts.Stayed.Any(item => On(item, from)) || parts.Moved.Any(item => On(item, from)))
+        {
+            return (from, to);
+        }
+        var (low, high) = across ? (box.Left, box.Right) : (box.Top, box.Bottom);
+        var length = high - low;
+        int? best = null;
+        foreach (var item in parts.Moved)
+        {
+            var crosses = across ? item.Top <= at && at < item.Bottom : item.Left <= at && at < item.Right;
+            var (start, end) = across ? (Math.Max(item.Left, low), Math.Min(item.Right, high)) : (Math.Max(item.Top, low), Math.Min(item.Bottom, high));
+            if (!crosses || end - start < 2)
+            {
+                continue;
+            }
+            var inset = Math.Min(length / 8, (end - start) / 2);
+            var place = Math.Clamp(from, start + inset, Math.Max(start + inset, end - 1 - inset));
+            if (best is not { } kept || Math.Abs(place - from) < Math.Abs(kept - from))
+            {
+                best = place;
+            }
+        }
+        if (best is not { } moved)
+        {
+            return (from, to);
+        }
+        var margin = length / 16;
+        var ends = Math.Clamp(moved + (to - from), low + margin, high - margin);
+        return Math.Sign(ends - moved) == Math.Sign(to - from) && ends != moved ? (moved, ends) : (from, to);
     }
 
     /// <summary>The container's area of the picture, or null when the picture cannot be aligned to the phone.</summary>
