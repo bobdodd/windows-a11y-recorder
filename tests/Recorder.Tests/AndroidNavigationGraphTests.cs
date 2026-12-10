@@ -469,6 +469,69 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void ABranchDrawnNewOverAMappedListRulesOutTheScreenUnlessTheScreenOrMappingShowedIt()
+    {
+        // A list over the whole window, so its area left out takes in anything drawn over it too, as a drawer opened in
+        // the same window with the list still in the tree behind it.
+        AndroidTreeNode Item(int index, int place, string words) =>
+            Node(index, 2, "android.widget.TextView") with { Bounds = new(0, 300 + place * 400, 1080, 600 + place * 400), Text = words, ViewId = "story" };
+        AndroidTreeNode[] Menu(int order) =>
+        [
+            Node(20, 0, "android.widget.LinearLayout") with { Bounds = new(0, 0, 930, 2400), ViewId = "menu", DrawingOrder = order },
+            Button(21, "First choice", 20) with { Bounds = new(40, 300, 890, 400) }
+        ];
+        AndroidLiveWindowSnapshot Feed(string[] words, params AndroidTreeNode[] extra) => Window(1, "Fixture app", Display,
+            [Root(), Heading(1, "Feed") with { Bounds = new(0, 100, 1080, 190) }, List(2) with { Bounds = Display, DrawingOrder = 1 },
+             .. words.Select((text, place) => Item(3 + place, place, text)), .. extra]);
+        var first = Feed(["Story 1", "Story 2", "Story 3"]);
+        var target = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2);
+        var step = new AndroidMapStep("forward", "scroll action forward", "accepted", AndroidScrollOutcome.Scrolled, 0, -400, 2, 1, 2, 2, true);
+        var mapped = AndroidListWatch.Items(first.Items.Nodes, target).Select(item => item.Key).ToHashSet();
+        AndroidNavigationGraph Graph(AndroidLiveWindowSnapshot seen, IReadOnlySet<string> over)
+        {
+            var graph = new AndroidNavigationGraph(Signature(seen), "Feed");
+            graph.Mapped(graph.Home, new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the main scrolling container (ListView)", [], [step])
+                { Target = target, MappedItems = mapped, Over = over });
+            return graph;
+        }
+
+        var plain = Graph(first, new HashSet<string>());
+        Assert.Same(plain.Home, plain.Find(Signature(Feed(["Story 2", "Story 3", "Story 4"]))));
+        Assert.Null(plain.Find(Signature(Feed(["Story 2", "Story 3", "Story 4"], Menu(2)))));
+        Assert.Same(plain.Home, plain.ScrolledLike(Signature(Feed(["Story 8", "Story 9"]))));
+        Assert.Null(plain.ScrolledLike(Signature(Feed(["Story 8", "Story 9"], Menu(2)))));
+        // Drawn before the list, so under it, the branch is not over it.
+        Assert.Same(plain.Home, plain.Find(Signature(Feed(["Story 2", "Story 3", "Story 4"], Menu(0)))));
+
+        // A branch mapping saw drawn over the list, as a button that appears once the list is scrolled, is the screen's own.
+        var sawIt = Graph(first, new HashSet<string> { "android.widget.LinearLayout\nmenu" });
+        Assert.Same(sawIt.Home, sawIt.Find(Signature(Feed(["Story 2", "Story 3", "Story 4"], Menu(2)))));
+        // So is one the screen showed when first seen.
+        var shown = Graph(Feed(["Story 1", "Story 2", "Story 3"], Menu(2)), new HashSet<string>());
+        Assert.Same(shown.Home, shown.Find(Signature(Feed(["Story 2", "Story 3", "Story 4"], Menu(2)))));
+    }
+
+    [Fact]
+    public void ABranchDrawnNewOverContentMovedByItsLayoutRulesOutTheMovedScreen()
+    {
+        // Content moved by its layout inside a container over the whole window, as a panel over a map.
+        AndroidLiveWindowSnapshot Panel(int shift, params AndroidTreeNode[] extra) => Window(1, "Fixture app", Display,
+            [Root(), Node(1, 0, "android.widget.FrameLayout") with { Bounds = Display, DrawingOrder = 1 },
+             Node(2, 1, "android.widget.FrameLayout") with { Bounds = Display },
+             Node(3, 2, "android.widget.TextView") with { Bounds = new(0, 1300 + shift, 1080, 1400 + shift), Text = "Nearby stops" },
+             Node(4, 2, "android.widget.TextView") with { Bounds = new(0, 1500 + shift, 1080, 1600 + shift), Text = "Saved places" },
+             .. extra]);
+        var first = Panel(0);
+        var graph = new AndroidNavigationGraph(Signature(first), "Places");
+        graph.Mapped(graph.Home, new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "x", [], [])
+            { LayoutTarget = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2), Axis = AndroidScrollAxis.Vertical });
+        var moved = Panel(400);
+        Assert.Same(graph.Home, graph.MovedLike(Signature(moved), moved.Items!.Nodes));
+        var drawer = Panel(400, Node(20, 1, "android.widget.LinearLayout") with { Bounds = new(0, 0, 930, 2400), ViewId = "menu", DrawingOrder = 2 });
+        Assert.Null(graph.MovedLike(Signature(drawer), drawer.Items!.Nodes));
+    }
+
+    [Fact]
     public void ItemsSeenInTestingAreNotKeptForAScreenWithNoMappedList()
     {
         var first = Window(1, "Fixture app", Display, Root(), Heading(1, "Feed"), Button(2, "Newest"));

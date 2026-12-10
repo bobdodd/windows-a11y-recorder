@@ -494,8 +494,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(AndroidScreenProgress.PartlyInvestigated, screen.Progress);
         Assert.Equal(AndroidInvestigationPasses.None, screen.PendingPasses);
         Assert.Equal(2, screen.Visits);
-        Assert.Equal("testing stopped early; see its section; the methods that had not begun then, keyboard Tab and direct touch, " +
-            "ran on a later visit", screen.Note);
+        Assert.Equal("testing stopped early; see its section; the methods that had not begun then ran on a later visit: keyboard Tab " +
+            "and direct touch on the first later visit", screen.Note);
         // The first visit's results keep its swipes; the later visit's Tab and taps are added, marked as the later visit's.
         var input = run.Report.Screens[0].Input!;
         Assert.StartsWith("Not run. Later visit: ", input.Tab, StringComparison.Ordinal);
@@ -507,6 +507,32 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.All(finding.Tab.Concat(finding.DirectTouch), line => Assert.StartsWith("Later visit. ", line, StringComparison.Ordinal));
         // The first visit's results stay tied to the tree its proposals were matched to, not the later visit's match.
         Assert.Null(run.Report.Screens[0].Rematch);
+    }
+
+    [Fact]
+    public async Task MethodsRunOnTwoLaterVisitsAreEachNamedInTheNoteAndEachMethodsSummaryGainsOnlyTheVisitThatRanIt()
+    {
+        // The first swipe slides the panel closed, so Tab and direct touch are left. On the later visit, the first Tab slides
+        // it closed again once Tab has begun, so direct touch is left for a second later visit, which runs it.
+        var panel = new SlidingPanel();
+        var run = await ExploreStoppedAsync(panel, swipe: _ => panel.Slide(SlidingPanel.Closed),
+            tab: number => { if (number == 1) panel.Slide(SlidingPanel.Closed); });
+
+        Assert.Empty(run.Asked);
+        Assert.True(run.Taps > 0);
+        Assert.Equal(2, run.Markers.Count(marker => marker.Contains("remaining methods only", StringComparison.Ordinal)));
+        var screen = run.Report.Graph!.Screens[0];
+        Assert.Equal(AndroidInvestigationPasses.None, screen.PendingPasses);
+        Assert.Equal("testing stopped early; see its section; the methods that had not begun then ran on later visits: keyboard Tab " +
+            "on the first later visit, which also stopped early; direct touch on the second later visit", screen.Note);
+        var input = run.Report.Screens[0].Input!;
+        // Direct touch had not begun on the first later visit, so only the second later visit's summary is added.
+        Assert.StartsWith("Not run. Later visit: ", input.DirectTouch, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(input.DirectTouch, "Later visit:"));
+        Assert.DoesNotContain("Later visit: Not run.", input.DirectTouch, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(input.Tab, "Later visit:"));
+        // The status still says what each visit did.
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(input.Status, "Later visit:").Count);
     }
 
     [Fact(Timeout = 120_000)]
@@ -550,17 +576,19 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
-    /// Explores the panel's screen, with <paramref name="swipe"/> run at each TalkBack swipe, given its number, and
-    /// <paramref name="switched"/> at each TalkBack switch, given the markers so far; the tester's requests are answered
+    /// Explores the panel's screen, with <paramref name="swipe"/> run at each TalkBack swipe, given its number,
+    /// <paramref name="tab"/> at each Tab key, given its number, and <paramref name="switched"/> at each TalkBack switch,
+    /// given the markers so far; the tester's requests are answered
     /// with Stop. Returns the exploration, the requests, the markers and how many swipes, Tab keys and taps were sent.
     /// </summary>
     private static async Task<(AndroidAppExplorationReport Report, List<string> Asked, IReadOnlyList<string> Markers, int Swipes, int Tabs,
-        int Taps)> ExploreStoppedAsync(SlidingPanel panel, Action<int> swipe, Action<bool, IReadOnlyList<string>>? switched = null)
+        int Taps)> ExploreStoppedAsync(SlidingPanel panel, Action<int> swipe, Action<bool, IReadOnlyList<string>>? switched = null,
+        Action<int>? tab = null)
     {
         var service = panel.Build();
         int swipes = 0, tabs = 0, taps = 0;
         var at = Started;
-        var modes = new ModeRig { OnTab = () => tabs++, Switched = on => switched?.Invoke(on, panel.Rig.Markers) };
+        var modes = new ModeRig { OnTab = () => { tabs++; tab?.Invoke(tabs); }, Switched = on => switched?.Invoke(on, panel.Rig.Markers) };
         service.ConfigureInvestigation((_, _, kind, _) =>
             {
                 at += 2_000_000_000;

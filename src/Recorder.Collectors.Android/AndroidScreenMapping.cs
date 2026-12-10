@@ -105,6 +105,12 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>Other containers on the screen, such as sideways rows, not mapped yet.</summary>
     public int Others { get; init; }
 
+    /// <summary>
+    /// What mapping saw drawn over the container in the trees it read, by <see cref="AndroidScrollContainers.BranchesOver"/>,
+    /// as a button that shows once the list has scrolled: an arrival with these over the container can still be the screen.
+    /// </summary>
+    public IReadOnlySet<string> Over { get; init; } = new HashSet<string>();
+
     /// <summary>The collection's row count where Android gives one; reported, not taken as the end.</summary>
     public int? Rows { get; init; }
 
@@ -567,6 +573,15 @@ public sealed partial class AndroidInteractionExploration
         // When the list was judged to keep loading more: what it had loaded then, and words for how mapping saw all of it.
         AndroidListWatch.Loaded? loaded = null;
         string? loadedReached = null;
+        // What mapping saw drawn over the container in each tree it read, as a button that shows once the list has scrolled.
+        var over = new HashSet<string>();
+        void Over(AndroidInteractionSnapshot? snapshot, AndroidScrollTarget? at)
+        {
+            if (snapshot?.App.Items is { } read && at is not null)
+            {
+                over.UnionWith(AndroidScrollContainers.BranchesOver(read.Nodes, at));
+            }
+        }
         void Keep(AndroidLivePreviewFrame? picture)
         {
             if (picture is not null)
@@ -593,6 +608,8 @@ public sealed partial class AndroidInteractionExploration
             // once the motion settled.
             startTarget = Retarget(reference, target) ?? target;
             var top = reference.App.Items!.Nodes;
+            Over(start, main.Target);
+            Over(reference, startTarget);
             var topPicture = Picture(reference, startTarget);
             var seen = AndroidScrollMovement.Words(top, startTarget);
             var lastPicture = topPicture;
@@ -634,6 +651,7 @@ public sealed partial class AndroidInteractionExploration
                     forwardMoves++;
                 }
                 var nodes = current.App.Items!.Nodes;
+                Over(current, target);
                 var finding = watch.Step(AndroidListWatch.Items(nodes, target), RowsOf(nodes, target), Scrolls(cursor, target),
                     arrivedInPlace, segments.Count + 1);
                 var words = AndroidScrollMovement.Words(nodes, target);
@@ -796,6 +814,7 @@ public sealed partial class AndroidInteractionExploration
         {
             // Not a scroll: the screen is brought back to how it was first seen, and mapping ends.
             (end, layoutStep) = (AndroidMapEnd.LayoutChanged, layout.Step);
+            Over(layout.Current, layout.Target);
             try
             {
                 progress?.Report($"Mapping {name}: a step changed the layout rather than scrolling; returning to the screen as first seen.");
@@ -831,6 +850,7 @@ public sealed partial class AndroidInteractionExploration
 
         (AndroidScreenMap, AndroidInteractionSnapshot) Finish()
         {
+            Over(current, startTarget ?? main.Target);
             var rows = AndroidScrollContainers.Find(current.App.Items?.Nodes ?? items.Nodes, within)
                 .FirstOrDefault(container => container.Node == main.Node)?.Rows ?? main.Rows;
             return (new(end, described, segments, steps)
@@ -840,7 +860,7 @@ public sealed partial class AndroidInteractionExploration
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
                 LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded, RestoredOff = restoredOff, LayoutTarget = layoutStep is null ? null : main.Target,
                 Loaded = loaded is null ? null : new(loaded.Segments, loadedReached, loaded.Measured || watch.HasWords),
-                Pieces = layoutStep is null ? pieces : [],
+                Pieces = layoutStep is null ? pieces : [], Over = over,
                 Stitch = layoutStep is null && pieces.Count > 1 ? AndroidScreenStitch.Build(pieces, main.Axis) : null
             }, current);
         }

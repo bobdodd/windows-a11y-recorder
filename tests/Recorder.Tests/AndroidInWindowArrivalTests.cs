@@ -296,6 +296,105 @@ public sealed class AndroidInWindowArrivalTests
         Assert.Contains("Back on it returned to Screen 1, as expected", line, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ANewBranchThatOffersOnlyAndroidsDismissActionIsAPanel()
+    {
+        // Android's dismiss action is a declaration a drawer or sheet can make without the dismissable flag.
+        var before = Snapshot(Holder(), Plain(200));
+        var after = Snapshot([.. Holder(), .. Branch(dismissAction: true)], Plain(200));
+        var arrival = AndroidInWindow.Classify(before, after, null);
+        Assert.Equal(AndroidScreenRelation.Overlay, arrival.Relation);
+        Assert.Equal(BranchBounds, arrival.Panel);
+        Assert.Contains(arrival.Signals, signal => signal.Contains("offers Android's dismiss action", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ABranchDrawnOverContentThatStayedIsAPanelOnlyWhenTheAppReportsAWindowStateChangeInItsOwnWindow()
+    {
+        // A branch over 86% of the width, too wide for a panel by size alone and too narrow to cover the screen, drawn
+        // over the full-window list that stayed in the tree, with no pane title and no dismiss declaration.
+        var before = Snapshot(Holder(), Plain(200));
+        var after = Snapshot([.. Holder(), .. Branch()], Plain(200));
+        Assert.True(AndroidInWindow.Grew(before, after, []));
+        Assert.Equal(AndroidScreenRelation.None, AndroidInWindow.Classify(before, after, null).Relation);
+
+        var change = AndroidInWindow.StateChange(before, [StateEvent(9)]);
+        Assert.NotNull(change);
+        var arrival = AndroidInWindow.Classify(before, after, null, change);
+        Assert.Equal(AndroidScreenRelation.Overlay, arrival.Relation);
+        Assert.Equal(BranchBounds, arrival.Panel);
+        Assert.Contains(arrival.Signals, signal => signal.Contains("window state change", StringComparison.Ordinal) &&
+            signal.Contains("event 9", StringComparison.Ordinal));
+        Assert.Contains(arrival.Signals, signal => signal.Contains("drawn over", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AStateChangeFromAnotherWindowOrAppOrAClosingPaneOrAPaneAlreadyThereIsNotTheAppsReport()
+    {
+        var pane = Node(9, 1, "android.widget.LinearLayout") with { Bounds = new(0, 600, 360, 700), PaneTitle = "Synthetic pane", DrawingOrder = 3 };
+        var before = Snapshot([.. Holder(), pane], Plain(200));
+        Assert.Null(AndroidInWindow.StateChange(before, [StateEvent(9) with { WindowId = 6 }]));
+        Assert.Null(AndroidInWindow.StateChange(before, [StateEvent(9) with { PackageName = "org.example.other" }]));
+        Assert.Null(AndroidInWindow.StateChange(before, [StateEvent(9) with { ContentChangeTypes = 0x20 }]));
+        Assert.Null(AndroidInWindow.StateChange(before, [StateEvent(9) with { Source = pane }]));
+        Assert.Null(AndroidInWindow.StateChange(before, [StateEvent(9) with { EventTypeName = "TYPE_WINDOW_CONTENT_CHANGED" }]));
+        // The same pane saying it appeared again is a report.
+        Assert.NotNull(AndroidInWindow.StateChange(before, [StateEvent(9) with { Source = pane, ContentChangeTypes = 0x10 }]));
+    }
+
+    [Fact]
+    public void ANewNodeBesideTheContentIsNotDrawnOverItEvenWithAStateChange()
+    {
+        // A short list, with a new item added under its last one, inside the holder's free space and over nothing.
+        var before = Snapshot([Root(), Node(1, 0, "android.widget.FrameLayout") with { Bounds = Window },
+            Node(2, 1, "android.widget.LinearLayout") with { Bounds = new(0, 0, 360, 300), DrawingOrder = 1 }], Plain(200));
+        var after = Snapshot([.. before.App.Items!.Nodes,
+            Node(3, 1, "android.widget.LinearLayout") with { Bounds = new(0, 300, 310, 800), DrawingOrder = 2 }], Plain(200));
+        var arrival = AndroidInWindow.Classify(before, after, null, StateEvent(9));
+        Assert.DoesNotContain(arrival.Signals, signal => signal.Contains("drawn over", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ABranchDrawnBeforeTheContentIsUnderItAndNotAPanel()
+    {
+        var before = Snapshot(Holder(), Plain(200));
+        var after = Snapshot([.. Holder(), .. Branch().Select(node => node.Index == 10 ? node with { DrawingOrder = 0 } : node)], Plain(200));
+        var arrival = AndroidInWindow.Classify(before, after, null, StateEvent(9));
+        Assert.Equal(AndroidScreenRelation.None, arrival.Relation);
+    }
+
+    private static readonly AndroidNodeBounds BranchBounds = new(0, 0, 310, 800);
+
+    /// <summary>A holder with a full-window list drawn first and a menu button drawn over it.</summary>
+    private static AndroidTreeNode[] Holder() =>
+    [
+        Root(),
+        Node(1, 0, "android.widget.FrameLayout") with { Bounds = Window },
+        Node(2, 1, "android.widget.ScrollView") with { Bounds = Window, DrawingOrder = 1, Scrollable = true },
+        Heading(3, "Synthetic list") with { Parent = 2, Bounds = new(20, 200, 340, 250) },
+        Button(4, "Menu", 1) with { Bounds = new(20, 100, 80, 160), DrawingOrder = 2 }
+    ];
+
+    /// <summary>A new branch under the holder, drawn after its list, over 86% of the window's width.</summary>
+    private static AndroidTreeNode[] Branch(bool dismissAction = false) =>
+    [
+        Node(10, 1, "android.widget.LinearLayout") with
+        {
+            Bounds = BranchBounds, DrawingOrder = 3, ImportantForAccessibility = false,
+            Actions = dismissAction ? [new AndroidNodeAction(0x00100000, null)] : []
+        },
+        Heading(11, "Synthetic menu") with { Parent = 10, Bounds = new(20, 40, 290, 90) },
+        Button(12, "First choice", 10) with { Bounds = new(20, 120, 290, 180) },
+        Button(13, "Second choice", 10) with { Bounds = new(20, 200, 290, 260) }
+    ];
+
+    private static AndroidAccessibilityEvent StateEvent(long index) => new()
+    {
+        Index = index, EventType = 32, EventTypeName = AndroidAccessibilityRecords.WindowStateChangedName, EventTimeMilliseconds = 1,
+        ReceivedPhoneNanoseconds = 1, HandledPhoneNanoseconds = 1, WindowId = 5, PackageName = PackageName,
+        ClassName = "android.widget.FrameLayout"
+    };
+
     private static AndroidScreenSignature Sig(string shape) =>
         new(PackageName, AndroidScreenKind.Screen, "TYPE_APPLICATION", "Fixture app", shape, Partial: false);
 

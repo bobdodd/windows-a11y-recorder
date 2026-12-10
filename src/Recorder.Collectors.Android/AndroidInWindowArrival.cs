@@ -78,11 +78,13 @@ internal static class AndroidInWindow
     /// <summary>
     /// Says whether an in-window change is another tab, a panel over the screen, or neither. A tab: the tapped node
     /// became selected and the one sibling of the same class under the same parent that was selected stopped being so,
-    /// with the parent in place. A panel: a new pane title, a new dismissable node, a new layer over at least 90% of the
-    /// window holding a smaller new container, or the picture outside a new container darkened evenly.
+    /// with the parent in place. A panel: a new pane title, a new node that is dismissable or offers Android's dismiss
+    /// action, a new layer over at least 90% of the window holding a smaller new container, a new branch drawn over content
+    /// that stayed, after the app reported a window state change in its own window, or the picture outside a new container
+    /// darkened evenly. <paramref name="stateChange"/> is that report, from <see cref="StateChange"/>, when there was one.
     /// </summary>
     internal static AndroidInWindowArrival Classify(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,
-        AndroidNavigationControl? tapped)
+        AndroidNavigationControl? tapped, AndroidAccessibilityEvent? stateChange = null)
     {
         var was = before.App.Items?.Nodes ?? [];
         var now = after.App.Items?.Nodes ?? [];
@@ -105,11 +107,15 @@ internal static class AndroidInWindow
             panel = Clip(titled.Bounds, window);
             signals.Add($"a node with the pane title \"{Clean(titled.PaneTitle)}\" appeared (observation from the tree)");
         }
-        var dismissable = was.Where(node => node.Dismissable).Select(Identity).ToHashSet();
-        if (now.FirstOrDefault(node => node.VisibleToUser && node.Dismissable && !dismissable.Contains(Identity(node))) is { } dismiss)
+        // Android has two declarations for this: the node's dismissable flag, and the dismiss action, which a drawer or a
+        // sheet can offer without the flag.
+        var dismissable = was.Where(Dismisses).Select(Identity).ToHashSet();
+        if (now.FirstOrDefault(node => node.VisibleToUser && Dismisses(node) && !dismissable.Contains(Identity(node))) is { } dismiss)
         {
             panel ??= Clip(dismiss.Bounds, window);
-            signals.Add($"a node Android reports as dismissable appeared, {Kind(dismiss)} (observation from the tree)");
+            signals.Add(dismiss.Dismissable ?
+                $"a node Android reports as dismissable appeared, {Kind(dismiss)} (observation from the tree)" :
+                $"a node that offers Android's dismiss action appeared, {Kind(dismiss)} (observation from the tree)");
         }
         var children = now.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
         var addedIds = added.Select(node => node.Index).ToHashSet();
@@ -124,6 +130,13 @@ internal static class AndroidInWindow
                     $"{Kind(inner)} over {Percent(inner.Bounds, content)}% of it (observation from the tree)");
                 break;
             }
+        }
+        if (panel is null && stateChange is not null && OverStayed(now, addedIds) is { } branch)
+        {
+            panel = Clip(branch.Root.Bounds, window);
+            signals.Add($"the app reported a window state change in its own window after the tap (observation from event {stateChange.Index})");
+            signals.Add($"a new {Kind(branch.Root)} over {Percent(branch.Root.Bounds, content)}% of the screen appeared, drawn over " +
+                $"the {Kind(branch.Parent)}'s content that stayed in the tree (observation from the tree)");
         }
         if (panel is null && added.Count > 0)
         {
@@ -153,6 +166,48 @@ internal static class AndroidInWindow
         var behind = now.Count(node => node.VisibleToUser && node.ImportantForAccessibility && !addedIds.Contains(node.Index) &&
             !Inside(node.Bounds, panel) && !AndroidInteractionInventory.Contains(node.Bounds, panel));
         return new(AndroidScreenRelation.Overlay, signals) { Panel = panel, Darkened = darkened, BehindInTree = behind };
+    }
+
+    private const int DismissAction = 0x00100000;
+    private const int PaneAppeared = 0x10;
+    private const int PaneDisappeared = 0x20;
+
+    private static bool Dismisses(AndroidTreeNode node) => node.Dismissable || node.Actions.Any(action => action.Id == DismissAction);
+
+    /// <summary>
+    /// The app's report, after the tap, that the state of its own window changed, as Android sends when a drawer opens or a
+    /// pane appears: a window state change from the app's package in the window under test, not one saying a pane
+    /// closed, and not one from a pane of the tree before the tap that is still there, which Android sends for any state
+    /// change of a view with a pane title, such as its losing keyboard focus. Null when there was none.
+    /// </summary>
+    internal static AndroidAccessibilityEvent? StateChange(AndroidInteractionSnapshot before, IEnumerable<AndroidAccessibilityEvent> events)
+    {
+        var panes = (before.App.Items?.Nodes ?? []).Where(node => !string.IsNullOrWhiteSpace(node.PaneTitle))
+            .Select(node => (node.ClassName, node.Bounds, node.PaneTitle)).ToHashSet();
+        return events.FirstOrDefault(entry => entry.EventTypeName == AndroidAccessibilityRecords.WindowStateChangedName &&
+            entry.PackageName == before.PackageName && entry.WindowId == before.App.Window.Id &&
+            (entry.ContentChangeTypes & PaneDisappeared) == 0 &&
+            !((entry.ContentChangeTypes & PaneAppeared) == 0 && entry.Source is { PaneTitle: { Length: > 0 } title } source &&
+                panes.Contains((source.ClassName, source.Bounds, title))));
+    }
+
+    /// <summary>
+    /// The largest new branch drawn over content that stayed: a new node, visible, whose parent was in the tree before,
+    /// over a sibling that was also there before, is still visible, overlaps it and is drawn before it, so under it.
+    /// Android draws a parent's children in their drawing order. A new node beside the content, as one added at the end
+    /// of a column, is not over it. Null when there is none.
+    /// </summary>
+    private static (AndroidTreeNode Root, AndroidTreeNode Parent)? OverStayed(IReadOnlyList<AndroidTreeNode> now,
+        IReadOnlySet<int> addedIds)
+    {
+        var byIndex = now.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        return now.Where(node => node.VisibleToUser && addedIds.Contains(node.Index) && node.Parent is { } up &&
+                !addedIds.Contains(up) && byIndex.ContainsKey(up) &&
+                now.Any(sibling => sibling.Parent == up && sibling.VisibleToUser && !addedIds.Contains(sibling.Index) &&
+                    (sibling.DrawingOrder < node.DrawingOrder || sibling.DrawingOrder == node.DrawingOrder && sibling.Index < node.Index) &&
+                    AndroidInteractionInventory.Intersection(sibling.Bounds, node.Bounds) is not null))
+            .OrderByDescending(node => Area(node.Bounds)).Select(node => ((AndroidTreeNode Root, AndroidTreeNode Parent)?)(node, byIndex[node.Parent!.Value]))
+            .FirstOrDefault();
     }
 
     private static AndroidInWindowArrival? Tab(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,

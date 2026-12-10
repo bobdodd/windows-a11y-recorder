@@ -104,6 +104,36 @@ internal static class AndroidScrollContainers
             entry.Node.CollectionInfo is { ColumnCount: >= 0 } columns ? columns.ColumnCount : null)).ToArray();
     }
 
+    /// <summary>
+    /// The branches of the tree drawn over the container, each by its top node's class and view id: at each node from the
+    /// container up to the root, its siblings that Android reports as visible, drawn after it and overlapping the
+    /// container. Android draws a parent's children in their drawing order, so these are drawn over the container's
+    /// content, as a floating bar, a drawer or a sheet is; nodes drawn before it, behind its content, which the content
+    /// can cover or uncover as it moves, are not among them, nor is anything inside the container. Empty when the
+    /// container is not in the tree.
+    /// </summary>
+    internal static IReadOnlySet<string> BranchesOver(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target)
+    {
+        var branches = new HashSet<string>();
+        if (Locate(nodes, target, exactBounds: false) is not { } container)
+        {
+            return branches;
+        }
+        var byIndex = nodes.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        var box = container.Bounds;
+        var seen = new HashSet<int>();
+        for (var child = container; child.Parent is { } up && seen.Add(child.Index) && byIndex.TryGetValue(up, out var parent); child = parent)
+        {
+            foreach (var sibling in nodes.Where(node => node.Parent == up && node.Index != child.Index && node.VisibleToUser &&
+                (node.DrawingOrder > child.DrawingOrder || node.DrawingOrder == child.DrawingOrder && node.Index > child.Index) &&
+                AndroidInteractionInventory.Intersection(node.Bounds, box) is not null))
+            {
+                branches.Add($"{sibling.ClassName}\n{sibling.ViewId}");
+            }
+        }
+        return branches;
+    }
+
     /// <summary>The child positions from the window's root to the node, with what the companion checks before it acts.</summary>
     internal static AndroidScrollTarget TargetOf(IReadOnlyList<AndroidTreeNode> nodes, int index) =>
         TargetOf(nodes, index, Children(nodes), nodes.ToDictionary(node => node.Index));

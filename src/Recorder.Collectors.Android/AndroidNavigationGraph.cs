@@ -63,6 +63,12 @@ public sealed class AndroidScreenNode
     /// </summary>
     public AndroidInvestigationPasses PendingPasses { get; internal set; }
 
+    /// <summary>
+    /// For each later visit that ran the methods left when testing stopped, in order: the methods it began, and whether
+    /// its testing also stopped early. For the screen's note.
+    /// </summary>
+    internal List<(AndroidInvestigationPasses Begun, bool Stopped)> LaterMethods { get; } = [];
+
     /// <summary>How many times this screen was investigated, including later visits.</summary>
     public int Visits { get; internal set; }
 
@@ -127,6 +133,23 @@ public sealed class AndroidScreenNode
     internal AndroidScrollAxis LayoutAxis { get; private set; }
 
     internal void LayoutMoves(AndroidScrollTarget target, AndroidScrollAxis axis) => (LayoutTarget, LayoutAxis) = (target, axis);
+
+    /// <summary>What mapping saw drawn over the screen's mapped container, by <see cref="AndroidScrollContainers.BranchesOver"/>.</summary>
+    internal IReadOnlySet<string> MappedOver { get; private set; } = new HashSet<string>();
+
+    internal void SawOver(IReadOnlySet<string> over) => MappedOver = MappedOver.Union(over).ToHashSet();
+
+    /// <summary>
+    /// Whether nothing is drawn over the container in the arrival that the screen as first seen, or mapping, did not show
+    /// there. A match with the container's area left out leaves out what is drawn over it too, so without this a drawer
+    /// or sheet that opened over the container in the same window, with the screen's own content still in the tree
+    /// behind it, would be taken for the screen with its content moved.
+    /// </summary>
+    internal bool NothingNewOver(AndroidScreenSignature arrival, AndroidScrollTarget target)
+    {
+        var known = AndroidScrollContainers.BranchesOver(Signature.Nodes, target);
+        return AndroidScrollContainers.BranchesOver(arrival.Nodes, target).All(branch => known.Contains(branch) || MappedOver.Contains(branch));
+    }
 
     /// <summary>True while the screen waits to be investigated again from the start.</summary>
     public bool Restarting { get; internal set; }
@@ -369,10 +392,12 @@ public sealed class AndroidNavigationGraph
         }
         // A screen whose list was mapped is the same screen scrolled to another place in its list, or with other items in
         // it: its shape with the list's nodes left out matches, and the list still shows an item mapping saw there whole,
-        // so another screen with a list of its own in the same window is not taken for it.
+        // so another screen with a list of its own in the same window is not taken for it, and nothing new is drawn over
+        // the list, so a drawer or sheet opened over it is not either.
         var listed = _screens.FirstOrDefault(screen => screen.ListShape is { } shape && screen.ListTarget is { } target &&
             screen.Signature.SameWindow(signature) && signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == shape &&
-            AndroidListWatch.Items(signature.Nodes, target).Any(item => !item.Cut && screen.ListItems.Contains(item.Key)));
+            AndroidListWatch.Items(signature.Nodes, target).Any(item => !item.Cut && screen.ListItems.Contains(item.Key)) &&
+            screen.NothingNewOver(signature, target));
         if (listed is not null)
         {
             listed.MatchedScrolled = true;
@@ -395,6 +420,7 @@ public sealed class AndroidNavigationGraph
         {
             screen.LayoutMoves(moves, map.Axis);
         }
+        screen.SawOver(map.Over);
     }
 
     /// <summary>
@@ -403,7 +429,8 @@ public sealed class AndroidNavigationGraph
     /// screen: moving such content can bring nodes into the tree or take them out, as views a panel uncovers or covers,
     /// so the shape changes. It is so when the arrival is in the same window parts, has the screen's shape with the nodes
     /// inside the container left out, and the container's items with words, paired with those of the screen as first
-    /// seen, moved together (see <see cref="AndroidScrollMovement.Split"/>). This is only a reason to move the content
+    /// seen, moved together (see <see cref="AndroidScrollMovement.Split"/>), with nothing new drawn over the container (see
+    /// <see cref="AndroidScreenNode.NothingNewOver"/>). This is only a reason to move the content
     /// back: the arrival is taken as the screen only when, after that, <see cref="Find"/> takes it so. Null when there is
     /// none.
     /// </summary>
@@ -411,7 +438,7 @@ public sealed class AndroidNavigationGraph
         _screens.FirstOrDefault(screen => screen.LayoutTarget is { } target && screen.Kind == AndroidScreenKind.Screen &&
             screen.Signature.SameWindow(signature) && screen.Signature.Nodes.Count > 0 &&
             signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == screen.Signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) &&
-            AndroidScrollMovement.Split(screen.Signature.Nodes, nodes, target) is { Moved.Count: > 0 });
+            AndroidScrollMovement.Split(screen.Signature.Nodes, nodes, target) is { Moved.Count: > 0 } && screen.NothingNewOver(signature, target));
 
     /// <summary>
     /// Adds the list items with words that testing saw whole in a screen's mapped list, in trees it judged to be that
@@ -430,12 +457,13 @@ public sealed class AndroidNavigationGraph
     /// <summary>
     /// A known screen with a mapped list that this arrival has the shape of, with the list's nodes and its moving areas
     /// left out, in the same window parts, though <see cref="Find"/> did not take it as that screen: no item mapping or
-    /// testing saw whole there is in view. It may be that screen with its list scrolled to items not seen before, or
-    /// another screen with a list of its own; null when there is none.
+    /// testing saw whole there is in view, and nothing new is drawn over the list. It may be that screen with its list
+    /// scrolled to items not seen before, or another screen with a list of its own; null when there is none.
     /// </summary>
     internal AndroidScreenNode? ScrolledLike(AndroidScreenSignature signature) =>
         _screens.FirstOrDefault(screen => screen.ListShape is { } shape && screen.ListTarget is { } target &&
-            screen.Signature.SameWindow(signature) && signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == shape);
+            screen.Signature.SameWindow(signature) && signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == shape &&
+            screen.NothingNewOver(signature, target));
 
     private static AndroidScreenNode Seen(AndroidScreenNode screen, AndroidScreenSignature signature)
     {
@@ -563,6 +591,7 @@ public sealed class AndroidNavigationGraph
         screen.Restarting = true;
         screen.Pending = new HashSet<int>();
         screen.PendingPasses = AndroidInvestigationPasses.None;
+        screen.LaterMethods.Clear();
         screen.Progress = AndroidScreenProgress.NotInvestigated;
         return true;
     }

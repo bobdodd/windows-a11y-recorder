@@ -442,16 +442,23 @@ public sealed partial class AndroidInteractionExploration
         var left = unroutable || methodsStalled ? AndroidInvestigationPasses.None : report.PassesLeft;
         var stoppedNote = !finished && !navigated ? token.IsCancellationRequested ? "testing was stopped manually; see its section" :
             "testing stopped early; see its section" : null;
+        if (methods)
+        {
+            screen.LaterMethods.Add((report.PassesBegun & later, stoppedNote is not null));
+        }
+        // Every later visit that began a method is named, with what it began, so the note does not speak only of the last.
+        var history = LaterHistory(screen.LaterMethods);
+        var ran = history is null ? "" : $"the methods that had not begun then ran on " +
+            $"{(screen.LaterMethods.Count(entry => entry.Begun != AndroidInvestigationPasses.None) == 1 ? "a later visit" : "later visits")}: {history}";
         var methodsNote = left != AndroidInvestigationPasses.None ?
-                $"testing stopped early{(methods ? " again on a later visit" : "")}; see its section; the methods that had not begun, " +
-                    $"{PassWords(left)}, continue on a later visit once the screen is found again" :
+                $"testing stopped early; see its section; {(methods && history is not null ? ran + "; " : "")}the methods that had not " +
+                    $"begun, {PassWords(left)}, continue on a later visit once the screen is found again" :
             !methods && unroutable && report.PassesLeft != AndroidInvestigationPasses.None ?
                 $"testing stopped early; see its section; it appeared without input, so no route leads back to it for the methods " +
                     $"that had not begun, {PassWords(report.PassesLeft)}" :
-            methodsStalled ? $"testing stopped early; see its section; a later visit to run the methods left then, {PassWords(later)}, " +
-                "began none of them, so they were not run" :
-            methods ? $"testing stopped early; see its section; the methods that had not begun then, {PassWords(later)}, ran on a " +
-                "later visit" + (stoppedNote is null ? "" : ", which also stopped early") :
+            methodsStalled ? $"testing stopped early; see its section; {(history is null ? "" : ran + "; ")}a later visit to run the " +
+                $"methods left then, {PassWords(later)}, began none of them, so they were not run" :
+            methods ? $"testing stopped early; see its section; {ran}" :
             null;
         graph.Finish(screen, partly: methods || !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
             passes: left,
@@ -563,6 +570,20 @@ public sealed partial class AndroidInteractionExploration
     };
 
     /// <summary>
+    /// The later visits that began methods left when testing stopped, in words, such as "keyboard Tab on the first later
+    /// visit, which also stopped early; direct touch on the second later visit". Null when none began any.
+    /// </summary>
+    internal static string? LaterHistory(IReadOnlyList<(AndroidInvestigationPasses Begun, bool Stopped)> visits)
+    {
+        string[] ordinals = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+        var parts = visits.Select((entry, at) => (entry, at)).Where(pair => pair.entry.Begun != AndroidInvestigationPasses.None)
+            .Select(pair => $"{PassWords(pair.entry.Begun)} on " +
+                (pair.at < ordinals.Length ? $"the {ordinals[pair.at]} later visit" : $"later visit {pair.at + 1}") +
+                (pair.entry.Stopped ? ", which also stopped early" : "")).ToArray();
+        return parts.Length == 0 ? null : string.Join("; ", parts);
+    }
+
+    /// <summary>
     /// Adds a later visit's results to the first visit's, for the methods the later visit ran: its taps, or the methods
     /// that had not begun when the first visit's testing stopped. Only those methods' results change; the pass summaries
     /// say which visit ran what.
@@ -627,10 +648,14 @@ public sealed partial class AndroidInteractionExploration
                 TapPictures = [.. finding.TapPictures, .. again.TapPictures]
             } : finding;
         }).ToArray();
+        // A method's summary gains the later visit's only when that visit began it; otherwise the later visit has nothing
+        // to add, and its "Not run." would repeat in the line each time another later visit is merged.
+        var begun = later.PassesBegun & ran;
         var merged = first with
         {
             Status = $"{first.Status} Later visit: {later.Status}",
-            DirectTouch = $"{first.DirectTouch} Later visit: {later.DirectTouch}",
+            DirectTouch = begun.HasFlag(AndroidInvestigationPasses.DirectTouch) ? $"{first.DirectTouch} Later visit: {later.DirectTouch}" :
+                first.DirectTouch,
             Findings = findings,
             Restoration = later.Restoration ?? first.Restoration
         };
@@ -641,9 +666,9 @@ public sealed partial class AndroidInteractionExploration
         // A later visit that ran methods other than direct touch also adds what those methods reached and saw.
         return merged with
         {
-            TalkBack = ran.HasFlag(AndroidInvestigationPasses.ExploreByTouch) ? $"{first.TalkBack} Later visit: {later.TalkBack}" : first.TalkBack,
-            Swipe = ran.HasFlag(AndroidInvestigationPasses.Swipe) ? $"{first.Swipe} Later visit: {later.Swipe}" : first.Swipe,
-            Tab = ran.HasFlag(AndroidInvestigationPasses.Tab) ? $"{first.Tab} Later visit: {later.Tab}" : first.Tab,
+            TalkBack = begun.HasFlag(AndroidInvestigationPasses.ExploreByTouch) ? $"{first.TalkBack} Later visit: {later.TalkBack}" : first.TalkBack,
+            Swipe = begun.HasFlag(AndroidInvestigationPasses.Swipe) ? $"{first.Swipe} Later visit: {later.Swipe}" : first.Swipe,
+            Tab = begun.HasFlag(AndroidInvestigationPasses.Tab) ? $"{first.Tab} Later visit: {later.Tab}" : first.Tab,
             HiddenStops = [.. first.HiddenStops, .. later.HiddenStops.Select(line => "Later visit. " + line)],
             BehindPanel = [.. first.BehindPanel, .. later.BehindPanel.Select(line => "Later visit. " + line)],
             BehindMethods = first.BehindMethods.Union(later.BehindMethods).ToArray(),
@@ -1229,7 +1254,9 @@ public sealed partial class AndroidInteractionExploration
             // The same window with other content: a panel over the screen, another tab beside it, or a screen of its own.
             var inWindow = after.PackageName == package && after.App.Window.Id == before.App.Window.Id &&
                 after.App.Window.DisplayId == before.App.Window.DisplayId;
-            var arrival = inWindow ? AndroidInWindow.Classify(before, after, control) : null;
+            // The events since the tap say whether the app reported a window state change in its own window.
+            var arrival = inWindow ? AndroidInWindow.Classify(before, after, control,
+                AndroidInWindow.StateChange(before, owner._signals.After(before.Cursor).Events.OfType<AndroidAccessibilityEvent>())) : null;
             if (found && arrival is not null)
             {
                 graph.InWindow(to, screen, arrival);

@@ -172,6 +172,9 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// running when testing stopped is not among them.
     /// </summary>
     public AndroidInvestigationPasses PassesLeft { get; init; }
+
+    /// <summary>The methods this visit began, whether or not they finished.</summary>
+    public AndroidInvestigationPasses PassesBegun { get; init; }
 }
 
 public sealed partial class AndroidInteractionExploration
@@ -1355,7 +1358,8 @@ public sealed partial class AndroidInteractionExploration
             HiddenStops = hidden.ToArray(),
             BehindPanel = guardedViewport?.Behind.ToArray() ?? [],
             BehindMethods = guardedViewport?.BehindMethods.ToArray() ?? [],
-            PassesLeft = passesLeft
+            PassesLeft = passesLeft,
+            PassesBegun = begun
         };
     }
 
@@ -1391,7 +1395,8 @@ public sealed partial class AndroidInteractionExploration
     /// a tab: the tree's shape changed outside the moving areas. Not when a tapped node declares that it expands or
     /// collapses content in place, nor when the tree only grew, keeping every node it had and adding more, as content
     /// that grows in place does unless the new nodes form a panel. When the shape is unchanged but the picture changed
-    /// beyond the target, the tree is read again once the picture has had time to settle.
+    /// beyond the target, the tree is read again once the picture has had time to settle. The events Android sent since
+    /// the tap say whether the app reported a window state change in its own window, a sign of a panel.
     /// </summary>
     private async Task<bool> InWindowChangeAsync(InvestigationViewport viewport, AndroidInteractionSnapshot before,
         AndroidInteractionSnapshot after, AndroidNodeBounds box, IReadOnlyList<Finding> targets, AndroidLiveTreeItems original,
@@ -1412,7 +1417,8 @@ public sealed partial class AndroidInteractionExploration
                 (after, changed) = (later, AndroidInWindow.Changed(before, later, viewport.WatchedAreas));
             }
         }
-        return changed && (AndroidInWindow.Classify(before, after, controls[0]).Relation != AndroidScreenRelation.None ||
+        var stateChange = AndroidInWindow.StateChange(before, _signals.After(before.Cursor).Events.OfType<AndroidAccessibilityEvent>());
+        return changed && (AndroidInWindow.Classify(before, after, controls[0], stateChange).Relation != AndroidScreenRelation.None ||
             !AndroidInWindow.Grew(before, after, viewport.WatchedAreas));
     }
 

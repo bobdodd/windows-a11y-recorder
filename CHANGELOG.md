@@ -8,6 +8,20 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a drawer opened in the app's own window
+
+- A new node that offers Android's dismiss action is a panel, as one
+  with the dismissable flag is.
+- When the app reports a window state change in its own window after a
+  tap, a new branch drawn over content that stayed in the tree is a
+  panel, as a navigation drawer is, whatever its width.
+- A screen matched with its list or moving content left out is not
+  matched when something new is drawn over that content, unless the
+  screen or its mapping showed it there.
+- A later visit adds its line to a method's summary only when it began
+  that method, and the screen's note names every later visit and what
+  it ran.
+
 ### Stage 3: the methods left after a stop
 
 - When testing of a screen stops because the screen seemed to change,

@@ -3084,6 +3084,89 @@ this way since the scope checks were added (**checked** from the code).
   route ignoring pending methods, the placeholder kept, the later
   visit's tree match kept, and Tab results not added.
 
+### As built: slice 23, a drawer opened in the app's own window (2026-12-10)
+
+Slice 23 fixes four of the six issues found in run 125646 on the real
+transit app, with slice 22 in place. A tap on the main menu button
+opened a navigation drawer in the app's own window. The explorer took
+it for Screen 1 and could not return to Screen 1 from it.
+
+- **Issue 1 (old): the drawer was not recognized as a panel.** The
+  drawer made three declarations, and the recorder used none of them
+  (**observed** from the trees and events). It offered Android's
+  dismiss action (1048576) without the dismissable flag, and only the
+  flag was read. It was 924 of 1080 pixels wide, about 86%: over the
+  80% limit for a panel by size and under the 90% limit for a layer
+  that covers the screen. The app sent a window state change in its
+  own window (event 280), which only the stop guard read.
+- **Fix 1.** A new node that offers the dismiss action is a panel, as
+  one with the flag is. When the app reports a window state change in
+  its own window after the tap (`AndroidInWindow.StateChange`), a new
+  branch drawn over content that stayed in the tree is a panel: a new
+  visible node whose parent was there before, over a sibling that was
+  there before, is still visible and is drawn before it. A state change
+  that says a pane closed, or that comes from a pane already in the tree
+  without saying it appeared, as Android sends for any state change of a
+  view with a pane title, is not counted. Both the tap during testing and
+  the explorer's return use it.
+- **Issue 2 (old): the drawer screen was taken as Screen 1.** Screen 1
+  had a scroll view over the whole window whose content moves by its
+  layout. Matching leaves the container's area out of the shape, so it
+  also left out the drawer drawn over it, and the match by moved content
+  took the drawer screen for Screen 1 (**observed** from the markers and
+  **checked** from the code).
+- **Fix 2.** Before the match by a mapped list, the "like it" match
+  for a list, or the match by content moved by its layout takes an
+  arrival as a screen, nothing may be drawn over the container that the
+  screen as first seen, or mapping, did not show there
+  (`AndroidScreenNode.NothingNewOver`). A branch is a sibling of the
+  container or of one of its ancestors, drawn after it and overlapping
+  it, keyed by class and view id. Mapping keeps what it saw drawn over
+  the container (`AndroidScreenMap.Over`), so a button that appears only
+  once the list is scrolled, such as "back to top", does not rule out
+  the screen. Tree ancestry alone was not used: content behind a moving
+  panel is drawn before it and can be covered or uncovered, and is
+  still left out by area.
+- **Issue 5 (new, slice 22): repeated "Not run. Later visit:" lines.**
+  Merging a later visit appended its line for every method, even one it
+  did not begin, so chained visits gave "Not run. Later visit: Not run.
+  Later visit: 1 completed taps" (**observed** in the report).
+- **Fix 5.** A later visit's line is added to a method's summary only
+  when that visit began the method
+  (`AndroidInvestigationReport.PassesBegun`).
+- **Issue 6 (new, slice 22): the note named only the last later
+  visit's methods.** **Observed** in the report.
+- **Fix 6.** The screen keeps, for each later visit in order, the
+  methods it began and whether it also stopped early
+  (`AndroidScreenNode.LaterMethods`). The note lists each, as "keyboard
+  Tab on the first later visit, which also stopped early; direct touch
+  on the second later visit".
+- **Not fixed (not requested).** Issue 3, the 11 move-back inputs sent
+  with the drawer open, followed from issue 2. Issue 4, the marker that
+  calls a top edge at y 0 clipped, is old.
+- **Limits.** A drawer that makes none of the three declarations, with
+  no darkening of the picture, is still not a panel. A drawer opened in
+  the same window but not drawn over a node that stayed, as one that
+  replaces the content, is classified as before. A method summary still
+  reads "Not run. Later visit: ..." when the first visit did not run it
+  and a later one did; that is accurate for each visit. Not yet tested
+  on a phone.
+- **Tests.** Synthetic trees check that a new branch that offers only
+  the dismiss action is a panel; that a branch over 86% of the width
+  drawn over a full-window list that stayed is a panel only with the
+  app's state change; that a state change from another window, another
+  app, a closing pane or a pane already there is not counted; that a
+  new node beside the content, or one drawn under it, is not a panel;
+  that a branch drawn newly over a mapped list or over content moved by
+  its layout rules out the screen, unless the screen as first seen or
+  mapping showed it; and that a screen tested over two later visits
+  names each in its note and adds each method's line once. The 13
+  mutations each fail a test: no dismiss action, no state change needed,
+  no overlap, no drawing order, closing panes counted, other windows
+  counted, each of the three matches without the check, mapping's
+  branches not kept, the branch drawing order ignored, merging without
+  the begun check, and the visit history not kept.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did
