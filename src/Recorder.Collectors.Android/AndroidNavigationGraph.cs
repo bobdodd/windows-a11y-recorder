@@ -113,6 +113,15 @@ public sealed class AndroidScreenNode
     /// <summary>How many times the screen was investigated again from the start after a window interrupted it.</summary>
     public int Restarts { get; internal set; }
 
+    /// <summary>
+    /// The container whose mapping step was taken as a change of layout, as a panel that slides, as first seen, and the
+    /// way it moves; null when mapping saw none.
+    /// </summary>
+    internal AndroidScrollTarget? LayoutTarget { get; private set; }
+    internal AndroidScrollAxis LayoutAxis { get; private set; }
+
+    internal void LayoutMoves(AndroidScrollTarget target, AndroidScrollAxis axis) => (LayoutTarget, LayoutAxis) = (target, axis);
+
     /// <summary>True while the screen waits to be investigated again from the start.</summary>
     public bool Restarting { get; internal set; }
 
@@ -375,7 +384,27 @@ public sealed class AndroidNavigationGraph
         {
             screen.Listed(target, map.MappedItems);
         }
+        if (map.LayoutTarget is { } moves)
+        {
+            screen.LayoutMoves(moves, map.Axis);
+        }
     }
+
+    /// <summary>
+    /// A known screen whose mapping took a step of its container as a change of layout, as a panel that slides, that this
+    /// arrival may be with the container's content left elsewhere, though <see cref="Find"/> did not take it as that
+    /// screen: moving such content can bring nodes into the tree or take them out, as views a panel uncovers or covers,
+    /// so the shape changes. It is so when the arrival is in the same window parts, has the screen's shape with the nodes
+    /// inside the container left out, and the container's items with words, paired with those of the screen as first
+    /// seen, moved together (see <see cref="AndroidScrollMovement.Split"/>). This is only a reason to move the content
+    /// back: the arrival is taken as the screen only when, after that, <see cref="Find"/> takes it so. Null when there is
+    /// none.
+    /// </summary>
+    internal AndroidScreenNode? MovedLike(AndroidScreenSignature signature, IReadOnlyList<AndroidTreeNode> nodes) =>
+        _screens.FirstOrDefault(screen => screen.LayoutTarget is { } target && screen.Kind == AndroidScreenKind.Screen &&
+            screen.Signature.SameWindow(signature) && screen.Signature.Nodes.Count > 0 &&
+            signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == screen.Signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) &&
+            AndroidScrollMovement.Split(screen.Signature.Nodes, nodes, target) is { Moved.Count: > 0 });
 
     /// <summary>
     /// Adds the list items with words that testing saw whole in a screen's mapped list, in trees it judged to be that

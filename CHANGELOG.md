@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a screen with its panel left elsewhere
+
+- After testing, when the app is on a screen with the shape of a known
+  screen but for a container whose content mapping found changes the
+  layout, such as a panel left closed, the content is moved back as
+  mapping does and the screen found again without asking the tester.
+  The tester is asked only when that does not find a known screen.
+
 ### Stage 3: a panel over a map: first step, drag starts and naming what moved
 
 - Mapping's first step is judged for a change of layout when no event

@@ -180,6 +180,12 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     /// <summary>When the screen as first seen was not reached after a change of layout, why the return ended, in words.</summary>
     public string? RestoreEnded { get; init; }
 
+    /// <summary>
+    /// The container whose step was taken as a change of layout, as first seen, for knowing the screen again with its
+    /// content left elsewhere; null when no step was.
+    /// </summary>
+    internal AndroidScrollTarget? LayoutTarget { get; init; }
+
     /// <summary>The purpose of the inputs that return the screen to how it was first seen after a change of layout.</summary>
     internal const string RestorePurpose = "back to the screen as first seen";
 
@@ -800,7 +806,7 @@ public sealed partial class AndroidInteractionExploration
                 Others = containers.Count - 1, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked, cameRoundByPositions) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
-                LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded,
+                LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded, LayoutTarget = layoutStep is null ? null : main.Target,
                 Loaded = loaded is null ? null : new(loaded.Segments, loadedReached, loaded.Measured || watch.HasWords),
                 Pieces = layoutStep is null ? pieces : [],
                 Stitch = layoutStep is null && pieces.Count > 1 ? AndroidScreenStitch.Build(pieces, main.Axis) : null
@@ -1446,14 +1452,24 @@ public sealed partial class AndroidInteractionExploration
     /// layout seen already during the return, which is no progress. Returns the screen, whether it was brought back, and
     /// why the return ended when it was not.
     /// </summary>
-    private async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended)> RestoreAsync(AndroidInteractionSnapshot first,
+    private Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended)> RestoreAsync(AndroidInteractionSnapshot first,
         AndroidInteractionSnapshot current, AndroidScrollTarget target, bool forward, AndroidScrollAxis axis, List<AndroidMapStep> steps,
-        CancellationToken token)
+        CancellationToken token) =>
+        RestoreAsync(first.App.Items!.Nodes, Picture(first, Retarget(first, target) ?? target), first, current, target, forward, axis, steps,
+            token);
+
+    /// <summary>
+    /// <see cref="RestoreAsync(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidScrollTarget, bool, AndroidScrollAxis, List{AndroidMapStep}, CancellationToken)"/>
+    /// from the first-seen tree's nodes and, where known, its picture of the container, with each check against
+    /// <paramref name="scope"/>: the same window, and no physical input since.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended)> RestoreAsync(IReadOnlyList<AndroidTreeNode> firstNodes,
+        AndroidLivePreviewFrame? firstPicture, AndroidInteractionSnapshot first, AndroidInteractionSnapshot current, AndroidScrollTarget target,
+        bool forward, AndroidScrollAxis axis, List<AndroidMapStep> steps, CancellationToken token)
     {
         const string purpose = AndroidScreenMap.RestorePurpose;
-        var firstNodes = first.App.Items!.Nodes;
-        var firstTarget = Retarget(first, target) ?? target;
-        var firstPicture = Picture(first, firstTarget);
+        var firstTarget = AndroidScrollContainers.Locate(firstNodes, target, exactBounds: false) is { } firstNode ?
+            AndroidScrollContainers.TargetOf(firstNodes, firstNode.Index) : target;
         var hasWords = AndroidScrollMovement.Words(firstNodes, firstTarget).Count > 0;
         var seen = new HashSet<string> { Layout(current, target) };
         _layoutCheck = false;
@@ -1510,6 +1526,44 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         return (current, false, $"steps both ways were tried, and {ended}");
+    }
+
+    /// <summary>
+    /// Outside mapping, on a screen known to change its layout, with the content of its container moved from where it was
+    /// when the screen was first seen: brings it back as mapping does after a change of layout (see <see cref="RestoreAsync(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidScrollTarget, bool, AndroidScrollAxis, List{AndroidMapStep}, CancellationToken)"/>),
+    /// first the way that moves the content back, then the other. Each check is against the screen as read now. Returns
+    /// the screen as left, settled, whether the first-seen items are back where they were, why the return ended when
+    /// they are not, and how many inputs were sent.
+    /// </summary>
+    internal async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int Inputs)> RestoreLayoutAsync(
+        AndroidInteractionSnapshot current, IReadOnlyList<AndroidTreeNode> firstNodes, AndroidScrollTarget target, AndroidScrollAxis axis,
+        CancellationToken token)
+    {
+        if (_scroll is null || current.App.Items is not { } items || Retarget(current, target) is not { } located)
+        {
+            return (current, false, "the container was not found in the Android tree", 0);
+        }
+        var shift = AndroidScrollMovement.Compare(firstNodes, items.Nodes, located) is var movement && axis == AndroidScrollAxis.Horizontal ?
+            movement.ShiftX : movement.ShiftY;
+        var steps = new List<AndroidMapStep>();
+        (_dragsOff, _parts, _setupStep) = (null, null, null);
+        try
+        {
+            // Content further down or right than first seen was moved there by a step back, so the way back is forward;
+            // RestoreAsync takes the way the content was moved and tries the opposite way first.
+            var (left, restored, ended) = await RestoreAsync(firstNodes, null, current, current, located, forward: shift < 0, axis, steps, token)
+                .ConfigureAwait(false);
+            await _motionSettle(token).ConfigureAwait(false);
+            return (Capture() ?? left, restored, ended, steps.Count);
+        }
+        catch (MapStop stop)
+        {
+            return (Capture() ?? current, false, stop.Detail ?? stop.End.ToString(), steps.Count);
+        }
+        finally
+        {
+            _layoutCheck = true;
+        }
     }
 
     /// <summary>The container's layout, for telling one already seen: its bounds and the place and words of what is in it.</summary>

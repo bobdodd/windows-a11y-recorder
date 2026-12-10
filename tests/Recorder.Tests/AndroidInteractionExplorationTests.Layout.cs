@@ -208,11 +208,107 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
-    public async Task TheTesterAskedToReturnHomeIsToldWhichContentMovedSinceHomeWasFirstSeenAndWhere()
+    public async Task APanelLeftElsewhereByTestingIsMovedBackAndTheScreenFoundAgainWithoutTheTester()
     {
         // Testing input slides the panel closed, which changes the tree's shape, so the app is on a screen not found
-        // before; the request to the tester says what moved, from the trees, so the tester knows what to move back.
+        // before. Mapping found the panel's steps change the layout, so the recorder moves it back, as mapping does.
         var panel = new SlidingPanel();
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () => panel.Slide(SlidingPanel.Closed));
+
+        Assert.Empty(asked);
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Contains(markers, marker => marker.Contains("the app is on a screen with the shape of Screen 1 but for its container, " +
+            "whose content moved since Screen 1 was first seen (the content of the FrameLayout (view id panel) holding \"Nearby stops\" " +
+            "is 150 pixels further down", StringComparison.Ordinal) && marker.Contains("moving it back as mapping does; this input is setup",
+            StringComparison.Ordinal));
+        Assert.Contains(markers, marker => marker.Contains("the move back ended after", StringComparison.Ordinal) &&
+            marker.EndsWith("The app is on Screen 1.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task APanelThatDragsDoNotMoveIsMovedBackByAStepTheWayBackFirst()
+    {
+        // With no drag moving the panel, the move back steps by scroll actions; the content is further down than first
+        // seen, so the first step is forward, which brings it back.
+        var panel = new SlidingPanel { DragsMoveNothing = true };
+        var before = 0;
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () =>
+        {
+            panel.Slide(SlidingPanel.Closed);
+            before = panel.Inputs.Count;
+        });
+
+        Assert.Empty(asked);
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Equal("scroll Forward", panel.Inputs.Skip(before).First(input => input.StartsWith("scroll", StringComparison.Ordinal)));
+        Assert.Contains(markers, marker => marker.Contains("the move back ended after", StringComparison.Ordinal) &&
+            marker.EndsWith("The app is on Screen 1.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AScreenWhoseContainerItemsAreNotTheKnownScreensIsNotMovedBackAndTheTesterIsAsked()
+    {
+        // The panel's items are not those of the screen as first seen, so nothing says it is that screen moved.
+        var panel = new SlidingPanel();
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () =>
+        {
+            panel.Heading = "Other stops";
+            panel.Slide(SlidingPanel.Closed);
+        });
+
+        Assert.Single(asked);
+        Assert.DoesNotContain(markers, marker => marker.Contains("moving it back as mapping does", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AScreenChangedOutsideItsContainerIsNotMovedBackAndTheTesterIsAsked()
+    {
+        // Something outside the panel changed too, so the screen does not have the known screen's shape but for its
+        // container, and moving the panel back would not bring that screen back.
+        var panel = new SlidingPanel();
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () =>
+        {
+            panel.Banner = "Service alert";
+            panel.Slide(SlidingPanel.Closed);
+        });
+
+        Assert.Single(asked);
+        Assert.DoesNotContain(markers, marker => marker.Contains("moving it back as mapping does", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheTesterAskedToReturnHomeIsToldWhichContentMovedSinceHomeWasFirstSeenAndWhere()
+    {
+        // The panel is left closed and cannot be moved now, so the move back fails, and the request to the tester says what
+        // moved, from the trees, so the tester knows what to move back.
+        var panel = new SlidingPanel();
+
+        var (asked, markers) = await ExploreSlidAsync(panel, () =>
+        {
+            panel.Slide(SlidingPanel.Closed);
+            panel.Locked = true;
+        });
+
+        // One move back per placement: it failed, so the tester is asked rather than the move tried again.
+        Assert.Single(markers, marker => marker.Contains("moving it back as mapping does", StringComparison.Ordinal));
+        var message = Assert.Single(asked);
+        Assert.Contains("a screen not found before", message);
+        Assert.Contains("Compared with Screen 1 as first seen, the content of the FrameLayout (view id panel) holding \"Nearby stops\" " +
+            "is 150 pixels further down: \"Nearby stops\" had its top at y 250 and now has it at y 400 (observation from the trees). " +
+            "Please move that content back to where it was, or go to", message);
+        Assert.DoesNotContain("\u2014", message);
+    }
+
+    /// <summary>
+    /// Explores the panel's screen, with <paramref name="slide"/> run at the first Tab of testing; the tester's requests
+    /// are answered with Stop. Returns the requests and the markers.
+    /// </summary>
+    private static async Task<(List<string> Asked, IReadOnlyList<string> Markers)> ExploreSlidAsync(SlidingPanel panel, Action slide)
+    {
         var service = panel.Build();
         var tabs = 0;
         var modes = new ModeRig
@@ -221,7 +317,7 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 if (++tabs == 1)
                 {
-                    panel.Slide(SlidingPanel.Closed);
+                    slide();
                 }
             }
         };
@@ -229,27 +325,20 @@ public sealed partial class AndroidInteractionExplorationTests
             kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
             settleMotion: _ => Task.CompletedTask);
         var asked = new List<string>();
-
         await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
-                var heading = snapshot.App.Items!.Nodes.Single(node => node.Text == "Nearby stops");
-                return Task.FromResult(new AndroidScreenDiscovery([Proposal("Nearby stops", heading.Bounds)],
+                var heading = snapshot.App.Items!.Nodes.First(node => node.Heading);
+                return Task.FromResult(new AndroidScreenDiscovery([Proposal(heading.Text!, heading.Bounds)],
                     new("Fixture tree", [Match(heading)]), null));
             },
             (snapshot, _, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree",
-                [Match(snapshot.App.Items!.Nodes.Single(node => node.Text == "Nearby stops"))])),
+                [Match(snapshot.App.Items!.Nodes.First(node => node.Heading && node.Parent == 3))])),
             (message, _) =>
             {
                 asked.Add(message);
                 return Task.FromResult(false);
             }, panel.Rig.Marker, null, TestContext.Current.CancellationToken);
-
-        var message = Assert.Single(asked);
-        Assert.Contains("a screen not found before", message);
-        Assert.Contains("Compared with Screen 1 as first seen, the content of the FrameLayout (view id panel) holding \"Nearby stops\" " +
-            "is 150 pixels further down: \"Nearby stops\" had its top at y 250 and now has it at y 400 (observation from the trees). " +
-            "Please move that content back to where it was, or go to", message);
-        Assert.DoesNotContain("\u2014", message);
+        return (asked, panel.Rig.Markers);
     }
 
     /// <summary>
@@ -302,6 +391,15 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, no drag moves the panel, wherever it starts.</summary>
         internal bool DragsMoveNothing { get; init; }
 
+        /// <summary>When true, the panel cannot be moved: scroll actions are refused and drags move nothing.</summary>
+        internal bool Locked { get; set; }
+
+        /// <summary>The panel's heading.</summary>
+        internal string Heading { get; set; } = "Nearby stops";
+
+        /// <summary>When set, a button with these words shown over the map, outside the panel.</summary>
+        internal string? Banner { get; set; }
+
         /// <summary>Where each drag began, and where the panel's top was then.</summary>
         internal readonly List<(int Y, int Top)> Starts = [];
 
@@ -342,6 +440,10 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             token.ThrowIfCancellationRequested();
             Inputs.Add($"scroll {action}");
+            if (Locked)
+            {
+                return Reply("refused");
+            }
             var to = action == AndroidScrollAction.Forward
                 ? Top == Closed ? Skips ? Full : Half : Top == Half ? Full : Top
                 : Top == Full ? Skips ? Closed : Half : Top == Half ? Closed : Top;
@@ -364,7 +466,7 @@ public sealed partial class AndroidInteractionExplorationTests
             Drags.Add((from, to));
             Starts.Add((from.Y, Top));
             Inputs.Add($"drag from {from.X},{from.Y} {(to.Y > from.Y ? "down" : "up")}");
-            if (DragsMoveNothing || (WholeWindow && from.Y < Top))
+            if (DragsMoveNothing || Locked || (WholeWindow && from.Y < Top))
             {
                 // A finger on the map moves the map, not the panel.
                 return Reply("dispatched");
@@ -419,8 +521,12 @@ public sealed partial class AndroidInteractionExplorationTests
                     Parent = WholeWindow ? 3 : 0, ContentDescription = "Map", ClassName = "android.view.View", Clickable = WholeWindow
                 },
                 PanelNode(),
-                Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with { Parent = 3, Text = "Nearby stops", Heading = true },
+                Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with { Parent = 3, Text = Heading, Heading = true },
             };
+            if (Banner is not null)
+            {
+                nodes.Add(Node(nodes.Count, new(200, 70, 290, 110)) with { Parent = 0, Text = Banner, Clickable = true });
+            }
             var picture = Paint(new(0, 60, 300, Bottom), 200, 220, 200);
             Colour(picture, new(0, Top, 300, Bottom), 250, 250, 250);
             Colour(picture, new(0, Top, 300, Math.Min(Bottom, Top + 4)), 0, 0, 0);

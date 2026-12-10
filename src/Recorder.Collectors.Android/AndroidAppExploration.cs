@@ -605,6 +605,25 @@ public sealed partial class AndroidInteractionExploration
             return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
                 .ConfigureAwait(false);
         }
+        if (!scrolled && here is not null && at is null && here.PackageName == package && here.App.Items is { } items &&
+            graph.MovedLike(Sign(here, package), items.Nodes) is { LayoutTarget: { } target } moved)
+        {
+            // The app may be on a screen whose mapping found its layout changes, as a panel that slides, with the content
+            // left elsewhere. It is moved back once, as mapping does, and the phone placed again; the tester is asked only
+            // when that does not find a known screen.
+            var what = AndroidScrollMovement.Described(moved.Signature.Nodes, items.Nodes) is { } words ? $" ({words})" : "";
+            marker($"Recorder app exploration {tag}: the app is on a screen with the shape of {moved.Name} but for its container, " +
+                $"whose content moved since {moved.Name} was first seen{what}; moving it back as mapping does; this input is setup, " +
+                "not test evidence.");
+            progress?.Report($"Moving content back to find {moved.Name} again.");
+            var (_, restored, ended, inputs) = await RestoreLayoutAsync(here, moved.Signature.Nodes, target, moved.LayoutAxis, token)
+                .ConfigureAwait(false);
+            var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+            marker($"Recorder app exploration {tag}: the move back ended after {(inputs == 1 ? "1 input" : $"{inputs} inputs")}" +
+                (restored ? "" : ended is null ? "" : $", as {ended}") + $". {Where(back, found, package, labels: false, graph)}");
+            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
+                .ConfigureAwait(false);
+        }
         return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
     }
 

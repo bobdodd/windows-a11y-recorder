@@ -2726,7 +2726,7 @@ and 16 (**checked** from the code). Android sent no scroll event in the
 whole recording, and mapping ended at step 1 as a change of layout
 (**observed** from the recording). The sixth issue, a screen whose
 panel was left in another place taken as a screen not found before, is
-slice 18.
+fixed in slice 18.
 
 - **Issue 1: the first step was not judged for a change of layout**
   (`AndroidScreenMapping.LayoutChange`). No event had come before
@@ -2794,6 +2794,57 @@ slice 18.
   that moved nothing is not repeated from the same place, the stop
   line naming the moved content, and the request to the tester.
   Mutations of each rule fail a test.
+
+### As built: slice 18, a screen with its panel left elsewhere (2026-12-09)
+
+Slice 18 fixes the sixth issue found in run 195745. The issue is older
+than slices 15 to 17 (**checked** from the code): placing the phone
+after testing has only ever matched a known screen by its shape, and
+scrolled back only a list showing items not seen before.
+
+- **Issue 5: a screen whose panel was left in another place was taken
+  as a screen not found before** (`AndroidAppExploration.PlaceAsync`).
+  Testing input left the panel in another position, and the panel's
+  positions change the tree's shape: closed, a frame and a list drop
+  out of the tree; fully open, two floating buttons do (**observed**
+  from the recording). The screen was not found, and the tester was
+  asked to return to Screen 1 (**observed**). Mapping now notes, for a
+  screen whose mapping found a change of layout, the container whose
+  steps changed it and the axis (`AndroidScreenMap.LayoutTarget`,
+  `AndroidScreenNode.LayoutMoves`). When the phone is on a screen not
+  found before, in the app, in that screen's window, with that screen's
+  shape when the container and its moving areas are left out, and with
+  items of the container as first seen now in other places
+  (`AndroidNavigationGraph.MovedLike`), the recorder says so and moves
+  the content back as mapping does after a change of layout
+  (`AndroidScreenMapping.RestoreLayoutAsync`): measured drags by the
+  distance left first, then steps the way back, then the other way,
+  each judged against the screen as first seen. The phone is then
+  placed again. A known screen found there is where exploration goes
+  on, without the tester; otherwise the tester is asked as in slice 17.
+  The inputs are marked as setup, not test evidence.
+- **Limits.** Only screens whose mapping saw a change of layout are
+  moved back; a panel that mapping never moved is not known to move.
+  The shape check leaves the whole container out, so a container that
+  fills the window, as in run 195745, leaves little outside it to
+  compare; the match is only a reason to move the content back, and
+  whether the app is on the known screen is decided by the normal match
+  afterwards. The move back is tried once for each placement, a
+  no-progress guard: when it fails, the tester is asked. Not yet tested
+  on a phone.
+- **Tests.** The panel fake gains a lock, which refuses scroll actions
+  and makes drags move nothing, a heading that can change and a button
+  that can appear over the map. Tests check that a panel left closed by
+  testing is moved back and the screen found again without the tester,
+  that with drags moving nothing the first step is the way back, that a
+  screen whose panel items are not those first seen, or which changed
+  outside the panel, is not moved back and the tester is asked, and
+  that a locked panel is moved back once and the tester then asked with
+  slice 17's words. That last test was a slice 17 test, changed on
+  purpose: with slice 18 an unlocked panel is moved back before the
+  tester is asked. Mutations of each rule fail a test: no screen
+  matched, the way back reversed, the shape check removed, the moved
+  items check removed and the once-per-placement guard removed.
 
 ### Run 092252 at 0344689 (2026-12-07)
 
@@ -4387,7 +4438,9 @@ A second fix was built as a general rule (2026-12-07):
   tree was read would be missed in the same way. The return cannot
   reach a place that neither drags nor steps can, as with drags not
   sent while TalkBack's touch exploration is on and steps that skip
-  past it; the report says so. Not yet tested on a phone.
+  past it; the report says so. Since slice 18 the same return is also
+  used after testing, when the app is left on such a screen with the
+  container's content elsewhere. Not yet tested on a phone.
 - **Tests.** A panel over a map that steps slide between closed, half
   open and fully open, with content-change events but no scroll event,
   first seen half open: it is taken as a change of layout at the first
