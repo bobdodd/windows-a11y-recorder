@@ -99,6 +99,18 @@ public enum AndroidTouchOutcome
     Click
 }
 
+/// <summary>The input methods of a screen investigation, in the order they run.</summary>
+[Flags]
+public enum AndroidInvestigationPasses
+{
+    None = 0,
+    ExploreByTouch = 1,
+    Swipe = 2,
+    Tab = 4,
+    DirectTouch = 8,
+    All = ExploreByTouch | Swipe | Tab | DirectTouch
+}
+
 public sealed record AndroidInvestigationReport(string Status, string Coverage, string TalkBack, string Tab, string DirectTouch,
     IReadOnlyList<AndroidInvestigationFinding> Findings, string? Restoration, long? Tree, ulong? Frame)
 {
@@ -154,6 +166,12 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     public IReadOnlyList<string> BehindPanel { get; init; } = [];
     /// <summary>The methods that reached the screen behind the panel, in words, for the navigation section.</summary>
     public IReadOnlyList<string> BehindMethods { get; init; } = [];
+    /// <summary>
+    /// When a check that the screen was still under test stopped testing, and the stop did not come from outside the
+    /// recorder's input (such as physical input), the methods that had not begun; None otherwise. The method that was
+    /// running when testing stopped is not among them.
+    /// </summary>
+    public AndroidInvestigationPasses PassesLeft { get; init; }
 }
 
 public sealed partial class AndroidInteractionExploration
@@ -265,7 +283,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<AndroidInvestigationReport> InvestigateFromAsync(AndroidInteractionSnapshot? start,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidInvestigationInventory>> inventory,
         Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation,
-        bool touchOnly = false, IAndroidNavigationHost? host = null, InheritedWatch? inherited = null, AndroidTestedList? list = null)
+        AndroidInvestigationPasses passes = AndroidInvestigationPasses.All, IAndroidNavigationHost? host = null, InheritedWatch? inherited = null, AndroidTestedList? list = null)
     {
         if (Interlocked.Exchange(ref _investigating, 1) != 0)
         {
@@ -281,6 +299,14 @@ public sealed partial class AndroidInteractionExploration
         var keyboard = "Not run.";
         var direct = "Not run.";
         bool swipeCompleted = false, tabCompleted = false;
+        // The methods this visit runs, those begun so far, and those left when a check that the screen was still under
+        // test stopped testing.
+        var exploreRuns = passes.HasFlag(AndroidInvestigationPasses.ExploreByTouch);
+        var swipeRuns = passes.HasFlag(AndroidInvestigationPasses.Swipe);
+        var tabRuns = passes.HasFlag(AndroidInvestigationPasses.Tab);
+        var touchRuns = passes.HasFlag(AndroidInvestigationPasses.DirectTouch);
+        var begun = AndroidInvestigationPasses.None;
+        var passesLeft = AndroidInvestigationPasses.None;
         var status = "Investigation finished on the selected viewport.";
         _lastAction = null;
         _activating = false;
@@ -380,9 +406,9 @@ public sealed partial class AndroidInteractionExploration
             modeTouched = true;
             string? mode = null;
             var phase = verifiedStart;
-            if (touchOnly)
+            if (!exploreRuns && !swipeRuns)
             {
-                talkBack = swipe = "Not run on this visit; see the first visit.";
+                talkBack = swipe = NotThisVisit;
             }
             else
             {
@@ -407,8 +433,9 @@ public sealed partial class AndroidInteractionExploration
                 {
                     int sent = 0, observed = 0, reached = 0, skipped = 0, wholeWindow = 0;
                     var retriedMode = false;
-                    talkBack = "Interrupted before a point was tested.";
+                    talkBack = exploreRuns ? "Interrupted before a point was tested." : NotThisVisit;
                     _pass = ExplorePass;
+                    begun |= exploreRuns ? AndroidInvestigationPasses.ExploreByTouch : AndroidInvestigationPasses.None;
                     // Recomputed after skips too, so trailing skipped points are not
                     // reported as still to be sampled.
                     string ExploreSummary() =>
@@ -417,7 +444,7 @@ public sealed partial class AndroidInteractionExploration
                             "not on an item at the point, and no TalkBack accessibility focus event followed." : "") +
                         (skipped > 0 ? $" {skipped} points skipped; see the individual reasons below." : "") +
                         (sent + skipped < explorePoints.Length ? $" {explorePoints.Length - sent - skipped} planned points not yet sampled." : "");
-                    foreach (var (box, targets) in explorePoints)
+                    foreach (var (box, targets) in exploreRuns ? explorePoints : [])
                     {
                         if (CountDue())
                         {
@@ -577,14 +604,19 @@ public sealed partial class AndroidInteractionExploration
                     {
                         talkBack = ExploreSummary();
                     }
-                    if (sent == 0 && skipped == explorePoints.Length)
+                    if (exploreRuns && sent == 0 && skipped == explorePoints.Length)
                     {
                         talkBack = skipped == 0 ? "No exploration points were planned." :
                             $"All {skipped} exploration points were skipped; see the individual reasons below.";
                     }
-                    if (_investigationSwipe is not null)
+                    if (!swipeRuns)
+                    {
+                        swipe = NotThisVisit;
+                    }
+                    else if (_investigationSwipe is not null)
                     {
                         _pass = SwipePass;
+                        begun |= AndroidInvestigationPasses.Swipe;
                         phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
                             summary => swipe = summary, () => swipeCompleted = true, hidden, progress, token).ConfigureAwait(false);
                         if (swipeCompleted && modelProposalsOnly)
@@ -604,9 +636,9 @@ public sealed partial class AndroidInteractionExploration
             }
 
             phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
-            progress?.Report(touchOnly ? "Turning TalkBack off for direct taps." : "Testing keyboard Tab without TalkBack intercepting it.");
+            progress?.Report(!tabRuns ? "Turning TalkBack off for direct taps." : "Testing keyboard Tab without TalkBack intercepting it.");
             token.ThrowIfCancellationRequested();
-            _lastAction = touchOnly ? "the switch to TalkBack off for direct taps" : "the switch to TalkBack off for keyboard testing";
+            _lastAction = !tabRuns ? "the switch to TalkBack off for direct taps" : "the switch to TalkBack off for keyboard testing";
             _pass = "the switch to TalkBack off";
             Sending();
             mode = await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
@@ -619,7 +651,7 @@ public sealed partial class AndroidInteractionExploration
             phase = await VerifyAsync(viewport, phase.Cursor, token, beforeMode: phase).ConfigureAwait(false);
             // The return comes after the switch: with TalkBack's touch exploration off, the slow drag that moves the list
             // by the distance left can be used, where whole scroll steps would go past the start.
-            phase = await ListBackAsync(viewport, phase, touchOnly ? "direct taps" : "keyboard testing", token).ConfigureAwait(false);
+            phase = await ListBackAsync(viewport, phase, !tabRuns ? "direct taps" : "keyboard testing", token).ConfigureAwait(false);
             if (mode is not null)
             {
                 keyboard = direct = "Unavailable. " + mode;
@@ -656,9 +688,10 @@ public sealed partial class AndroidInteractionExploration
                         "Content that changes by itself, seen by the quiet watch, can take the focused item away (observation from " +
                             "the watch)." :
                         "Why it went is not known: no scroll of the mapped list and no content that changes by itself were seen.";
-                keyboard = touchOnly ? "Not run on this visit; see the first visit." : "No Tab key sent.";
+                keyboard = !tabRuns ? NotThisVisit : "No Tab key sent.";
                 _pass = TabPass;
-                for (var step = 1; !touchOnly; step++)
+                begun |= tabRuns ? AndroidInvestigationPasses.Tab : AndroidInvestigationPasses.None;
+                for (var step = 1; tabRuns; step++)
                 {
                     if (CountDue())
                     {
@@ -865,7 +898,7 @@ public sealed partial class AndroidInteractionExploration
                     }
                     keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" ;
                 }
-                if (!touchOnly && sent > 0 && tabOrder.Count > 1)
+                if (tabRuns && sent > 0 && tabOrder.Count > 1)
                 {
                     string? again;
                     (phase, again) = await TabToShownAsync(viewport, phase, rows, original, tabOrder, modes, progress, token)
@@ -928,9 +961,10 @@ public sealed partial class AndroidInteractionExploration
                     (skipped > 0 ? $" {skipped} points skipped." : "") +
                     (tapped + skipped < tapPoints.Length ? $" {tapPoints.Length - tapped - skipped} planned points not tested." : "") +
                     ToastWaits() + Returns(stopped);
-                direct = "No direct-tap points were available.";
+                direct = touchRuns ? "No direct-tap points were available." : NotThisVisit;
                 _pass = TouchPass;
-                foreach (var (box, targets) in tapPoints)
+                begun |= touchRuns ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.None;
+                foreach (var (box, targets) in touchRuns ? tapPoints : [])
                 {
                     if (CountDue())
                     {
@@ -1224,6 +1258,7 @@ public sealed partial class AndroidInteractionExploration
             else
             {
                 status = exception.Message + (_lastAction is { } last ? $" The last action before this stop was {last}." : "");
+                passesLeft = exception is ScopeStop { External: false } ? passes & ~begun : AndroidInvestigationPasses.None;
                 if (exception is ScopeStop { External: false } && guardedViewport is { } scrolled &&
                     await ListAfterStopAsync(scrolled, token).ConfigureAwait(false) is { } returned)
                 {
@@ -1319,8 +1354,34 @@ public sealed partial class AndroidInteractionExploration
             Appeared = appeared,
             HiddenStops = hidden.ToArray(),
             BehindPanel = guardedViewport?.Behind.ToArray() ?? [],
-            BehindMethods = guardedViewport?.BehindMethods.ToArray() ?? []
+            BehindMethods = guardedViewport?.BehindMethods.ToArray() ?? [],
+            PassesLeft = passesLeft
         };
+    }
+
+    internal const string NotThisVisit = "Not run on this visit; see the first visit.";
+
+    /// <summary>Investigation methods in words, in the order they run, such as "keyboard Tab and direct touch".</summary>
+    internal static string PassWords(AndroidInvestigationPasses passes)
+    {
+        var words = new List<string>();
+        if (passes.HasFlag(AndroidInvestigationPasses.ExploreByTouch))
+        {
+            words.Add("Explore by Touch");
+        }
+        if (passes.HasFlag(AndroidInvestigationPasses.Swipe))
+        {
+            words.Add("TalkBack swipes");
+        }
+        if (passes.HasFlag(AndroidInvestigationPasses.Tab))
+        {
+            words.Add("keyboard Tab");
+        }
+        if (passes.HasFlag(AndroidInvestigationPasses.DirectTouch))
+        {
+            words.Add("direct touch");
+        }
+        return words.Count <= 1 ? string.Concat(words) : string.Join(", ", words[..^1]) + " and " + words[^1];
     }
 
     internal const string InWindowLeft = "the app's window changed to show other content, another screen or a panel, in the same window";

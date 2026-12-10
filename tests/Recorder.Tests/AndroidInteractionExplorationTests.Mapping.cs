@@ -2844,6 +2844,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Task.CompletedTask;
             });
         var asked = new List<string>();
+        var movedOn = false;
 
         var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
@@ -2859,10 +2860,12 @@ public sealed partial class AndroidInteractionExplorationTests
             }, marker =>
             {
                 var kept = list.Rig.Marker(marker);
-                // The feed moves on by itself once testing has ended, past every item seen.
-                if (movesOn && marker.StartsWith("Recorder screen investigation", StringComparison.Ordinal) &&
+                // The feed moves on by itself once the first testing has ended, past every item seen. Testing stopped at
+                // the first Tab, so a later visit runs direct touch, which had not begun.
+                if (movesOn && !movedOn && marker.StartsWith("Recorder screen investigation", StringComparison.Ordinal) &&
                     marker.Contains(": ended.", StringComparison.Ordinal))
                 {
+                    movedOn = true;
                     for (var page = 0; page < 3; page++)
                     {
                         list.Move(380);
@@ -2890,6 +2893,7 @@ public sealed partial class AndroidInteractionExplorationTests
             Assert.Contains(list.Rig.Markers, marker => marker.Contains("the scroll back ended. The app is on Screen 1.", StringComparison.Ordinal));
             Assert.Empty(asked);
             Assert.Equal(0, list.Offset);
+            Assert.Contains(list.Rig.Markers, marker => marker.Contains("investigating Screen 1, remaining methods only.", StringComparison.Ordinal));
             return;
         }
         // A list that still cannot be scrolled: the tester is asked once, and told what the recorder saw.

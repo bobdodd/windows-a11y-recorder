@@ -476,6 +476,124 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.DoesNotContain("\u2014", message);
     }
 
+    [Fact]
+    public async Task TestingStoppedAtASwipeRunsTabAndDirectTouchOnALaterVisitOnceTheScreenIsFoundAgain()
+    {
+        // The first TalkBack swipe slides the panel closed, as a swipe can when TalkBack scrolls the panel to find a next
+        // item, so testing stops before Tab and direct touch have begun. The panel is moved back and the screen found
+        // again, as before; a later visit then runs those two methods, and not the swipes again.
+        var panel = new SlidingPanel();
+        var run = await ExploreStoppedAsync(panel, swipe: _ => panel.Slide(SlidingPanel.Closed));
+
+        Assert.Empty(run.Asked);
+        Assert.Equal(1, run.Swipes);
+        Assert.True(run.Tabs > 0);
+        Assert.True(run.Taps > 0);
+        Assert.Contains(run.Markers, marker => marker.Contains("investigating Screen 1, remaining methods only.", StringComparison.Ordinal));
+        var screen = run.Report.Graph!.Screens[0];
+        Assert.Equal(AndroidScreenProgress.PartlyInvestigated, screen.Progress);
+        Assert.Equal(AndroidInvestigationPasses.None, screen.PendingPasses);
+        Assert.Equal(2, screen.Visits);
+        Assert.Equal("testing stopped early; see its section; the methods that had not begun then, keyboard Tab and direct touch, " +
+            "ran on a later visit", screen.Note);
+        // The first visit's results keep its swipes; the later visit's Tab and taps are added, marked as the later visit's.
+        var input = run.Report.Screens[0].Input!;
+        Assert.StartsWith("Not run. Later visit: ", input.Tab, StringComparison.Ordinal);
+        Assert.StartsWith("Not run. Later visit: ", input.DirectTouch, StringComparison.Ordinal);
+        Assert.DoesNotContain("Later visit", input.Swipe, StringComparison.Ordinal);
+        var finding = Assert.Single(input.Findings);
+        Assert.NotEqual(AndroidReachOutcome.NotRun, finding.TabOutcome);
+        Assert.NotEqual(AndroidTouchOutcome.NotRun, finding.TouchOutcome);
+        Assert.All(finding.Tab.Concat(finding.DirectTouch), line => Assert.StartsWith("Later visit. ", line, StringComparison.Ordinal));
+        // The first visit's results stay tied to the tree its proposals were matched to, not the later visit's match.
+        Assert.Null(run.Report.Screens[0].Rematch);
+    }
+
+    [Fact(Timeout = 120_000)]
+    public async Task ALaterVisitThatBeginsNoneOfTheMethodsLeftEndsTheScreenWithThemUntried()
+    {
+        // The first swipe slides the panel closed, and on the later visit so does the switch to TalkBack off, before Tab
+        // has begun. That visit made no progress, so the screen is finished with Tab and direct touch untried, and is not
+        // visited again without end.
+        var panel = new SlidingPanel();
+        var run = await ExploreStoppedAsync(panel, swipe: _ => panel.Slide(SlidingPanel.Closed), switched: (on, markers) =>
+        {
+            if (!on && markers.Any(marker => marker.Contains("remaining methods only", StringComparison.Ordinal)))
+            {
+                panel.Slide(SlidingPanel.Closed);
+            }
+        });
+
+        Assert.Empty(run.Asked);
+        Assert.Equal(0, run.Tabs);
+        Assert.Equal(0, run.Taps);
+        Assert.Single(run.Markers, marker => marker.Contains("remaining methods only", StringComparison.Ordinal));
+        var screen = run.Report.Graph!.Screens[0];
+        Assert.Equal(AndroidScreenProgress.PartlyInvestigated, screen.Progress);
+        Assert.Equal(AndroidInvestigationPasses.None, screen.PendingPasses);
+        Assert.Equal("testing stopped early; see its section; a later visit to run the methods left then, keyboard Tab and direct " +
+            "touch, began none of them, so they were not run", screen.Note);
+    }
+
+    [Fact]
+    public async Task TestingStoppedByPhysicalInputLeavesNoMethodsForALaterVisit()
+    {
+        // A stop that came from outside the recorder's input, here physical input on the phone, is not continued later.
+        var panel = new SlidingPanel();
+        var run = await ExploreStoppedAsync(panel, swipe: _ => panel.Rig.Input = new(1, 0, true));
+
+        Assert.Equal(0, run.Tabs);
+        Assert.Equal(0, run.Taps);
+        Assert.DoesNotContain(run.Markers, marker => marker.Contains("remaining methods only", StringComparison.Ordinal));
+        Assert.Contains("Physical phone input was detected", run.Report.Screens[0].Input!.Status, StringComparison.Ordinal);
+        Assert.Equal(AndroidInvestigationPasses.None, run.Report.Graph!.Screens[0].PendingPasses);
+    }
+
+    /// <summary>
+    /// Explores the panel's screen, with <paramref name="swipe"/> run at each TalkBack swipe, given its number, and
+    /// <paramref name="switched"/> at each TalkBack switch, given the markers so far; the tester's requests are answered
+    /// with Stop. Returns the exploration, the requests, the markers and how many swipes, Tab keys and taps were sent.
+    /// </summary>
+    private static async Task<(AndroidAppExplorationReport Report, List<string> Asked, IReadOnlyList<string> Markers, int Swipes, int Tabs,
+        int Taps)> ExploreStoppedAsync(SlidingPanel panel, Action<int> swipe, Action<bool, IReadOnlyList<string>>? switched = null)
+    {
+        var service = panel.Build();
+        int swipes = 0, tabs = 0, taps = 0;
+        var at = Started;
+        var modes = new ModeRig { OnTab = () => tabs++, Switched = on => switched?.Invoke(on, panel.Rig.Markers) };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+            {
+                at += 2_000_000_000;
+                taps += kind == AndroidInvestigationInput.Tap ? 1 : 0;
+                if (kind == AndroidInvestigationInput.Explore)
+                {
+                    panel.FocusHeading(at);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", at));
+            }, () => modes, _ => Task.CompletedTask,
+            (_, _, _) =>
+            {
+                at += 2_000_000_000;
+                swipe(++swipes);
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", at));
+            }, settleMotion: _ => Task.CompletedTask);
+        var asked = new List<string>();
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            {
+                var heading = snapshot.App.Items!.Nodes.First(node => node.Heading && node.Parent == 3);
+                return Task.FromResult(new AndroidScreenDiscovery([Proposal(heading.Text!, heading.Bounds)],
+                    new("Fixture tree", [Match(heading)]), null));
+            },
+            (snapshot, _, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree",
+                [Match(snapshot.App.Items!.Nodes.First(node => node.Heading && node.Parent == 3))])),
+            (message, _) =>
+            {
+                asked.Add(message);
+                return Task.FromResult(false);
+            }, panel.Rig.Marker, null, TestContext.Current.CancellationToken);
+        return (report, asked, panel.Rig.Markers, swipes, tabs, taps);
+    }
+
     /// <summary>
     /// Explores the panel's screen, with <paramref name="slide"/> run at the first Tab of testing; the tester's requests
     /// are answered with Stop. Returns the requests and the markers.
@@ -614,6 +732,28 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>The panel's heading.</summary>
         internal string Heading { get; set; } = "Nearby stops";
 
+        /// <summary>
+        /// Gives the panel's heading TalkBack's focus by Explore by Touch at phone time <paramref name="at"/>, with the
+        /// gesture's events, the focus event and a tree read after them, as TalkBack does.
+        /// </summary>
+        internal void FocusHeading(long at)
+        {
+            Rig.Event(AndroidInteractionExploration.ExploreStart, null, at);
+            _headingFocused = true;
+            _treeAt = at + 70_000_000;
+            Rig.Event(AndroidTalkBackSignals.Focus, HeadingNode(), at);
+            Show();
+            Rig.Event(AndroidInteractionExploration.ExploreEnd, null, at);
+        }
+
+        private bool _headingFocused;
+        private long _treeAt = Started - 30_000_000;
+
+        private AndroidTreeNode HeadingNode() => Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with
+        {
+            Parent = 3, Text = Heading, Heading = true, AccessibilityFocused = _headingFocused
+        };
+
         /// <summary>When set, a button with these words shown over the map, outside the panel.</summary>
         internal string? Banner { get; set; }
 
@@ -743,7 +883,7 @@ public sealed partial class AndroidInteractionExplorationTests
                     Parent = WholeWindow ? 3 : 0, ContentDescription = "Map", ClassName = "android.view.View", Clickable = WholeWindow
                 },
                 PanelNode(),
-                Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with { Parent = 3, Text = Heading, Heading = true },
+                HeadingNode(),
             };
             if (Banner is not null)
             {
@@ -761,7 +901,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 Colour(picture, box, shade, (byte)(255 - shade), 128);
                 Colour(picture, new(0, top, 300, Math.Min(Bottom, top + 2)), 0, 0, 0);
             }
-            Rig.Publish(++_tree, nodes: nodes);
+            Rig.Publish(++_tree, nodes: nodes, at: _treeAt, accessibilityFocused: _headingFocused, layer: _headingFocused ? 2 : 0);
             Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Started - 40_000_000);
         }
     }

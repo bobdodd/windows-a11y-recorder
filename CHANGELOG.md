@@ -8,6 +8,16 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: the methods left after a stop
+
+- When testing of a screen stops because the screen seemed to change,
+  the methods that had not begun, such as keyboard Tab and direct
+  touch, run on a later visit once the screen is found again, and their
+  results are added to the first visit's. A stop from physical input or
+  the phone's evidence feeds is not continued.
+- A later visit that begins none of the methods left finishes the
+  screen with them untried, so the visits end without a fixed limit.
+
 ### Stage 3: stopping as close as the drags land
 
 - Putting content back after testing, or after a change of layout

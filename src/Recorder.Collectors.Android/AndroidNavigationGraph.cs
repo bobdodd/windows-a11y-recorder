@@ -57,6 +57,12 @@ public sealed class AndroidScreenNode
     /// </summary>
     public IReadOnlySet<int> Pending { get; internal set; } = new HashSet<int>();
 
+    /// <summary>
+    /// The investigation methods that had not begun when a check that the screen was still under test stopped its
+    /// testing. A later visit, once the screen is found again, runs only these.
+    /// </summary>
+    public AndroidInvestigationPasses PendingPasses { get; internal set; }
+
     /// <summary>How many times this screen was investigated, including later visits.</summary>
     public int Visits { get; internal set; }
 
@@ -297,6 +303,7 @@ public sealed class AndroidNavigationGraph
         Home = screen;
         screen.FoundBy = null;
         dialog.Pending = new HashSet<int>();
+        dialog.PendingPasses = AndroidInvestigationPasses.None;
         foreach (var other in through)
         {
             GiveUp(other, $"it was reached only from {dialog.Name}, which closed and cannot be brought back on request");
@@ -526,15 +533,18 @@ public sealed class AndroidNavigationGraph
     }
 
     /// <summary>
-    /// Marks a screen investigated, or partly investigated. Pending taps make a partly investigated screen a
-    /// route target again, until a later visit has sent them.
+    /// Marks a screen investigated, or partly investigated. Pending taps, or methods that had not begun when testing
+    /// stopped, make a partly investigated screen a route target again, until a later visit has run them.
     /// </summary>
-    public void Finish(AndroidScreenNode screen, bool partly = false, IEnumerable<int>? pending = null, string? note = null)
+    public void Finish(AndroidScreenNode screen, bool partly = false, IEnumerable<int>? pending = null, string? note = null,
+        AndroidInvestigationPasses passes = AndroidInvestigationPasses.None)
     {
         var left = pending?.ToHashSet() ?? [];
         screen.Pending = left;
+        screen.PendingPasses = passes;
         screen.Visits++;
-        screen.Progress = partly || left.Count > 0 ? AndroidScreenProgress.PartlyInvestigated : AndroidScreenProgress.Investigated;
+        screen.Progress = partly || left.Count > 0 || passes != AndroidInvestigationPasses.None ?
+            AndroidScreenProgress.PartlyInvestigated : AndroidScreenProgress.Investigated;
         screen.Note = note ?? screen.Note;
     }
 
@@ -552,6 +562,7 @@ public sealed class AndroidNavigationGraph
         screen.Visits++;
         screen.Restarting = true;
         screen.Pending = new HashSet<int>();
+        screen.PendingPasses = AndroidInvestigationPasses.None;
         screen.Progress = AndroidScreenProgress.NotInvestigated;
         return true;
     }
@@ -658,6 +669,7 @@ public sealed class AndroidNavigationGraph
     public void GiveUp(AndroidScreenNode screen, string note)
     {
         screen.Pending = new HashSet<int>();
+        screen.PendingPasses = AndroidInvestigationPasses.None;
         screen.Note = note;
         if (screen.Progress == AndroidScreenProgress.NotInvestigated)
         {
@@ -702,7 +714,8 @@ public sealed class AndroidNavigationGraph
         }
         AndroidNavigationRoute? best = null;
         foreach (var target in _screens.Where(screen => screen.Progress == AndroidScreenProgress.NotInvestigated ||
-            screen.Progress == AndroidScreenProgress.PartlyInvestigated && screen.Pending.Count > 0 || screen.OutsidePending))
+            screen.Progress == AndroidScreenProgress.PartlyInvestigated &&
+                (screen.Pending.Count > 0 || screen.PendingPasses != AndroidInvestigationPasses.None) || screen.OutsidePending))
         {
             var path = PathTo(target);
             if (!ReferenceEquals(path[0], Home))

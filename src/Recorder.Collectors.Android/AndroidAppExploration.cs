@@ -289,7 +289,10 @@ public sealed partial class AndroidInteractionExploration
         return new(status, graph, order.Select(node => visits[node]).ToArray(), restoration);
     }
 
-    /// <summary>The first visit to a screen runs every pass; a later visit sends only the taps still pending.</summary>
+    /// <summary>
+    /// The first visit to a screen runs every pass. A later visit runs only the methods that had not begun when a check
+    /// that the screen was still under test stopped its testing, or else sends only the taps still pending.
+    /// </summary>
     private async Task<AndroidScreenVisit> VisitAsync(AndroidScreenNode screen, AndroidInteractionSnapshot current,
         Dictionary<AndroidScreenNode, AndroidScreenVisit> visits, Navigator navigator,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover,
@@ -301,10 +304,14 @@ public sealed partial class AndroidInteractionExploration
         var restart = resume && screen.Restarting;
         resume &= !restart;
         screen.Restarting = false;
-        progress?.Report(resume ? $"Returning to {screen.Name} to send its remaining taps." :
+        // The methods left when testing stopped on an earlier visit; none when this visit only sends pending taps.
+        var later = resume ? screen.PendingPasses : AndroidInvestigationPasses.None;
+        var methods = later != AndroidInvestigationPasses.None;
+        progress?.Report(methods ? $"Returning to {screen.Name} to run the methods left when its testing stopped: {PassWords(later)}." :
+            resume ? $"Returning to {screen.Name} to send its remaining taps." :
             restart ? $"Investigating {screen.Name} again from the start." : $"Investigating {screen.Name}.");
-        marker($"Recorder app exploration {tag}: investigating {screen.Name}" + (resume ? ", remaining taps only." :
-            restart ? " again from the start." : "."));
+        marker($"Recorder app exploration {tag}: investigating {screen.Name}" + (methods ? ", remaining methods only." :
+            resume ? ", remaining taps only." : restart ? " again from the start." : "."));
         AndroidScreenVisit visit;
         AndroidInvestigationInventory plan;
         var within = screen.Relation == AndroidScreenRelation.Overlay ? screen.Panel : null;
@@ -318,15 +325,16 @@ public sealed partial class AndroidInteractionExploration
                 marker($"Recorder app exploration {tag}: the scroll back to the start ended.{StepsSent(toStart)}");
             }
         }
-        if (restart)
+        if (restart || methods)
         {
             // The model's proposals from the first visit are matched to the screen again; the model is not asked again.
-            visit = earlier! with { Interrupted = earlier!.Interrupted ?? earlier.Input, Input = null };
+            visit = restart ? earlier! with { Interrupted = earlier!.Interrupted ?? earlier.Input, Input = null } : earlier!;
             var proposals = visit.Discovery.Proposals!;
             AndroidProposalTreeReport? tree;
             (current, tree) = await RematchShownAsync(current, visit.Discovery.Tree, proposals, rematch, progress, token)
                 .ConfigureAwait(false);
-            if (tree is not null)
+            // The first visit's results, which a later visit's are added to, stay tied to the tree it matched.
+            if (tree is not null && restart)
             {
                 visit = visit with { Rematch = tree };
             }
@@ -377,13 +385,15 @@ public sealed partial class AndroidInteractionExploration
         }
         if (plan.Candidates.Count == 0)
         {
-            var reason = resume ? "the remaining taps could not be matched to the screen again" :
+            var reason = methods ? $"testing stopped early; see its section; the methods left then, {PassWords(later)}, were not run, " +
+                    "as its proposals could not be matched to the screen again" :
+                resume ? "the remaining taps could not be matched to the screen again" :
                 restart ? "its proposals could not be matched to the screen again after the interruption" : "no input could be planned";
             graph.Finish(screen, partly: true, note: reason);
             return resume ? visit : visit with { InputUnavailable = plan.Coverage + " No phone input was sent." };
         }
         var report = await InvestigateFromAsync(current, (_, _) => Task.FromResult(plan), marker, progress, token,
-            touchOnly: resume, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null,
+            passes: methods ? later : resume ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.All, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null,
             list: AndroidTestedList.Of(visit.Map)).ConfigureAwait(false);
         graph.SeenInList(screen, report.ListSeen);
         if (visit.Map is { Pieces.Count: > 0, LayoutStep: null } screenMap && report.ListViews.Count > 0)
@@ -424,17 +434,37 @@ public sealed partial class AndroidInteractionExploration
         var finished = report.Status == "Investigation finished on the selected viewport.";
         var closed = ReferenceEquals(screen, graph.Start) && graph.Rehomed;
         var unroutable = screen.FoundBy is null && (screen.Appeared is not null || closed);
-        graph.Finish(screen, partly: !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
-            note: !finished && !navigated ? token.IsCancellationRequested ? "testing was stopped manually; see its section" :
-                    "testing stopped early; see its section" :
+        // A check that the screen was still under test can stop testing before every method has begun. The methods that
+        // had not begun run on a later visit, once the screen is found again; the method that was running is not run
+        // again. There is no limit on these visits: each must begin at least one of the methods left for it, otherwise
+        // it made no progress and the screen is finished with them untried. The set left shrinks with each visit.
+        var methodsStalled = methods && report.PassesLeft == later;
+        var left = unroutable || methodsStalled ? AndroidInvestigationPasses.None : report.PassesLeft;
+        var stoppedNote = !finished && !navigated ? token.IsCancellationRequested ? "testing was stopped manually; see its section" :
+            "testing stopped early; see its section" : null;
+        var methodsNote = left != AndroidInvestigationPasses.None ?
+                $"testing stopped early{(methods ? " again on a later visit" : "")}; see its section; the methods that had not begun, " +
+                    $"{PassWords(left)}, continue on a later visit once the screen is found again" :
+            !methods && unroutable && report.PassesLeft != AndroidInvestigationPasses.None ?
+                $"testing stopped early; see its section; it appeared without input, so no route leads back to it for the methods " +
+                    $"that had not begun, {PassWords(report.PassesLeft)}" :
+            methodsStalled ? $"testing stopped early; see its section; a later visit to run the methods left then, {PassWords(later)}, " +
+                "began none of them, so they were not run" :
+            methods ? $"testing stopped early; see its section; the methods that had not begun then, {PassWords(later)}, ran on a " +
+                "later visit" + (stoppedNote is null ? "" : ", which also stopped early") :
+            null;
+        graph.Finish(screen, partly: methods || !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
+            passes: left,
+            note: methodsNote ?? (stoppedNote is not null ? stoppedNote :
                 closed && planned.Except(sent).Any() ? "it was open when exploration started and has closed; a dialog cannot be " +
                     "brought back on request, so its remaining taps were not sent" :
                 navigator.Closed is not null && planned.Except(sent).Any() ? "it appeared without input and has closed; a dialog " +
                     "cannot be brought back on request, so its remaining taps were not sent" :
                 unroutable && planned.Except(sent).Any() ? "it appeared without input, so no route leads back to it for the remaining taps" :
                 navigated && stalled && planned.Except(sent).Any() ? "a visit sent none of the taps left for it, so they were not tried" :
-                    null);
-        return visit with { Input = resume && visit.Input is { } first ? Merge(first, report) : report };
+                    null));
+        return visit with { Input = resume && visit.Input is { } first ?
+            Merge(first, report, methods ? later : AndroidInvestigationPasses.DirectTouch) : report };
     }
 
     /// <summary>
@@ -533,28 +563,97 @@ public sealed partial class AndroidInteractionExploration
     };
 
     /// <summary>
-    /// Adds a later visit's taps to the first visit's results. Only the targets tapped on the later visit change;
-    /// the pass summaries say which visit sent what.
+    /// Adds a later visit's results to the first visit's, for the methods the later visit ran: its taps, or the methods
+    /// that had not begun when the first visit's testing stopped. Only those methods' results change; the pass summaries
+    /// say which visit ran what.
     /// </summary>
-    internal static AndroidInvestigationReport Merge(AndroidInvestigationReport first, AndroidInvestigationReport later)
+    internal static AndroidInvestigationReport Merge(AndroidInvestigationReport first, AndroidInvestigationReport later,
+        AndroidInvestigationPasses ran = AndroidInvestigationPasses.DirectTouch)
     {
-        var tapped = later.Findings.Where(finding => finding.ProposalIndex is not null && finding.TouchOutcome != AndroidTouchOutcome.NotRun)
-            .GroupBy(finding => finding.ProposalIndex!.Value).ToDictionary(group => group.Key, group => group.First());
-        var findings = first.Findings.Select(finding => finding.ProposalIndex is { } index && tapped.TryGetValue(index, out var again) ?
-            finding with
+        static Dictionary<int, AndroidInvestigationFinding> By(IEnumerable<AndroidInvestigationFinding> findings) => findings
+            .Where(finding => finding.ProposalIndex is not null).GroupBy(finding => finding.ProposalIndex!.Value)
+            .ToDictionary(group => group.Key, group => group.First());
+        // For the methods a later visit ran after testing stopped, a first visit that did not run one gave each target only
+        // a placeholder line for it, which the later visit's lines replace.
+        var methods = ran != AndroidInvestigationPasses.DirectTouch;
+        IReadOnlyList<string> Later(IReadOnlyList<string> before, bool notRun, IReadOnlyList<string> after) =>
+            [.. methods && notRun ? [] : before, .. after.Select(line => "Later visit. " + line)];
+        var tapped = By(later.Findings.Where(finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun));
+        var explored = ran.HasFlag(AndroidInvestigationPasses.ExploreByTouch) ?
+            By(later.Findings.Where(finding => finding.ExploreOutcome != AndroidReachOutcome.NotRun)) : [];
+        var swiped = ran.HasFlag(AndroidInvestigationPasses.Swipe) ?
+            By(later.Findings.Where(finding => finding.SwipeOutcome != AndroidReachOutcome.NotRun)) : [];
+        var tabbed = ran.HasFlag(AndroidInvestigationPasses.Tab) ?
+            By(later.Findings.Where(finding => finding.TabOutcome != AndroidReachOutcome.NotRun)) : [];
+        var findings = first.Findings.Select(finding =>
+        {
+            if (finding.ProposalIndex is not { } index)
             {
-                DirectTouch = [.. finding.DirectTouch, .. again.DirectTouch.Select(line => "Later visit. " + line)],
+                return finding;
+            }
+            if (explored.TryGetValue(index, out var explore))
+            {
+                finding = finding with
+                {
+                    ExploreByTouch = Later(finding.ExploreByTouch, finding.ExploreOutcome == AndroidReachOutcome.NotRun, explore.ExploreByTouch),
+                    ExploreOutcome = explore.ExploreOutcome,
+                    ExploreReason = explore.ExploreReason
+                };
+            }
+            if (swiped.TryGetValue(index, out var swipe))
+            {
+                finding = finding with
+                {
+                    Swipe = Later(finding.Swipe, finding.SwipeOutcome == AndroidReachOutcome.NotRun, swipe.Swipe),
+                    SwipeOutcome = swipe.SwipeOutcome,
+                    SwipeReason = swipe.SwipeReason
+                };
+            }
+            if (tabbed.TryGetValue(index, out var tab))
+            {
+                finding = finding with
+                {
+                    Tab = Later(finding.Tab, finding.TabOutcome == AndroidReachOutcome.NotRun, tab.Tab),
+                    TabOutcome = tab.TabOutcome,
+                    TabReason = tab.TabReason
+                };
+            }
+            return tapped.TryGetValue(index, out var again) ? finding with
+            {
+                DirectTouch = Later(finding.DirectTouch, finding.TouchOutcome == AndroidTouchOutcome.NotRun, again.DirectTouch),
                 TouchOutcome = again.TouchOutcome,
                 TouchReason = again.TouchReason,
                 TouchDeclaredAtTap = again.TouchDeclaredAtTap,
                 TapPictures = [.. finding.TapPictures, .. again.TapPictures]
-            } : finding).ToArray();
-        return first with
+            } : finding;
+        }).ToArray();
+        var merged = first with
         {
             Status = $"{first.Status} Later visit: {later.Status}",
             DirectTouch = $"{first.DirectTouch} Later visit: {later.DirectTouch}",
             Findings = findings,
             Restoration = later.Restoration ?? first.Restoration
+        };
+        if (!methods)
+        {
+            return merged;
+        }
+        // A later visit that ran methods other than direct touch also adds what those methods reached and saw.
+        return merged with
+        {
+            TalkBack = ran.HasFlag(AndroidInvestigationPasses.ExploreByTouch) ? $"{first.TalkBack} Later visit: {later.TalkBack}" : first.TalkBack,
+            Swipe = ran.HasFlag(AndroidInvestigationPasses.Swipe) ? $"{first.Swipe} Later visit: {later.Swipe}" : first.Swipe,
+            Tab = ran.HasFlag(AndroidInvestigationPasses.Tab) ? $"{first.Tab} Later visit: {later.Tab}" : first.Tab,
+            HiddenStops = [.. first.HiddenStops, .. later.HiddenStops.Select(line => "Later visit. " + line)],
+            BehindPanel = [.. first.BehindPanel, .. later.BehindPanel.Select(line => "Later visit. " + line)],
+            BehindMethods = first.BehindMethods.Union(later.BehindMethods).ToArray(),
+            ListScrolling = [.. first.ListScrolling, .. later.ListScrolling.Select(line => "Later visit. " + line)],
+            ListRanOn = [.. first.ListRanOn, .. later.ListRanOn.Select(line => "Later visit. " + line)],
+            ListSeen = first.ListSeen.Union(later.ListSeen).ToHashSet(),
+            MotionNotice = first.MotionNotice ?? later.MotionNotice,
+            SpeechOutputNotice = first.SpeechOutputNotice ?? later.SpeechOutputNotice,
+            InputResponseNotice = first.InputResponseNotice ?? later.InputResponseNotice,
+            StillScrollNotice = first.StillScrollNotice ?? later.StillScrollNotice
         };
     }
 

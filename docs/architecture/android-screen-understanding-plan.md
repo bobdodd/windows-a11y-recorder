@@ -3019,6 +3019,71 @@ old, from before slice 20 (**checked** from the code).
   fails no test: in 50 generated list patterns it changed one, and both
   versions ended not back.
 
+### As built: slice 22, the methods left after a stop (2026-12-10)
+
+Slice 22 fixes the cause found in run 120119 on the real transit app,
+with slice 21 in place. The move back after testing worked: 5 inputs,
+33 pixels off, and the app was found on Screen 1 (**observed** from the
+markers). The issue below is old: every run on this app stopped during
+the swipes (**observed** in the six reports), and the code has worked
+this way since the scope checks were added (**checked** from the code).
+
+- **Issue: one stop ended every method on the screen.** At TalkBack
+  swipe 1 the app picture changed substantially, as the panel moved
+  1016 pixels up, so testing stopped. Keyboard Tab and direct touch had
+  not begun and never ran, so no tap opened another screen and the
+  exploration found only Screen 1 (**observed** from the report).
+- **Why the swipe moved the panel.** TalkBack's log shows the swipe as
+  "next". With no next item after the last one in view, TalkBack
+  scrolled the panel's scroll view forward to find one. The app moved
+  the panel but sent no scroll event, so TalkBack logged that its
+  scroll failed and its focus did not move (**observed** from the
+  TalkBack log and the events). This slice does not change how the swipe
+  pass treats that move; see Limits.
+- **Fix.** When a check that the screen is still under test stops
+  testing, and the stop does not come from outside the recorder's input
+  (physical input, the event feed or the video stream), the report keeps
+  the methods that had not begun (`AndroidInvestigationReport.PassesLeft`).
+  The method that was running is not among them. The exploration keeps
+  them on the screen (`AndroidScreenNode.PendingPasses`), which makes it
+  a route target again, as pending taps do. Once the screen is found
+  again, which the existing move back and route do, a later visit
+  matches the model's proposals to the screen again, without asking the
+  model, and runs only those methods. Its results are added to the first
+  visit's under "Later visit", and a target's placeholder line for a
+  method the first visit did not run is replaced by the later visit's
+  lines. The screen's note says which visit ran what.
+- **No-progress guard, no counts.** Each later visit must begin at least
+  one of the methods left for it. A visit that begins none made no
+  progress: the screen is finished with them untried, and its note says
+  so. The set left shrinks with each visit that begins one, so the
+  visits end without a limit on their number.
+- **Limits.** The method that stopped is not run again, so its targets
+  after the stop stay untested. A stop during direct touch leaves no
+  methods; only taps left by a tap that went elsewhere continue, as
+  before. A stop before any method began, such as a picture change during
+  discovery, now leaves every method, so the screen gets one more full
+  attempt (new behaviour). A slide tested as a child screen does not
+  continue after a stop. A later visit runs the quiet watch again; its
+  result is not added. Later visits that only send pending taps still
+  keep the first visit's "Not tested in this run." line before their
+  own, and do not add their list notes (old). The swipe that moved the
+  panel is still taken as a screen change; telling TalkBack's own scroll
+  from a change of screen is a separate fix. Not yet tested on a phone.
+- **Tests.** The panel fake gains Explore by Touch focus on its heading,
+  so the swipe pass can start. Tests check that a swipe that slides the
+  panel closed leads, after the move back, to a later visit that runs
+  Tab and direct touch, adds their results and does not swipe again;
+  that a later visit stopped before Tab began finishes the screen with
+  both untried; and that a stop from physical input leaves nothing. One
+  existing test, where testing stopped at the first Tab, now gets a
+  later visit for direct touch; its fake feed moved on at the end of
+  every investigation, so it now moves on once, after the first. The
+  mutations each fail a test: no methods left, external stops
+  continued, no progress guard, the swipe pass not marked begun, the
+  route ignoring pending methods, the placeholder kept, the later
+  visit's tree match kept, and Tab results not added.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did
