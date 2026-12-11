@@ -744,8 +744,11 @@ public sealed partial class AndroidInteractionExploration
                 var moves = 0;
                 var edge = false;
                 // What the drags teach is kept for the whole way back, across the steps between approaches. The way back
-                // still ends only with the items where they were or the list at its edge, as said below.
-                var learning = new DragLearning(stopNear: false);
+                // still ends only with the items where they were or the list at its edge, as said below. Where the
+                // screen as first seen showed the list at its own start, the way back ends against that edge, so the
+                // items are exactly where they were, not merely within a pixel of it.
+                var intoEdge = AtStartEdge(reference, startTarget, main.Axis) is not null;
+                var learning = new DragLearning(stopNear: false, intoEdge);
                 // Where the start's item positions are known: from the tree or Android's scroll events, or, where the
                 // step back and the slow drag that followed it moved nothing, from that: a list nothing moves back is
                 // at its own start, where its first item in view is its first item.
@@ -754,7 +757,7 @@ public sealed partial class AndroidInteractionExploration
                         steps.Where(entry => entry.Purpose == "to the start").All(entry => !entry.Moved)
                         ? (0, 1, "the step back and the slow drag moving nothing at the start")
                         : ((int First, int Count, string Source)?)null);
-                while (!AtStart(top, topPicture, current, target) && moves <= forwardMoves)
+                while (!Back(top, topPicture, current, target, main.Axis, intoEdge) && moves <= forwardMoves)
                 {
                     // Once the start's items are in view, the rest of the way is a measured drag: a whole step from less
                     // than a step away would go past the start, or reach the edge with distance to go.
@@ -801,7 +804,7 @@ public sealed partial class AndroidInteractionExploration
                     }
                     moves++;
                 }
-                if (AtStart(top, topPicture, current, target))
+                if (Back(top, topPicture, current, target, main.Axis, intoEdge))
                 {
                     back = true;
                 }
@@ -1009,8 +1012,8 @@ public sealed partial class AndroidInteractionExploration
         string? held = null;
         // What the drags teach is kept for the whole return. Testing's input goes to places planned from the start of
         // testing, so the approach does not stop with the items merely as close as the drags bring them.
-        var learning = new DragLearning(stopNear: false);
-        while (!AtStart(startNodes, startPicture, current, located))
+        var learning = new DragLearning(stopNear: false, intoEdge: startAtEdge);
+        while (!Back(startNodes, startPicture, current, located, axis, startAtEdge))
         {
             if (Remaining(startNodes, current, located, axis) is { } remaining)
             {
@@ -1072,7 +1075,7 @@ public sealed partial class AndroidInteractionExploration
             var words = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
             var places = AndroidScrollMovement.Places(current.App.Items.Nodes, located);
             if (!words.Any(word => !seen.Contains(word)) && !(words.Count == 0 && seen.Count == 0) &&
-                !places.Any(place => !placesSeen.Contains(place)) && !AtStart(startNodes, startPicture, current, located))
+                !places.Any(place => !placesSeen.Contains(place)) && !Back(startNodes, startPicture, current, located, axis, startAtEdge))
             {
                 break;
             }
@@ -1086,7 +1089,7 @@ public sealed partial class AndroidInteractionExploration
         // the edge with the items elsewhere is not back.
         // A drag the phone app did not send is in the steps, for the report, but is not an input.
         var inputs = steps.Count(step => step.Outcome != AndroidScrollOutcome.NotSent);
-        return (current, AtStart(startNodes, startPicture, current, now), inputs, wrongWay,
+        return (current, Back(startNodes, startPicture, current, now, axis, startAtEdge), inputs, wrongWay,
             inputs > 0 ? SetupRanOn(located, axis, "return") : null, turned, held, steps);
     }
 
@@ -1256,7 +1259,7 @@ public sealed partial class AndroidInteractionExploration
         var away = false;
         int? closest = null;
         (AndroidInteractionPoint From, int Way)? dead = null;
-        while (_drag is not null && !AtStart(startNodes, startPicture, current, target) &&
+        while (_drag is not null && !Back(startNodes, startPicture, current, target, axis, learning.IntoEdge) &&
             Remaining(startNodes, current, target, axis) is { } remaining && remaining != 0)
         {
             closest ??= Math.Abs(remaining);
@@ -1268,8 +1271,11 @@ public sealed partial class AndroidInteractionExploration
             }
             var shortest = Math.Max(1, length / 8);
             var longest = length * 3 / 4;
-            var need = Math.Abs(remaining) + Extra(Math.Sign(remaining));
-            var outward = need < shortest && !away;
+            // Towards a start at the content's own start, the drag is sent a shortest drag further than the distance, so
+            // it ends against the edge.
+            var edgeward = learning.IntoEdge && remaining > 0;
+            var need = Math.Abs(remaining) + Extra(Math.Sign(remaining)) + (edgeward ? shortest : 0);
+            var outward = need < shortest && !away && !edgeward;
             if (outward && learning.StopNear && learning.Landed.TryGetValue(Math.Sign(remaining), out var landed) &&
                 Math.Abs(remaining) <= landed)
             {
@@ -1292,7 +1298,7 @@ public sealed partial class AndroidInteractionExploration
             // A drag towards the start sent the whole distance corrected by its own way's difference, learnt from one that
             // moved the content: where it lands shows how close the drags that way can bring the items. One held to the
             // shortest or longest length, or shortened to fit the container, was not sent to land there.
-            var corrected = !outward && learnt.Contains(Math.Sign(remaining)) && Math.Abs(sent) == need;
+            var corrected = !outward && !edgeward && learnt.Contains(Math.Sign(remaining)) && Math.Abs(sent) == need;
             if (dead is { } stuck && stuck.From == points.From && stuck.Way == Math.Sign(sent))
             {
                 // The last drag moved nothing from this place this way, so a longer one from it is no progress.
@@ -1303,7 +1309,8 @@ public sealed partial class AndroidInteractionExploration
             var reply = await AnswerAsync(answer => _drag(current.Scope, points.From, points.To, duration, answer), token).ConfigureAwait(false);
             var (after, settled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
             var outcome = Judge(current, after, target, reply.Status, out var movement);
-            steps.Add(Step(purpose, (outward ? "slow drag further from the start first, " : "measured slow drag ") +
+            steps.Add(Step(purpose, (outward ? "slow drag further from the start first, " :
+                    edgeward ? "measured slow drag past the start into the list's edge, " : "measured slow drag ") +
                 $"{Way(axis, sent)} {Math.Abs(sent)} pixels, for the start's items {Math.Abs(remaining)} pixels away",
                 reply.Status, outcome, movement, after, settled, points));
             if (purpose.Contains("to the start", StringComparison.Ordinal))
@@ -1380,7 +1387,7 @@ public sealed partial class AndroidInteractionExploration
     /// far a drag was sent and how far the content went, and the closest a drag sent the whole distance corrected by that
     /// difference left the items. Kept for the whole return, across the scroll actions between approaches.
     /// </summary>
-    private sealed class DragLearning(bool stopNear)
+    private sealed class DragLearning(bool stopNear, bool intoEdge = false)
     {
         /// <summary>For each way, the difference added to the next drag that way; taken off when below zero.</summary>
         internal readonly Dictionary<int, int> Extras = new() { [-1] = 0, [1] = 0 };
@@ -1399,6 +1406,13 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>Whether an approach ends once the items are as close as the drags bring them, as above.</summary>
         internal bool StopNear { get; } = stopNear;
+
+        /// <summary>
+        /// Whether the place to bring the content back to was at its own start, as Android showed then: a drag towards it
+        /// is then sent past it, so the edge stops the content exactly there, as a drag sent the distance lands only as
+        /// near as drags land.
+        /// </summary>
+        internal bool IntoEdge { get; } = intoEdge;
 
         /// <summary>
         /// The difference for a drag this way: its own, or, until it has one, the other way's, as content can answer
@@ -1989,6 +2003,16 @@ public sealed partial class AndroidInteractionExploration
             AndroidScrollMovement.Words(current.App.Items.Nodes, target).Count == 0 &&
             Changed(startPicture, Picture(current, target)) == false;
     }
+
+    /// <summary>
+    /// Whether the content is back where it was: as <see cref="AtStart"/>, and, when <paramref name="intoEdge"/> says
+    /// that was at its own start, also against its edge or with the start's items exactly where they were, not merely
+    /// within the pixel <see cref="AtStart"/> allows, as input planned there needs them exactly there.
+    /// </summary>
+    private bool Back(IReadOnlyList<AndroidTreeNode> startNodes, AndroidLivePreviewFrame? startPicture,
+        AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis, bool intoEdge) =>
+        AtStart(startNodes, startPicture, current, target) && !(intoEdge &&
+            Remaining(startNodes, current, target, axis) is > 0 && AtStartEdge(current, target, axis) is null);
 
     /// <summary>
     /// After a step back that reached the edge: the start's items are still in the container and nothing came into

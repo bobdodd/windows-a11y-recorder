@@ -3580,6 +3580,55 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 31, a move back that ends against the list's edge (2026-12-11)
+
+Run 132140 at a55b895, on the fixture's Products screen on a phone
+running Android 17, tested segments 2 to 5: slice 30 did its part, and
+each drag moved the list the length it was sent less Android's 20 pixel
+touch slop. Segment 1, the screen as first seen with the list at its
+top, had every direct touch skipped.
+
+- **Evidence (observed, from the report).** All 14 products were
+  skipped as "the starting Android match could not be uniquely
+  reverified at this point", and Sort and Filter as "the Android touch
+  targets at this point changed or were not unique". The move back
+  before direct touch took 7 inputs and said the items were where they
+  were. The report does not list that move back's steps.
+- **Cause (inference, from the code, not confirmed on the phone).**
+  Before slice 30, the fling carried every drag back into the list's
+  top, and the edge stopped it exactly where testing began. Now a drag
+  lands where it was sent, give or take a pixel. The move back ends
+  once the items are within 1 pixel of where they were, but direct
+  touch checks each target against the tree as testing began, bounds
+  and actions included. A list a pixel from its top has its items a
+  pixel off and offers to scroll back, so no target matches. Sort and
+  Filter sit over the list, so the list is a target under them too.
+- **Old or new.** New, caused indirectly by slice 30: the fling hid it.
+- **The rule.** When the place a list is brought back to had it at its
+  own start, as Android showed then (its first item in view by the item
+  positions, and the scroll action forward offered but not back), the
+  drag towards it is sent a shortest drag further than the distance, so
+  the list's edge stops it exactly there. The list is back only when it
+  is against its edge again or its items are exactly where they were,
+  not merely within the pixel. This holds for the move back during
+  testing and for mapping's own way back to the screen as first seen,
+  so testing starts with the list against its edge too. Elsewhere in a
+  list, drags are sent the distance, as before.
+- **Limits.** A list that does not give its item positions, or offers
+  no scroll actions, does not show it was at its start, so its move back
+  is as before. Putting a sliding panel back after a layout change is
+  unchanged. A drag into the edge can pull a list past it, which Android
+  lists spring back from. Whether this clears the skipped direct touches
+  needs a phone run; the Tab pass missing Product 1 may have another
+  cause.
+- **Tests.** Four, each with a list that gives its item positions: a
+  move back from 200 pixels down, every drag stopping a pixel short,
+  ends at the top with one drag of 247 pixels; a move back to 100
+  pixels down is sent the distance and left the pixel short; a list
+  input left a pixel from its top is brought back with one drag; and
+  mapping's way back ends against the edge. Undoing each part of the
+  rule fails at least one of them.
+
 ### As built: slice 30, a held finger that stops the fling (2026-12-11)
 
 Run 113342 at a01a9bc, on the fixture's Products screen on a phone

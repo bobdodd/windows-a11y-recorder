@@ -2895,6 +2895,97 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("Before direct touch, the recorder scrolled the mapped list back to the start with", Assert.Single(report.ListScrolling));
     }
 
+    /// <summary>
+    /// Testing began with the list at its top, and the first Tab scrolled it 200 pixels down. Every drag stops the list a
+    /// pixel short of where the finger left it, as a held finger can. A drag sent the distance would leave the list a pixel
+    /// from its top, within the pixel the items are allowed to be off, but input planned on the screen as testing began
+    /// needs it exactly there. As testing began at the list's own start, the drag back is sent past it, and the list's
+    /// edge stops it exactly where it was. The list shows it is at its top as Android lists do: its first item in view by
+    /// the item positions in the tree, and the scroll action forward offered but not back.
+    /// </summary>
+    [Fact]
+    public async Task AReturnToAListsStartEndsAgainstItsEdgeRatherThanAPixelShort()
+    {
+        var list = new ScrollingList(items: 30)
+        {
+            ItemPositions = true, ScrollEvents = true, Overshoot = -1,
+            Before = (list, _) => Assert.True(list.Drags.Count < 40, "The drags went on.")
+        };
+        var before = 0;
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count, at: 0,
+            tabMove: 200);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("the items shown at the start of testing were where they were", Assert.Single(report.ListScrolling));
+        Assert.Equal(0, list.Offset);
+        // One drag, 200 pixels and a shortest drag of 47 more, which the list's top cuts short.
+        Assert.Equal(1, list.Drags.Count - before);
+        Assert.Equal(247, list.Drags[^1].To.Y - list.Drags[^1].From.Y);
+    }
+
+    /// <summary>
+    /// Testing began with the list at its top, and the first Tab scrolled it a single pixel. That is within the pixel the
+    /// items are allowed to be off, but the list now offers to scroll back, so it is not at its start: it is brought back
+    /// against its edge before direct touch.
+    /// </summary>
+    [Fact]
+    public async Task AListInputLeftAPixelFromItsStartIsBroughtBackAgainstItsEdge()
+    {
+        var list = new ScrollingList(items: 30) { ItemPositions = true, ScrollEvents = true };
+        var before = 0;
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count, at: 0,
+            tabMove: 1);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Equal(0, list.Offset);
+        Assert.Equal(1, list.Drags.Count - before);
+        // A pixel and a shortest drag of 47 more.
+        Assert.Equal(48, list.Drags[^1].To.Y - list.Drags[^1].From.Y);
+    }
+
+    /// <summary>
+    /// Mapping's own way back to the screen as first seen, with the list at its top, ends against the list's edge too, so
+    /// testing begins with the items exactly where they were first seen, not a pixel short.
+    /// </summary>
+    [Fact]
+    public async Task MappingsWayBackToAListsStartEndsAgainstItsEdge()
+    {
+        var list = new ScrollingList(items: 30) { ItemPositions = true, ScrollEvents = true, Overshoot = -1 };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Contains(map.Steps, step => step.Purpose == "back to the start" &&
+            step.Method.Contains("measured slow drag past the start into the list's edge", StringComparison.Ordinal));
+        Assert.Equal(0, list.Offset);
+    }
+
+    /// <summary>
+    /// As above, but testing began 100 pixels down, away from the list's start: the drag back is sent the distance, not
+    /// past it, and the list is left the pixel short, which is within what is allowed.
+    /// </summary>
+    [Fact]
+    public async Task AReturnToPartWayDownAListIsNotSentPastIt()
+    {
+        var list = new ScrollingList(items: 30)
+        {
+            ItemPositions = true, ScrollEvents = true, Overshoot = -1,
+            Before = (list, _) => Assert.True(list.Drags.Count < 40, "The drags went on.")
+        };
+        var before = 0;
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count, at: 100,
+            tabMove: 200);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("the items shown at the start of testing were where they were", Assert.Single(report.ListScrolling));
+        Assert.Equal(101, list.Offset);
+        Assert.Equal(1, list.Drags.Count - before);
+        Assert.Equal(200, list.Drags[^1].To.Y - list.Drags[^1].From.Y);
+    }
+
     [Fact]
     public async Task WhenTheRestOfTheWayIsLessThanAStepAndNoDragCanBeSentTheStopSaysWhy()
     {
@@ -2912,12 +3003,13 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
-    /// Maps the list, begins testing 200 pixels down, less than a step, and lets the first Tab scroll it back to its top;
+    /// Maps the list, begins testing <paramref name="at"/> pixels down, 200 by default, less than a step, and lets the first
+    /// Tab scroll it by <paramref name="tabMove"/>, by default back to its top;
     /// with <paramref name="touchExploration"/>, no drag can be sent. <paramref name="tested"/> is called as testing
     /// begins.
     /// </summary>
     private static async Task<AndroidInvestigationReport> ReturnFromLessThanAStepAsync(ScrollingList list, bool touchExploration,
-        Action? tested = null, CancellationToken? stop = null, int at = 200)
+        Action? tested = null, CancellationToken? stop = null, int at = 200, int tabMove = -200)
     {
         var token = stop ?? TestContext.Current.CancellationToken;
         var service = list.Build();
@@ -2932,7 +3024,7 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 if (++tabs == 1)
                 {
-                    list.Move(-200);
+                    list.Move(tabMove);
                 }
             }
         };

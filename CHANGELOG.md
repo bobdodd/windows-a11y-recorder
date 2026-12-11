@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a move back that ends against the list's edge
+
+- When the recorder brings a list back to where testing began, or to
+  the screen as first seen, and that was at the list's top, the drag
+  back is sent past it so the list's edge stops it exactly there. A
+  list left a pixel short no longer counts as back, as direct touch
+  needs the screen exactly as testing began.
+
 ### Stage 3: a held finger that stops the fling
 
 - The phone app's slow drag holds the finger before lifting it, so the
