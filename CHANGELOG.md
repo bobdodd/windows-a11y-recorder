@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a drag the list's end cut short
+
+- When the recorder drags a list back to where mapping read a segment,
+  a drag further from the start that the list's end cuts short no
+  longer undoes what earlier drags taught about how far the list goes
+  past the finger. Such a drag teaches nothing when the list then shows
+  it is at its end that way, so a segment just before the list's end
+  can be placed again.
+
 ### Stage 3: swipe and Tab credit for later segments
 
 - On a screen mapped in more than one segment, the TalkBack swipe and

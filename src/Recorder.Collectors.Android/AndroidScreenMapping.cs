@@ -1154,6 +1154,19 @@ public sealed partial class AndroidInteractionExploration
         return first.Source;
     }
 
+    /// <summary>
+    /// Whether the container shows it is at its edge the way a drag that way, <paramref name="way"/> being the sign of the
+    /// finger's movement along the axis, moves the content: it no longer offers the scroll action that way while still
+    /// offering the other, as Android lists do at an end. A container that offers neither shows nothing.
+    /// </summary>
+    private static bool AtEdgeWay(AndroidInteractionSnapshot current, AndroidScrollTarget target, int way)
+    {
+        var nodes = current.App.Items!.Nodes;
+        return AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is { } node &&
+            AndroidScrollContainers.Find(nodes).FirstOrDefault(container => container.Node == node.Index) is { } found &&
+            (way < 0 ? found is { Forward: null, Backward: not null } : found is { Backward: null, Forward: not null });
+    }
+
     // Set when a step back was not sent because the list showed it was at its start: where that was seen.
     private string? _shownAtStart;
 
@@ -1216,10 +1229,11 @@ public sealed partial class AndroidInteractionExploration
     /// apart, as content can answer drags one way differently from the other, such as a panel that carries on after the
     /// finger lifts one way but not the other; until a way is learnt, what was learnt the other way is used. A drag too
     /// short to be sure of being taken as a drag, rather than a touch held on an item, is not sent: the list is first
-    /// dragged further from the start, then back the whole way. Ends at the start; when the start is further back than
-    /// the list's own start and the list shows it is there; when two drags towards the start in a row leave the items no
-    /// closer than the closest they have been since the approach began, as when drags go past the start one way and then
-    /// the other, or the items measured are not the start's own; when a
+    /// dragged further from the start, then back the whole way. A drag further from the start can reach the content's
+    /// end, which cuts it short, so it teaches nothing when the list then shows it is at its end that way. Ends at the
+    /// start; when the start is further back than the list's own start and the list shows it is there; when two drags
+    /// towards the start in a row leave the items no closer than the closest they have been since the approach began, as
+    /// when drags go past the start one way and then the other, or the items measured are not the start's own; when a
     /// drag of the longest length moved nothing before any drag had; when a drag moved nothing and the next would start
     /// at the same place and go the same way, since a finger there moves nothing, as on a view the content moves over,
     /// however far it goes; or when a drag was not sent, with the phone app's answer. What the drags teach is kept in
@@ -1313,7 +1327,10 @@ public sealed partial class AndroidInteractionExploration
             var way = Math.Sign(sent);
             if (outward)
             {
-                if (moved != 0 && Math.Sign(moved) == way)
+                // A drag away from the start can reach the content's end, as past a start near the list's end, and the end
+                // then cuts it short, so it moved the content less than drags that way do. When the list then shows it is
+                // at its end that way, it teaches nothing, so it does not undo what drags that moved freely taught.
+                if (moved != 0 && Math.Sign(moved) == way && !AtEdgeWay(current, target, way))
                 {
                     extras[way] = Math.Abs(sent) - Math.Abs(moved);
                     learnt.Add(way);

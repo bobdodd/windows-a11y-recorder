@@ -3580,6 +3580,56 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 29, a drag the list's end cut short (2026-12-11)
+
+Run 090917 at 462f58f, on the fixture's Products screen, tested
+segments 2, 3 and 5 but left segment 4 untested: the recorder could not
+drag the list back to where mapping read it.
+
+- **Evidence (observed, from the report's setup steps).** Every drag
+  on the screen moved the list about 146 pixels further than it was
+  sent (from about 140 to 157). On segment 4, a drag up of 1570 pixels
+  moved the list 1721, so drags up were learnt to go 151 further. With
+  151 pixels left and the 151 allowed for, nothing was left to send, so
+  a drag further from the start came first: up 265 pixels. It moved the
+  list only 220, as the list reached its end there: segment 5, placed
+  371 pixels past segment 4, is the list's end, and 151 plus 220 is
+  371. That drag overwrote what drags up had taught with 45 pixels
+  short. The drags after it went past one way and then the other, and
+  the move ended after 5 inputs, two drags towards the start no closer
+  than the closest.
+- **Old or new.** Old: the drag further from the start has taught the
+  difference since that drag was added, before slice 28. Slice 28 did
+  not touch it.
+- **The rule.** A drag further from the start teaches its way's
+  difference only when the list does not then show it is at its end
+  that way (`AtEdgeWay`): it no longer offers the scroll action that
+  way while still offering the other, as Android lists do at an end.
+  Otherwise the end may have cut the drag short, and it teaches
+  nothing, so what drags that moved freely taught is kept. Away from
+  an end it teaches as before, so content whose drags carry on a
+  different amount each time, such as a sliding panel, still learns
+  from it.
+- **Limits.** A list that offers no scroll actions, or keeps offering
+  the action at its end, shows no end, so a drag the end cut short
+  there still teaches the wrong difference. That Android's list dropped
+  the forward action at its end on segment 4 is **inference** from how
+  Android lists behave; the report does not list the actions. Not yet
+  tested on a phone. A first, stricter rule, that a drag further from
+  the start never relearns a way already learnt, broke a sliding-panel
+  test whose drags carry on a different amount each time, and was
+  dropped.
+- **Tests.** A list of 30 items, every drag carrying it 30 pixels past
+  the finger, returned to 60 pixels before its end: the first drag
+  back goes 30 past, the drag further from the start meets the end and
+  is cut short, and the drags after it still allow for the 30, so the
+  list ends where testing began after 5 drags. Of 4 mutations, 3 fail
+  a test: learning from the drag at the end anyway, reading the end the
+  wrong way round, and never learning from a drag further from the
+  start. The fourth, taking a list that offers no scroll actions as at
+  its end, is on a path no test reaches, not equivalent: no fixture
+  list offers no actions while drags move it.
+
 ### Run 092252 at 0344689 (2026-12-07)
 
 On the feed screen the run got stuck: Explore app found a screen it did

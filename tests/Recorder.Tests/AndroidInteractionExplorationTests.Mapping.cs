@@ -2774,6 +2774,34 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// Testing began 60 pixels before the list's end, and every drag carries the list 30 pixels past where the finger left
+    /// it. The first drag back goes past where testing began, and the drag further from it that follows meets the list's
+    /// end and is cut short. That drag does not undo what the first taught, so the drags after it still allow for the 30
+    /// pixels, and the return reaches where testing began. The list shows it is at its end: it no longer offers the scroll
+    /// action forward.
+    /// </summary>
+    [Fact]
+    public async Task ADragTheListsEndCutShortDoesNotUndoWhatTheDragsTaughtAboutGoingPast()
+    {
+        var list = new ScrollingList(items: 30)
+        {
+            ScrollEvents = true, Overshoot = 30,
+            Before = (list, _) => Assert.True(list.Drags.Count < 40, "The drags went on.")
+        };
+        var before = 0;
+
+        // The list's end is 1120 pixels down: 30 items of 50 pixels in a list 380 pixels long.
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: false, () => before = list.Drags.Count, at: 1060);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("the items shown at the start of testing were where they were", Assert.Single(report.ListScrolling));
+        // Up 200 to 1090, 30 past; up 47 further, cut to 30 by the end at 1120; down 47, the shortest drag, though 60 less
+        // the 30 learnt is 30, to 1043, 17 short; down 47 away to 966; up 64, 94 less the 30, to 1060.
+        Assert.Equal(1060, list.Offset);
+        Assert.Equal(5, list.Drags.Count - before);
+    }
+
+    /// <summary>
     /// Each drag carries the list past where the finger left it by a different amount, so what one drag teaches does not
     /// hold for the next: the drags go past where testing began one way and then the other, none closer than the closest
     /// yet, and the return ends after two of them rather than going on.
@@ -2889,12 +2917,12 @@ public sealed partial class AndroidInteractionExplorationTests
     /// begins.
     /// </summary>
     private static async Task<AndroidInvestigationReport> ReturnFromLessThanAStepAsync(ScrollingList list, bool touchExploration,
-        Action? tested = null, CancellationToken? stop = null)
+        Action? tested = null, CancellationToken? stop = null, int at = 200)
     {
         var token = stop ?? TestContext.Current.CancellationToken;
         var service = list.Build();
         var (map, _) = await service.MapAsync(service.Capture()!, null, "the screen", null, token);
-        list.Move(200);
+        list.Move(at);
         list.TouchExploration = touchExploration;
         var current = service.Capture()!;
         var tabs = 0;
