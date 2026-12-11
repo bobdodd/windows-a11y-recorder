@@ -35,6 +35,9 @@ final class TalkBackNavigation {
     private static final long SWIPE_MS = 180;
     // Long enough for the list's velocity to fall to nothing before the finger lifts.
     private static final long HOLD_MS = 300;
+    // How far, in pixels, the held finger moves across the drag and back, so that Android is sent touch moves while it
+    // is held; along the drag it does not move at all.
+    private static final float HOLD_WOBBLE = 1f;
     private final AccessibilityService service;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean inFlight;
@@ -174,9 +177,9 @@ final class TalkBackNavigation {
 
     /**
      * Drags one finger slowly from (x1, y1) to (x2, y2), then holds it still
-     * for a moment before lifting, so the list follows the finger and is not
-     * flung. Only without TalkBack's touch exploration, where one finger
-     * drags rather than explores.
+     * along the drag for a moment before lifting, so the list follows the
+     * finger and is not flung. Only without TalkBack's touch exploration,
+     * where one finger drags rather than explores.
      */
     void drag(int windowId, String packageName, Rect bounds, int x1, int y1, int x2, int y2,
             int width, int height, int rotation, long durationMs, long received, BooleanSupplier connected,
@@ -217,7 +220,7 @@ final class TalkBackNavigation {
                         new AccessibilityService.GestureResultCallback() {
                             @Override
                             public void onCompleted(GestureDescription ignored) {
-                                hold(stroke, x2, y2, started, finish);
+                                hold(stroke, x2, y2, Math.abs(y2 - y1) >= Math.abs(x2 - x1), started, finish);
                             }
 
                             @Override
@@ -236,11 +239,26 @@ final class TalkBackNavigation {
         });
     }
 
-    private void hold(GestureDescription.StrokeDescription previous, int x, int y, long started,
+    /**
+     * Holds the finger at (x, y) before it lifts. A finger that does not move
+     * at all sends Android no touch moves, and a list such as Android's
+     * ListView works out its fling from the moves before it takes in the
+     * lift, so it would still fling at the drag's speed. The held finger
+     * instead moves a pixel across the drag and back, sideways for a drag up
+     * or down when vertical is true, so the moves go on with no speed along
+     * the drag.
+     */
+    private void hold(GestureDescription.StrokeDescription previous, int x, int y, boolean vertical, long started,
             BiConsumer<String, Long> finish) {
         try {
             Path still = new Path();
             still.moveTo(x, y);
+            if (vertical) {
+                still.lineTo(x + HOLD_WOBBLE, y);
+            } else {
+                still.lineTo(x, y + HOLD_WOBBLE);
+            }
+            still.lineTo(x, y);
             GestureDescription.StrokeDescription stroke = previous.continueStroke(still, 0, HOLD_MS, false);
             inFlight = service.dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
                     new AccessibilityService.GestureResultCallback() {

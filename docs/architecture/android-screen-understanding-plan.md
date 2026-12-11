@@ -3580,6 +3580,57 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 30, a held finger that stops the fling (2026-12-11)
+
+Run 113342 at a01a9bc, on the fixture's Products screen on a phone
+running Android 17, left segments 2, 3 and 4 untested. Slice 29 did
+its part: on segment 4, step 9 sent 294 pixels for 442, allowing for
+the 148 that drags up had taught, where the drag the list's end cut
+short at step 6 would have made it 335.
+
+- **Evidence (observed, from the report's setup steps).** Every drag
+  moved the list about 146 pixels further than it was sent, whatever
+  its length. The drags came within 2 to 6 pixels of where mapping read
+  each segment several times, but never within the 1 pixel the check
+  allows, and each return ended once two drags came no closer than the
+  closest. On segment 4, 375 pixels before the list's end, the shortest
+  drag allowed, 265 pixels, moved the list about 410, so from the end
+  every drag back went past.
+- **Cause (checked against Android's source, not on the phone).** The
+  phone app holds the finger still for 300 ms before lifting, so the
+  list is not flung. Android's gesture injector sends a touch move only
+  when the finger's position changes, so a finger held quite still
+  sends none
+  ([MotionEventInjector](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/accessibility/java/com/android/server/accessibility/MotionEventInjector.java)).
+  Android's velocity tracker drops the speed when the lift comes more
+  than 40 ms after the last move
+  ([VelocityTracker](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main/libs/input/VelocityTracker.cpp)),
+  but Android's ListView works out its fling before it gives the lift
+  to the tracker
+  ([AbsListView](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/AbsListView.java)),
+  so it flings at the speed of the drag's last moves. The drags are
+  timed so the finger always moves at the same speed, so the fling, and
+  the extra, is the same for every drag: **inference** that this is the
+  146 pixels.
+- **Old or new.** Old: the hold has been silent since the drag was
+  added in slice 1. Nothing in slices 28 or 29 changed it.
+- **The rule.** While it is held, the finger moves 1 pixel across the
+  drag and back: sideways for a drag up or down, up and down for a drag
+  sideways. Android is sent touch moves throughout the hold, and none of
+  them moves along the drag, so the speed along the drag at the lift is
+  nothing, whatever the view does with the lift. Content that moves
+  only along the drag does not move with the wobble.
+- **Limits.** Not tested on a phone, and the phone app is built only on
+  Windows, so the change is not compiled here. A view that answers a
+  move across its axis, such as one that scrolls both ways, can move by
+  the pixel. A list may still not follow the finger exactly, such as by
+  its touch slop, which the drags' learnt difference allows for. The
+  1 pixel check and the shortest drag are unchanged.
+- **Tests.** None: the repository has no tests that run the phone app's
+  code, and its gestures can only be checked on a phone. The phone app's
+  version code is the commit count, so this build's recorder offers to
+  update it.
+
 ### As built: slice 29, a drag the list's end cut short (2026-12-11)
 
 Run 090917 at 462f58f, on the fixture's Products screen, tested

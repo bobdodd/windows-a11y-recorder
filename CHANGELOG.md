@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a held finger that stops the fling
+
+- The phone app's slow drag holds the finger before lifting it, so the
+  list follows the finger and is not flung. The finger held quite still
+  sent Android no touch moves, so Android's ListView still flung at the
+  drag's speed, about 146 pixels on the test phone. The held finger now
+  moves a pixel across the drag and back, so the moves go on with no
+  speed along the drag. Update the companion app on the phone.
+
 ### Stage 3: a drag the list's end cut short
 
 - When the recorder drags a list back to where mapping read a segment,
