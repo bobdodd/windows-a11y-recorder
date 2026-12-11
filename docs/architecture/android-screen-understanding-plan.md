@@ -3470,7 +3470,7 @@ mapping read it.
   Whether they reached a later segment's targets is not yet matched to
   those targets: a later segment's table shows "Run from the start" for
   them, and its counts say where they ran instead. Crediting them is
-  offered as a later fix.
+  offered as a later fix. Slice 28 builds it.
 - **Back to a segment after input scrolled the list.** Inside a
   segment's testing, input that scrolls the list is followed by a return
   to where mapping read the segment, not to the start
@@ -3516,6 +3516,69 @@ mapping read it.
   so. Of 13 mutations, 12 fail a test; the one left is equivalent (the
   destination given to a segment's return is its start snapshot either
   way).
+
+### As built: slice 28, swipe and Tab credit for later segments (2026-12-10)
+
+Slice 28 closes the gap slice 27 left: TalkBack swipe and Tab run once
+for the whole screen from its start, as far as they scroll the list,
+and their stops are now given to the targets of later segments.
+
+- **Stops noted where the list was.** While a list is mapped, each
+  swipe or Tab stop is noted with where its node is, in a way that
+  holds wherever the list has scrolled
+  (`InvestigationViewport.NoteStop`): the node's identity apart from
+  where it is on screen and which window it is in, and, in an item of
+  the mapped list, that item's row in the list with the node's place in
+  it, where Android gave the row and mapping trusted it
+  (`AndroidListPlace`). Stops on the main swipe pass, the sweep, the
+  Tab pass and stops Android reported as not visible are all noted. A
+  swipe stop past the mapped part of an endless list is not noted, as
+  no segment's target is there. Stops from a later visit of the screen
+  are added, marked as such.
+- **The rule.** Each target kept for a later segment is given the
+  outcome of each pass from the start (`AndroidSegmentRuns.Credit`).
+  A stop is the target's when they have the same identity and, where
+  both have a row, the same row (`AndroidSegmentRuns.Same`). Without a
+  row on both, the stop is the target's only when no other node of the
+  stitched screen has the same words and kind. Otherwise the target is
+  Unclear, with the reason. A target with no clear Android tree match is
+  No tree match. A tied stop Android reported as visible is Reached; one
+  seen only while not visible is Reached but hidden. With no tied stop,
+  the target is Not reached when the pass ran to its end, and Not run
+  when the pass stopped before its end or did not run. The tie is
+  **inference** from the trees, and each line says how the stop was
+  tied, by the row or by the words.
+- **Report.** A later segment's table now shows the swipe and Tab
+  outcomes, its counts and review count include them as on the first
+  segment, and a line says the passes ran once from the start of the
+  screen and how a stop is tied to a target.
+- **Known limit.** Where items share words, such as a "Read story"
+  button on every item, and Android gives no rows, the target is
+  Unclear. The item's own words could tell it apart where they are
+  unique across the stitched screen; offered, not built.
+- **Limits.** Not yet tested on a phone. Tested only with a vertical
+  list in the fixtures.
+- **Tests.** The `Same` rule: the same row is the same item even with
+  shared words, another row is another item even with unique words,
+  without rows the words decide only when unique, and other words never
+  match. Explorations of a mapped list, by swipe and by Tab, with and
+  without item positions, with unique words and with a shared button,
+  check that later segments' targets are Reached with the right tie,
+  or Unclear for a shared button without rows. The slice 27
+  explorations now expect a later segment's swipe and Tab outcomes in
+  its table. Unit tests of the credit give a stop seen only
+  while not visible as Reached but hidden, a stop seen on screen as
+  Reached even after a hidden one, a pass that did not run as Not run
+  even with a stop on the target, a pass that stopped early as Not run
+  and one that ran to its end as Not reached, and a target with no
+  tree match as No tree match; and a later visit adds the stops of the
+  passes it ran, marked as later. Of 14 mutations, 11 fail a test.
+  Three are left, each on a path no test reaches, not equivalent:
+  noting stops on the sweep past moving content (no test has moving
+  content on a mapped list), noting stops Android reported as not
+  visible (no test has such a stop on a mapped list), and leaving out
+  swipe stops past the mapped part of an endless list (no test of an
+  endless list has targets on later segments).
 
 ### Run 092252 at 0344689 (2026-12-07)
 

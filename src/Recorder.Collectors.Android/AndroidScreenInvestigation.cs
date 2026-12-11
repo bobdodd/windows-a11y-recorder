@@ -144,6 +144,12 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     public IReadOnlySet<string> ListSeen { get; init; } = new HashSet<string>();
     /// <summary>On a mapped screen, the views of its list that testing scrolled to, for stitching with mapping's segments.</summary>
     internal IReadOnlyList<AndroidListView> ListViews { get; init; } = [];
+    /// <summary>On a mapped screen, each swipe and Tab stop, for tying stops to the targets of segments further down.</summary>
+    internal IReadOnlyList<AndroidListStop> ListStops { get; init; } = [];
+    /// <summary>On a mapped screen, where each matched target is, by its place in the model's list, for the same.</summary>
+    internal IReadOnlyDictionary<int, AndroidListPlace> ListPlaces { get; init; } = new Dictionary<int, AndroidListPlace>();
+    /// <summary>The swipe and Tab passes this visit ran to their own end.</summary>
+    internal AndroidInvestigationPasses PassesCompleted { get; init; }
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
     /// <summary>What the quiet watch saw change by itself before any input, followed through testing; null when not run.</summary>
     public AndroidQuietWatchReport? QuietWatch { get; init; }
@@ -811,6 +817,8 @@ public sealed partial class AndroidInteractionExploration
                         foreach (var stop in stops)
                         {
                             viewport.NoteBehind("Tab", $"Tab {step}", stop.Node, stop.Event, stop.Tree);
+                            viewport.NoteStop(AndroidInvestigationPasses.Tab, stop.Node, phase.App.Items!.Nodes, $"Tab {step}", stop.Event,
+                                stop.Tree, shown: true);
                             foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly, viewport, phase.App.Items!.Nodes))
                             {
                                 matched.Tabbed();
@@ -1341,6 +1349,14 @@ public sealed partial class AndroidInteractionExploration
             ListRanOn = guardedViewport?.RanOn.ToArray() ?? [],
             ListSeen = guardedViewport?.ListSeen.ToHashSet() ?? [],
             ListViews = guardedViewport?.ListViews.ToArray() ?? [],
+            ListStops = guardedViewport?.ListStops.ToArray() ?? [],
+            ListPlaces = guardedViewport is { List: not null } placing ? rows
+                .Where(row => row.Candidate.ProposalIndex is not null && placing.PlaceOf(row) is not null)
+                .GroupBy(row => row.Candidate.ProposalIndex!.Value)
+                .ToDictionary(group => group.Key, group => placing.PlaceOf(group.First())!) :
+                new Dictionary<int, AndroidListPlace>(),
+            PassesCompleted = (swipeCompleted ? AndroidInvestigationPasses.Swipe : AndroidInvestigationPasses.None) |
+                (tabCompleted ? AndroidInvestigationPasses.Tab : AndroidInvestigationPasses.None),
             StillScrollNotice = guardedViewport?.StillScrolls is { Count: > 0 } still ?
                 $"Android reported a list scrolling ({Events(still)}) with no scroll distance while the list showed all of its items, " +
                 "and its items had not moved, so testing continued. This is inferred from the event and the tree; picture checks kept running." : null,
@@ -2612,6 +2628,11 @@ public sealed partial class AndroidInteractionExploration
         InvestigationViewport viewport, (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved) stop, bool swipe, string where,
         IReadOnlyList<AndroidTreeNode>? tree = null)
     {
+        if (tree is not null)
+        {
+            viewport.NoteStop(swipe ? AndroidInvestigationPasses.Swipe : AndroidInvestigationPasses.Tab, stop.Node, tree, where,
+                stop.Event, stop.Tree, shown: false);
+        }
         var probe = new List<Finding>(findings);
         foreach (var target in FocusTargets(probe, original, stop.Node, proposalsOnly, viewport, tree).Where(findings.Contains))
         {
@@ -3397,6 +3418,34 @@ public sealed partial class AndroidInteractionExploration
         /// </summary>
         public IReadOnlyList<AndroidListView> ListViews => _views;
         private readonly List<AndroidListView> _views = [];
+
+        /// <summary>
+        /// On a mapped screen, each swipe and Tab stop, with the item it was on told apart in a way that holds wherever the
+        /// list has scrolled, for tying stops to the targets of segments further down (see <see cref="AndroidListStop"/>).
+        /// </summary>
+        public IReadOnlyList<AndroidListStop> ListStops => _stops;
+        private readonly List<AndroidListStop> _stops = [];
+
+        /// <summary>Notes a swipe or Tab stop on <paramref name="node"/>, on <paramref name="where"/>, such as "swipe 9 (right)".</summary>
+        public void NoteStop(AndroidInvestigationPasses method, AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> tree, string where,
+            long focusEvent, long focusTree, bool shown)
+        {
+            if (List is not null)
+            {
+                _stops.Add(new(method, Place(node, tree), where, focusEvent, focusTree, shown));
+            }
+        }
+
+        /// <summary>
+        /// Where <paramref name="node"/> is, told apart in a way that holds wherever the list has scrolled: its identity apart
+        /// from where it is on screen and which window it is in, and, in an item of the mapped list, that item's row and
+        /// column, when Android gives them and mapping trusted that position, with the node's place in the item.
+        /// </summary>
+        public AndroidListPlace Place(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> tree) =>
+            new(AndroidListPlace.Identity(node), InItem(node, tree, mappedRow: true));
+
+        /// <summary>Where the target's node on the starting screen is (see <see cref="Place"/>); null when it has none.</summary>
+        public AndroidListPlace? PlaceOf(Finding target) => Original(target) is { } node ? Place(node, _originalItems.Nodes) : null;
         private readonly List<AndroidAccessibilityEvent> _viewScrolls = [];
         private int _returns;
 

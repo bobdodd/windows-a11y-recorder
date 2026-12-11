@@ -32,13 +32,12 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     /// segment, <paramref name="elsewhere"/> gives the targets that are the same as one seen more whole on another
     /// segment, with that segment in words, such as "segment 2": they are tested there, listed in their own group and
     /// not counted here. <paramref name="swipeAndTab"/>, for a segment further down, says in words where TalkBack swipe
-    /// and Tab ran instead, as they run once for the whole screen from its start; their outcomes are then not counted.
+    /// and Tab ran, as they run once for the whole screen from its start, and how their stops were tied to its targets.
     /// </summary>
     public static AndroidInvestigationSummary Build(IReadOnlyList<AndroidVisionProposal> proposals,
         AndroidProposalTreeReport? tree, AndroidInvestigationReport? input, string? inputUnavailable,
         IReadOnlyDictionary<int, string>? elsewhere = null, string? swipeAndTab = null)
     {
-        var whole = swipeAndTab is null;
         var elsewhereTargets = new List<string>();
         var findings = new Dictionary<int, AndroidInvestigationFinding>();
         foreach (var finding in input?.Findings ?? [])
@@ -74,7 +73,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             var keyboard = finding?.TabOutcome ?? AndroidReachOutcome.NotRun;
             var tap = finding?.TouchOutcome ?? AndroidTouchOutcome.NotRun;
             rows.Add(new(number, proposals[index].Label, Match(tree, index),
-                whole ? Word(swipe) : "Run from the start", Word(explore), whole ? Word(keyboard) : "Run from the start", Word(tap)));
+                Word(swipe), Word(explore), Word(keyboard), Word(tap)));
             if (finding?.Behind is { } under)
             {
                 // A target on the screen behind a panel is that screen's, where its taps were tested: whether focus
@@ -91,19 +90,15 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             tabHidden += keyboard == AndroidReachOutcome.ReachedHidden ? 1 : 0;
             clicked += tap == AndroidTouchOutcome.Click ? 1 : 0;
             closedPanel += tap == AndroidTouchOutcome.ClosedPanel ? 1 : 0;
-            review += whole && (swipe != AndroidReachOutcome.Reached || keyboard != AndroidReachOutcome.Reached) ||
+            review += swipe != AndroidReachOutcome.Reached || keyboard != AndroidReachOutcome.Reached ||
                 explore != AndroidReachOutcome.Reached || !Verified(tap) ? 1 : 0;
 
-            if (!whole && explore != AndroidReachOutcome.Reached)
-            {
-                talkBack.Add($"{target}: Explore by Touch {Phrase(explore, finding?.ExploreReason)}.");
-            }
-            else if (whole && (swipe != AndroidReachOutcome.Reached || explore != AndroidReachOutcome.Reached))
+            if (swipe != AndroidReachOutcome.Reached || explore != AndroidReachOutcome.Reached)
             {
                 talkBack.Add($"{target}: swipe {Phrase(swipe, finding?.SwipeReason)}; " +
                     $"Explore by Touch {Phrase(explore, finding?.ExploreReason)}.");
             }
-            if (whole && keyboard != AndroidReachOutcome.Reached)
+            if (keyboard != AndroidReachOutcome.Reached)
             {
                 tab.Add($"{target}: {Phrase(keyboard, finding?.TabReason)}.");
             }
@@ -197,7 +192,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         }
         else if (review == 0)
         {
-            var methods = whole ? "TalkBack swipe, Explore by Touch and Tab" : "Explore by Touch";
+            const string methods = "TalkBack swipe, Explore by Touch and Tab";
             headline = (total == 1 ? $"The 1 vision target was reached by {methods}, and its tap " :
                     $"All {total} vision targets were reached by {methods}, and each tap ") +
                 (closedPanel == 0 ? "produced an Android click on the matched control." : closedPanel == total ?
@@ -214,9 +209,10 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         }
         var counts = total == 0 || input is null ? Array.Empty<string>() : new string?[]
         {
-            whole ? $"{SwipeMethod}: {swipeReached} of {total} reached{HiddenCount(swipeHidden)}." : $"{SwipeMethod} and {TabMethod}: {swipeAndTab}",
+            $"{SwipeMethod}: {swipeReached} of {total} reached{HiddenCount(swipeHidden)}.",
             $"{ExploreMethod}: {exploreReached} of {total} reached.",
-            whole ? $"{TabMethod}: {tabReached} of {total} reached{HiddenCount(tabHidden)}." : null,
+            $"{TabMethod}: {tabReached} of {total} reached{HiddenCount(tabHidden)}.",
+            swipeAndTab is null ? null : $"{SwipeMethod} and {TabMethod}: {swipeAndTab}",
             $"{TouchMethod}: {clicked} of {total} produced an Android click on the matched control" +
                 (closedPanel == 0 ? "." : $", and {closedPanel} closed the panel {(closedPanel == 1 ? "it was" : "they were")} on."),
             $"{LookAlikeGroup}: {lookAlikes.Count} of {total} had no Android touch action and no response to a tap."

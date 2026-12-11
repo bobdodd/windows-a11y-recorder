@@ -1,3 +1,5 @@
+using Recorder.Contracts;
+
 namespace Recorder.Collectors.Android;
 
 /// <summary>
@@ -66,11 +68,117 @@ public static class AndroidSegmentRuns
 
     /// <summary>
     /// For a later segment's summary: TalkBack swipe and Tab run once for the whole screen, from its start, as they move
-    /// into content off screen and the list scrolls with them.
+    /// into content off screen and the list scrolls with them, and how their stops are tied to this segment's targets.
     /// </summary>
     public const string SwipeAndTab = "run once for the whole screen, from its start, as far as they scrolled the list; see the " +
-        "first segment's results. Whether they reached the targets of this segment is not matched to them yet.";
+        "first segment's results for the passes. A stop is tied to a target here by its item's row in the list, where Android " +
+        "gave it and mapping trusted it, or by words and kind that no other item of the mapped screen has.";
+
+    /// <summary>
+    /// A later segment with the swipe and Tab results of the passes run from the start of the screen,
+    /// <paramref name="first"/>, given to its targets: a stop is on a target when they have the same identity apart from
+    /// where they are on screen and either the same row of the mapped list, where Android gave both one that mapping
+    /// trusted, or an identity that only one node of <paramref name="stitched"/>, the stitched screen, has. A list reuses
+    /// its rows as it scrolls, so the same words in another item are another target. A target that cannot be told apart
+    /// that way is unclear for the method; one that can, which a pass that ran to its end did not reach, is not reached.
+    /// </summary>
+    internal static AndroidSegmentVisit Credit(AndroidSegmentVisit segment, AndroidInvestigationReport first,
+        IReadOnlyList<AndroidStitchedNode> stitched)
+    {
+        if (segment.Input is not { } input)
+        {
+            return segment;
+        }
+        var counts = stitched.GroupBy(node => AndroidListPlace.Identity(node.Node)).ToDictionary(group => group.Key, group => group.Count());
+        var findings = input.Findings.Select(finding =>
+        {
+            if (finding.ProposalIndex is not { } index || !segment.Kept.Contains(index))
+            {
+                return finding;
+            }
+            input.ListPlaces.TryGetValue(index, out var place);
+            var swipe = Outcome(AndroidInvestigationPasses.Swipe, "swipe", "accessibility", place);
+            var tab = Outcome(AndroidInvestigationPasses.Tab, "Tab", "input", place);
+            return finding with
+            {
+                Swipe = [swipe.Line], SwipeOutcome = swipe.Outcome, SwipeReason = swipe.Reason,
+                Tab = [tab.Line], TabOutcome = tab.Outcome, TabReason = tab.Reason
+            };
+        }).ToArray();
+        return segment with { Input = input with { Findings = findings } };
+
+        (AndroidReachOutcome Outcome, string? Reason, string Line) Outcome(AndroidInvestigationPasses method, string pass, string focus,
+            AndroidListPlace? place)
+        {
+            (AndroidReachOutcome, string?, string) Unreached(AndroidReachOutcome outcome, string reason) =>
+                (outcome, reason, $"{AndroidInvestigationSummary.Word(outcome)}: {reason}.");
+            if (!first.PassesBegun.HasFlag(method))
+            {
+                return Unreached(AndroidReachOutcome.NotRun, $"the {pass} pass from the start of the screen did not run");
+            }
+            if (place is null)
+            {
+                return Unreached(AndroidReachOutcome.NoTreeMatch, $"no clear Android tree match, so a {pass} stop could not be tied to it");
+            }
+            var unique = counts.TryGetValue(place.Key, out var count) && count == 1;
+            var tied = place.Row is null && !unique ? null : first.ListStops.Where(stop => stop.Method == method && Same(stop.Place, place, unique))
+                .ToArray();
+            if (tied is null)
+            {
+                return Unreached(AndroidReachOutcome.Unclear, "other items of the mapped screen have the same words and kind, and Android gave " +
+                    $"no row in the list that mapping trusted, so a {pass} stop could not be tied to it");
+            }
+            var how = place.Row is { } row && tied.Any(stop => stop.Place.Row == row) ?
+                $"its item's place in the list ({row}), which Android gave and mapping trusted" :
+                "its words and kind, which no other item of the mapped screen has";
+            if (tied.FirstOrDefault(stop => stop.Shown) is { } reached)
+            {
+                return (AndroidReachOutcome.Reached, null, $"Reached on {reached.Where} of the passes from the start of the screen, as they " +
+                    $"scrolled the list; {focus} focus (event {reached.Event}, tree {reached.Tree}). The stop is tied to this target by {how} " +
+                    "(inference from the trees).");
+            }
+            if (tied.FirstOrDefault() is { } hidden)
+            {
+                return (AndroidReachOutcome.ReachedHidden, $"reached on {hidden.Where} only while Android reported it as not visible on screen",
+                    $"Reached on {hidden.Where} of the passes from the start of the screen only while Android reported it as not visible on " +
+                    $"screen; {focus} focus (event {hidden.Event}, tree {hidden.Tree}). A user can reach it there but not see it, so it is not " +
+                    $"counted as reached. The stop is tied to this target by {how} (inference from the trees).");
+            }
+            return first.PassesCompleted.HasFlag(method) ?
+                Unreached(AndroidReachOutcome.NotReached, $"the {pass} pass from the start of the screen ran to its end without reaching it") :
+                Unreached(AndroidReachOutcome.NotRun, $"the {pass} pass from the start of the screen stopped before its end without reaching it");
+        }
+    }
+
+    /// <summary>
+    /// True when a stop at <paramref name="stop"/> was on the target at <paramref name="target"/>: the same identity, and the
+    /// same row of the mapped list where both have one, or, where either has none, an identity no other node of the
+    /// stitched screen has (<paramref name="unique"/>).
+    /// </summary>
+    internal static bool Same(AndroidListPlace stop, AndroidListPlace target, bool unique) =>
+        stop.Key == target.Key && (stop.Row is { } row && target.Row is { } other ? row == other : unique);
 }
+
+/// <summary>
+/// Where a node is, told apart in a way that holds wherever its list has scrolled: its identity apart from where it is on
+/// screen and which window it is in, and, in an item of the mapped list, that item's row and column with the node's place
+/// in it, where Android gave them and mapping trusted that position; null otherwise.
+/// </summary>
+internal sealed record AndroidListPlace(AndroidTalkBackExploration.NodeKey Key, string? Row)
+{
+    private static readonly AndroidNodeBounds Nowhere = new(0, 0, 0, 0);
+
+    internal static AndroidTalkBackExploration.NodeKey Identity(AndroidAccessibilityNode node) =>
+        AndroidTalkBackExploration.NodeKey.Of(node) with { WindowId = 0, Package = null, Bounds = Nowhere };
+}
+
+/// <summary>
+/// A TalkBack swipe or Tab stop on a mapped screen: the method, where the item it was on is, the input that reached it in
+/// words, such as "swipe 9 (right)", Android's focus event and the tree read after it, and whether Android reported the
+/// node as visible on screen.
+/// </summary>
+internal sealed record AndroidListStop(AndroidInvestigationPasses Method, AndroidListPlace Place, string Where, long Event, long Tree,
+    bool Shown);
 
 public sealed partial class AndroidInteractionExploration
 {
@@ -145,6 +253,15 @@ public sealed partial class AndroidInteractionExploration
         }
         return (segments, Elsewhere(merged[0]));
     }
+
+    /// <summary>
+    /// The visit with the swipe and Tab results of the passes run from the start of the screen given to the targets of its
+    /// segments further down; see <see cref="AndroidSegmentRuns.Credit"/>.
+    /// </summary>
+    private static AndroidScreenVisit Credited(AndroidScreenVisit visit) =>
+        visit is { Segments.Count: > 0, Input: { } first, Map.Stitch: { } stitch } ?
+            visit with { Segments = visit.Segments.Select(segment => AndroidSegmentRuns.Credit(segment, first, stitch.Nodes)).ToArray() } :
+            visit;
 
     /// <summary>
     /// For each proposal, whether the node it was matched to lies inside the container in the snapshot's tree, by its

@@ -117,4 +117,131 @@ public sealed class AndroidSegmentTargetsTests
 
         Assert.Equal(forward, AndroidSegmentRuns.Way(segments, segment, Words(inView)));
     }
+
+    private static AndroidListPlace Place(string words, string? row = null) => new(new AndroidTalkBackExploration.NodeKey(0, null,
+        "android.widget.Button", null, null, new(0, 0, 0, 0), words, null, null, false), row);
+
+    [Fact]
+    public void AStopAndATargetInTheSameRowOfTheListAreTheSameItemEvenWithWordsOtherItemsShare()
+    {
+        Assert.True(AndroidSegmentRuns.Same(Place("Read story", "row 12, column 0; 1"), Place("Read story", "row 12, column 0; 1"), unique: false));
+    }
+
+    [Fact]
+    public void AStopInAnotherRowIsAnotherItemEvenWithWordsNoOtherItemHas()
+    {
+        // A list reuses its rows as it scrolls: the row Android gives tells the items apart, not the words.
+        Assert.False(AndroidSegmentRuns.Same(Place("Item 13", "row 12, column 0; 1"), Place("Item 13", "row 13, column 0; 1"), unique: true));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void WithoutARowOnBothTheWordsTellTheItemOnlyWhenNoOtherItemOfTheScreenHasThem(bool unique, bool same)
+    {
+        Assert.Equal(same, AndroidSegmentRuns.Same(Place("Item 13"), Place("Item 13", "row 12, column 0; 1"), unique));
+        Assert.Equal(same, AndroidSegmentRuns.Same(Place("Item 13"), Place("Item 13"), unique));
+    }
+
+    [Fact]
+    public void OtherWordsAreNeverTheSameItem()
+    {
+        Assert.False(AndroidSegmentRuns.Same(Place("Item 13", "row 12, column 0; 1"), Place("Item 14", "row 12, column 0; 1"), unique: true));
+    }
+
+    private static AndroidStitchedNode Stitched(string words) => new(new AndroidTreeNode
+    {
+        Index = 0, ClassName = "android.widget.Button", Text = words, Bounds = new(0, 0, 10, 10), Checked = "unchecked"
+    }, new(0, 0, 10, 10), 1, AndroidStitchedRole.Content);
+
+    private static AndroidInvestigationReport Report(IReadOnlyList<AndroidInvestigationFinding> findings) =>
+        new("", "", "", "", "", findings, null, null, null);
+
+    private static AndroidListStop Stop(AndroidInvestigationPasses method, string where, bool shown) =>
+        new(method, Place("Item 13"), where, 7, 8, shown);
+
+    // A later segment whose one kept target, at proposal 0, is "Item 13", placed in the mapped list unless placed is false;
+    // the passes from the start of the screen began and ended as given and made the stops given.
+    private static AndroidInvestigationFinding Credited(AndroidInvestigationPasses begun, AndroidInvestigationPasses completed,
+        bool placed, params AndroidListStop[] stops)
+    {
+        var finding = new AndroidInvestigationFinding(new("Item 13", "", [], null, null), [], [], []) { ProposalIndex = 0 };
+        var segment = new AndroidSegmentVisit(2, new([], null, null))
+        {
+            Kept = new HashSet<int> { 0 },
+            Input = Report([finding]) with
+            {
+                ListPlaces = placed ? new Dictionary<int, AndroidListPlace> { [0] = Place("Item 13") } : new Dictionary<int, AndroidListPlace>()
+            }
+        };
+        var first = Report([]) with { ListStops = stops, PassesBegun = begun, PassesCompleted = completed };
+        return Assert.Single(AndroidSegmentRuns.Credit(segment, first, [Stitched("Item 13"), Stitched("Item 14")]).Input!.Findings);
+    }
+
+    private const AndroidInvestigationPasses Both = AndroidInvestigationPasses.Swipe | AndroidInvestigationPasses.Tab;
+
+    [Fact]
+    public void AStopSeenOnlyWhileAndroidReportedItAsNotVisibleIsReachedButHidden()
+    {
+        var finding = Credited(Both, Both, true, Stop(AndroidInvestigationPasses.Swipe, "swipe 9 (right)", shown: false));
+
+        Assert.Equal(AndroidReachOutcome.ReachedHidden, finding.SwipeOutcome);
+        Assert.Contains("swipe 9 (right)", finding.SwipeReason);
+        Assert.Equal(AndroidReachOutcome.NotReached, finding.TabOutcome);
+    }
+
+    [Fact]
+    public void AStopSeenOnScreenCountsAsReachedEvenAfterOneThatWasNot()
+    {
+        var finding = Credited(Both, Both, true, Stop(AndroidInvestigationPasses.Tab, "Tab 4", shown: false),
+            Stop(AndroidInvestigationPasses.Tab, "Tab 5", shown: true));
+
+        Assert.Equal(AndroidReachOutcome.Reached, finding.TabOutcome);
+        Assert.Contains("Reached on Tab 5 of the passes from the start of the screen", Assert.Single(finding.Tab));
+    }
+
+    [Fact]
+    public void APassThatDidNotRunFromTheStartIsNotRunEvenWithAStopOnTheTarget()
+    {
+        var finding = Credited(AndroidInvestigationPasses.Swipe, AndroidInvestigationPasses.Swipe, true,
+            Stop(AndroidInvestigationPasses.Tab, "Tab 5", shown: true));
+
+        Assert.Equal(AndroidReachOutcome.NotRun, finding.TabOutcome);
+        Assert.Equal("the Tab pass from the start of the screen did not run", finding.TabReason);
+    }
+
+    [Fact]
+    public void APassThatStoppedBeforeItsEndWithoutReachingTheTargetIsNotRunNotNotReached()
+    {
+        var finding = Credited(Both, AndroidInvestigationPasses.Tab, true);
+
+        Assert.Equal(AndroidReachOutcome.NotRun, finding.SwipeOutcome);
+        Assert.Equal("the swipe pass from the start of the screen stopped before its end without reaching it", finding.SwipeReason);
+        Assert.Equal(AndroidReachOutcome.NotReached, finding.TabOutcome);
+    }
+
+    [Fact]
+    public void ATargetWithNoPlaceInTheTreeIsNoTreeMatch()
+    {
+        var finding = Credited(Both, Both, false, Stop(AndroidInvestigationPasses.Swipe, "swipe 9 (right)", shown: true));
+
+        Assert.Equal(AndroidReachOutcome.NoTreeMatch, finding.SwipeOutcome);
+        Assert.Equal(AndroidReachOutcome.NoTreeMatch, finding.TabOutcome);
+    }
+
+    [Fact]
+    public void ALaterVisitAddsTheStopsOfThePassesItRanMarkedAsLater()
+    {
+        var first = Report([]) with { ListStops = [Stop(AndroidInvestigationPasses.Swipe, "swipe 3 (right)", shown: true)] };
+        var later = Report([]) with
+        {
+            ListStops = [Stop(AndroidInvestigationPasses.Tab, "Tab 2", shown: true), Stop(AndroidInvestigationPasses.Swipe, "swipe 1 (right)", shown: true)],
+            PassesCompleted = Both
+        };
+
+        var merged = AndroidInteractionExploration.Merge(first, later, AndroidInvestigationPasses.Tab);
+
+        Assert.Equal(["swipe 3 (right)", "later visit, Tab 2"], merged.ListStops.Select(stop => stop.Where));
+        Assert.Equal(AndroidInvestigationPasses.Tab, merged.PassesCompleted);
+    }
 }

@@ -664,17 +664,19 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.False(visit.Screen.SegmentsPending);
         // The segments were tested on the screen's one visit, straight after the first segment.
         Assert.Equal(1, visit.Screen.Visits);
-        // A later segment's summary leaves out swipe and Tab, which ran once from the start, and the targets tested elsewhere.
+        // A later segment's summary gives swipe and Tab as they ran once from the start, and leaves out the targets tested
+        // elsewhere. Here no swipe was sent, and no Tab key moved focus, so the Tab pass ran to its end reaching nothing.
         var second = visit.Segments[0];
         var summary = AndroidInvestigationSummary.Build(second.Discovery.Proposals!, second.Rematch, second.Input, second.InputUnavailable,
             second.Elsewhere, AndroidSegmentRuns.SwipeAndTab);
         var compareRow = Assert.Single(summary.Rows, row => row.Target == "Compare");
         Assert.Equal(["On segment 1", "On segment 1", "On segment 1", "On segment 1"], [compareRow.Swipe, compareRow.Explore, compareRow.Tab, compareRow.Touch]);
         Assert.All(summary.Rows.Where(row => !second.Elsewhere.ContainsKey(row.Number - 1)), row =>
-            Assert.Equal(("Run from the start", "Run from the start"), (row.Swipe, row.Tab)));
+            Assert.Equal(("Not tested", "Not reached"), (row.Swipe, row.Tab)));
+        Assert.All(second.Input!.Findings.Where(finding => second.Kept.Contains(finding.ProposalIndex!.Value)), finding =>
+            Assert.Equal("the Tab pass from the start of the screen ran to its end without reaching it", finding.TabReason));
         Assert.Contains($"{AndroidInvestigationSummary.SwipeMethod} and {AndroidInvestigationSummary.TabMethod}: {AndroidSegmentRuns.SwipeAndTab}",
             summary.Counts);
-        Assert.DoesNotContain(summary.Counts, line => line.StartsWith(AndroidInvestigationSummary.TabMethod + ":", StringComparison.Ordinal));
         Assert.Contains(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.ElsewhereGroup &&
             group.Targets.Any(target => target.Contains("Compare: the same target was seen more whole on segment 1", StringComparison.Ordinal)));
         var counted = summary.Rows.Count - second.Elsewhere.Count;
@@ -686,6 +688,101 @@ public sealed partial class AndroidInteractionExplorationTests
             // The list was brought back to the segment before the next tap, the right way.
             Assert.Contains(visit.Segments[0].Input!.ListScrolling, note => note.Contains(
                 "the recorder scrolled the mapped list back to where mapping read segment 2 with ", StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// Stage 3, steps 5 and 6: TalkBack swipe and Tab run once, from the start of the screen, scrolling the list as they go,
+    /// and their stops are given to the targets of the segments further down: by the item's row in the list where Android
+    /// gives it, or by words no other item of the mapped screen has. Where each item has the same button, as a "Read
+    /// story" button, and Android gives no rows, a stop could be on another item's button, so it is not given to the
+    /// target, which is unclear for the method.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, null, "Reached", "its words and kind, which no other item of the mapped screen has")]
+    [InlineData(false, true, null, "Reached", "its item's place in the list (row ")]
+    [InlineData(false, true, "Read story", "Reached", "its item's place in the list (row ")]
+    [InlineData(false, false, "Read story", "Unclear", null)]
+    [InlineData(true, false, null, "Reached", "its words and kind, which no other item of the mapped screen has")]
+    [InlineData(true, true, null, "Reached", "its item's place in the list (row ")]
+    [InlineData(true, false, "Read story", "Unclear", null)]
+    public async Task SwipeAndTabStopsFromTheStartAreGivenToTheTargetsOfLaterSegments(bool swipe, bool positions, string? button,
+        string expected, string? how)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30)
+        {
+            ItemPositions = positions, ScrollEvents = positions, EventPositions = positions, Button = button, TalkBack = swipe
+        };
+        var service = list.Build();
+        int sent = 0, at = -1;
+        var modes = new ModeRig { Switched = on => list.TouchExploration = on };
+        if (!swipe)
+        {
+            modes = new ModeRig { Switched = on => list.TouchExploration = on, OnTab = () => list.FocusOn(Math.Min(sent++, 29)) };
+        }
+        service.ConfigureInvestigation((_, _, kind, _) => Task.FromResult(new CompanionNavigationReply(1,
+                kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
+            !swipe ? null : (right, _, _) =>
+            {
+                sent++;
+                if ((right && at < 29) || (!right && at > 0))
+                {
+                    list.FocusOn(at += right ? 1 : -1);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
+            },
+            settleMotion: _ =>
+            {
+                list.Settle();
+                return Task.CompletedTask;
+            });
+        IReadOnlyList<AndroidTreeNode> Targets(AndroidInteractionSnapshot snapshot) => snapshot.App.Items!.Nodes
+            .Where(node => button is null ? node.Text?.StartsWith("Item ", StringComparison.Ordinal) == true : node.Text == button).ToArray();
+        if (swipe)
+        {
+            // The swipes go on from TalkBack's focus, on the first item.
+            list.FocusOn(at = 0);
+        }
+
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            {
+                var targets = Targets(snapshot);
+                return Task.FromResult(new AndroidScreenDiscovery(targets.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+                    new("Fixture tree", targets.Select(Match).ToArray()), null));
+            },
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", proposals.Select(proposal =>
+                Targets(snapshot).Where(node => node.Text == proposal.Label).ToArray() is { Length: > 0 } nodes ?
+                    Match(nodes.MinBy(node => Math.Abs(node.Bounds.Top * 2 - proposal.NormalizedBox.Top))!) : NoMatch).ToArray())),
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+
+        var visit = Assert.Single(report.Screens);
+        Assert.True(visit.Segments.Count > 1, $"{visit.Segments.Count} segments");
+        Assert.True(sent > 25, $"{sent} swipes or keys");
+        var later = visit.Segments.SelectMany(segment => segment.Input!.Findings.Where(finding =>
+            segment.Kept.Contains(finding.ProposalIndex!.Value))).ToArray();
+        Assert.NotEmpty(later);
+        Assert.All(later, finding => Assert.Equal(expected,
+            AndroidInvestigationSummary.Word(swipe ? finding.SwipeOutcome : finding.TabOutcome)));
+        if (how is not null)
+        {
+            // Each target was given the stop on its own item: Tab key n reached item n, counted from 1, which is row n - 1,
+            // and right swipe n, from the first item, reached item n + 1.
+            Assert.All(later, finding =>
+            {
+                var line = Assert.Single(swipe ? finding.Swipe : finding.Tab);
+                Assert.Contains("The stop is tied to this target by " + how, line);
+                var key = int.Parse(System.Text.RegularExpressions.Regex.Match(line, swipe ? @"on swipe (\d+) \(right\)" : @"on Tab (\d+) ")
+                    .Groups[1].Value);
+                var item = positions ? int.Parse(System.Text.RegularExpressions.Regex.Match(line, @"\(row (\d+),").Groups[1].Value) + 1 :
+                    int.Parse(finding.Item.Label[5..]);
+                Assert.Equal(item, swipe ? key + 1 : key);
+            });
+        }
+        else
+        {
+            Assert.All(later, finding => Assert.Contains("other items of the mapped screen have the same words and kind",
+                swipe ? finding.SwipeReason : finding.TabReason));
         }
     }
 

@@ -341,7 +341,7 @@ public sealed partial class AndroidInteractionExploration
                 Volatile.Write(ref _exploring, 0);
             }
         }
-        return new(status, graph, order.Select(node => visits[node]).ToArray(), restoration);
+        return new(status, graph, order.Select(node => Credited(visits[node])).ToArray(), restoration);
     }
 
     /// <summary>
@@ -733,7 +733,8 @@ public sealed partial class AndroidInteractionExploration
                 first.DirectTouch,
             Findings = findings,
             Restoration = later.Restoration ?? first.Restoration,
-            Keyboard = [.. first.Keyboard, .. later.Keyboard.Select(line => "Later visit. " + line)]
+            Keyboard = [.. first.Keyboard, .. later.Keyboard.Select(line => "Later visit. " + line)],
+            PassesBegun = first.PassesBegun | begun
         };
         if (!methods)
         {
@@ -751,6 +752,10 @@ public sealed partial class AndroidInteractionExploration
             ListScrolling = [.. first.ListScrolling, .. later.ListScrolling.Select(line => "Later visit. " + line)],
             ListRanOn = [.. first.ListRanOn, .. later.ListRanOn.Select(line => "Later visit. " + line)],
             ListSeen = first.ListSeen.Union(later.ListSeen).ToHashSet(),
+            ListStops = [.. first.ListStops, .. later.ListStops.Where(stop => ran.HasFlag(stop.Method))
+                .Select(stop => stop with { Where = "later visit, " + stop.Where })],
+            ListPlaces = first.ListPlaces.Count > 0 ? first.ListPlaces : later.ListPlaces,
+            PassesCompleted = first.PassesCompleted | (later.PassesCompleted & ran),
             MotionNotice = first.MotionNotice ?? later.MotionNotice,
             SpeechOutputNotice = first.SpeechOutputNotice ?? later.SpeechOutputNotice,
             InputResponseNotice = first.InputResponseNotice ?? later.InputResponseNotice,

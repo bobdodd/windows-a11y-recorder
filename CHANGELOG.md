@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: swipe and Tab credit for later segments
+
+- On a screen mapped in more than one segment, the TalkBack swipe and
+  Tab passes, still run once from the start of the screen, now give
+  their stops to the targets of later segments. A stop is a target's
+  when its item has the same row in the list, where Android gave the
+  row and mapping trusted it, or, without a row, when no other item of
+  the mapped screen has the same words and kind. Otherwise the target
+  is Unclear, with the reason.
+- A later segment's table and counts now include swipe and Tab, and
+  each line says how the stop was tied to the target.
+
 ### Stage 3: vision and touch testing per segment
 
 - On a screen mapped in more than one segment, the model reads each

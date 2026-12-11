@@ -158,7 +158,14 @@ public sealed partial class AndroidInteractionExploration
                 moved = Reached(stop);
                 startReached |= stop == startKey;
                 hiddenRun = 0;
-                if (moved && useRight && viewport.PastMapped(focus.Node, after.App.Items!.Nodes) is { } past)
+                var pastMapped = moved && useRight ? viewport.PastMapped(focus.Node, after.App.Items!.Nodes) : null;
+                if (pastMapped is null)
+                {
+                    // A stop past the mapped part of the list is on an item mapping never saw, so no segment's target is there.
+                    viewport.NoteStop(AndroidInvestigationPasses.Swipe, focus.Node, after.App.Items!.Nodes,
+                        $"swipe {step} ({(useRight ? "right" : "left")})", focus.Event, focus.Tree, shown: true);
+                }
+                if (pastMapped is { } past)
                 {
                     // Past the mapped part of a list judged to keep loading more, right swipes would reach only more items of
                     // the kinds tested already, for as long as the list goes on, and past it on a list whose content repeats,
@@ -450,6 +457,7 @@ public sealed partial class AndroidInteractionExploration
         void Credit((AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved) focus, string how, IReadOnlyList<AndroidTreeNode> tree)
         {
             viewport.NoteBehind("TalkBack swipe", char.ToUpperInvariant(how[0]) + how[1..], focus.Node, focus.Event, focus.Tree);
+            viewport.NoteStop(AndroidInvestigationPasses.Swipe, focus.Node, tree, how, focus.Event, focus.Tree, shown: true);
             var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, tree);
             matched += targets.Count > 0 ? 1 : 0;
             foreach (var target in targets)
