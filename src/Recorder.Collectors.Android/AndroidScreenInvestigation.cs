@@ -682,6 +682,9 @@ public sealed partial class AndroidInteractionExploration
                 var tabPassing = new HashSet<NodeKey>();
                 var tabRecovered = new List<string>();
                 (NodeKey Key, AndroidAccessibilityNode Node, int Step, bool Shown)? latest = null;
+                // The screen as read just before Tab 1, and where Tab 1 started when that was partway into a list.
+                AndroidInteractionSnapshot? beforeFirstTab = null;
+                TabListStart? tabStart = null;
                 bool TabReached(NodeKey stop)
                 {
                     if (seen.Add(stop))
@@ -736,6 +739,7 @@ public sealed partial class AndroidInteractionExploration
                         break;
                     }
                     before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
+                    beforeFirstTab ??= before;
                     token.ThrowIfCancellationRequested();
                     // Wait for a command already sent before restoring TalkBack.
                     // The mode implementation has its own short ADB timeout.
@@ -828,6 +832,13 @@ public sealed partial class AndroidInteractionExploration
                             }
                         }
                         var nodes = phase.App.Items!.Nodes;
+                        if (step == 1 && beforeFirstTab is { } firstBefore)
+                        {
+                            // Only Tab 1 shows where the keys start: when it reached no verified stop, the start is not known.
+                            var first = stops.FindIndex(stop => stop.Selection) is >= 0 and var chosenAt ? stops[chosenAt] : stops[0];
+                            tabStart = TabStartInList(first.Node, first.Selection, first.Event, first.Tree, firstBefore, phase,
+                                node => viewport.StopKey(node, nodes));
+                        }
                         var keys = stops.Select(stop => viewport.StopKey(stop.Node, nodes)).ToArray();
                         var added = keys.Select(TabReached).ToArray();
                         if (added.Any(fresh => fresh))
@@ -914,6 +925,10 @@ public sealed partial class AndroidInteractionExploration
                         break;
                     }
                     keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()}" ;
+                }
+                if (tabStart is not null)
+                {
+                    keyboard += " " + tabStart.Note(seen);
                 }
                 if (tabRuns && sent > 0 && tabOrder.Count > 1)
                 {

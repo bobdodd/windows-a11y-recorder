@@ -3580,6 +3580,52 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 32, where Tab started in a list (2026-12-11)
+
+Run 173704 at d03e7b9, on the fixture's Products screen on a phone
+running Android 17, sent Tab 1 to Product 13, so the Tab pass never
+reached Products 1 to 12. Run 184433 at the same build, with the app
+force stopped and opened during the recording, sent Tab 1 to Product 1
+and reached all 15.
+
+- **Evidence (observed, from the recordings).** In run 184433 no tree
+  read before Tab 1 shows input focus or a selected row; Tab 1 gave the
+  list input focus and selected its first row, the first list event
+  with an item index. In run 173704 the list had input focus from the
+  recording's second second.
+- **Cause (inference, strongly supported, from Android's ListView code
+  read from the phone).** A list chooses where the first key goes from
+  its own state: an item it remembers from earlier touch, selection or
+  focus, the item nearest where input focus came from, or else the first
+  item wholly inside its padding. Run 173704's Product 13 came from use
+  of the app before the recording.
+- **Old or new.** Old: the report never said where Tab started.
+- **The rule.** When Tab 1 reaches a verified stop that is a list item
+  with other items of the list shown on screen before it, the Tab
+  summary says the pass started partway into the list, names the item
+  and how many shown items came before it, says what had input focus
+  just before Tab 1, explains that the start is the list's own choice
+  (inference from Android's list code), and says whether later Tab keys
+  reached those earlier items. The list is the node with input focus
+  where the key moved a list's selection, and otherwise the nearest
+  node holding the stop that scrolls or that Android reports as a
+  collection. Its items are its shown children that a Tab key could
+  stop on: for a selection, those Android gives an item position, where
+  any has one; for input focus, those holding a node that can take it.
+  Only Tab 1 shows the start: when Tab 1 reached no verified stop,
+  nothing is said.
+- **Limits.** The report says where Tab started; it does not move the
+  start. Items scrolled out of view before Tab 1 are not counted.
+- **Tests.** One theory of six cases: a list that already had input
+  focus and selects its third item (both earlier items not reached), a
+  pass from the first item (no note), a pass that comes round to the
+  earlier item (reached), a first key with no verified stop (no note),
+  rows that take input focus with a heading row that cannot (only the
+  focusable row counts), and a first stop outside the list (no note).
+  Of 8 mutations, 7 fail a test; the one left is equivalent (keeping
+  the screen read before each key rather than the first, which only
+  Tab 1 uses).
+
 ### As built: slice 31, a move back that ends against the list's edge (2026-12-11)
 
 Run 132140 at a55b895, on the fixture's Products screen on a phone

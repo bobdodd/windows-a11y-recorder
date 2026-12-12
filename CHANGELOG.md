@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: where Tab started in a list
+
+- When the first Tab key lands partway into a list, the Tab summary
+  says so: the item it reached, how many items shown before it it
+  skipped, what had input focus before the key, and whether later keys
+  reached the skipped items. Android's lists choose where the first key
+  goes from their own earlier state, so the start can depend on how the
+  app was used before testing.
+
 ### Stage 3: a move back that ends against the list's edge
 
 - When the recorder brings a list back to where testing began, or to
