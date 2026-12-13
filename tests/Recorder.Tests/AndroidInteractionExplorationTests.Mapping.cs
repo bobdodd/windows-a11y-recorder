@@ -679,6 +679,11 @@ public sealed partial class AndroidInteractionExplorationTests
             summary.Counts);
         Assert.Contains(summary.NeedsReview, group => group.Method == AndroidInvestigationSummary.ElsewhereGroup &&
             group.Targets.Any(target => target.Contains("Compare: the same target was seen more whole on segment 1", StringComparison.Ordinal)));
+        // The target's details name the segment it was tested on, for each method, and say nothing so for a target tested here.
+        Assert.Equal("Tested on segment 1, where the same target was seen more whole, so its results are given there.",
+            AndroidInvestigationSummary.ElsewhereDetail(second.Elsewhere, compareRow.Number - 1));
+        Assert.All(second.Kept, index => Assert.Null(AndroidInvestigationSummary.ElsewhereDetail(second.Elsewhere, index)));
+        Assert.Null(AndroidInvestigationSummary.ElsewhereDetail(null, compareRow.Number - 1));
         var counted = summary.Rows.Count - second.Elsewhere.Count;
         Assert.Contains($"{AndroidInvestigationSummary.ExploreMethod}: ", summary.Counts.First(line =>
             line.StartsWith(AndroidInvestigationSummary.ExploreMethod, StringComparison.Ordinal)));

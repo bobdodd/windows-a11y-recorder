@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: swipe count and the segment a target was tested on
+
+- The TalkBack swipe pass's total now counts the swipe right after the
+  pass, so it matches the swipes sent.
+- A target tested on another segment, as one seen more whole there,
+  now names that segment in its details for each method, not "Not
+  tested for this proposal".
+
 ### Stage 3: a swipe right from the first left stop
 
 - When the TalkBack swipes end without coming back to where they

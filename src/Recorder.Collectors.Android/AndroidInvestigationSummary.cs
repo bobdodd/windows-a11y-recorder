@@ -25,6 +25,14 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         "responded to the tap. Each may be a control that does not work, or something that should not look like a control.";
 
     /// <summary>
+    /// What a target's details say for each method when the target is the same as one seen more whole on another segment
+    /// and was tested there: that segment, rather than that the target was not tested. Null for a target tested here.
+    /// </summary>
+    public static string? ElsewhereDetail(IReadOnlyDictionary<int, string>? elsewhere, int index) =>
+        elsewhere is not null && elsewhere.TryGetValue(index, out var other)
+            ? $"Tested on {other}, where the same target was seen more whole, so its results are given there." : null;
+
+    /// <summary>
     /// Reads only the structured outcomes the run recorded. A target is listed for review when
     /// a method did not verify it, whether it was not reached, unclear, skipped or not tested.
     /// A target that looks like a control to the model, with no Android touch action at any

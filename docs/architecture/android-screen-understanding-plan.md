@@ -3580,6 +3580,39 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 36, the swipe count and the segment a target was tested on (2026-12-13)
+
+Run 140823 at 27814bf, on the fixture's Products screen on a phone
+running Android 17, verified every target of every segment by every
+method. Filter was reached by the swipe right after the pass from Sort,
+the first stop the left swipes reached (event 638, tree 338), so slice
+35 works on the phone. The report showed two faults.
+
+- **Swipe count (observed in the report, checked in the code).** The
+  pass summary said "70 swipes completed; 69 focus stops observed". The
+  swipe right after the pass was added to the focus stops but not to
+  the swipes, so 71 swipes were sent. New: slice 35 caused it. The
+  rule: the pass's total counts every swipe sent, the swipe right after
+  the pass among them. A touch that does not put the focus on the first
+  left stop sends no swipe and adds none.
+- **The segment a target was tested on (observed in the report).**
+  Products 12 to 14, seen more whole on segment 2, were listed under
+  Tested on another segment with that segment named, and their table
+  rows said "On segment 2", but their details said "Not tested for this
+  proposal" for each method. Old: every report since segment testing
+  was built. The rule: for a target that is the same as one seen more
+  whole on another segment, the details say for each method "Tested on
+  segment N, where the same target was seen more whole, so its results
+  are given there." This holds on every segment, the first and those
+  further down.
+- **Tests.** The six cases of slice 35 now also check that the pass's
+  total is the number of swipes sent. The segment test checks the
+  details sentence for a target tested on another segment, and that a
+  target tested on its own segment has none. Of 7 changes undoing parts
+  of the rules, 7 fail a test. The report document, in the Windows app,
+  takes its sentence from the summary code the tests reach; that it
+  uses it is checked by compiling, not by a test.
+
 ### As built: slice 35, a swipe right from the first left stop (2026-12-13)
 
 Run 130511 at 9cdfbd6, on the fixture's Products screen on a phone

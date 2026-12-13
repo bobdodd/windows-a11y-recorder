@@ -449,11 +449,12 @@ internal static class AndroidInteractionReportDocument
                 blocks.Paragraph("No clear match in the captured app tree.");
             }
             observed.TryGetValue(index, out var finding);
+            var there = AndroidInvestigationSummary.ElsewhereDetail(elsewhere, index);
             blocks.List([
-                $"{AndroidInvestigationSummary.SwipeMethod}: {Evidence(finding?.Swipe)}",
-                $"{AndroidInvestigationSummary.ExploreMethod}: {Evidence(finding?.ExploreByTouch)}",
-                $"{AndroidInvestigationSummary.TabMethod}: {Evidence(finding?.Tab)}",
-                $"{AndroidInvestigationSummary.TouchMethod}: {Evidence(finding?.DirectTouch)}"]);
+                $"{AndroidInvestigationSummary.SwipeMethod}: {there ?? Evidence(finding?.Swipe)}",
+                $"{AndroidInvestigationSummary.ExploreMethod}: {there ?? Evidence(finding?.ExploreByTouch)}",
+                $"{AndroidInvestigationSummary.TabMethod}: {there ?? Evidence(finding?.Tab)}",
+                $"{AndroidInvestigationSummary.TouchMethod}: {there ?? Evidence(finding?.DirectTouch)}"]);
             var tight = treeOutline is { } treeBox
                 ? new AndroidNodeBounds(Math.Min(outline.Left, treeBox.Left), Math.Min(outline.Top, treeBox.Top),
                     Math.Max(outline.Right, treeBox.Right), Math.Max(outline.Bottom, treeBox.Bottom))

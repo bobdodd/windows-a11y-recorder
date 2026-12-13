@@ -154,6 +154,8 @@ public sealed partial class AndroidInteractionExplorationTests
                 Assert.Contains("so right swipes returned to it.", report.Swipe);
                 break;
         }
+        // The pass's total counts every swipe sent, the swipe right after the pass among them.
+        Assert.StartsWith($"{directions.Count} swipes completed;", report.Swipe);
 
         void Focus(AndroidTreeNode target)
         {

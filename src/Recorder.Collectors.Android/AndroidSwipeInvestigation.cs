@@ -292,12 +292,12 @@ public sealed partial class AndroidInteractionExploration
             Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()}");
             if (returning && (startReached || !moved))
             {
-                (AndroidInteractionSnapshot Current, string Note)? fromLeft = !startReached && !endedInList && leftFirst is { } first ?
+                (AndroidInteractionSnapshot Current, string Note, int Swipes)? fromLeft = !startReached && !endedInList && leftFirst is { } first ?
                     await RightFromLeftFirstAsync(after, first, leftFirstLabel!).ConfigureAwait(false) : null;
                 if (fromLeft is { } tried)
                 {
                     after = tried.Current;
-                    Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
+                    Say($"{step + tried.Swipes} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
                         $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, and right swipes did not " +
                         "return to it. This is not proof of a traversal boundary. " + tried.Note);
                     return await FinishAsync(after).ConfigureAwait(false);
@@ -356,7 +356,8 @@ public sealed partial class AndroidInteractionExploration
         // list again. The first stop the left swipes reached comes before the starting focus going left, so TalkBack's
         // focus is put on it by touch and one swipe right is sent from there: the starting focus is reached by swipe when
         // that swipe goes to it. The touch credits nothing. The note says what was seen, for the pass summary.
-        async Task<(AndroidInteractionSnapshot Current, string Note)> RightFromLeftFirstAsync(AndroidInteractionSnapshot current,
+        // Swipes is 1 when the swipe right was sent, so the pass's total counts it.
+        async Task<(AndroidInteractionSnapshot Current, string Note, int Swipes)> RightFromLeftFirstAsync(AndroidInteractionSnapshot current,
             NodeKey first, string firstLabel)
         {
             var opening = $"After the pass, the recorder put TalkBack's focus on {firstLabel}, the first stop the left swipes reached, " +
@@ -367,7 +368,7 @@ public sealed partial class AndroidInteractionExploration
                 return (touched?.Current ?? current, opening + (touched is null ?
                     ", but it was not shown on screen to touch, so no swipe was sent (observation from the tree)." :
                     $", but Explore by Touch at ({touched.Value.Point.X}, {touched.Value.Point.Y}) did not verifiably put the focus there, " +
-                        "so no swipe was sent (observation from the events and tree)."));
+                        "so no swipe was sent (observation from the events and tree)."), 0);
             }
             var how = $"After the pass, Explore by Touch at ({point.X}, {point.Y}) put TalkBack's focus on {firstLabel}, the first stop " +
                 "the left swipes reached,";
@@ -391,7 +392,7 @@ public sealed partial class AndroidInteractionExploration
                 }
                 return (step.Current, $"{how} and a swipe right from there moved it to {startLabel}, the starting focus (event {hit.Event}, " +
                     $"tree {hit.Tree}), so a swipe reached it; the touch is not counted as reaching any item by swipe (observation from " +
-                    "the events and trees).");
+                    "the events and trees).", 1);
             }
             observed += step.Hit is not null || step.Hidden is not null ? 1 : 0;
             return (step.Current, how + (!step.Sent ? " but the swipe right was not sent." :
@@ -400,7 +401,8 @@ public sealed partial class AndroidInteractionExploration
                 step.Hidden is { } off ? $" and a swipe right from there moved it to {AndroidTalkBackExploration.ItemLabel(off.Node)} " +
                     $"(event {off.Event}), which Android reported as not visible on screen (tree {off.Tree}), not to the starting focus " +
                     "(observation from the events and trees)." :
-                " and a swipe right from there moved the focus to no other item (observation from the events and trees)."));
+                " and a swipe right from there moved the focus to no other item (observation from the events and trees)."),
+                step.Sent ? 1 : 0);
         }
 
         // Moving content ended the right swipes: the left swipes begin from the starting TalkBack focus, put back on it by
