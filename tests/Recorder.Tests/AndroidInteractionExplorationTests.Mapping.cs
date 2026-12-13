@@ -2986,6 +2986,61 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(200, list.Drags[^1].To.Y - list.Drags[^1].From.Y);
     }
 
+    /// <summary>
+    /// Testing began with the list at its end, and the first Tab scrolled it 200 pixels back up. Every drag stops the list
+    /// a pixel short. As testing began at the list's own end, shown as Android lists show it, its last item in view by the
+    /// item positions and the list's row count and the scroll action back offered but not forward, the drag back is sent
+    /// past it, and the list's end stops it exactly where it was; with no drags, a whole step is sent, which the end stops
+    /// too. Without the row count, or 20 pixels short of the end, with its last item part in view and the action forward
+    /// still offered, the list does not show it was at its end, so the drag is sent the distance and leaves it the pixel
+    /// short, as before.
+    /// </summary>
+    [Theory]
+    [InlineData("end")]
+    [InlineData("no-rows")]
+    [InlineData("short-of-end")]
+    [InlineData("no-drag")]
+    public async Task AReturnToAListsEndEndsAgainstItsEdgeWhenTheListShowsItWasAtItsEnd(string kind)
+    {
+        ScrollingList List() => new(items: 30)
+        {
+            ItemPositions = true, ScrollEvents = true, Overshoot = -1, Rows = kind != "no-rows",
+            Before = (list, _) => Assert.True(list.Drags.Count < 40, "The drags went on.")
+        };
+        var probe = List();
+        probe.Move(10_000);
+        var list = List();
+        var (before, actions, end) = (0, 0, -1);
+
+        var report = await ReturnFromLessThanAStepAsync(list, touchExploration: kind == "no-drag",
+            () => (before, actions, end) = (list.Drags.Count, list.Actions, list.Offset),
+            at: kind == "short-of-end" ? probe.Offset - 20 : 10_000, tabMove: -200);
+
+        Assert.Equal("Investigation finished on the selected viewport.", report.Status);
+        Assert.Contains("the items shown at the start of testing were where they were", Assert.Single(report.ListScrolling));
+        switch (kind)
+        {
+            case "end":
+                // One drag up, 200 pixels and a shortest drag of 47 more, which the list's end cuts short.
+                Assert.Equal(probe.Offset, end);
+                Assert.Equal(end, list.Offset);
+                Assert.Equal(1, list.Drags.Count - before);
+                Assert.Equal(-247, list.Drags[^1].To.Y - list.Drags[^1].From.Y);
+                break;
+            case "no-drag":
+                // The scroll action forward, a whole step, which the list's end stops where testing began.
+                Assert.Equal(end, list.Offset);
+                Assert.Equal(0, list.Drags.Count - before);
+                Assert.Equal(1, list.Actions - actions);
+                break;
+            default:
+                Assert.Equal(end - 1, list.Offset);
+                Assert.Equal(1, list.Drags.Count - before);
+                Assert.Equal(-200, list.Drags[^1].To.Y - list.Drags[^1].From.Y);
+                break;
+        }
+    }
+
     [Fact]
     public async Task WhenTheRestOfTheWayIsLessThanAStepAndNoDragCanBeSentTheStopSaysWhy()
     {

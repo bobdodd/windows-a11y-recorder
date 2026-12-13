@@ -494,6 +494,17 @@ public sealed partial class AndroidInteractionExploration
                                 problem = $"{SlideBackNote(exploreWait, false)}, so {problem ?? OtherSlide}";
                             }
                         }
+                        // A point judged from the tree is judged again on a fresh read before it is skipped.
+                        if (TreeJudged(problem) && await RecheckTreeAsync(viewport, before, box, token).ConfigureAwait(false) is { } rechecked)
+                        {
+                            var judged = before.App.Items!.SnapshotIndex;
+                            before = rechecked;
+                            problem = ExplorePointProblem(viewport, before, box, targets, out point);
+                            foreach (var target in targets)
+                            {
+                                target.Explore.Add(RecheckNote(judged, before.App.Items!.SnapshotIndex, !TreeJudged(problem)));
+                            }
+                        }
                         if (problem is not null)
                         {
                             skipped++;
@@ -1050,16 +1061,14 @@ public sealed partial class AndroidInteractionExploration
                         NoteTap(targets, $"Skipped: {treeRestriction}.", AndroidTouchOutcome.Skipped, treeRestriction);
                         continue;
                     }
-                    if (!TryPoint(before, box, out var point))
-                    {
-                        skipped++;
-                        NoteTap(targets, "Skipped: the point was covered or outside the app.", AndroidTouchOutcome.Skipped, "the point was covered or outside the app");
-                        continue;
-                    }
-                    var pointProblem = modelProposalsOnly ? viewport.PointProblem(before, box, targets) :
+                    string? TapProblem(AndroidInteractionSnapshot current, out AndroidInteractionPoint tapAt) =>
+                        !TryPoint(current, box, out tapAt) ? TapOutside :
+                        modelProposalsOnly ? viewport.PointProblem(current, box, targets) :
                         targets.All(row => row.Candidate.Item.NodeIndex is null || row.Candidate.Item.Role == "Inline link") &&
-                        PixelsChanged(start.Frame!, before.Frame!, box) ? "the picture at this point changed" : null;
-                    if ((pointProblem == InvestigationViewport.NotReverified || modelProposalsOnly && PictureAway(viewport, before, box, targets)) &&
+                        PixelsChanged(start.Frame!, current.Frame!, box) ? "the picture at this point changed" : null;
+                    var pointProblem = TapProblem(before, out var point);
+                    if (pointProblem != TapOutside &&
+                        (pointProblem == InvestigationViewport.NotReverified || modelProposalsOnly && PictureAway(viewport, before, box, targets)) &&
                         await SlideBackAsync(viewport, before, box, targets, progress, token).ConfigureAwait(false) is
                             { Seconds: { } tapWait } tapBack)
                     {
@@ -1070,12 +1079,23 @@ public sealed partial class AndroidInteractionExploration
                                 target.Touch.Add(SlideBackNote(tapWait, true));
                             }
                             before = await VerifyAsync(viewport, tapBack.Current.Cursor, token).ConfigureAwait(false);
-                            pointProblem = !TryPoint(before, box, out point) ? "the point was covered or outside the app" :
-                                viewport.PointProblem(before, box, targets);
+                            pointProblem = !TryPoint(before, box, out point) ? TapOutside : viewport.PointProblem(before, box, targets);
                         }
                         else
                         {
                             pointProblem = $"{SlideBackNote(tapWait, false)}, so {pointProblem ?? OtherSlide}";
+                        }
+                    }
+                    // A point judged from the tree is judged again on a fresh read before it is skipped.
+                    if (TreeJudged(pointProblem) &&
+                        await RecheckTreeAsync(viewport, before, box, token, phase.Frame).ConfigureAwait(false) is { } tapRechecked)
+                    {
+                        var judged = before.App.Items!.SnapshotIndex;
+                        before = tapRechecked;
+                        pointProblem = TapProblem(before, out point);
+                        foreach (var target in targets)
+                        {
+                            target.Touch.Add(RecheckNote(judged, before.App.Items!.SnapshotIndex, !TreeJudged(pointProblem)));
                         }
                     }
                     if (pointProblem is not null)
@@ -2086,7 +2106,7 @@ public sealed partial class AndroidInteractionExploration
 
     private static string? ExplorePointProblem(InvestigationViewport viewport, AndroidInteractionSnapshot current,
         AndroidNodeBounds box, IReadOnlyList<Finding> targets, out AndroidInteractionPoint point) =>
-        !TryPoint(current, box, out point) ? "the point is outside the app or covered" :
+        !TryPoint(current, box, out point) ? ExploreOutside :
         viewport.ProposalsOnly ? viewport.PointProblem(current, box, targets) : null;
 
     internal static bool ExploreGesture(IReadOnlyList<AndroidAccessibilityEvent> events, long started, int window)
@@ -3898,7 +3918,7 @@ public sealed partial class AndroidInteractionExploration
                     _live.Find(node, _live, Moving) is null || !SamePointState(original, node)) ||
                 !SameBag(_original.LinksAt(at), _live.LinksAt(at)))
             {
-                return "the Android touch targets at this point changed or were not unique";
+                return TargetsChanged;
             }
             if (!fixedTouchControl && Motion?.Intersects(new(x - 1, y - 1, x + 2, y + 2)) == true)
             {

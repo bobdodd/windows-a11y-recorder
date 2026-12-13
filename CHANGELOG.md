@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a move back that ends against the list's end
+
+- Moving a list back now ends against its end as well as its start.
+  When the place a list is brought back to had it at its end, as
+  Android showed then (back offered but not forward, and its last item
+  in view by the item positions), the drag is sent past it so the end
+  stops it exactly there.
+
+### Stage 3: a fresh tree read before a point is skipped
+
+- Before Explore by Touch or direct touch skips a point because the
+  tree read did not agree with the start, the recorder asks Android to
+  read the app again and judges the point on the fresh read. The
+  point's details say when the fresh read agreed, or that it did not.
+  One bad read no longer skips every point after it.
+
 ### Stage 3: where Tab started in a list
 
 - When the first Tab key lands partway into a list, the Tab summary

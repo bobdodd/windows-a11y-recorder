@@ -3580,6 +3580,94 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 34, a move back that ends against the list's end (2026-12-13)
+
+Run 184433 at d03e7b9, on the fixture's Products screen on a phone
+running Android 17, mapped 5 segments and tested segments 1 to 4.
+Segment 5 was not tested: the report says the recorder could not scroll
+the list back to where mapping read it.
+
+- **Evidence (observed, from the trees).** Trees 75 and 76, read for
+  segment 5, show the list's last shown row at position 49 of 50 rows,
+  and the list offers to scroll back but not forward. Tree 74, read
+  just before, shows row 49 but still offers to scroll forward.
+- **Cause (inference, from the code and the trees).** Segment 5 had
+  the list at its end. Slice 31 ends a move back against the list's
+  edge only for the list's start, so the drag towards segment 5 was
+  sent the distance and, as slice 31 found for the start, could stop
+  a pixel short, which is not back.
+- **Old or new.** Old: the gap was left by slice 31, which handled the
+  start only.
+- **The rule.** Slice 31's rule now holds for both edges. A list shows
+  it is at its end when Android offers to scroll it back but not
+  forward, gives its row count (column count for a list that scrolls
+  sideways), and the highest item position shown is the last. When the
+  place a list is brought back to had it at its end, the drag towards
+  it is sent a shortest drag further, so the end stops it exactly
+  there, and the list is back when it is against that end again or
+  its items are exactly where they were. A move back that would need
+  no drag, a single scroll action, is allowed to finish at that end.
+  Mapping's own way back to the screen as first seen keeps the start
+  only, as mapping goes forward from there.
+- **Limits.** A list that does not give its row count and item
+  positions, or that offers no scroll actions, does not show it was at
+  its end, so its move back is as before. A list whose actions lag its
+  position (still offering forward at its end, as tree 74 did) is not
+  taken as at its end until a later read agrees. Whether this lets
+  segment 5 be tested needs a phone run.
+- **Tests.** One theory of four cases, each a list that gives its item
+  positions with testing at its end: a move back ends at the end with
+  one drag of 247 pixels; a list that gives no rows is sent the
+  distance and left a pixel short; testing 20 pixels short of the end
+  is sent the distance and left a pixel short; and a move back that
+  needs no drag ends at the end with one scroll action. Of 7 changes
+  undoing parts of the rule, 4 fail a test. The other 3 are not reached
+  by tests: two change only a list pulled past its end, which the test
+  list does not allow, and one changes only a list that offers no
+  forward action while its last item is out of view, which the test
+  list does not produce.
+
+### As built: slice 33, a fresh tree read before a point is skipped (2026-12-13)
+
+In run 184433 at d03e7b9, Explore by Touch skipped 10 of 15 points on
+segment 1 of the fixture's Products screen: 8 products as "the
+starting Android match could not be uniquely reverified at this point"
+and Sort and Filter as "the Android touch targets at this point changed
+or were not unique".
+
+- **Evidence (observed, from the trees).** All 10 skips came at about
+  69.6 seconds into the recording with no input sent between them, all
+  judged on tree 122. Tree 122 was the only bad read: trees 123
+  onwards, from 70.9 seconds, during the swipe pass, agree with the
+  start again.
+- **Cause (inference, from the trees and the code).** Each point was
+  judged on the latest tree read. With no input sent, no new read
+  came, so one bad read decided every point that followed it. The fix
+  after run 162208 handles a bad read like this, but only for swipe
+  focus stops.
+- **Old or new.** Old: points were always judged on the latest read
+  alone.
+- **The rule.** Before Explore by Touch or direct touch skips a point
+  because the tree read did not agree with the start (the match could
+  not be reverified, the touch targets changed, or the point was
+  covered or outside the app), the recorder asks Android to read the
+  app again, where it can, and judges the point on the fresh read. If
+  the fresh read agrees, the point is tested and its details say the
+  read in use did not agree and the fresh one did. If it does not
+  agree either, the point is skipped as before, with a note that the
+  fresh read did not agree. Each read is asked about once: points
+  judged on a read already rechecked are not asked again.
+- **Limits.** Where Android cannot be asked for a read, or no newer
+  read comes, the point is judged as before. A fresh read can be bad
+  too; the point is then skipped, as before. A direct touch point that
+  was covered or outside the app keeps its old handling when it is not
+  rechecked.
+- **Tests.** One theory of five cases: a fresh read that agrees lets
+  the point be tested, one that does not keeps the skip, no way to ask
+  keeps the old skip, a direct touch point recovers, and no newer read
+  keeps the skip. Of 8 changes undoing parts of the rule, all 8 fail a
+  test.
+
 ### As built: slice 32, where Tab started in a list (2026-12-11)
 
 Run 173704 at d03e7b9, on the fixture's Products screen on a phone
