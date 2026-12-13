@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Stage 3: a swipe right from the first left stop
+
+- When the TalkBack swipes end without coming back to where they
+  started, the recorder puts TalkBack's focus by touch on the first
+  stop the left swipes reached and swipes right once. The starting
+  item counts as reached by swipe when that swipe goes to it;
+  otherwise the summary says where it went. TalkBack's order going
+  right is not always its order going left reversed.
+
 ### Stage 3: a move back that ends against the list's end
 
 - Moving a list back now ends against its end as well as its start.

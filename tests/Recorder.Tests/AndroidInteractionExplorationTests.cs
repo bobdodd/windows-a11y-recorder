@@ -763,7 +763,12 @@ public sealed partial class AndroidInteractionExplorationTests
             return Task.FromResult(new CompanionNavigationReply(1, "dispatched", started));
         });
         var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
-        Assert.Equal((2, 5, 4, 2), (explored, swipe, tab, tap));
+        // The right swipes did not come back to the starting focus, so the check after the pass touched the first left stop;
+        // that touch put the focus elsewhere, so no swipe was sent.
+        Assert.Equal((3, 5, 4, 2), (explored, swipe, tab, tap));
+        Assert.Contains("the first stop the left swipes reached, to swipe right once from there to the starting focus, but Explore " +
+            "by Touch at (", report.Swipe);
+        Assert.Contains("did not verifiably put the focus there, so no swipe was sent", report.Swipe);
         Assert.Equal(["on", "off", "restored"], modes.Changes);
         Assert.Equal([0, 1, 2], report.Findings.Select(finding => finding.ProposalIndex!.Value));
         Assert.Contains("2 focus stops observed; 1 matched", report.Swipe);

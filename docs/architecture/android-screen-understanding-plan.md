@@ -3580,6 +3580,60 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 35, a swipe right from the first left stop (2026-12-13)
+
+Run 130511 at 9cdfbd6, on the fixture's Products screen on a phone
+running Android 17, verified 14 of the first segment's 15 targets by
+every method and every target of segments 2 to 5. Filter was not
+reached by TalkBack swipes.
+
+- **Evidence (observed, from the events and trees).** The last Explore
+  by Touch point left TalkBack's focus on Filter, so the swipe pass
+  started there. Swipe 1, right, moved the focus nowhere. The left
+  swipes went to Sort, Products 15 down to 1 and the "Products"
+  heading bar, where swipe 19 moved it nowhere. The right swipes went
+  from the heading bar through Products 1 to 50, and swipe 70 went from
+  Product 50 to the heading bar again, not to Sort. The heading bar was
+  where the right swipes began, so the pass took swipe 70 as reaching
+  no new stop and ended without coming back to Filter.
+- **Cause (observation and inference).** TalkBack's order going right
+  is not its order going left reversed here. In the tree the list comes
+  first, then the heading bar, then Sort and Filter; going right from
+  the list's last item TalkBack goes to the heading bar, as that order
+  says, but going left from Sort it goes to the list's last shown item
+  and from Product 1 to the heading bar. Why TalkBack does this is not
+  known, and whether a further swipe right from the heading bar would
+  go round the list again or on to Sort was not tested.
+- **Old or new.** Old: run 173704 ended its swipe pass the same way,
+  after 70 swipes, with Filter not reached.
+- **The rule.** When the right swipes end without coming back to the
+  starting focus (and not because they ended in a list judged to keep
+  loading), the recorder puts TalkBack's focus by Explore by Touch on
+  the first new stop the left swipes reached, which comes before the
+  starting focus going left, and sends one swipe right. When that
+  swipe goes to the starting focus, it is reached by swipe, credited
+  as the swipe right after the pass from that stop. Otherwise the pass
+  summary says where the swipe went, or that it went nowhere, or that
+  the touch did not put the focus there or the stop was not shown, so
+  no swipe was sent. The touch credits nothing.
+- **Limits.** One swipe is sent, from one stop. A first left stop that
+  has scrolled off the screen is not scrolled back to; the summary
+  says it was not shown. Whether a loop in TalkBack's order keeps Sort
+  and Filter from right swipes is not judged; the summary gives what
+  the swipes reached, as evidence.
+- **Tests.** One theory of six cases: the swipe from the first left
+  stop reaches the starting focus; it goes elsewhere; it goes nowhere;
+  the touch does not put the focus there, so no swipe is sent; a
+  consistent order brings the right swipes back, so no check is made;
+  and the first right swipes move on past the start and the left
+  swipes skip it, so the first left stop, not the first right one, is
+  touched. Of 9 changes undoing parts of the rule, 8 fail a test. The
+  other, marking the start reached for the later sweep against content
+  that moves by itself, is not reached by these tests. One earlier test,
+  whose right swipes also did not come back to the start, now expects
+  the check's touch; its fixture puts the focus elsewhere, so no swipe
+  is sent.
+
 ### As built: slice 34, a move back that ends against the list's end (2026-12-13)
 
 Run 184433 at d03e7b9, on the fixture's Products screen on a phone

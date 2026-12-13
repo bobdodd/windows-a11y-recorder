@@ -57,6 +57,10 @@ public sealed partial class AndroidInteractionExploration
         // True when the right swipes ended past the mapped part of a list, not for want of a stop.
         var endedInList = false;
         var returning = false;
+        // The first new stop the left swipes reached from the starting focus, and its label as read then: when the right
+        // swipes do not come back to the starting focus, the check after the pass swipes right once from it.
+        NodeKey? leftFirst = null;
+        string? leftFirstLabel = null;
         var matched = 0;
         var observed = 0;
         int hiddenStops = 0, hiddenRun = 0;
@@ -156,6 +160,11 @@ public sealed partial class AndroidInteractionExploration
                 }
                 var stop = viewport.StopKey(focus.Node, after.App.Items!.Nodes);
                 moved = Reached(stop);
+                if (moved && !useRight && !returning && leftFirst is null)
+                {
+                    leftFirst = stop;
+                    leftFirstLabel = AndroidTalkBackExploration.ItemLabel(focus.Node);
+                }
                 startReached |= stop == startKey;
                 hiddenRun = 0;
                 var pastMapped = moved && useRight ? viewport.PastMapped(focus.Node, after.App.Items!.Nodes) : null;
@@ -283,6 +292,16 @@ public sealed partial class AndroidInteractionExploration
             Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()}");
             if (returning && (startReached || !moved))
             {
+                (AndroidInteractionSnapshot Current, string Note)? fromLeft = !startReached && !endedInList && leftFirst is { } first ?
+                    await RightFromLeftFirstAsync(after, first, leftFirstLabel!).ConfigureAwait(false) : null;
+                if (fromLeft is { } tried)
+                {
+                    after = tried.Current;
+                    Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
+                        $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, and right swipes did not " +
+                        "return to it. This is not proof of a traversal boundary. " + tried.Note);
+                    return await FinishAsync(after).ConfigureAwait(false);
+                }
                 Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
                     (startReached ? $"The left swipes ended without reaching the starting TalkBack focus, {startLabel}, so right " +
                         "swipes returned to it." :
@@ -330,6 +349,58 @@ public sealed partial class AndroidInteractionExploration
                 }
             }
             before = after;
+        }
+
+        // The right swipes did not come back to the starting focus: TalkBack's order going right need not be the left
+        // swipes' order reversed, as when it goes from a list's last item to a bar drawn over the list and on round the
+        // list again. The first stop the left swipes reached comes before the starting focus going left, so TalkBack's
+        // focus is put on it by touch and one swipe right is sent from there: the starting focus is reached by swipe when
+        // that swipe goes to it. The touch credits nothing. The note says what was seen, for the pass summary.
+        async Task<(AndroidInteractionSnapshot Current, string Note)> RightFromLeftFirstAsync(AndroidInteractionSnapshot current,
+            NodeKey first, string firstLabel)
+        {
+            var opening = $"After the pass, the recorder put TalkBack's focus on {firstLabel}, the first stop the left swipes reached, " +
+                "to swipe right once from there to the starting focus";
+            var touched = await RecoverFocusAsync(viewport, current, [first], proposalsOnly, token).ConfigureAwait(false);
+            if (touched is not { Landed: true, Point: var point } landed)
+            {
+                return (touched?.Current ?? current, opening + (touched is null ?
+                    ", but it was not shown on screen to touch, so no swipe was sent (observation from the tree)." :
+                    $", but Explore by Touch at ({touched.Value.Point.X}, {touched.Value.Point.Y}) did not verifiably put the focus there, " +
+                        "so no swipe was sent (observation from the events and tree)."));
+            }
+            var how = $"After the pass, Explore by Touch at ({point.X}, {point.Y}) put TalkBack's focus on {firstLabel}, the first stop " +
+                "the left swipes reached,";
+            var step = await SwipeStepAsync(viewport, landed.Current, true, !proposalsOnly, "to the starting focus", token).ConfigureAwait(false);
+            var nodes = step.Current.App.Items!.Nodes;
+            if (step.Hit is { } hit && viewport.StopKey(hit.Node, nodes) == startKey)
+            {
+                startReached = true;
+                observed++;
+                var where = $"the swipe right after the pass from {firstLabel}, the first stop the left swipes reached";
+                viewport.NoteBehind("TalkBack swipe", char.ToUpperInvariant(where[0]) + where[1..], hit.Node, hit.Event, hit.Tree);
+                viewport.NoteStop(AndroidInvestigationPasses.Swipe, hit.Node, nodes, where, hit.Event, hit.Tree, shown: true);
+                var targets = FocusTargets(findings, original, hit.Node, proposalsOnly, viewport, nodes);
+                matched += targets.Count > 0 ? 1 : 0;
+                foreach (var target in targets)
+                {
+                    target.Swiped();
+                    target.Swipe.Add($"{(proposalsOnly ? "Matched Android node reached" : "Reached")} on {where}; accessibility " +
+                        $"focus (event {hit.Event}, tree {hit.Tree}). The touch that put the focus there is not counted as reaching " +
+                        $"any item by swipe.{MovedNote(hit.Moved)}");
+                }
+                return (step.Current, $"{how} and a swipe right from there moved it to {startLabel}, the starting focus (event {hit.Event}, " +
+                    $"tree {hit.Tree}), so a swipe reached it; the touch is not counted as reaching any item by swipe (observation from " +
+                    "the events and trees).");
+            }
+            observed += step.Hit is not null || step.Hidden is not null ? 1 : 0;
+            return (step.Current, how + (!step.Sent ? " but the swipe right was not sent." :
+                step.Hit is { } other ? $" and a swipe right from there moved it to {AndroidTalkBackExploration.ItemLabel(other.Node)} " +
+                    $"(event {other.Event}, tree {other.Tree}), not to the starting focus (observation from the events and trees)." :
+                step.Hidden is { } off ? $" and a swipe right from there moved it to {AndroidTalkBackExploration.ItemLabel(off.Node)} " +
+                    $"(event {off.Event}), which Android reported as not visible on screen (tree {off.Tree}), not to the starting focus " +
+                    "(observation from the events and trees)." :
+                " and a swipe right from there moved the focus to no other item (observation from the events and trees)."));
         }
 
         // Moving content ended the right swipes: the left swipes begin from the starting TalkBack focus, put back on it by
