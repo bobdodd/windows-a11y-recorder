@@ -30,7 +30,8 @@ public enum AndroidScreenKind
 /// a new screen, and runs of items with the same shape inside a list count once, so a longer list is the same
 /// screen. Android's window number is left out too, because Android gives a new number each time a screen
 /// opens. Two screens with the same window and the same shape are taken to be one screen; the rule is
-/// inference, stated in the report. A screen with a slide show is also matched with the nodes inside the slide
+/// inference, stated in the report. Nodes below a drawing surface, such as a map's markers, are left out too (see
+/// <see cref="WithoutDrawn"/>). A screen with a slide show is also matched with the nodes inside the slide
 /// show's area left out (<see cref="ShapeWithout"/>), because each slide can hold different nodes, and last with the
 /// nodes Android reports as not visible to the user left out (<see cref="SeenShape"/>), because an app can keep views
 /// nobody can see in its tree, depending on which screens were opened before.
@@ -189,8 +190,67 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
         }.FirstOrDefault(text => text is not null) ?? "Untitled screen";
     }
 
+    /// <summary>
+    /// The nodes with every node below a drawing surface left out. Android's drawing surfaces, its TextureView and
+    /// SurfaceView classes and those built on them, cannot hold child views, so any node below one is the app's own
+    /// description of something drawn on it, such as a marker on a map or a point on a chart. Those come and go with the
+    /// data and with what a person taps, as a pin a tap drops on a map, like a list's items, so they say nothing about
+    /// which screen it is. The surface itself stays. A node is below one when a node above it in the list is one.
+    /// </summary>
+    internal static IReadOnlyList<AndroidTreeNode> WithoutDrawn(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var byIndex = nodes.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        bool Below(AndroidTreeNode node)
+        {
+            var seen = new HashSet<int> { node.Index };
+            for (int? at = node.Parent; at is { } here && seen.Add(here) && byIndex.TryGetValue(here, out var up); at = up.Parent)
+            {
+                if (Surface(up))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return nodes.Any(Surface) ? nodes.Where(node => !Below(node)).ToArray() : nodes;
+    }
+
+    /// <summary>Whether the node's class, by its last part, is one of Android's drawing surfaces or a class named for one.</summary>
+    internal static bool Surface(AndroidTreeNode node) => node.ClassName?.Split('.').LastOrDefault() is { } name &&
+        (name.EndsWith("TextureView", StringComparison.Ordinal) || name.EndsWith("SurfaceView", StringComparison.Ordinal));
+
+    /// <summary>
+    /// The shape of one part of the tree: the node <paramref name="target"/> finds and every node under it, as a panel's
+    /// own part, without the screen behind it. Null when the node is not found or has nothing under it, because a lone node's
+    /// role says too little to tell one panel from another.
+    /// </summary>
+    internal static string? PartShape(IReadOnlyList<AndroidTreeNode> nodes, AndroidScrollTarget target)
+    {
+        if (AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is not { } root)
+        {
+            return null;
+        }
+        var below = nodes.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
+        var part = new List<AndroidTreeNode>();
+        var seen = new HashSet<int>();
+        for (var stack = new Stack<AndroidTreeNode>([root]); stack.Count > 0;)
+        {
+            var node = stack.Pop();
+            if (seen.Add(node.Index))
+            {
+                part.Add(node);
+                foreach (var child in below[node.Index])
+                {
+                    stack.Push(child);
+                }
+            }
+        }
+        return part.Count < 2 ? null : ShapeOf(part.OrderBy(node => node.Index).ToArray());
+    }
+
     internal static string ShapeOf(IReadOnlyList<AndroidTreeNode> nodes)
     {
+        nodes = WithoutDrawn(nodes);
         var children = nodes.Where(node => node.Parent is not null).GroupBy(node => node.Parent!.Value)
             .ToDictionary(group => group.Key, group => group.OrderBy(node => node.Index).ToArray());
         var shapes = new Dictionary<int, string>();

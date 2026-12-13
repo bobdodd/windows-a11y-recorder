@@ -3580,6 +3580,93 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 38, drawn content, checked tabs and the same panel over other screens (2026-12-13)
+
+Run 172850 at 5e71f88, on a real app on a phone running Android 17,
+stopped to ask the tester to return to the first screen while the app
+was already on it. The report also listed more screens and overlays
+than the app has.
+
+- **The stop (observed in the trees).** The model proposed a map
+  provider's logo on a map as a target. The touch pass's tap on it
+  reached the map, which dropped a pin and opened a place panel. Back
+  closed the panel, but the pin stayed. The first screen's tree with
+  the pin differed from its tree without by one node, a marker not
+  important for accessibility, below the map's TextureView. So the
+  recorder took the first screen as a new screen, reached by Back from
+  the panel. Its route to the panel then sent Back twice on what was
+  the first screen, which the app ignored, and it asked the tester for
+  the first screen, which the tree could never match while the pin
+  stayed.
+- **The status bar (checked).** Not a cause. The status and navigation
+  bars are separate system windows, never part of the app window's
+  signature, and the screen-change check leaves the windows above the
+  app out.
+- **Extra overlays (checked in the trees of run 151356).** The app's
+  menu opened over each of three screens beside each other had the same
+  part of the tree each time: the node with Android's dismiss action
+  and everything under it. An overlay's signature is the whole window,
+  so each was a new overlay, tested again.
+- **Tabs taken as child screens (checked).** The row beside those
+  screens is three radio buttons. Android reported them all selected
+  or none, and moved its checked state to the one tapped. The tab rule
+  looked only at the selected state, so each was a child screen, and
+  the report called one an item screen of a list.
+- **Old or new (checked).** All old. Signature matching and the tab
+  rule were unchanged by slices 33 to 37, and run 151356's trees also
+  have the marker nodes.
+- **Rule 1, drawn content.** A screen's shape leaves out every node
+  below a drawing surface: a node whose class, by its last part, ends
+  in TextureView or SurfaceView. Such a view cannot hold child views,
+  so a node below it is the app's own description of something drawn
+  on it, such as a marker on a map or a point on a chart, which comes
+  and goes with the data, like a list's items. The surface itself stays
+  in the shape.
+- **Rule 2, checked tabs.** The tab rule is tried first with Android's
+  selected state, as before, then with its checked state, counted only
+  for an item Android reports as checkable. The tapped item was not
+  checked, exactly one sibling of the same class under the same parent
+  was, after the tap the tapped item is checked and that sibling is
+  not, and the parent stayed in place. Check boxes that stay checked
+  together are not tabs.
+- **Rule 3, the same panel.** An overlay notes the shape of its panel's
+  own part of the tree: the node the panel was recognised by and every
+  node under it, when that is more than one node, because a lone
+  node's role says too little to tell one panel from another. A new overlay whose panel has the same shape as an
+  overlay found before, in the same window parts, is that overlay
+  opened over another screen. It keeps the earlier overlay's number,
+  is named after it ("Overlay 2 over Screen 4"), is not counted again,
+  and is not investigated, because its controls were tested on the
+  first one. The report says so, as inference from the trees. It is
+  still a node of its own, because Back from it goes to the screen it
+  was opened over.
+- **Tests.** Synthetic trees check that a marker below a TextureView,
+  a SurfaceView or a GLSurfaceView leaves the signature, the
+  screen-change check and graph matching unchanged; that the surface
+  itself and a node beside it still count; and that the same node
+  below an ordinary view is still a change. A row of radio buttons
+  whose check moves is a tab row, all selected or none, with the one
+  checked before as the way back; check boxes that stay checked,
+  tapping the one checked already, and checked items Android does not
+  report as checkable are not. The same panel over a second and a
+  third screen is the first overlay, with its number, not a route
+  target, with the next screen numbered on; a panel with another shape
+  is an overlay of its own, and so is the same panel in a window with
+  another title, and a panel recognised by a lone node of the same
+  class as another's. Of 18 changes undoing parts of the rules, 16
+  fail a test. Two checks they found to be no-ops were taken out: one
+  that the earlier overlay was not itself one found again, which the
+  order the overlays are kept in already ensures, and one that the
+  panel's part was not the whole tree, which only an identical tree,
+  and so the same overlay, could match.
+- **Limits.** A map library that places its markers outside its
+  drawing surface's part of the tree is not covered by rule 1. Rule 3
+  applies only to a panel recognised by a node; one found by its new
+  nodes together has no part of its own. It assumes a panel's controls
+  behave the same whatever screen is behind it; that is inference, and
+  a panel whose controls depend on the screen behind would be tested
+  only once.
+
 ### As built: slice 37, a route off a screen by a known tap further down (2026-12-13)
 
 Run 151356 at ccc2964, on a real app on a phone running Android 17,

@@ -84,7 +84,8 @@ internal static class AndroidInWindow
     /// <summary>
     /// Says whether an in-window change is another tab, a panel over the screen, or neither. A tab: the tapped node
     /// became selected and the one sibling of the same class under the same parent that was selected stopped being so,
-    /// with the parent in place. A panel: a new pane title, a new node that is dismissable or offers Android's dismiss
+    /// with the parent in place; or the same with Android's checked state, for a row of checkable items, such as radio
+    /// buttons, used as tabs. A panel: a new pane title, a new node that is dismissable or offers Android's dismiss
     /// action, a new layer over at least 90% of the window holding a smaller new container, a new branch drawn over content
     /// that stayed, after the app reported a window state change in its own window, or the picture outside a new container
     /// darkened evenly. <paramref name="stateChange"/> is that report, from <see cref="StateChange"/>, when there was one.
@@ -227,17 +228,27 @@ internal static class AndroidInWindow
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// The tab rule, first by Android's selected state, as tab rows report the tab shown, then by its checked state, as a row
+    /// of radio buttons or single-choice chips reports the one chosen: such a row used as tabs changes the content beside it
+    /// when another is checked, and Android leaves every item of it selected or none.
+    /// </summary>
     private static AndroidInWindowArrival? Tab(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,
-        AndroidNavigationControl tapped, IReadOnlyList<AndroidTreeNode> was, IReadOnlyList<AndroidTreeNode> now)
+        AndroidNavigationControl tapped, IReadOnlyList<AndroidTreeNode> was, IReadOnlyList<AndroidTreeNode> now) =>
+        Tab(before, tapped, was, now, entry => entry.Selected, "selected") ??
+        Tab(before, tapped, was, now, entry => entry.Checkable && entry.Checked == "checked", "checked");
+
+    private static AndroidInWindowArrival? Tab(AndroidInteractionSnapshot before, AndroidNavigationControl tapped,
+        IReadOnlyList<AndroidTreeNode> was, IReadOnlyList<AndroidTreeNode> now, Func<AndroidTreeNode, bool> on, string state)
     {
-        if (NodeOf(before, tapped) is not { Selected: false, Parent: { } parent } node)
+        if (NodeOf(before, tapped) is not { Parent: { } parent } node || on(node))
         {
             return null;
         }
         var holder = was.FirstOrDefault(entry => entry.Index == parent);
-        var selected = was.Where(entry => entry.Parent == parent && entry.Index != node.Index && entry.ClassName == node.ClassName &&
-            entry.Selected).Take(2).ToArray();
-        if (holder is null || selected is not [var previous])
+        var chosen = was.Where(entry => entry.Parent == parent && entry.Index != node.Index && entry.ClassName == node.ClassName &&
+            on(entry)).Take(2).ToArray();
+        if (holder is null || chosen is not [var previous])
         {
             return null;
         }
@@ -246,8 +257,8 @@ internal static class AndroidInWindow
             is [var only] ? only : null;
         var holderNow = now.FirstOrDefault(entry => entry.ClassName == holder.ClassName && entry.ViewId == holder.ViewId &&
             entry.Bounds == holder.Bounds);
-        if (Again(node) is not { Selected: true } nowSelected || Again(previous) is not { Selected: false } nowPrevious ||
-            holderNow is null || nowSelected.Parent != holderNow.Index || nowPrevious.Parent != holderNow.Index)
+        if (Again(node) is not { } nowChosen || !on(nowChosen) || Again(previous) is not { } nowPrevious || on(nowPrevious) ||
+            holderNow is null || nowChosen.Parent != holderNow.Index || nowPrevious.Parent != holderNow.Index)
         {
             return null;
         }
@@ -260,7 +271,7 @@ internal static class AndroidInWindow
         };
         return new(AndroidScreenRelation.Tab,
         [
-            $"{Quoted(Words(node)) ?? "the tapped item"} became selected and {Quoted(back.Label)}, selected before it, did not stay selected " +
+            $"{Quoted(Words(node)) ?? "the tapped item"} became {state} and {Quoted(back.Label)}, {state} before it, did not stay {state} " +
                 "(observation from the trees)",
             $"both are {Kind(node)} items of one {Kind(holder)}, which stayed in place (observation from the trees)"
         ]) { ReturnControl = back };

@@ -369,6 +369,187 @@ public sealed class AndroidInWindowArrivalTests
         Assert.Equal(AndroidScreenRelation.None, arrival.Relation);
     }
 
+    [Fact]
+    public void NodesBelowADrawingSurfaceSuchAsAMapsMarkersAreLeftOutOfTheScreensShape()
+    {
+        // A drawing surface cannot hold child views, so a node below it describes something drawn on it, as a pin a tap
+        // drops on a map. The screen with the pin is the same screen.
+        AndroidTreeNode[] Map(string surface, bool pin) =>
+        [
+            Root(), Column(), Heading(2, "Synthetic map"),
+            Node(3, 1, surface) with { ContentDescription = "Synthetic map", Bounds = new(0, 100, 360, 700) },
+            .. pin ? [Node(4, 3, "android.view.View") with { ContentDescription = "Marker", ImportantForAccessibility = false, Bounds = new(40, 300, 80, 340) },
+                Node(5, 4, "android.widget.TextView") with { Text = "Marker label", Bounds = new(40, 340, 120, 360) }]
+                : Array.Empty<AndroidTreeNode>()
+        ];
+        foreach (var surface in new[] { "android.view.TextureView", "android.view.SurfaceView", "android.opengl.GLSurfaceView" })
+        {
+            var without = Snapshot(Map(surface, pin: false), Plain(200));
+            var with = Snapshot(Map(surface, pin: true), Plain(200));
+            Assert.Equal(AndroidInteractionExploration.Sign(without, PackageName).Key, AndroidInteractionExploration.Sign(with, PackageName).Key);
+            Assert.False(AndroidInWindow.Changed(without, with, []));
+            var graph = new AndroidNavigationGraph(AndroidInteractionExploration.Sign(without, PackageName), "Map");
+            Assert.Same(graph.Home, graph.Find(AndroidInteractionExploration.Sign(with, PackageName)));
+            Assert.Same(graph.Home, graph.Find(AndroidInteractionExploration.Sign(with, PackageName) with { Nodes = with.App.Items!.Nodes }));
+        }
+        // The surface itself is part of the screen.
+        Assert.NotEqual(AndroidInteractionExploration.Sign(Snapshot(Map("android.view.TextureView", pin: false), Plain(200)), PackageName).Key,
+            AndroidInteractionExploration.Sign(Snapshot(Map("android.view.TextureView", pin: false).Take(3).ToArray(), Plain(200)), PackageName).Key);
+        // The same node below an ordinary view is part of the screen, and a node beside the surface still counts.
+        var plain = Snapshot(Map("android.widget.FrameLayout", pin: false), Plain(200));
+        Assert.NotEqual(AndroidInteractionExploration.Sign(plain, PackageName).Key,
+            AndroidInteractionExploration.Sign(Snapshot(Map("android.widget.FrameLayout", pin: true), Plain(200)), PackageName).Key);
+        var beside = Snapshot([.. Map("android.view.TextureView", pin: false), Button(6, "New button")], Plain(200));
+        Assert.True(AndroidInWindow.Changed(Snapshot(Map("android.view.TextureView", pin: false), Plain(200)), beside, []));
+    }
+
+    [Fact]
+    public void ARowOfRadioButtonsWhoseCheckMovesIsATabRowAndTheOneCheckedBeforeIsTheWayBack()
+    {
+        // Android leaves such a row's items all selected or none, so the checked state is what says which is shown.
+        AndroidTreeNode[] Row(int chosen, bool allSelected, params AndroidTreeNode[] content) =>
+        [
+            Root(), Column(), Heading(2, "Synthetic choices"),
+            Node(3, 1, "android.view.ViewGroup") with { Bounds = new(0, 200, 360, 248) },
+            Choice(4, "First", chosen == 4, allSelected) with { Bounds = new(0, 200, 120, 248) },
+            Choice(5, "Second", chosen == 5, allSelected) with { Bounds = new(120, 200, 240, 248) },
+            Choice(6, "Third", chosen == 6, allSelected) with { Bounds = new(240, 200, 360, 248) },
+            Node(7, 1, "android.widget.FrameLayout") with { Bounds = new(0, 260, 360, 600) },
+            .. content
+        ];
+        foreach (var allSelected in new[] { false, true })
+        {
+            var before = Snapshot(Row(4, allSelected, Button(8, "Count visits", 7)), Plain(200));
+            var after = Snapshot(Row(5, allSelected, Button(8, "Show tip", 7), Button(9, "Show second tip", 7)), Plain(200));
+            Assert.True(AndroidInWindow.Changed(before, after, []));
+            var arrival = AndroidInWindow.Classify(before, after, Control(Row(4, allSelected)[5]));
+            Assert.Equal(AndroidScreenRelation.Tab, arrival.Relation);
+            Assert.Equal("First", arrival.ReturnControl!.Text);
+            Assert.Contains(arrival.Signals, signal => signal.Contains("\"Second\" became checked", StringComparison.Ordinal));
+        }
+        // Check boxes that stay checked together are choices, not tabs.
+        var boxes = Snapshot(Row(4, false, Button(8, "Count visits", 7)), Plain(200));
+        var both = Snapshot(Row(5, false, Button(8, "Show tip", 7), Button(9, "Show second tip", 7))
+            .Select(node => node.Index == 4 ? node with { Checked = "checked" } : node).ToArray(), Plain(200));
+        Assert.NotEqual(AndroidScreenRelation.Tab, AndroidInWindow.Classify(boxes, both, Control(Row(4, false)[5])).Relation);
+        // Tapping the one checked already is not a move to another tab, whatever else changed.
+        var twice = Snapshot(Row(4, false, Button(8, "Count visits", 7)).Select(node => node.Index == 5 ? node with { Checked = "checked" } : node)
+            .ToArray(), Plain(200));
+        Assert.NotEqual(AndroidScreenRelation.Tab, AndroidInWindow.Classify(twice, Snapshot(Row(4, false, Button(8, "Show tip", 7),
+            Button(9, "Show second tip", 7)), Plain(200)), Control(Row(4, false)[4])).Relation);
+        // A checked state Android does not report as checkable says nothing.
+        AndroidTreeNode[] Uncheckable(int chosen, params AndroidTreeNode[] content) =>
+            Row(chosen, false, content).Select(node => node.Index is 4 or 5 or 6 ? node with { Checkable = false } : node).ToArray();
+        Assert.NotEqual(AndroidScreenRelation.Tab, AndroidInWindow.Classify(Snapshot(Uncheckable(4, Button(8, "Count visits", 7)), Plain(200)),
+            Snapshot(Uncheckable(5, Button(8, "Show tip", 7), Button(9, "Show second tip", 7)), Plain(200)), Control(Uncheckable(4)[5])).Relation);
+    }
+
+    [Fact]
+    public void TheSamePanelOverAnotherScreenIsTheOverlayFoundBeforeAndIsNotInvestigatedAgain()
+    {
+        AndroidTreeNode[] Other() => [.. Screen(), Button(7, "Another control")];
+        var home = Snapshot(Screen(), Plain(200));
+        var graph = new AndroidNavigationGraph(AndroidInteractionExploration.Sign(home, PackageName), "Overlays");
+        var overHome = Snapshot([.. Screen(), .. Panel(paneTitle: "Synthetic panel")], Plain(200));
+        var first = graph.Arrive(AndroidInteractionExploration.Sign(overHome, PackageName), "Overlays").Screen;
+        graph.Record(graph.Home, "Show panel", AndroidNavigationMethod.Touch, first, control: Control(Screen()[2]));
+        graph.InWindow(first, graph.Home, AndroidInWindow.Classify(home, overHome, Control(Screen()[2])));
+        Assert.Equal("Overlay 2", first.Name);
+        Assert.Null(first.SameAs);
+
+        var other = Snapshot(Other(), Plain(200));
+        var second = graph.Arrive(AndroidInteractionExploration.Sign(other, PackageName), "Other").Screen;
+        graph.Record(graph.Home, "Count taps", AndroidNavigationMethod.Touch, second, control: Control(Screen()[4]));
+        Assert.Equal("Screen 3", second.Name);
+        var overOther = Snapshot([.. Other(), .. Panel(paneTitle: "Synthetic panel")], Plain(200));
+        var again = graph.Arrive(AndroidInteractionExploration.Sign(overOther, PackageName), "Other").Screen;
+        Assert.NotSame(first, again);
+        graph.Record(second, "Show panel", AndroidNavigationMethod.Touch, again, control: Control(Screen()[2]));
+        graph.InWindow(again, second, AndroidInWindow.Classify(other, overOther, Control(Screen()[2])));
+        Assert.Same(first, again.SameAs);
+        Assert.Equal(2, again.Number);
+        Assert.Equal("Overlay 2 over Screen 3", again.Name);
+        Assert.Equal(AndroidScreenProgress.NotExplored, again.Progress);
+        Assert.False(again.OutsidePending);
+
+        // The next screen takes the next number; the copy is not counted.
+        Assert.Equal("Screen 4", graph.Arrive(Sig("next"), "Next").Screen.Name);
+        // Found a third time, it is still the first overlay, not a copy of the copy.
+        AndroidTreeNode[] Third() => [.. Screen(), Button(7, "Another control"), Button(8, "Third control")];
+        var third = Snapshot(Third(), Plain(200));
+        var overThird = Snapshot([.. Third(), .. Panel(paneTitle: "Synthetic panel")], Plain(200));
+        var thrice = graph.Arrive(AndroidInteractionExploration.Sign(overThird, PackageName), "Third").Screen;
+        graph.InWindow(thrice, second, AndroidInWindow.Classify(third, overThird, Control(Screen()[2])));
+        Assert.Same(first, thrice.SameAs);
+        Assert.Equal("Overlay 2 over Screen 3", thrice.Name);
+        Assert.Equal("Screen 5", graph.Arrive(Sig("after"), "After").Screen.Name);
+        foreach (var done in new[] { graph.Home, first, second })
+        {
+            graph.Finish(done);
+        }
+        Assert.NotSame(again, graph.NextRoute([graph.Home])?.Target);
+        var described = string.Join("\n", graph.Describe());
+        Assert.Contains("2 overlays were also found again over other screens", described, StringComparison.Ordinal);
+        Assert.Contains("Overlay 2 over Screen 3, Other: first reached from Screen 3 by Show panel", described, StringComparison.Ordinal);
+        Assert.Contains("taken as the same panel, opened over Screen 3", described, StringComparison.Ordinal);
+        Assert.Contains("Found 5 screens", described, StringComparison.Ordinal);
+        Assert.Contains(graph.Hierarchy(), line => line.StartsWith("Screen 1 > Screen 3 > Overlay 2 over Screen 3: the same panel as Overlay 2, over Screen 3",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void APanelWithAnotherShapeOverAnotherScreenIsAnOverlayOfItsOwn()
+    {
+        AndroidTreeNode[] Other() => [.. Screen(), Button(7, "Another control")];
+        var home = Snapshot(Screen(), Plain(200));
+        var graph = new AndroidNavigationGraph(AndroidInteractionExploration.Sign(home, PackageName), "Overlays");
+        var overHome = Snapshot([.. Screen(), .. Panel(paneTitle: "Synthetic panel")], Plain(200));
+        var first = graph.Arrive(AndroidInteractionExploration.Sign(overHome, PackageName), "Overlays").Screen;
+        graph.InWindow(first, graph.Home, AndroidInWindow.Classify(home, overHome, Control(Screen()[2])));
+        var other = Snapshot(Other(), Plain(200));
+        var second = graph.Arrive(AndroidInteractionExploration.Sign(other, PackageName), "Other").Screen;
+        AndroidTreeNode[] Longer() => [.. Panel(paneTitle: "Synthetic panel"), Button(15, "Another choice", 11) with { Bounds = new(40, 485, 320, 499) }];
+        var overOther = Snapshot([.. Other(), .. Longer()], Plain(200));
+        var own = graph.Arrive(AndroidInteractionExploration.Sign(overOther, PackageName), "Other").Screen;
+        graph.InWindow(own, second, AndroidInWindow.Classify(other, overOther, Control(Screen()[2])));
+        Assert.Null(own.SameAs);
+        Assert.Equal("Overlay 4", own.Name);
+        Assert.Equal(AndroidScreenProgress.NotInvestigated, own.Progress);
+
+        // The same panel in a window with another title is not the same window, so it is an overlay of its own.
+        AndroidTreeNode[] Titled() => [.. Screen(), Button(7, "Another control"), Button(8, "Third control")];
+        var titled = Snapshot(Titled(), Plain(200), "Other window");
+        var overTitled = Snapshot([.. Titled(), .. Panel(paneTitle: "Synthetic panel")], Plain(200), "Other window");
+        var elsewhere = graph.Arrive(AndroidInteractionExploration.Sign(overTitled, PackageName), "Other window").Screen;
+        graph.InWindow(elsewhere, second, AndroidInWindow.Classify(titled, overTitled, Control(Screen()[2])));
+        Assert.Null(elsewhere.SameAs);
+        Assert.Equal("Overlay 5", elsewhere.Name);
+    }
+
+    [Fact]
+    public void APanelRecognisedByALoneNodeIsNotMatchedToAnotherByItsRoleAlone()
+    {
+        // A lone node's role says too little: two different panels can each be one node of the same class.
+        AndroidTreeNode[] Other() => [.. Screen(), Button(7, "Another control")];
+        AndroidTreeNode[] Lone(string text) => [Node(10, 0, "android.widget.TextView") with { Text = text, Bounds = Card }];
+        var graph = new AndroidNavigationGraph(AndroidInteractionExploration.Sign(Snapshot(Screen(), Plain(200)), PackageName), "Overlays");
+        AndroidScreenNode Over(AndroidTreeNode[] behind, string text, AndroidScreenNode from)
+        {
+            var nodes = (AndroidTreeNode[])[.. behind, .. Lone(text)];
+            var screen = graph.Arrive(AndroidInteractionExploration.Sign(Snapshot(nodes, Plain(200)), PackageName), text).Screen;
+            graph.InWindow(screen, from, new(AndroidScreenRelation.Overlay, ["a new node appeared (observation from the tree)"])
+            {
+                Panel = Card, PanelNode = AndroidScrollContainers.TargetOf(nodes, 10)
+            });
+            return screen;
+        }
+        Over(Screen(), "First note", graph.Home);
+        var second = graph.Arrive(AndroidInteractionExploration.Sign(Snapshot(Other(), Plain(200)), PackageName), "Other").Screen;
+        var other = Over(Other(), "Second note", second);
+        Assert.Null(other.SameAs);
+        Assert.Equal(AndroidScreenProgress.NotInvestigated, other.Progress);
+    }
+
     private static readonly AndroidNodeBounds BranchBounds = new(0, 0, 310, 800);
 
     /// <summary>A holder with a full-window list drawn first and a menu button drawn over it.</summary>
@@ -444,6 +625,12 @@ public sealed class AndroidInWindowArrivalTests
         .. content
     ];
 
+    private static AndroidTreeNode Choice(int index, string text, bool chosen, bool selected) =>
+        Node(index, 3, "android.widget.RadioButton") with
+        {
+            Text = text, Checkable = true, Checked = chosen ? "checked" : "unchecked", Selected = selected, Clickable = true
+        };
+
     private static AndroidTreeNode Tab(int index, string text, bool selected) =>
         Node(index, 3, "android.app.ActionBar$Tab") with { Text = text, Selected = selected, Clickable = true };
 
@@ -493,9 +680,9 @@ public sealed class AndroidInWindowArrivalTests
         return new(1, Window.Right, Window.Bottom, rgb) { PhoneNanoseconds = 1_000_000_000 };
     }
 
-    private static AndroidInteractionSnapshot Snapshot(AndroidTreeNode[] nodes, AndroidLivePreviewFrame frame)
+    private static AndroidInteractionSnapshot Snapshot(AndroidTreeNode[] nodes, AndroidLivePreviewFrame frame, string title = "Fixture app")
     {
-        var window = new AndroidAccessibilityWindow { Id = 5, TypeName = "TYPE_APPLICATION", Title = "Fixture app", Bounds = Window, Active = true };
+        var window = new AndroidAccessibilityWindow { Id = 5, TypeName = "TYPE_APPLICATION", Title = title, Bounds = Window, Active = true };
         var app = new AndroidLiveWindowSnapshot(window, new AndroidLiveTreeItems(1, 0, nodes, Truncated: false, MissingChildren: 0));
         var tree = new AndroidLiveTreeSnapshot(AndroidLiveTreeState.Observed, 1, 0, [app], null, EarlierUpdateMissing: false);
         return new(tree, app, new AndroidTalkBackScope(window, PackageName),

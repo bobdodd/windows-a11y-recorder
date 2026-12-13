@@ -8,6 +8,19 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: drawn content, checked tabs and the same panel again
+
+- Nodes below a drawing surface, such as the markers an app describes
+  on a map, are now left out of a screen's shape, so a pin dropped by
+  a tap no longer makes the same screen a new one.
+- A row of checkable items, such as radio buttons, whose check moves
+  to the one tapped while the content beside it changes is now taken
+  as a tab row, as a row whose selected state moves already was.
+- An overlay whose panel's own part of the tree has the same shape as
+  an overlay found before over another screen is now taken as that
+  overlay: it keeps its number, is named for the screen it is over,
+  is not counted again, and its controls are not tested again.
+
 ### Exploration: leaving a screen by a known tap further down
 
 - When Back on a screen is known to stay on it or go elsewhere and no

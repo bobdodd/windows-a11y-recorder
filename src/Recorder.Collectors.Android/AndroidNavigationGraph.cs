@@ -41,8 +41,11 @@ public sealed class AndroidScreenNode
         Progress = signature.Kind == AndroidScreenKind.OutsideApp ? AndroidScreenProgress.NotExplored : AndroidScreenProgress.NotInvestigated;
     }
 
-    /// <summary>1 for the window the exploration started on, then in the order found. Markers name screens by this number only.</summary>
-    public int Number { get; }
+    /// <summary>
+    /// 1 for the window the exploration started on, then in the order found. Markers name screens by this number only. A
+    /// panel found again over another screen (<see cref="SameAs"/>) takes the number of the overlay it is.
+    /// </summary>
+    public int Number { get; internal set; }
     public AndroidScreenSignature Signature { get; }
     public string Label { get; }
     public AndroidScreenKind Kind => Signature.Kind;
@@ -209,6 +212,19 @@ public sealed class AndroidScreenNode
     public bool OutsidePending => Relation == AndroidScreenRelation.Overlay && Panel is not null && OutsideTap is null &&
         Progress == AndroidScreenProgress.Investigated;
 
+    /// <summary>
+    /// For an overlay, the shape of the panel's own part of the tree: the node it was recognised by and every node under
+    /// it. Null when the panel was not recognised by a node, or nothing is under that node.
+    /// </summary>
+    internal string? PanelShape { get; set; }
+
+    /// <summary>
+    /// For an overlay found over one screen whose panel has the same shape as an overlay found before over another, that
+    /// overlay: the same panel, as an app-wide menu opened from each tab is. Its controls were tested there, so it is not
+    /// investigated again. Inference from the trees, stated in the report.
+    /// </summary>
+    public AndroidScreenNode? SameAs { get; internal set; }
+
     /// <summary>For a slide, the slide show's area on its parent screen, in phone pixels.</summary>
     public AndroidNodeBounds? SlideArea { get; internal set; }
 
@@ -229,6 +245,7 @@ public sealed class AndroidScreenNode
         _ when Relation == AndroidScreenRelation.Slide && Parent is { } parent => $"{parent.Name}, slide show {ShowNumber}, slide {SlideNumber}",
         AndroidScreenKind.Dialog => $"Dialog {Number}",
         AndroidScreenKind.OutsideApp => $"Other app {Number}",
+        _ when Relation == AndroidScreenRelation.Overlay && SameAs is { } same && Parent is { } under => $"{same.Name} over {under.Name}",
         _ when Relation == AndroidScreenRelation.Overlay => $"Overlay {Number}",
         _ => $"Screen {Number}"
     };
@@ -548,6 +565,26 @@ public sealed class AndroidNavigationGraph
         screen.RelationSignals = arrival.Signals;
         screen.Darkened = arrival.Darkened;
         screen.BehindInTree = arrival.BehindInTree;
+        if (arrival.Relation != AndroidScreenRelation.Overlay || arrival.PanelNode is not { } target ||
+            AndroidScreenSignature.PartShape(screen.Signature.Nodes, target) is not { } shape)
+        {
+            return;
+        }
+        screen.PanelShape = shape;
+        // The earliest such overlay is the first found, never one found again, because overlays are kept in the order found.
+        if (_screens.FirstOrDefault(other => !ReferenceEquals(other, screen) &&
+            other.Relation == AndroidScreenRelation.Overlay && other.PanelShape == shape &&
+            other.Signature.SameWindow(screen.Signature)) is not { } known)
+        {
+            return;
+        }
+        // The same panel over another screen: it keeps the first one's number, and is not a route target, because its
+        // controls were tested there.
+        screen.SameAs = known;
+        screen.Number = known.Number;
+        screen.Progress = AndroidScreenProgress.NotExplored;
+        screen.Note = $"its own part of the tree has the same shape as {known.Name}'s panel, so it is taken as the same panel, " +
+            $"opened over {from.Name}; its controls were tested on {known.Name} and are not tested again here (inference from the trees)";
     }
 
     /// <summary>Notes the areas of a screen's moving content, from its quiet watch, for matching later arrivals.</summary>
@@ -870,14 +907,17 @@ public sealed class AndroidNavigationGraph
     public IReadOnlyList<string> Describe()
     {
         var lines = new List<string>();
-        var inApp = _screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp).ToArray();
+        var inApp = _screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp && screen.SameAs is null).ToArray();
+        var again = _screens.Count(screen => screen.SameAs is not null);
         var dialogs = inApp.Count(screen => screen.Kind == AndroidScreenKind.Dialog);
         var outside = _screens.Count - inApp.Length;
         lines.Add($"Found {Count(inApp.Length - dialogs, "screen")} and {Count(dialogs, "dialog")} in the app, starting from " +
             (Rehomed ? $"{Start.Name}, {Start.Label}, a dialog that was open when exploration started. It closed onto " +
                 $"{Home.Name}, {Home.Label}, which was taken as home, because a dialog cannot be brought back on request" :
                 $"{Home.Name}, {Home.Label}, taken as home") +
-            (outside > 0 ? $", and {Count(outside, "other app")} opened from the app." : "."));
+            (outside > 0 ? $", and {Count(outside, "other app")} opened from the app." : ".") +
+            (again > 0 ? $" {(again == 1 ? "One overlay was" : $"{again} overlays were")} also found again over other screens, " +
+                "with the same panel, and not counted again." : ""));
         lines.Add($"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.Investigated)} investigated, " +
             $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.PartlyInvestigated)} partly investigated, " +
             $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotInvestigated)} not yet investigated" +
@@ -907,7 +947,12 @@ public sealed class AndroidNavigationGraph
                 .Select(edge => edge.To).Distinct().ToArray();
             var appearedOver = _edges.Where(edge => ReferenceEquals(edge.From, screen) && !edge.StaysOnScreen &&
                 edge.Method == AndroidNavigationMethod.WithoutInput).Select(edge => edge.To).Distinct().ToArray();
-            if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } under)
+            if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } host && screen.SameAs is not null)
+            {
+                line += $" It looks like a panel drawn inside {host.Name}'s window, over it: {string.Join("; ", screen.RelationSignals)}. " +
+                    "This is inferred.";
+            }
+            else if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } under)
             {
                 line += $" It looks like a panel drawn inside {under.Name}'s window, over it, not a screen of its own: " +
                     $"{string.Join("; ", screen.RelationSignals)}. This is inferred.";
@@ -1075,6 +1120,10 @@ public sealed class AndroidNavigationGraph
             {
                 relation = "home, where exploration started";
             }
+            else if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } host && screen.SameAs is { } same)
+            {
+                relation = $"the same panel as {same.Name}, over {host.Name}, in its window";
+            }
             else if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } under)
             {
                 relation = $"a panel over {under.Name}, in its window";
@@ -1130,7 +1179,8 @@ public sealed class AndroidNavigationGraph
 
     private AndroidScreenNode Add(AndroidScreenSignature signature, string label)
     {
-        var screen = new AndroidScreenNode(_screens.Count + 1, signature, label) { LastWindow = signature.WindowId };
+        // A panel found again over another screen takes the number of the overlay it is, so it is not counted.
+        var screen = new AndroidScreenNode(_screens.Count(known => known.SameAs is null) + 1, signature, label) { LastWindow = signature.WindowId };
         _screens.Add(screen);
         _byKey[signature.Key] = screen;
         return screen;
