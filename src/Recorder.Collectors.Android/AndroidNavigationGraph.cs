@@ -789,12 +789,33 @@ public sealed class AndroidNavigationGraph
                 shared++;
             }
             var steps = new List<AndroidNavigationStep>();
+            // The first screen of the path the route goes forward to: after the screens it shares with the stack, or,
+            // when a known tap reaches a screen further down the stack than those, after that screen.
+            var onward = shared;
             for (var at = stack.Count - 1; at >= shared; at--)
             {
                 if (stack[at].Relation == AndroidScreenRelation.Slide && ReferenceEquals(stack[at].Parent, stack[at - 1]))
                 {
                     // Leaving a slide for its parent screen needs no input: the phone already shows that screen.
                     steps.Add(new(AndroidNavigationMethod.Touch, $"Leave {stack[at].Name}", stack[at - 1]) { Slide = stack[at] });
+                    continue;
+                }
+                // Where Back already went somewhere other than the screen below and no control there is known to reach
+                // it, a person uses a control known to reach a screen further down, the nearest one, as a close button
+                // that goes to the app's first screen, and goes on from that screen.
+                if (!(stack[at] is { Relation: AndroidScreenRelation.Tab, ReturnControl: not null } tabbed &&
+                        ReferenceEquals(tabbed.Parent, stack[at - 1])) &&
+                    BackLeadsElsewhere(stack[at], stack[at - 1]) && ControlTo(stack[at], stack[at - 1]) is null &&
+                    Enumerable.Range(0, at - 1).Reverse().Select(below => (Below: below, Edge: ControlTo(stack[at], stack[below])))
+                        .FirstOrDefault(found => found.Edge is not null) is { Edge: { } further, Below: var lower })
+                {
+                    steps.Add(new(AndroidNavigationMethod.Touch, further.Action, stack[lower]) { Control = further.Control });
+                    if (lower < shared)
+                    {
+                        onward = lower + 1;
+                        break;
+                    }
+                    at = lower + 1;
                     continue;
                 }
                 // Back on a tab would leave the screen the tabs are on; a person taps the tab selected before instead.
@@ -807,7 +828,7 @@ public sealed class AndroidNavigationGraph
                     new(AndroidNavigationMethod.Touch, known.Action, stack[at - 1]) { Control = known.Control } :
                     new(AndroidNavigationMethod.Back, "Back", stack[at - 1]));
             }
-            for (var at = shared; at < path.Count; at++)
+            for (var at = onward; at < path.Count; at++)
             {
                 if (path[at].FoundBy is not { } edge)
                 {

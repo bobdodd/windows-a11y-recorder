@@ -3580,6 +3580,61 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 37, a route off a screen by a known tap further down (2026-12-13)
+
+Run 151356 at ccc2964, on a real app on a phone running Android 17,
+stopped to ask the tester after it had found and investigated many
+screens. The fault was in the route, not in screen testing.
+
+- **What happened (observed in the recording and the report).** A tap
+  on a menu item, with the menu open over a screen further into the
+  app, opened a sign-in prompt the recorder had met before. Back on the
+  prompt left it in front, as it had on its first visit. The recorder
+  placed itself on the prompt along the way it was first found, with
+  the app's first screen, a menu and the prompt as the screens it came
+  through, and planned a route of Back to the menu and then a tap. The
+  route refused that Back, because Back on the prompt was known to stay
+  there, and asked the tester.
+- **The way out it knew (observed in the recording).** On the prompt's
+  first visit, the touch pass had tapped its close button, and the tap
+  had gone to the app's first screen, which the graph recorded with the
+  control. A return looked only for a known tap to the screen directly
+  below, the menu, and there was none.
+- **Old or new (checked).** Old. Run 161515 had the same refused Backs
+  and the same screen left unvisited behind the prompt, before slices
+  33 to 36.
+- **The rule.** When a route has to leave a screen on which Back is
+  known to go somewhere other than the screen below, and no tap on it
+  is known to reach the screen below, it takes a tap known to reach a
+  screen further down the way it came, the nearest such screen first.
+  A tap known to reach the screen directly below is still taken before
+  one further down. When the screen it reaches is among those the
+  route shares with the way to its target, the route goes on forward
+  from there. Otherwise it goes on down from that screen in the usual
+  way, by Back or a known tap. On arrival at a screen further down,
+  the recorder takes every screen above it off the screens it came
+  through, as it did for one step down.
+- **Tests.** An exploration test has a prompt reached from a menu and
+  again from another screen, whose Back stays on it and whose close
+  button goes to the app's first screen. Found again, it is left by the
+  close button, the route goes on from the first screen, the tester is
+  never asked and every screen is investigated. Graph tests check
+  that with no known tap the first step is still Back; that the route
+  takes the close button and then goes forward; that the nearest
+  screen down is chosen; that a tap to a screen further down than the
+  route needs is followed by Back from there; and that a tap to the
+  screen directly below wins. Two more check that a screen whose Back
+  returned is still left by Back, and that a tab is still left by the
+  tab selected before. Of 12 changes undoing parts of the rule, 11 fail
+  a test. The twelfth, leaving out the step that ends the return once
+  the tap has reached a screen the route shares, behaves the same,
+  because the loop ends there in any case.
+- **Limits.** The rule uses only taps already recorded with their
+  control; a screen with no known way off still needs the tester. A
+  route's tap step adds a second edge for the same tap, because an
+  edge compares the screen it expected and a tap stores none. That is
+  old and changes no route; it is not fixed here.
+
 ### As built: slice 36, the swipe count and the segment a target was tested on (2026-12-13)
 
 Run 140823 at 27814bf, on the fixture's Products screen on a phone

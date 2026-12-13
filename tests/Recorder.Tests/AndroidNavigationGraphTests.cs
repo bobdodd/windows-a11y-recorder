@@ -271,6 +271,152 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void AScreenWhoseBackWentElsewhereIsLeftByAKnownTapToAScreenFurtherDownAndTheRouteGoesOnFromThere()
+    {
+        var (graph, home, menu, prompt, other) = Prompted();
+        // Without a known tap off the prompt, the first step is still Back, which the route then declines to send.
+        Assert.Equal(AndroidNavigationMethod.Back, graph.NextRoute([home, menu, prompt])!.Steps[0].Method);
+        var close = new AndroidNavigationControl("Close", new(0, 0, 100, 100));
+        graph.Record(prompt, "Close", AndroidNavigationMethod.Touch, home, control: close);
+        var route = graph.NextRoute([home, menu, prompt])!;
+        Assert.Same(other, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Touch, "Close"), (AndroidNavigationMethod.Touch, "Open menu"),
+            (AndroidNavigationMethod.Touch, "Open other")], route.Steps.Select(step => (step.Method, step.Action)));
+        Assert.Equal([home, menu, other], route.Steps.Select(step => step.Expected));
+        Assert.Same(close, route.Steps[0].Control);
+    }
+
+    [Fact]
+    public void ATapOffAScreenWhoseBackWentElsewhereGoesToTheNearestScreenDownTheStackItIsKnownToReach()
+    {
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var (middle, _) = graph.Arrive(Sig("middle"), "Middle screen");
+        graph.Record(home, "Open middle", AndroidNavigationMethod.Touch, middle);
+        var (menu, _) = graph.Arrive(Sig("menu"), "Menu");
+        graph.Record(middle, "Open menu", AndroidNavigationMethod.Touch, menu);
+        var (prompt, _) = graph.Arrive(Sig("prompt", AndroidScreenKind.Dialog), "Prompt");
+        graph.Record(menu, "Open prompt", AndroidNavigationMethod.Touch, prompt);
+        var (other, _) = graph.Arrive(Sig("other"), "Other screen");
+        graph.Record(middle, "Open other", AndroidNavigationMethod.Touch, other);
+        graph.Record(prompt, "Back", AndroidNavigationMethod.Back, prompt, expected: menu);
+        graph.Record(prompt, "Close", AndroidNavigationMethod.Touch, home, control: new("Close", new(0, 0, 100, 100)));
+        graph.Record(prompt, "Done", AndroidNavigationMethod.Touch, middle, control: new("Done", new(0, 100, 100, 200)));
+        foreach (var screen in new[] { home, middle, menu, prompt })
+        {
+            graph.Finish(screen);
+        }
+        // The prompt has taps known to reach home and the middle screen, from which the screen not yet investigated was
+        // found: the route takes the tap to the middle screen, nearer down the stack than home, and goes on from there.
+        var route = graph.NextRoute([home, middle, menu, prompt])!;
+        Assert.Same(other, route.Target);
+        Assert.Equal(["Done", "Open other"], route.Steps.Select(step => step.Action));
+        Assert.Equal([middle, other], route.Steps.Select(step => step.Expected));
+    }
+
+    [Fact]
+    public void ATapToAScreenFurtherDownThanTheRouteNeedsIsFollowedByTheUsualReturnsFromThere()
+    {
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var (middle, _) = graph.Arrive(Sig("middle"), "Middle screen");
+        graph.Record(home, "Open middle", AndroidNavigationMethod.Touch, middle);
+        var (deeper, _) = graph.Arrive(Sig("deeper"), "Deeper screen");
+        graph.Record(middle, "Open deeper", AndroidNavigationMethod.Touch, deeper);
+        var (prompt, _) = graph.Arrive(Sig("prompt", AndroidScreenKind.Dialog), "Prompt");
+        graph.Record(deeper, "Open prompt", AndroidNavigationMethod.Touch, prompt);
+        var (other, _) = graph.Arrive(Sig("other"), "Other screen");
+        graph.Record(home, "Open other", AndroidNavigationMethod.Touch, other);
+        graph.Record(prompt, "Back", AndroidNavigationMethod.Back, prompt, expected: deeper);
+        graph.Record(prompt, "Done", AndroidNavigationMethod.Touch, middle, control: new("Done", new(0, 0, 100, 100)));
+        foreach (var screen in new[] { home, middle, deeper, prompt })
+        {
+            graph.Finish(screen);
+        }
+        // The target is reached from home: the tap reaches the middle screen, and Back on it returns to home.
+        var route = graph.NextRoute([home, middle, deeper, prompt])!;
+        Assert.Same(other, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Touch, "Done"), (AndroidNavigationMethod.Back, "Back"),
+            (AndroidNavigationMethod.Touch, "Open other")], route.Steps.Select(step => (step.Method, step.Action)));
+        Assert.Equal([middle, home, other], route.Steps.Select(step => step.Expected));
+    }
+
+    [Fact]
+    public void AKnownTapToTheScreenDirectlyBelowIsTakenBeforeOneFurtherDown()
+    {
+        var (graph, home, menu, prompt, other) = Prompted();
+        graph.Record(prompt, "Close", AndroidNavigationMethod.Touch, home, control: new("Close", new(0, 0, 100, 100)));
+        graph.Record(prompt, "Cancel", AndroidNavigationMethod.Touch, menu, control: new("Cancel", new(0, 100, 100, 200)));
+        var route = graph.NextRoute([home, menu, prompt])!;
+        Assert.Same(other, route.Target);
+        Assert.Equal(["Cancel", "Open other"], route.Steps.Select(step => step.Action));
+        Assert.Equal([menu, other], route.Steps.Select(step => step.Expected));
+    }
+
+    [Fact]
+    public void AScreenWhoseBackReturnedIsLeftByBackEvenWithAKnownTapFurtherDown()
+    {
+        var (graph, home, menu, prompt, other) = Prompted(backStays: false);
+        graph.Record(prompt, "Close", AndroidNavigationMethod.Touch, home, control: new("Close", new(0, 0, 100, 100)));
+        var route = graph.NextRoute([home, menu, prompt])!;
+        Assert.Same(other, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Back, "Back"), (AndroidNavigationMethod.Touch, "Open other")],
+            route.Steps.Select(step => (step.Method, step.Action)));
+        Assert.Equal([menu, other], route.Steps.Select(step => step.Expected));
+    }
+
+    [Fact]
+    public void ATabWhoseBackWentElsewhereIsLeftByTheTabSelectedBeforeNotByATapFurtherDown()
+    {
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var (tabs, _) = graph.Arrive(Sig("tabs"), "Summary");
+        graph.Record(home, "Open tabs", AndroidNavigationMethod.Touch, tabs);
+        var (details, _) = graph.Arrive(Sig("details"), "Details");
+        graph.Record(tabs, "Details", AndroidNavigationMethod.Touch, details);
+        var summary = new AndroidNavigationControl("Summary", new(0, 0, 100, 100));
+        graph.InWindow(details, tabs, new(AndroidScreenRelation.Tab, ["a tab became selected (observation from the trees)"])
+        {
+            ReturnControl = summary
+        });
+        var (other, _) = graph.Arrive(Sig("other"), "Other screen");
+        graph.Record(tabs, "Open other", AndroidNavigationMethod.Touch, other);
+        graph.Record(details, "Back", AndroidNavigationMethod.Back, home, expected: tabs);
+        graph.Record(details, "Close", AndroidNavigationMethod.Touch, home, control: new("Close", new(0, 100, 100, 200)));
+        foreach (var screen in new[] { home, tabs, details })
+        {
+            graph.Finish(screen);
+        }
+        var route = graph.NextRoute([home, tabs, details])!;
+        Assert.Same(other, route.Target);
+        Assert.Equal(["Summary", "Open other"], route.Steps.Select(step => step.Action));
+        Assert.Same(summary, route.Steps[0].Control);
+    }
+
+    /// <summary>
+    /// Home opens a menu, which opens a prompt and another screen; Back on the prompt left it in front, or, when it
+    /// does not stay, returned to the menu. Home, the menu
+    /// and the prompt are investigated, the other screen is not.
+    /// </summary>
+    private static (AndroidNavigationGraph, AndroidScreenNode Home, AndroidScreenNode Menu, AndroidScreenNode Prompt,
+        AndroidScreenNode Other) Prompted(bool backStays = true)
+    {
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var (menu, _) = graph.Arrive(Sig("menu"), "Menu");
+        graph.Record(home, "Open menu", AndroidNavigationMethod.Touch, menu);
+        var (prompt, _) = graph.Arrive(Sig("prompt", AndroidScreenKind.Dialog), "Prompt");
+        graph.Record(menu, "Open prompt", AndroidNavigationMethod.Touch, prompt);
+        var (other, _) = graph.Arrive(Sig("other"), "Other screen");
+        graph.Record(menu, "Open other", AndroidNavigationMethod.Touch, other);
+        graph.Record(prompt, "Back", AndroidNavigationMethod.Back, backStays ? prompt : menu, expected: menu);
+        graph.Finish(home);
+        graph.Finish(menu);
+        graph.Finish(prompt);
+        return (graph, home, menu, prompt, other);
+    }
+
+    [Fact]
     public void ReachIsPerInputMethodAndUntriedIsNotTested()
     {
         var (graph, home, next, dialog) = Explored();

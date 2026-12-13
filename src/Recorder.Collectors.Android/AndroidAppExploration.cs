@@ -1194,11 +1194,12 @@ public sealed partial class AndroidInteractionExploration
             }
             if (arrived is not null && ReferenceEquals(arrived, step.Expected))
             {
-                // A step to the screen below goes back down the stack, as Back and a tap on the tab selected before do;
-                // any other step, a Back that opens a screen among them, goes forward.
-                if (stack.Count > 1 && ReferenceEquals(arrived, stack[^2]))
+                // A step to a screen below goes back down the stack to it, as Back and a tap on the tab selected before do,
+                // and a known tap to a screen further down, such as a close button to the app's first screen; any other
+                // step, a Back that opens a screen among them, goes forward.
+                if (stack.IndexOf(arrived) is var below and >= 0 && below < stack.Count - 1)
                 {
-                    stack.RemoveAt(stack.Count - 1);
+                    stack.RemoveRange(below + 1, stack.Count - below - 1);
                 }
                 else
                 {

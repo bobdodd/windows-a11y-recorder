@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: leaving a screen by a known tap further down
+
+- When Back on a screen is known to stay on it or go elsewhere and no
+  tap on it is known to reach the screen below, a route now takes a
+  tap known to reach a screen further down the way it came, such as a
+  close button that goes to the app's first screen, and goes on from
+  there instead of asking the tester.
+
 ### Stage 3: swipe count and the segment a target was tested on
 
 - The TalkBack swipe pass's total now counts the swipe right after the
