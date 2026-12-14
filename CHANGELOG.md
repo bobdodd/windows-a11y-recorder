@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: Stop heeded on screens of many alike nodes
+
+- A screen with hundreds of nodes sharing one description in one item,
+  such as the markers of a map, no longer holds the TalkBack swipe
+  pass for many minutes; each stop key is worked out once per tree
+  read. Stop is heeded while stop keys are worked out.
+- Stopping a recording waits up to 10 seconds for a stopped
+  exploration to end, then notes it and stops without it.
+
 ### Exploration: Back to a screen further down the way back
 
 - A screen whose Back always went to a screen further down the way

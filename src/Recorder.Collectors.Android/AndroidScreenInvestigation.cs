@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Recorder.Contracts;
 using NodeKey = Recorder.Collectors.Android.AndroidTalkBackExploration.NodeKey;
 
@@ -394,7 +395,8 @@ public sealed partial class AndroidInteractionExploration
                 ProposalFrame = found.ProposalFrame is { } proposalFrame && (proposalFrame.Width, proposalFrame.Height) == (start.Frame?.Width, start.Frame?.Height) ?
                     proposalFrame : start.Frame,
                 Panel = found.Panel,
-                List = list
+                List = list,
+                Stopping = token
             };
             if (inherited is not null)
             {
@@ -1330,6 +1332,11 @@ public sealed partial class AndroidInteractionExploration
         }
         finally
         {
+            if (guardedViewport is not null)
+            {
+                // The screen's input has ended; the report below tells its stops apart whatever the tester does next.
+                guardedViewport.Stopping = CancellationToken.None;
+            }
             try
             {
                 if (modes is not null && modeTouched)
@@ -3113,6 +3120,7 @@ public sealed partial class AndroidInteractionExploration
         public void SetWatch(AndroidQuietWatch watch, AndroidNodeBounds? held = null)
         {
             Watch = watch;
+            _known = new();
             WatchedAreas = held is { } still ? watch.Areas.Where(area => !HeldInside(area, still)).ToArray() : watch.Areas;
             var tiles = watch.AllTiles();
             for (var tile = 0; tile < tiles.Length; tile++)
@@ -3156,32 +3164,99 @@ public sealed partial class AndroidInteractionExploration
         /// </summary>
         public NodeKey StopKey(AndroidAccessibilityNode node, IEnumerable<AndroidAccessibilityNode> tree)
         {
+            var known = Known(tree);
+            if (known.StopKeys.TryGetValue(node, out var stopKey))
+            {
+                return stopKey;
+            }
+            Stopping.ThrowIfCancellationRequested();
+            stopKey = known.StopKeys[node] = NewStopKey(node, known);
+            return stopKey;
+        }
+
+        private NodeKey NewStopKey(AndroidAccessibilityNode node, KnownTree known)
+        {
             var key = Key(node);
             if (key != NodeKey.Of(node))
             {
                 return key;
             }
             var unplaced = Unplaced(node);
-            if (node is AndroidTreeNode rowNode && InItem(rowNode, tree, mappedRow: true) is { } row)
+            if (node is AndroidTreeNode rowNode && InItem(rowNode, known, mappedRow: true) is { } row)
             {
                 return unplaced with { Item = row };
             }
-            var alike = tree.Where(other => Unplaced(other) == unplaced).Take(2).ToArray();
-            if (alike.Length < 2)
+            var alike = known.Alike.TryGetValue(unplaced, out var sharing) ? sharing : [];
+            if (alike.Count < 2)
             {
                 return unplaced;
             }
-            if (node is AndroidTreeNode treeNode && InItem(treeNode, tree) is { } item &&
-                tree.OfType<AndroidTreeNode>().Count(other => Unplaced(other) == unplaced && InItem(other, tree) == item) == 1)
+            if (node is AndroidTreeNode treeNode && InItem(treeNode, known) is { } item)
             {
-                return unplaced with { Item = item };
+                var same = 0;
+                foreach (var other in alike)
+                {
+                    // Many nodes can share one identity, as the markers of a map do, so Stop is heeded between them.
+                    Stopping.ThrowIfCancellationRequested();
+                    if (other is AndroidTreeNode otherNode && InItem(otherNode, known) == item && ++same > 1)
+                    {
+                        break;
+                    }
+                }
+                if (same == 1)
+                {
+                    return unplaced with { Item = item };
+                }
             }
             return key;
         }
 
-        private IEnumerable<AndroidAccessibilityNode>? _itemsTree;
-        private Dictionary<int, AndroidTreeNode> _itemsByIndex = [];
-        private int? _mappedIndex;
+        /// <summary>
+        /// Stopped by the tester: while it is set, working out stop keys ends with the stop, so a screen whose nodes take
+        /// long to tell apart cannot hold up Stop. Cleared once the screen's input has ended, for the report.
+        /// </summary>
+        public CancellationToken Stopping { get; set; }
+
+        /// <summary>
+        /// What is known of one tree read: its nodes by place, each node's children in order, the nodes sharing each
+        /// identity apart from position, and each node's item and stop key once worked out. A stop key depends only on the
+        /// node, its tree, the quiet watch and the mapped list, so it is worked out once per tree, not again for every
+        /// node it is compared with; without this, a screen with hundreds of nodes sharing one identity, as a map's
+        /// markers do, took minutes for every stop.
+        /// </summary>
+        private sealed class KnownTree
+        {
+            public required IReadOnlyList<AndroidTreeNode> Nodes { get; init; }
+            public required Dictionary<int, AndroidTreeNode> ByIndex { get; init; }
+            public required Dictionary<int, AndroidTreeNode[]> Children { get; init; }
+            public required Dictionary<NodeKey, List<AndroidAccessibilityNode>> Alike { get; init; }
+            public int? MappedIndex { get; init; }
+            public Dictionary<(int Index, bool MappedRow), string?> Items { get; } = [];
+            public Dictionary<int, (string Name, Dictionary<NodeKey, List<int>> Places)> ItemWords { get; } = [];
+            public Dictionary<AndroidAccessibilityNode, NodeKey> StopKeys { get; } = new(ReferenceEqualityComparer.Instance);
+        }
+
+        // The trees worked on, kept while each is in use; renewed when the quiet watch, and with it each node's key, changes.
+        private ConditionalWeakTable<object, KnownTree> _known = new();
+
+        private KnownTree Known(IEnumerable<AndroidAccessibilityNode> tree) => _known.GetValue(tree, _ =>
+        {
+            var byIndex = new Dictionary<int, AndroidTreeNode>();
+            foreach (var each in tree.OfType<AndroidTreeNode>())
+            {
+                byIndex.TryAdd(each.Index, each);
+            }
+            var nodes = tree.OfType<AndroidTreeNode>().ToList();
+            return new KnownTree
+            {
+                Nodes = nodes,
+                ByIndex = byIndex,
+                Children = byIndex.Values.Where(each => each.Parent is not null).GroupBy(each => each.Parent!.Value)
+                    .ToDictionary(group => group.Key, group => group.OrderBy(each => each.Index).ToArray()),
+                Alike = tree.GroupBy(Unplaced).ToDictionary(group => group.Key, group => group.ToList()),
+                MappedIndex = MappedContainer(nodes, List)
+            };
+        });
 
         /// <summary>
         /// The item of a scrolling container that holds <paramref name="node"/>, with the node's place in it, in words:
@@ -3192,21 +3267,24 @@ public sealed partial class AndroidInteractionExploration
         /// scrolling container, or the item has neither. With <paramref name="mappedRow"/>, null too unless the container is
         /// the mapped list and the item is its own child, giving a position mapping trusted that no other child in view gives.
         /// </summary>
-        private string? InItem(AndroidTreeNode node, IEnumerable<AndroidAccessibilityNode> tree, bool mappedRow = false)
+        private string? InItem(AndroidTreeNode node, IEnumerable<AndroidAccessibilityNode> tree, bool mappedRow = false) =>
+            InItem(node, Known(tree), mappedRow);
+
+        private string? InItem(AndroidTreeNode node, KnownTree known, bool mappedRow = false)
         {
-            if (!ReferenceEquals(tree, _itemsTree))
+            if (known.Items.TryGetValue((node.Index, mappedRow), out var said))
             {
-                _itemsTree = tree;
-                _itemsByIndex = [];
-                foreach (var each in tree.OfType<AndroidTreeNode>())
-                {
-                    _itemsByIndex.TryAdd(each.Index, each);
-                }
-                _mappedIndex = MappedContainer(tree.OfType<AndroidTreeNode>().ToList(), List);
+                return said;
             }
+            said = known.Items[(node.Index, mappedRow)] = NewInItem(node, known, mappedRow);
+            return said;
+        }
+
+        private string? NewInItem(AndroidTreeNode node, KnownTree known, bool mappedRow)
+        {
             var path = new List<AndroidTreeNode> { node };
             AndroidTreeNode? container = null;
-            for (var at = node; at.Parent is { } parent && _itemsByIndex.TryGetValue(parent, out var up) && path.Count < 64; at = up)
+            for (var at = node; at.Parent is { } parent && known.ByIndex.TryGetValue(parent, out var up) && path.Count < 64; at = up)
             {
                 if (up.Scrollable)
                 {
@@ -3226,25 +3304,64 @@ public sealed partial class AndroidInteractionExploration
                 level--;
             }
             var item = path[level];
-            if (mappedRow && MappedPosition(item, _itemsByIndex.Values, List, _mappedIndex) is null)
+            if (mappedRow && MappedPosition(item, known.ByIndex.Values, List, known.MappedIndex) is null)
             {
                 return null;
             }
-            var inside = Below(item).ToArray();
-            var name = item.CollectionItemInfo is { } place ? $"row {place.RowIndex}, column {place.ColumnIndex}" :
-                string.Join(" ", inside.Prepend(item).Where(each => each.VisibleToUser)
-                    .SelectMany(each => new[] { each.Text, each.ContentDescription }).OfType<string>()
-                    .Where(text => text.Trim().Length > 0).Select(text => text.Trim()));
-            if (name.Length == 0)
+            if (!known.ItemWords.TryGetValue(item.Index, out var words))
+            {
+                var inside = Below(item).Prepend(item).ToArray();
+                var name = item.CollectionItemInfo is { } place ? $"row {place.RowIndex}, column {place.ColumnIndex}" :
+                    string.Join(" ", inside.Where(each => each.VisibleToUser)
+                        .SelectMany(each => new[] { each.Text, each.ContentDescription }).OfType<string>()
+                        .Where(text => text.Trim().Length > 0).Select(text => text.Trim()));
+                var places = new Dictionary<NodeKey, List<int>>();
+                foreach (var each in inside)
+                {
+                    var identity = Unplaced(each);
+                    if (!places.TryGetValue(identity, out var indexes))
+                    {
+                        places[identity] = indexes = [];
+                    }
+                    indexes.Add(each.Index);
+                }
+                words = known.ItemWords[item.Index] = (name, places);
+            }
+            if (words.Name.Length == 0)
             {
                 return null;
             }
-            var unplaced = Unplaced(node);
-            var nth = inside.Prepend(item).Where(each => Unplaced(each) == unplaced).ToList().FindIndex(each => each.Index == node.Index);
-            return $"{name}; {nth + 1}";
+            var nth = words.Places.TryGetValue(Unplaced(node), out var alike) ? alike.IndexOf(node.Index) : -1;
+            return $"{words.Name}; {nth + 1}";
 
-            IEnumerable<AndroidTreeNode> Below(AndroidTreeNode top) => _itemsByIndex.Values.Where(each => each.Parent == top.Index)
-                .OrderBy(each => each.Index).SelectMany(child => Below(child).Prepend(child));
+            // The nodes under the item in tree order, children in order of place, found by walking down from it.
+            IEnumerable<AndroidTreeNode> Below(AndroidTreeNode top)
+            {
+                var below = new List<AndroidTreeNode>();
+                var walked = new HashSet<int>();
+                var waiting = new Stack<AndroidTreeNode>();
+                waiting.Push(top);
+                while (waiting.Count > 0)
+                {
+                    var at = waiting.Pop();
+                    if (!walked.Add(at.Index))
+                    {
+                        continue;
+                    }
+                    if (!ReferenceEquals(at, top))
+                    {
+                        below.Add(at);
+                    }
+                    if (known.Children.TryGetValue(at.Index, out var children))
+                    {
+                        for (var child = children.Length - 1; child >= 0; child--)
+                        {
+                            waiting.Push(children[child]);
+                        }
+                    }
+                }
+                return below;
+            }
 
             static bool Covering(AndroidTreeNode wrapper, AndroidTreeNode box) =>
                 string.IsNullOrWhiteSpace(wrapper.Text) && string.IsNullOrWhiteSpace(wrapper.ContentDescription) && !wrapper.Clickable &&

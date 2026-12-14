@@ -3580,6 +3580,66 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 42, Stop heeded on screens of many alike nodes (2026-12-14)
+
+Run 165052 at 54a693c, on a real app on a phone running Android 17,
+stopped responding in the TalkBack swipe pass on a page with a map.
+Neither the exploration's Stop nor Stop recording ended it, and the
+recorder had to be closed.
+
+- **The hang (observed in the recording, a stack snapshot and a
+  replay of the recorded tree).** The page's tree had 766 nodes, 676
+  of them map markers with the same description, all in one item of a
+  scrolling container. The swipe pass's right swipes did not return to
+  the start, so the recorder went to put the focus back by touch. To
+  do that it works out a stop key for every node on screen. For a node
+  that shares its identity, the key compares the node's item with the
+  item of every other node sharing it, and each comparison walked the
+  whole item again, scanning the whole tree at every level. Replaying
+  the recorded tree took about 5 ms for an ordinary node and about 3.9
+  seconds for a marker, so about 44 minutes for one look at the
+  screen. The recorder's input stopped at about 1623 seconds into the
+  recording. Old: the stop key rule dates from earlier slices. Not
+  caused by slice 41; the page was first reached after it.
+- **Stop not heeded (checked in the code and the stack snapshot).**
+  Stop is checked between steps, and this work had none, so Stop
+  waited for it. Stop recording waited, with no end, for the stopped
+  exploration to end. Old.
+- **The rule.** What is known of each tree read is worked out once:
+  its nodes by place, each node's children, the nodes sharing each
+  identity, each item's words, and each node's item and stop key. The
+  item's nodes are found by walking down from it. Keys are worked out
+  again when the quiet watch changes, since keys depend on it. While
+  the screen is under test, working out a new stop key heeds Stop,
+  also between the nodes that share an identity. Once the screen's
+  input has ended, the report is made without it.
+- **Stop recording.** Stopping a recording waits up to 10 seconds
+  after Stop for the exploration to end. If it has not ended by then,
+  the recording notes that and stops without waiting; a fault the
+  exploration ends with later is observed. This is a grace after the
+  tester's own Stop, not a limit on the run.
+- **Checked on the recorded tree (sandbox only, not committed).** One
+  look at the whole screen now takes about half a second. On every
+  ordinary node and every twentieth marker, the new keys are the same
+  as the old ones.
+- **Tests.** A synthetic screen has 600 nodes with one description,
+  several layers down in one item of a scrolling container, under a
+  layer that takes taps, as on a map. The swipe pass ends with the
+  same result as without them. Stopped during the pass, or a little
+  after the start, the investigation stops and its report is still
+  made. With the old rule the pass had not ended after 10 minutes.
+  A wait helper test checks that a stopped exploration is waited for
+  only for the grace, that a fault within the grace is still raised,
+  and that a later fault is observed.
+- **Changes that survive the tests.** Each speed change alone is
+  enough on the synthetic screen, so dropping one memo, or the Stop
+  checks inside the key with it, still passes. Clearing Stop for the
+  report has no effect today, as no report step works out a new key.
+  Renewing the keys when the quiet watch changes is reached by no
+  test. Changing the order of an item's nodes, or counting a node's
+  place in it from the end, changes the words of a key but not which
+  stops are told apart.
+
 ### As built: slice 41, Back to a screen further down the way back (2026-12-14)
 
 Run 100420 at 07e678e, on a real app on a phone running Android 17,

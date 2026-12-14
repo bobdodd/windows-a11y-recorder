@@ -33,7 +33,14 @@ public partial class MainWindow
         AndroidLivePreviewButton.Visibility = Visibility.Collapsed;
         _androidLivePreviewWindow?.StopExploration();
         _androidLivePreviewWindow?.Close();
-        await _androidExplorationCompletion;
+        var completion = _androidExplorationCompletion;
+        _androidExplorationCompletion = Task.CompletedTask;
+        if (!await AndroidExplorationEnd.EndedWithinAsync(completion, AndroidExplorationEnd.Grace))
+        {
+            // Stop is heeded at the exploration's next check; one held up there must not hold up stopping the recording.
+            _coordinator?.AddMarker(
+                $"Exploration had not ended {AndroidExplorationEnd.Grace.TotalSeconds:0} s after Stop; the recording stopped without waiting for it.");
+        }
     }
 
     private void AndroidLivePreview_Click(object sender, RoutedEventArgs e)
