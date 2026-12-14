@@ -514,6 +514,47 @@ public sealed class AndroidInWindowArrivalTests
     }
 
     [Fact]
+    public void AnEmptyListAndTheNodesThatHoldOnlyItAreLeftOutOfTheScreensShape()
+    {
+        // An area for notices, kept as an empty list in a frame while there are none, which the app drops on some visits.
+        AndroidTreeNode[] Bare() => [Root(), Column(), Heading(2, "Synthetic home"), Button(3, "Show panel")];
+        AndroidTreeNode EmptyList(int index, int parent) => Node(index, parent, "androidx.recyclerview.widget.RecyclerView") with
+        {
+            CollectionInfo = new AndroidCollectionInfo(0, 1, false, 0), ChildCount = 0, Bounds = new(0, 700, 360, 800)
+        };
+        AndroidTreeNode Frame(int index, int parent) => Node(index, parent, "android.widget.FrameLayout") with
+        {
+            ImportantForAccessibility = false, ChildCount = 1, Bounds = new(0, 700, 360, 800)
+        };
+        string Key(AndroidTreeNode[] nodes) => AndroidInteractionExploration.Sign(Snapshot(nodes, Plain(200)), PackageName).Key;
+        var without = Snapshot(Bare(), Plain(200));
+        AndroidTreeNode[] Notices() => [.. Bare(), Frame(4, 0), EmptyList(5, 4)];
+        var with = Snapshot(Notices(), Plain(200));
+        Assert.Equal(Key(Bare()), Key(Notices()));
+        Assert.False(AndroidInWindow.Changed(without, with, []));
+        var graph = new AndroidNavigationGraph(AndroidInteractionExploration.Sign(with, PackageName), "Home");
+        Assert.Same(graph.Home, graph.Find(AndroidInteractionExploration.Sign(without, PackageName)));
+        // Two holders deep, and a scrolling container with nothing in it, are left out the same way.
+        Assert.Equal(Key(Bare()), Key([.. Bare(), Frame(4, 0), Frame(5, 4), EmptyList(6, 5) with { CollectionInfo = null, Scrollable = true }]));
+        // A holder with something else in it stays, without the empty list.
+        AndroidTreeNode[] Holding(bool list) => [.. Bare(), Frame(4, 0), Button(5, "Dismiss notices", 4), .. list ? [EmptyList(6, 4)] : Array.Empty<AndroidTreeNode>()];
+        Assert.Equal(Key(Holding(list: false)), Key(Holding(list: true)));
+        Assert.NotEqual(Key(Bare()), Key(Holding(list: false)));
+
+        // These show or offer something, so they stay: a list with an item, a list Android says has children the tree
+        // does not hold, a list with words, a holder with words, a holder that can be tapped, and a list at the top.
+        Assert.NotEqual(Key(Bare()), Key([.. Notices(), Node(6, 5, "android.widget.TextView") with { Text = "Notice" }]));
+        Assert.NotEqual(Key(Bare()), Key([.. Bare(), Frame(4, 0), EmptyList(5, 4) with { ChildCount = 2 }]));
+        Assert.NotEqual(Key(Bare()), Key([.. Bare(), Frame(4, 0), EmptyList(5, 4) with { ContentDescription = "No notices" }]));
+        Assert.NotEqual(Key(Bare()), Key([.. Bare(), Frame(4, 0) with { ContentDescription = "Notices" }, EmptyList(5, 4)]));
+        Assert.NotEqual(Key(Bare()), Key([.. Bare(), Frame(4, 0) with { Clickable = true }, EmptyList(5, 4)]));
+        Assert.NotEqual(Key(Bare()), Key([.. Bare(), Frame(4, 0), EmptyList(5, 4) with { Checkable = true }]));
+        Assert.NotEqual("", AndroidScreenSignature.ShapeOf([EmptyList(0, 0) with { Parent = null }]));
+        // A node with nothing below it that is not a list, such as a picture with no description, stays.
+        Assert.NotEqual(Key(Bare()), Key([.. Bare(), Frame(4, 0), Node(5, 4, "android.widget.ImageView")]));
+    }
+
+    [Fact]
     public void ARowOfRadioButtonsWhoseCheckMovesIsATabRowAndTheOneCheckedBeforeIsTheWayBack()
     {
         // Android leaves such a row's items all selected or none, so the checked state is what says which is shown.

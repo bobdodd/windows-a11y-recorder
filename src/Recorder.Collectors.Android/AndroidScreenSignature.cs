@@ -31,8 +31,9 @@ public enum AndroidScreenKind
 /// screen. Android's window number is left out too, because Android gives a new number each time a screen
 /// opens. Two screens with the same window and the same shape are taken to be one screen; the rule is
 /// inference, stated in the report. Nodes below a drawing surface, such as a map's markers, are left out too (see
-/// <see cref="WithoutDrawn"/>). A screen with a slide show is also matched with the nodes inside the slide
-/// show's area left out (<see cref="ShapeWithout"/>), because each slide can hold different nodes, and last with the
+/// <see cref="WithoutDrawn"/>), and so are empty lists and the nodes that hold only them (see
+/// <see cref="WithoutEmpty"/>). A screen with a slide show is also matched with the nodes inside the slide show's area
+/// left out (<see cref="ShapeWithout"/>), because each slide can hold different nodes, and last with the
 /// nodes Android reports as not visible to the user left out (<see cref="SeenShape"/>), because an app can keep views
 /// nobody can see in its tree, depending on which screens were opened before.
 /// </summary>
@@ -215,6 +216,44 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
         return nodes.Any(Surface) ? nodes.Where(node => !Below(node)).ToArray() : nodes;
     }
 
+    /// <summary>
+    /// The nodes with every empty list left out, and every node above one that holds nothing else. An empty list is a
+    /// scrolling container or collection with no nodes below it in the tree, which Android also reports as having no
+    /// children. A node above holds nothing else when every node below it is left out this way. None of them may have
+    /// words, a pane title, or a tap, long press, check or typing action of its own, and a node at the top of the tree
+    /// stays. A list shows nothing when it has no items, so an app that keeps an empty one, such as an area for notices
+    /// when there are none, and later drops it, or the other way round, shows the same screen; the number of items a
+    /// list shows is already left out of the shape, and none is one more count.
+    /// </summary>
+    internal static IReadOnlyList<AndroidTreeNode> WithoutEmpty(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var indices = nodes.Select(node => node.Index).ToHashSet();
+        var below = nodes.Where(node => node.Parent is { } up && indices.Contains(up)).ToLookup(node => node.Parent!.Value);
+        var empty = new Dictionary<int, bool>();
+        bool Empty(AndroidTreeNode node)
+        {
+            if (empty.TryGetValue(node.Index, out var known))
+            {
+                return known;
+            }
+            empty[node.Index] = false;
+            var children = below[node.Index].ToArray();
+            var result = node.Parent is { } up && indices.Contains(up) && !Says(node) && !Acts(node) &&
+                (children.Length == 0 ? IsList(node) && node.ChildCount == 0 : children.All(Empty));
+            empty[node.Index] = result;
+            return result;
+        }
+        var gone = nodes.Where(Empty).Select(node => node.Index).ToHashSet();
+        return gone.Count == 0 ? nodes : nodes.Where(node => !gone.Contains(node.Index)).ToArray();
+    }
+
+    private static bool Says(AndroidTreeNode node) => Clean(node.Text) is not null || Clean(node.ContentDescription) is not null ||
+        Clean(node.Hint) is not null || Clean(node.PaneTitle) is not null || Clean(node.StateDescription) is not null ||
+        Clean(node.Tooltip) is not null;
+
+    private static bool Acts(AndroidTreeNode node) =>
+        node.Clickable || node.LongClickable || node.ContextClickable || node.Checkable || node.Editable;
+
     /// <summary>Whether the node's class, by its last part, is one of Android's drawing surfaces or a class named for one.</summary>
     internal static bool Surface(AndroidTreeNode node) => node.ClassName?.Split('.').LastOrDefault() is { } name &&
         (name.EndsWith("TextureView", StringComparison.Ordinal) || name.EndsWith("SurfaceView", StringComparison.Ordinal));
@@ -250,7 +289,7 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
 
     internal static string ShapeOf(IReadOnlyList<AndroidTreeNode> nodes)
     {
-        nodes = WithoutDrawn(nodes);
+        nodes = WithoutEmpty(WithoutDrawn(nodes));
         var children = nodes.Where(node => node.Parent is not null).GroupBy(node => node.Parent!.Value)
             .ToDictionary(group => group.Key, group => group.OrderBy(node => node.Index).ToArray());
         var shapes = new Dictionary<int, string>();

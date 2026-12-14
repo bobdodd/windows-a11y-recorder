@@ -3580,6 +3580,62 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 40, empty lists left out of a screen's shape (2026-12-13)
+
+Run 212749 at 2b281ac, on a real app on a phone running Android 17,
+explored the two menu items slice 39 fixed as screens and reached the
+screen behind a list row. It then stopped to ask the tester to go to
+the first screen from an overlay, and could never match it.
+
+- **The stop (observed in the trees).** A screen's home button led
+  back to the first screen. The tree read there lacked two nodes the
+  first screen's first tree had: a frame that holds an area for notices
+  and, inside it, an empty list, with no rows, no children reported by
+  Android and no words. Neither shows anything to the user. So the
+  recorder took the first screen as a new one, and the rule for a
+  layer covering most of the screen made it an overlay of the screen
+  the button was on. Back there did nothing, and the tester prompt
+  asked for a tree the app was no longer showing. A second screen's
+  home button met the same problem. Old: the shape has always counted
+  every node.
+- **Checked.** With the frame and the empty list left out, the first
+  screen's first tree and the tree after the home button have the same
+  shape.
+- **Not caused by slice 39 (observed).** The menu items it fixed were
+  explored as screens, and the route reached the row's screen.
+- **The rule.** A screen's shape leaves out every empty list, and every
+  node above one that holds nothing else. An empty list is a scrolling
+  container or collection with no nodes below it in the tree, which
+  Android also reports as having no children. A node above holds
+  nothing else when every node below it is left out this way. None of
+  them may have words (text, description, hint, pane title, state or
+  tooltip) or a tap, long press, context, check or typing action of its
+  own, and a node at the top of the tree stays. The rule runs after
+  nodes below a drawing surface are left out (slice 38).
+- **Replay (checked).** All the app's trees from this run, run through
+  the new rule: the first screen's first tree, its tree after the first
+  home button and the tree after the second have one shape. Other
+  trees that now match are the same screens with and without the same
+  empty area. One is a frame of about 100 ms while a tab change was
+  drawn, which showed the first tab's content with the next tab's
+  empty area, so matching it to the first screen is right by what it
+  shows. No tree of the next tab with its content loaded matches the
+  first screen. The trees stayed out of the repository.
+- **Tests.** Synthetic trees check that a screen with an empty list in
+  a frame has the same key as without it, is not a change in the
+  window, and is found in the graph as the same screen; that two
+  frames deep and a scrolling container with nothing in it are left out
+  too; that a frame holding a button as well stays, without the empty
+  list; and that these stay: a list with an item, a list Android says
+  has children the tree does not hold, a list with words, a frame with
+  words, a frame that can be tapped, a list that can be checked, a list
+  at the top of the tree, and a node with nothing below it that is not
+  a list. All 10 changes undoing parts of the rule fail a test.
+- **Limits.** Two screens that differ only by an empty list count as
+  one. A list whose children were not read stays in the shape, by
+  Android's child count, so a tree read before its rows were filled in
+  can still differ from one read after.
+
 ### As built: slice 39, a control that changed, a panel that closed, and rows told apart by their words (2026-12-13)
 
 Run 184057 at 7410c08, on a real app on a phone running Android 17,

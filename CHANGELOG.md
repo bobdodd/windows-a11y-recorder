@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: empty lists left out of a screen's shape
+
+- An empty list, with no rows read and none reported by Android, and
+  the nodes that hold only it, are no longer part of a screen's shape,
+  so a screen that drops an empty area, such as one for notices when
+  there are none, is still found as the same screen. Lists, frames
+  with words or actions of their own, and a list at the top of the
+  tree still count.
+
 ### Exploration: changed controls, closed panels, tab returns and alike rows
 
 - A lone new node drawn over content that stayed, such as a button
