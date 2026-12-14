@@ -314,6 +314,90 @@ public sealed class AndroidNavigationGraphTests
         Assert.Equal([middle, other], route.Steps.Select(step => step.Expected));
     }
 
+    /// <summary>
+    /// A menu opened over home, a page opened from the menu, and another screen from the menu not yet investigated. Back
+    /// on the page goes to home, not to the menu, as on pages an app opens from its menu.
+    /// </summary>
+    private static (AndroidNavigationGraph, AndroidScreenNode Home, AndroidScreenNode Middle, AndroidScreenNode Menu,
+        AndroidScreenNode Page, AndroidScreenNode Other) Paged()
+    {
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var (middle, _) = graph.Arrive(Sig("middle"), "Middle screen");
+        graph.Record(home, "Open middle", AndroidNavigationMethod.Touch, middle);
+        var (menu, _) = graph.Arrive(Sig("menu"), "Menu");
+        graph.Record(middle, "Open menu", AndroidNavigationMethod.Touch, menu);
+        var (page, _) = graph.Arrive(Sig("page"), "Page");
+        graph.Record(menu, "Open page", AndroidNavigationMethod.Touch, page);
+        var (other, _) = graph.Arrive(Sig("other"), "Other screen");
+        graph.Record(menu, "Open other", AndroidNavigationMethod.Touch, other);
+        foreach (var screen in new[] { home, middle, menu, page })
+        {
+            graph.Finish(screen);
+        }
+        return (graph, home, middle, menu, page, other);
+    }
+
+    [Fact]
+    public void AScreenWhoseBackWentToAScreenFurtherDownIsLeftByBackAndTheRouteGoesOnFromThere()
+    {
+        var (graph, home, middle, menu, page, other) = Paged();
+        graph.Record(page, "Back", AndroidNavigationMethod.Back, home, expected: menu);
+        var route = graph.NextRoute([home, middle, menu, page])!;
+        Assert.Same(other, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Back, "Back"), (AndroidNavigationMethod.Touch, "Open middle"),
+            (AndroidNavigationMethod.Touch, "Open menu"), (AndroidNavigationMethod.Touch, "Open other")],
+            route.Steps.Select(step => (step.Method, step.Action)));
+        Assert.Equal([home, middle, menu, other], route.Steps.Select(step => step.Expected));
+        // Back to the screen it expects is one the route follows: every Back there went to it.
+        Assert.False(graph.BackLeadsElsewhere(page, route.Steps[0].Expected));
+
+        // The nearest screen down is taken: Back to the middle screen, though a tap reaches home.
+        (graph, home, middle, menu, page, other) = Paged();
+        graph.Record(page, "Back", AndroidNavigationMethod.Back, middle, expected: menu);
+        graph.Record(page, "Close", AndroidNavigationMethod.Touch, home, control: new("Close", new(0, 0, 100, 100)));
+        route = graph.NextRoute([home, middle, menu, page])!;
+        Assert.Equal([(AndroidNavigationMethod.Back, "Back"), (AndroidNavigationMethod.Touch, "Open menu"),
+            (AndroidNavigationMethod.Touch, "Open other")], route.Steps.Select(step => (step.Method, step.Action)));
+        Assert.Equal([middle, menu, other], route.Steps.Select(step => step.Expected));
+
+        // At the same screen, a tap known to reach it is taken before Back.
+        (graph, home, middle, menu, page, other) = Paged();
+        graph.Record(page, "Back", AndroidNavigationMethod.Back, home, expected: menu);
+        var close = new AndroidNavigationControl("Close", new(0, 0, 100, 100));
+        graph.Record(page, "Close", AndroidNavigationMethod.Touch, home, control: close);
+        route = graph.NextRoute([home, middle, menu, page])!;
+        Assert.Equal((AndroidNavigationMethod.Touch, "Close"), (route.Steps[0].Method, route.Steps[0].Action));
+        Assert.Same(close, route.Steps[0].Control);
+        Assert.Same(home, route.Steps[0].Expected);
+    }
+
+    [Fact]
+    public void BackThatWentToMoreThanOneScreenOrStayedIsNotTakenToAScreenFurtherDown()
+    {
+        // Back went to home once and to the middle screen once: neither is where it goes, so the step stays Back to
+        // the menu, which the route then declines to send.
+        var (graph, home, middle, menu, page, _) = Paged();
+        graph.Record(page, "Back", AndroidNavigationMethod.Back, home, expected: menu);
+        graph.Record(page, "Back", AndroidNavigationMethod.Back, middle, expected: menu);
+        var step = graph.NextRoute([home, middle, menu, page])!.Steps[0];
+        Assert.Equal((AndroidNavigationMethod.Back, menu), (step.Method, step.Expected));
+        Assert.True(graph.BackLeadsElsewhere(page, step.Expected));
+
+        // Back that left the page in front goes to no screen down the stack.
+        (graph, home, middle, menu, page, _) = Paged();
+        graph.Record(page, "Back", AndroidNavigationMethod.Back, page, expected: menu);
+        step = graph.NextRoute([home, middle, menu, page])!.Steps[0];
+        Assert.Equal((AndroidNavigationMethod.Back, menu), (step.Method, step.Expected));
+
+        // Back that went where the stack expects is the usual return.
+        (graph, home, middle, menu, page, _) = Paged();
+        graph.Record(page, "Back", AndroidNavigationMethod.Back, menu, expected: menu);
+        step = graph.NextRoute([home, middle, menu, page])!.Steps[0];
+        Assert.Equal((AndroidNavigationMethod.Back, menu), (step.Method, step.Expected));
+        Assert.False(graph.BackLeadsElsewhere(page, menu));
+    }
+
     [Fact]
     public void ATapToAScreenFurtherDownThanTheRouteNeedsIsFollowedByTheUsualReturnsFromThere()
     {

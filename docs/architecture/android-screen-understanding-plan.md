@@ -3580,6 +3580,51 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 41, Back to a screen further down the way back (2026-12-14)
+
+Run 100420 at 07e678e, on a real app on a phone running Android 17,
+found 24 screens and went further than before, but stopped to ask the
+tester to return to the first screen from a page opened from the
+app's menu.
+
+- **The stop (observed in the run's notes and trees).** The page's
+  testing finished. The route to the next page of the menu was two
+  steps: Back on the page, expecting the menu, then a tap on the next
+  item. Earlier in the run, Back on that page had gone to the first
+  screen, not the menu, so the route declined to send Back and asked
+  the tester. No input was sent and no event came in the 6 seconds
+  before the prompt.
+- **The missing rule (checked in the code; the step count matches).**
+  Where Back on a screen went elsewhere, the route already uses a
+  control known to reach a screen further down the way back, such as a
+  close button to the first screen, and goes on from there. A Back known
+  to reach such a screen was not used that way. This page has no
+  control back of its own, so nothing was left to try. Old: that rule
+  dates from slice 37. Not caused by slice 40, which
+  worked in this run: two screens' Home buttons now lead to the first
+  screen (observed in the report).
+- **The rule.** When Back on a screen went somewhere other than the
+  screen below it on the way back, and every Back sent there went to
+  one screen further down, the route sends Back, expects that screen,
+  and goes on from there, as it does with a known control. The nearest
+  screen further down is taken, and at the same screen a known control
+  is taken before Back. Back that went to more than one screen, or left
+  the screen in front, is not used this way, and Back is still never
+  sent on home.
+- **Tests.** Synthetic graphs check that a page whose Back went to the
+  first screen is left by Back, expected there, with the route going on
+  through the screens from there; that the nearest screen down is taken,
+  Back to it over a control to one further down; that a control is
+  taken before Back to the same screen; and that Back that went to two
+  screens, stayed on the page, or went where the way back expects keeps
+  the usual step. A walk of a menu with three pages whose Back goes to
+  the first screen finishes every screen without the tester, with Back
+  on a page taken as a route step to the first screen. All 6
+  changes undoing parts of the rule fail a test.
+- **Limits.** A Back seen once is taken as where Back goes on that
+  screen. If an app sends Back elsewhere later, the route goes on from
+  wherever it arrives, as after any unexpected arrival.
+
 ### As built: slice 40, empty lists left out of a screen's shape (2026-12-13)
 
 Run 212749 at 2b281ac, on a real app on a phone running Android 17,

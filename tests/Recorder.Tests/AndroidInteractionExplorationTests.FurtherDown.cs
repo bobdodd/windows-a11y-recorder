@@ -40,4 +40,36 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(again >= 0, status);
         Assert.Contains(rig.Markers.Skip(again + 1).Take(1), marker => marker.Contains("in 2 steps", StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Pages opened from a menu whose Back goes to the app's first screen, not to the menu, and which have no control
+    /// back of their own: the route from one of them to a page not yet investigated leaves it by Back, expecting the
+    /// first screen, and goes on from there, without the tester.
+    /// </summary>
+    [Fact]
+    public async Task ARouteLeavesAScreenWhoseBackWentToAScreenFurtherDownByBack()
+    {
+        var (rig, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("menu", "Fixture open menu", "menu"));
+        app.Add("menu", 31, Viewport, null, "home", ("first", "Fixture open first page", "first"),
+            ("second", "Fixture open second page", "second"), ("third", "Fixture open third page", "third"));
+        app.Add("first", 32, Viewport, null, "home", ("stay_first", "Fixture stay first", null));
+        app.Add("second", 33, Viewport, null, "home", ("stay_second", "Fixture stay second", null));
+        app.Add("third", 34, Viewport, null, "home", ("stay_third", "Fixture stay third", null));
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var status = string.Join("\n", rig.Markers);
+        Assert.True(app.Asked == 0, status);
+        Assert.Equal(0, app.BackOnHome);
+        Assert.All(graph.Screens, screen => Assert.True(screen.Progress == AndroidScreenProgress.Investigated, status));
+        Assert.Equal("Exploration finished: every screen found in the app was investigated.", report.Status);
+        // Back on a page was a route step to the first screen, expected there, at least once.
+        var pages = graph.Screens.Where(screen => screen.Signature.Nodes.Any(node =>
+            node.Text?.StartsWith("Fixture stay", StringComparison.Ordinal) == true)).ToArray();
+        Assert.Equal(3, pages.Length);
+        Assert.Contains(graph.Edges, edge => pages.Contains(edge.From) && edge.Method == AndroidNavigationMethod.Back &&
+            ReferenceEquals(edge.To, graph.Home) && ReferenceEquals(edge.Expected, graph.Home));
+    }
 }

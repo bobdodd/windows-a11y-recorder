@@ -903,14 +903,20 @@ public sealed class AndroidNavigationGraph
                 }
                 // Where Back already went somewhere other than the screen below and no control there is known to reach
                 // it, a person uses a control known to reach a screen further down, the nearest one, as a close button
-                // that goes to the app's first screen, and goes on from that screen.
+                // that goes to the app's first screen, and goes on from that screen. Back does the same where every
+                // Back on the screen went to that one screen further down, as an app's page whose Back goes to its first
+                // screen, not to the menu it was opened from; a control is taken first at the same screen.
                 if (!(stack[at] is { Relation: AndroidScreenRelation.Tab, ReturnControl: not null } tabbed &&
                         ReferenceEquals(tabbed.Parent, stack[at - 1])) &&
                     BackLeadsElsewhere(stack[at], stack[at - 1]) && ControlTo(stack[at], stack[at - 1]) is null &&
-                    Enumerable.Range(0, at - 1).Reverse().Select(below => (Below: below, Edge: ControlTo(stack[at], stack[below])))
-                        .FirstOrDefault(found => found.Edge is not null) is { Edge: { } further, Below: var lower })
+                    Enumerable.Range(0, at - 1).Reverse().Select(below => (Below: below, Edge: ControlTo(stack[at], stack[below]),
+                            Back: !BackLeadsElsewhere(stack[at], stack[below])))
+                        .FirstOrDefault(found => found.Edge is not null || found.Back) is { Below: var lower } further &&
+                    (further.Edge is not null || further.Back))
                 {
-                    steps.Add(new(AndroidNavigationMethod.Touch, further.Action, stack[lower]) { Control = further.Control });
+                    steps.Add(further.Edge is { } control ?
+                        new(AndroidNavigationMethod.Touch, control.Action, stack[lower]) { Control = control.Control } :
+                        new(AndroidNavigationMethod.Back, "Back", stack[lower]));
                     if (lower < shared)
                     {
                         onward = lower + 1;

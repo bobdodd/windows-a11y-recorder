@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: Back to a screen further down the way back
+
+- A screen whose Back always went to a screen further down the way
+  back, such as a page opened from a menu whose Back goes to the app's
+  first screen, is now left by Back on routes, and the route goes on
+  from there, instead of asking the tester. Back that went to more
+  than one screen is still not used this way.
+
 ### Exploration: empty lists left out of a screen's shape
 
 - An empty list, with no rows read and none reported by Android, and
