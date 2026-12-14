@@ -448,9 +448,20 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     /// "Routes" is 1081 pixels further down: "Saved" had its top at y 1010 and now has it at y 2091". The
     /// container whose items most agree on the shift is named. Null when no container's items moved together.
     /// </summary>
-    internal static string? Described(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after)
+    internal static string? Described(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after) =>
+        Moving(before, after)?.Words;
+
+    /// <summary>
+    /// Which of the screen's scroll containers, as found in <paramref name="before"/>, shows its content moved in
+    /// <paramref name="after"/>: the container whose items most agree on the shift, among those <paramref name="counted"/>
+    /// keeps, with the axis it moved along and <see cref="Described"/>'s words for it. Null when no such container's items
+    /// moved together.
+    /// </summary>
+    internal static AndroidContentMove? Moving(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after,
+        Func<AndroidScrollContainer, bool>? counted = null)
     {
         var best = AndroidScrollContainers.Find(before)
+            .Where(container => counted?.Invoke(container) ?? true)
             .Select(container => (Container: container, Split: Split(before, after, container.Target)))
             .Where(entry => entry.Split is { Moved.Count: > 0 })
             .OrderByDescending(entry => entry.Split!.Value.Movement.Agreeing)
@@ -482,8 +493,9 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         var named = Words(lead.Before) is { } text ? $"\"{text}\"" : "its first item";
         var edge = across ? "left edge at x" : "top at y";
         var (was, now) = across ? (lead.Before.Bounds.Left, lead.After.Bounds.Left) : (lead.Before.Bounds.Top, lead.After.Bounds.Top);
-        return $"the content of the {kind}{id}{holding} is {Math.Abs(shift)} pixels further {way}: {named} had its {edge} {was} " +
-            $"and now has it at {(across ? "x" : "y")} {now}";
+        return new(best.Container.Target, across ? AndroidScrollAxis.Horizontal : AndroidScrollAxis.Vertical, shift,
+            $"the content of the {kind}{id}{holding} is {Math.Abs(shift)} pixels further {way}: {named} had its {edge} {was} " +
+            $"and now has it at {(across ? "x" : "y")} {now}");
     }
 
     /// <summary>
@@ -719,3 +731,10 @@ internal static class AndroidScrollStep
         };
     }
 }
+
+/// <summary>
+/// A scroll container whose content moved between two trees of the same window (see <see cref="AndroidScrollMovement.Moving"/>):
+/// the container as found in the earlier tree, the axis its items moved along, how far they moved along it, in pixels,
+/// positive down or right, and the words that say so.
+/// </summary>
+internal sealed record AndroidContentMove(AndroidScrollTarget Target, AndroidScrollAxis Axis, int Shift, string Words);

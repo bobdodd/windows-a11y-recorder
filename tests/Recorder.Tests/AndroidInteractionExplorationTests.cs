@@ -1791,10 +1791,12 @@ public sealed partial class AndroidInteractionExplorationTests
 
         var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
 
-        Assert.Contains("The app picture changed substantially during input testing.", report.Status);
-        Assert.Contains("Between tree 2, read when the investigation began, and tree 3, the content of the ScrollView (view id page) " +
-            "holding \"Saved\", \"Times\" and \"Routes\" is 300 pixels further down: \"Saved\" had its top at y 100 and " +
-            "now has it at y 400 (observation from the trees).", report.Status);
+        // A key that only moves focus changed the layout: the tree check stops at it before the picture check, and says so.
+        Assert.Contains("The screen's layout changed with no scroll event: between tree 2, read when the investigation began, and " +
+            "tree 3, the content of the ScrollView (view id page) holding \"Saved\", \"Times\" and \"Routes\" is 300 pixels further " +
+            "down: \"Saved\" had its top at y 100 and now has it at y 400, and Android reported no scroll event from that container " +
+            "(observation from the trees and the events).", report.Status);
+        Assert.DoesNotContain("picture changed", report.Status, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -163,6 +163,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 token.ThrowIfCancellationRequested();
                 var navigator = new Navigator(this, graph, stack, screen, package, tag, marker);
+                // A stop on this visit for content that moved within a container, which placing the phone can undo.
+                AndroidLayoutMove? layoutStop = null;
                 if (screen.OutsidePending)
                 {
                     // Only the tap outside the panel is left, because a tap inside it closed the panel during its
@@ -207,6 +209,7 @@ public sealed partial class AndroidInteractionExploration
                         order.Add(screen);
                     }
                     visits[screen] = visit;
+                    layoutStop = visit.Input?.LayoutMoved;
                     graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
                         report?.QuietWatch?.MovingAreas ?? []));
                     // The segments further down are tested next, each where mapping read it (stage 3, step 6).
@@ -273,7 +276,8 @@ public sealed partial class AndroidInteractionExploration
                             .ConfigureAwait(false);
                     }
                 }
-                current = await PlaceAsync(graph, stack, here, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
+                current = await PlaceAsync(graph, stack, here, at, package, askTester, marker, progress, tag, token,
+                    stopped: layoutStop is null ? null : (screen, layoutStop)).ConfigureAwait(false);
 
                 // Follow the route to the next unfinished screen, checking each step. A route that goes astray is planned again.
                 AndroidNavigationRoute? route;
@@ -783,7 +787,8 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<AndroidInteractionSnapshot> PlaceAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
         AndroidInteractionSnapshot? here, AndroidScreenNode? at, string package, Func<string, CancellationToken, Task<bool>> askTester,
-        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token, bool scrolled = false)
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token, bool scrolled = false,
+        (AndroidScreenNode Screen, AndroidLayoutMove Move)? stopped = null)
     {
         if (here is not null && at is not null && stack.IndexOf(at) is var index and >= 0)
         {
@@ -850,6 +855,32 @@ public sealed partial class AndroidInteractionExploration
             var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
             // Stopped as close as the drags land: how far off is said, as the screen is then found by its shape, not by the
             // items being exactly where they were.
+            var near = off is { } pixels ? $", with the items first seen {(pixels == 1 ? "1 pixel" : $"{pixels} pixels")} from where " +
+                "they were, as close as the drags had landed them during the move back" : "";
+            marker($"Recorder app exploration {tag}: the move back ended after {(inputs == 1 ? "1 input" : $"{inputs} inputs")}" +
+                near + (restored ? "" : ended is null ? "" : $", as {ended}") + $". {Where(back, found, package, labels: false, graph)}" +
+                StepsSent(steps));
+            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
+                .ConfigureAwait(false);
+        }
+        if (!scrolled && here is not null && at is null && here.PackageName == package && here.App.Items is { } now &&
+            stopped is ({ } tested, { } layout) && tested.Signature.SameWindow(Sign(here, package)) &&
+            AndroidScrollContainers.Locate(now.Nodes, layout.Move.Target, exactBounds: false) is not null)
+        {
+            // Testing on the screen just visited stopped because the content of a container moved within it, as a panel
+            // that slides open when TalkBack brings a view on screen, and the phone is now in the same window with a shape
+            // not seen before. This holds for a screen of any kind, and whether or not its own mapping found a container
+            // to scroll: the trees of the stop name the container. Its content is moved back once to where it was when
+            // testing began, as mapping does, and the phone placed again; the tester is asked only when that does not
+            // find a known screen.
+            var what = AndroidScrollMovement.Moving(layout.Start, now.Nodes)?.Words is { } words ? $" ({words})" : "";
+            marker($"Recorder app exploration {tag}: the app is in the window of {tested.Name} with a shape not seen before, and " +
+                $"testing on {tested.Name} stopped when the content of a container moved within it{what}; moving it back to where " +
+                $"it was when testing began, as mapping does; this input is setup, not test evidence.");
+            progress?.Report($"Moving content back to find {tested.Name} again.");
+            var (_, restored, ended, inputs, steps, off) = await RestoreLayoutAsync(here, layout.Start, layout.Move.Target,
+                layout.Move.Axis, token).ConfigureAwait(false);
+            var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
             var near = off is { } pixels ? $", with the items first seen {(pixels == 1 ? "1 pixel" : $"{pixels} pixels")} from where " +
                 "they were, as close as the drags had landed them during the move back" : "";
             marker($"Recorder app exploration {tag}: the move back ended after {(inputs == 1 ? "1 input" : $"{inputs} inputs")}" +

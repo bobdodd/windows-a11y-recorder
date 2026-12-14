@@ -1,0 +1,120 @@
+using Recorder.Collectors.Android;
+using Recorder.Contracts;
+
+namespace Recorder.Tests;
+
+// A screen whose layout changes when TalkBack brings a view on screen: a page that fills the window holds a map and a
+// panel below it, as a bottom sheet over a map does, and when a TalkBack swipe moves focus into the panel's list, which
+// runs on under the screen's lower edge, TalkBack asks the app to bring the list on screen and the app slides the panel
+// up, with Android's content change events and no scroll event. Mapping could not move the page, so it found no change
+// of layout to undo.
+public sealed partial class AndroidInteractionExplorationTests
+{
+    [Fact]
+    public async Task ALayoutChangeWithNoScrollEventStopsTestingAtTheInputThatCausedItAndIsMovedBackWithoutTheTester()
+    {
+        var panel = new SlidingPanel { WholeWindow = true, Fixed = true, OpenButton = "Options" };
+        var actions = new List<TalkBackNodeAction>();
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                // TalkBack's focus reaches the list, which is not wholly on screen: TalkBack asks the app to bring it on
+                // screen, and the app slides the panel up as its layout, with no scroll event.
+                // Timed well after the swipe, as TalkBack logs it after the gesture.
+                actions.Add(new(Started / 1000 + 1_000_000_000, "ACTION_SHOW_ON_SCREEN", true, "android.widget.FrameLayout",
+                    "org.example:id/panel"));
+                panel.Fixed = false;
+                panel.Slide(SlidingPanel.Full);
+            }
+        }, configure: service => service.ConfigureTalkBackActions(() => actions));
+
+        var status = run.Report.Screens[0].Input!.Status;
+        // B: the stop comes at the swipe that moved the content, names it, and quotes TalkBack's action from its log.
+        Assert.Contains("The screen's layout changed with no scroll event: between tree", status, StringComparison.Ordinal);
+        Assert.Contains("the content of the FrameLayout (view id panel) holding \"Nearby stops\"", status, StringComparison.Ordinal);
+        Assert.Contains("190 pixels further up", status, StringComparison.Ordinal);
+        Assert.Contains("TalkBack's log shows it asked the app to bring the FrameLayout (view id panel) on screen " +
+            "(ACTION_SHOW_ON_SCREEN), which the app accepted (observation from TalkBack's log)", status, StringComparison.Ordinal);
+        Assert.Contains("The last action before this stop was TalkBack swipe 1", status, StringComparison.Ordinal);
+        Assert.DoesNotContain("picture changed", status, StringComparison.Ordinal);
+        // No later swipe is sent, so none is credited to the screen.
+        Assert.Equal(1, run.Swipes);
+        // A: the content is moved back once, the screen found again, and the tester not asked.
+        Assert.Empty(run.Asked);
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Contains(run.Markers, marker => marker.Contains("testing on Screen 1 stopped when the content of a container moved " +
+            "within it (the content of the FrameLayout (view id panel)", StringComparison.Ordinal) &&
+            marker.Contains("moving it back to where it was when testing began, as mapping does; this input is setup, not test evidence",
+                StringComparison.Ordinal));
+        Assert.Contains(run.Markers, marker => marker.Contains("the move back ended after", StringComparison.Ordinal) &&
+            marker.Contains("The app is on Screen 1.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ALayoutChangeWithNoTalkBackActionInItsLogIsStillStoppedAtTheInputThatCausedIt()
+    {
+        // Without TalkBack's log, or with no action in it, the trees and events alone name the stop.
+        var panel = new SlidingPanel { WholeWindow = true, Fixed = true, OpenButton = "Options" };
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                panel.Fixed = false;
+                panel.Slide(SlidingPanel.Full);
+            }
+        });
+
+        var status = run.Report.Screens[0].Input!.Status;
+        Assert.Contains("The screen's layout changed with no scroll event", status, StringComparison.Ordinal);
+        Assert.DoesNotContain("TalkBack's log shows", status, StringComparison.Ordinal);
+        Assert.Contains("The last action before this stop was TalkBack swipe 1", status, StringComparison.Ordinal);
+        Assert.Equal(1, run.Swipes);
+        Assert.Empty(run.Asked);
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+    }
+
+    [Fact]
+    public async Task APanelWhoseOwnBoxSlidesWithNoScrollEventIsStoppedAtTheInputThatMovedIt()
+    {
+        // The panel's own box slides up with its items, as a bottom sheet laid over a map does, rather than its content
+        // moving within a box that stays: that is a change of layout too.
+        var panel = new SlidingPanel();
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                panel.Slide(SlidingPanel.Full);
+            }
+        });
+
+        var status = run.Report.Screens[0].Input!.Status;
+        Assert.Contains("The screen's layout changed with no scroll event", status, StringComparison.Ordinal);
+        Assert.Contains("190 pixels further up", status, StringComparison.Ordinal);
+        Assert.Contains("The last action before this stop was TalkBack swipe 1", status, StringComparison.Ordinal);
+        Assert.Equal(1, run.Swipes);
+    }
+
+    [Fact]
+    public void TalkBacksLogOfAnActionOnAViewIsRead()
+    {
+        var line = new TalkBackLogLine(1_671_934_000, 1, 2, "V", "TalkBack", "PerformActionUtils: perform action=16908342=ACTION_SHOW_ON_SCREEN " +
+            "returns true with args=null on node=AccessibilityNodeInfoCompat  id=3097311  class=\"androidx.recyclerview.widget.RecyclerView\"  " +
+            "package=\"org.example\"  viewIdResName=\"org.example:id/results\"  enabled  focusable  visible  for event=null");
+
+        var action = TalkBackNodeAction.TryParse(line);
+
+        Assert.NotNull(action);
+        Assert.Equal("ACTION_SHOW_ON_SCREEN", action.Action);
+        Assert.True(action.Accepted);
+        Assert.True(action.Moves);
+        Assert.Equal("androidx.recyclerview.widget.RecyclerView", action.ClassName);
+        Assert.Equal("org.example:id/results", action.ViewId);
+        Assert.Null(TalkBackNodeAction.TryParse(line with { Message = "SpeechControllerImpl: Speaking fragment text=\"x\"" }));
+        Assert.False(TalkBackNodeAction.TryParse(line with { Message = line.Message.Replace("16908342=ACTION_SHOW_ON_SCREEN",
+            "16=ACTION_CLICK", StringComparison.Ordinal) })!.Moves);
+    }
+}

@@ -88,6 +88,7 @@ public sealed partial class AndroidInteractionExploration
         _investigationSupported = () => companion.SupportsScreenInvestigation;
         _quietWatch = TimeSpan.FromSeconds(5);
         _speech = talkBack is null ? null : talkBack.RecentSpeech;
+        _talkBackActions = talkBack is null ? null : talkBack.RecentActions;
         _requestTrees = async cancellation => await companion.RequestAccessibilityTreesAsync(cancellation).ConfigureAwait(false);
         _scroll = companion.ScrollAsync;
         _drag = companion.DragAsync;

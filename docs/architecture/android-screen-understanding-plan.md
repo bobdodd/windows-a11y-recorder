@@ -3580,6 +3580,88 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 43, a layout change TalkBack asked for (2026-12-14)
+
+Run 144114 at aa77ee9, on a real app on a phone running Android 17,
+asked the tester to put the app on its first screen after testing an
+overlay: a trip page with a floating card at the top, a map, and a
+bottom sheet whose list ran on under the navigation bar.
+
+- **What moved the sheet (observed in the recording).** TalkBack swipe
+  12 moved focus from a button in the sheet's header to the sheet's
+  list, which was not wholly on screen. TalkBack's log shows it then
+  asked the app to bring the list on screen (ACTION_SHOW_ON_SCREEN),
+  which the app accepted. The app answered by moving the sheet's
+  content to the top of the window, with only content change events
+  and no scroll event. Old: this is app behaviour, not caused by a
+  slice.
+- **The stop came late and named the wrong swipe (observed).** The
+  picture check let the change pass, as a change within a second of
+  input that then settles, like a panel transition. Testing went on
+  over the moved sheet until swipe 18, when the picture check stopped
+  it and named swipe 18. Old: the picture rule dates from earlier
+  slices.
+- **No rule to move it back (checked in the code).** The phone was
+  then in the overlay's window with a shape not seen before. The rule
+  that moves content back needs a screen whose mapping found a change
+  of layout, and this overlay's mapping found no container to scroll,
+  so the tester was asked. Old: the rule dates from c07814e.
+- **Rule B, stop at the input.** After each input that only moves
+  focus, as a swipe, a key, a touch that TalkBack reads or a change of
+  TalkBack mode, the tree read after it is compared with the one read
+  when the investigation began. Where a scroll container's content
+  moved, with no scroll event from it, testing stops at that input,
+  and the stop says which container moved, how far, and between which
+  trees. Each item is judged where it is on the screen, so a panel
+  whose own box slides counts too. Left out are the mapped list and
+  the containers inside it or holding it, which the list checks judge,
+  and containers mostly inside an area the quiet watch saw changing by
+  itself. Once the mapped list has scrolled, only containers whose own
+  box stayed where it was count, since a list's scrolling can carry
+  others along, as chips in a header that collapses. Taps are not
+  checked this way: a tap may rightly change the layout.
+- **TalkBack's actions.** The recorder now reads TalkBack's log lines
+  for actions it performed on views (TalkBack 17.1 wording, at log
+  level Debug or Verbose). When TalkBack asked the app to bring a view
+  on screen, or to scroll one, after the latest input, the stop quotes
+  it, with the view's class and view id and whether the app accepted,
+  and says this is TalkBack moving its focus to a view not wholly on
+  screen, as it would for any user (inference from the order of the
+  log and the trees). Without such a line the stop is made from the
+  trees and events alone.
+- **Rule A, move it back.** When testing on a screen stopped because a
+  container's content moved, and the phone is then in the same window
+  with a shape not seen before, the explorer moves that container's
+  content back once to where it was when testing began, as mapping
+  does, and places the phone again. This holds for screens and
+  overlays, whether or not their own mapping found a container. The
+  tester is asked only if the screen is still not found. The move back
+  is setup, not test evidence, and its inputs are listed in the
+  recording's markers.
+- **Not covered.** A stop on a segment further down is not moved back
+  by this rule. When the screen's shape did not change, the remaining
+  methods still run on the moved layout, as before.
+- **Tests.** On a synthetic screen, a page that fills the window holds
+  a map and a panel, and mapping cannot move the page. At the first
+  TalkBack swipe the app slides the panel up with only content change
+  events, shows a row of options, and TalkBack's log has
+  ACTION_SHOW_ON_SCREEN. Testing stops at swipe 1, quotes the action,
+  sends no later swipe, and the explorer moves the panel back and
+  finds the screen without the tester. The same holds without
+  TalkBack's line, and a panel whose own box slides is stopped at its
+  swipe too. A TalkBack log line is read into its action, view class
+  and view id. An older test of a Tab that moved a page's content now
+  expects the new stop, not the picture stop.
+- **Mutations.** Of 9 mutations, 7 fail a test: checking taps instead
+  of focus input, quoting the wrong actions or those before the
+  latest input, not carrying the stop to the explorer, not moving the
+  content back, counting only boxes that stayed, and not leaving out
+  the mapped list (54 tests fail). Two survive, each on a path no test
+  reaches, not equivalent: counting a box that moved after the mapped
+  list scrolled (no test has a list whose scrolling carries another
+  container), and leaving out areas the quiet watch saw changing (no
+  test has a self-moving area over a container whose content moves).
+
 ### As built: slice 42, Stop heeded on screens of many alike nodes (2026-12-14)
 
 Run 165052 at 54a693c, on a real app on a phone running Android 17,

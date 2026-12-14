@@ -578,14 +578,15 @@ public sealed partial class AndroidInteractionExplorationTests
     /// <summary>
     /// Explores the panel's screen, with <paramref name="swipe"/> run at each TalkBack swipe, given its number,
     /// <paramref name="tab"/> at each Tab key, given its number, and <paramref name="switched"/> at each TalkBack switch,
-    /// given the markers so far; the tester's requests are answered
-    /// with Stop. Returns the exploration, the requests, the markers and how many swipes, Tab keys and taps were sent.
+    /// given the markers so far, with <paramref name="configure"/> run on the service before exploring; the tester's
+    /// requests are answered with Stop. Returns the exploration, the requests, the markers and how many swipes, Tab keys and taps were sent.
     /// </summary>
     private static async Task<(AndroidAppExplorationReport Report, List<string> Asked, IReadOnlyList<string> Markers, int Swipes, int Tabs,
         int Taps)> ExploreStoppedAsync(SlidingPanel panel, Action<int> swipe, Action<bool, IReadOnlyList<string>>? switched = null,
-        Action<int>? tab = null)
+        Action<int>? tab = null, Action<AndroidInteractionExploration>? configure = null)
     {
         var service = panel.Build();
+        configure?.Invoke(service);
         int swipes = 0, tabs = 0, taps = 0;
         var at = Started;
         var modes = new ModeRig { OnTab = () => { tabs++; tab?.Invoke(tabs); }, Switched = on => switched?.Invoke(on, panel.Rig.Markers) };
@@ -757,6 +758,19 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, the panel cannot be moved: scroll actions are refused and drags move nothing.</summary>
         internal bool Locked { get; set; }
 
+        /// <summary>
+        /// When true, the recorder's scroll actions are refused and its drags move nothing, though a tree is read after
+        /// each, as on a page whose layout the app changes only when it is asked to bring a view on screen; mapping then
+        /// finds no change of layout to undo.
+        /// </summary>
+        internal bool Fixed { get; set; }
+
+        /// <summary>
+        /// When set, a button with these words shown on the panel while it is fully open, as a row of options a sheet
+        /// shows once expanded, so the screen's shape is then one not seen before.
+        /// </summary>
+        internal string? OpenButton { get; init; }
+
         /// <summary>The panel's heading.</summary>
         internal string Heading { get; set; } = "Nearby stops";
 
@@ -825,6 +839,11 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             token.ThrowIfCancellationRequested();
             Inputs.Add($"scroll {action}");
+            if (Fixed)
+            {
+                Show();
+                return Reply("refused");
+            }
             if (Locked)
             {
                 return Reply("refused");
@@ -851,6 +870,11 @@ public sealed partial class AndroidInteractionExplorationTests
             Drags.Add((from, to));
             Starts.Add((from.Y, Top));
             Inputs.Add($"drag from {from.X},{from.Y} {(to.Y > from.Y ? "down" : "up")}");
+            if (Fixed)
+            {
+                Show();
+                return Reply("dispatched");
+            }
             if (DragsMoveNothing || Locked || (WholeWindow && from.Y < Top))
             {
                 // A finger on the map moves the map, not the panel.
@@ -913,6 +937,13 @@ public sealed partial class AndroidInteractionExplorationTests
                 PanelNode(),
                 HeadingNode(),
             };
+            if (OpenButton is not null && Top == Full)
+            {
+                nodes.Add(Node(nodes.Count, new(200, Full + 2, 290, Full + 38)) with {
+                    Parent = 3, ContentDescription = OpenButton, ClassName = "android.widget.ImageButton", ViewId = "org.example:id/options",
+                    Clickable = true
+                });
+            }
             if (Banner is not null)
             {
                 nodes.Add(Node(nodes.Count, new(200, 70, 290, 110)) with { Parent = 0, Text = Banner, Clickable = true });

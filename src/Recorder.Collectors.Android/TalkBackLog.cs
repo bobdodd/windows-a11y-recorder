@@ -158,3 +158,43 @@ public sealed partial class TalkBackSpeechReader
 
 /// <summary>A speech record read from a line: its event type and payload.</summary>
 public sealed record TalkBackSpeech(string EventType, object Payload);
+
+/// <summary>
+/// An action TalkBack performed on a view, from its log line at level Debug or Verbose, as TalkBack 17.1 words it:
+/// <c>PerformActionUtils: perform action=16908342=ACTION_SHOW_ON_SCREEN returns true with args=null on
+/// node=AccessibilityNodeInfoCompat  id=3097311  class="androidx.recyclerview.widget.RecyclerView"  package="..."
+/// viewIdResName="..."  enabled  focusable  visible  for event=...</c>. The view is named by its class and view id, as the
+/// line gives them, either of which may be missing. The time is the line's, on CLOCK_MONOTONIC. These are TalkBack's own
+/// log lines, not a published interface, so a TalkBack version that words them differently gives no actions.
+/// </summary>
+public sealed partial record TalkBackNodeAction(long PhoneMicroseconds, string Action, bool Accepted, string? ClassName, string? ViewId)
+{
+    /// <summary>
+    /// True for an action that moves what a view shows: bringing a view on screen, or a scroll action, such as TalkBack
+    /// sends when a swipe moves its focus to an item that is not wholly in view.
+    /// </summary>
+    public bool Moves => Action == "ACTION_SHOW_ON_SCREEN" || Action.StartsWith("ACTION_SCROLL", StringComparison.Ordinal);
+
+    /// <summary>The action the line gives, or null for any other line.</summary>
+    public static TalkBackNodeAction? TryParse(TalkBackLogLine line)
+    {
+        var match = Performed().Match(line.Message);
+        if (!match.Success)
+        {
+            return null;
+        }
+        var node = match.Groups["node"].Value;
+        var className = ClassPattern().Match(node) is { Success: true } named ? named.Groups["value"].Value : null;
+        var viewId = ViewIdPattern().Match(node) is { Success: true } id ? id.Groups["value"].Value : null;
+        return new(line.PhoneMicroseconds, match.Groups["action"].Value, match.Groups["result"].Value == "true", className, viewId);
+    }
+
+    [GeneratedRegex(@"^PerformActionUtils: perform action=(?:\d+=)?(?<action>[A-Z_]+) returns (?<result>true|false) .*?on node=(?<node>.*)$")]
+    private static partial Regex Performed();
+
+    [GeneratedRegex(@"\bclass=""(?<value>[^""]*)""")]
+    private static partial Regex ClassPattern();
+
+    [GeneratedRegex(@"\bviewIdResName=""(?<value>[^""]*)""")]
+    private static partial Regex ViewIdPattern();
+}

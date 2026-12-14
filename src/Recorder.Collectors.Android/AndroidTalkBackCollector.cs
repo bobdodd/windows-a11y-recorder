@@ -73,6 +73,22 @@ public sealed class AndroidTalkBackCollector : ICaptureCollector
         }
     }
 
+    // The latest actions TalkBack performed on views, for a live investigation that asks what moved a screen's content.
+    private const int ActionCapacity = 256;
+    private readonly Queue<TalkBackNodeAction> _actions = new();
+
+    /// <summary>
+    /// The latest actions TalkBack's log said it performed on views, oldest first, with their phone times on
+    /// CLOCK_MONOTONIC. Empty when no such line was read, as when TalkBack is off or its log level is above Debug.
+    /// </summary>
+    public IReadOnlyList<TalkBackNodeAction> RecentActions()
+    {
+        lock (_actions)
+        {
+            return _actions.ToArray();
+        }
+    }
+
     private CollectorInitializationContext? _context;
     private IAdbRunning? _logcat;
     private Task? _running;
@@ -396,6 +412,17 @@ public sealed class AndroidTalkBackCollector : ICaptureCollector
             mapping?.UncertaintyNanoseconds,
             mapping is null ? null : AndroidCompanionRecords.FittedClockMapping,
             flags);
+        if (entry is not null && TalkBackNodeAction.TryParse(entry) is { } action)
+        {
+            lock (_actions)
+            {
+                if (_actions.Count == ActionCapacity)
+                {
+                    _actions.Dequeue();
+                }
+                _actions.Enqueue(action);
+            }
+        }
         if (entry is null || _reader.Read(entry, receivedAt) is not { } speech)
         {
             return;

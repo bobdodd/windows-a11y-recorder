@@ -8,6 +8,20 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: layout changes TalkBack asked for
+
+- Testing now stops at the input after which a container's content
+  moved with no scroll event, as when TalkBack brings a list on screen
+  and the app slides a sheet open, instead of going on over the moved
+  layout and stopping later on another input. The stop says what
+  moved and how far, and quotes TalkBack's own action from its log,
+  such as ACTION_SHOW_ON_SCREEN, when there is one.
+- After such a stop, when the phone is in the same window with a shape
+  not seen before, the explorer moves that content back once, as
+  mapping does, and finds the screen again before asking the tester.
+  This now works on overlays and on screens whose mapping found no
+  container.
+
 ### Exploration: Stop heeded on screens of many alike nodes
 
 - A screen with hundreds of nodes sharing one description in one item,

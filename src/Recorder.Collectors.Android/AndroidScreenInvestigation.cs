@@ -151,6 +151,12 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     internal IReadOnlyDictionary<int, AndroidListPlace> ListPlaces { get; init; } = new Dictionary<int, AndroidListPlace>();
     /// <summary>The swipe and Tab passes this visit ran to their own end.</summary>
     internal AndroidInvestigationPasses PassesCompleted { get; init; }
+
+    /// <summary>
+    /// When testing stopped because a container's content had moved within it, that container and the tree read when
+    /// the investigation began, so the explorer can move the content back to where the screen was tested; null otherwise.
+    /// </summary>
+    internal AndroidLayoutMove? LayoutMoved { get; init; }
     public AndroidLivePreviewFrame? StartingPicture { get; init; }
     /// <summary>What the quiet watch saw change by itself before any input, followed through testing; null when not run.</summary>
     public AndroidQuietWatchReport? QuietWatch { get; init; }
@@ -215,6 +221,8 @@ public sealed partial class AndroidInteractionExploration
     // The project's longest toast wait before a direct tap, read at the start of each direct-touch pass; null for none.
     private Func<CancellationToken, Task<TimeSpan?>>? _toastWaitCap;
     private Func<IReadOnlyList<AndroidTalkBackFragment>>? _speech;
+    // The latest actions TalkBack's log says it performed on views; null when TalkBack's log is not collected.
+    private Func<IReadOnlyList<TalkBackNodeAction>>? _talkBackActions;
     // A tap, a return or a route that can open a window, from when it is sent until the check after it passes.
     private bool _activating;
     private long _lastInputAt;
@@ -243,6 +251,8 @@ public sealed partial class AndroidInteractionExploration
         }
         _speech = speech ?? _speech;
     }
+
+    internal void ConfigureTalkBackActions(Func<IReadOnlyList<TalkBackNodeAction>> actions) => _talkBackActions = actions;
 
     internal void ConfigureToastWait(Func<TimeSpan, CancellationToken, Task> wait) => _toastWait = wait;
 
@@ -336,6 +346,7 @@ public sealed partial class AndroidInteractionExploration
         var pauseChecked = new HashSet<int>();
         var away = false;
         AndroidWindowAppearance? appeared = null;
+        AndroidLayoutMove? layoutMoved = null;
         string? restoration = null;
         var modeTouched = false;
         var modelProposalsOnly = false;
@@ -1312,6 +1323,10 @@ public sealed partial class AndroidInteractionExploration
             else
             {
                 status = exception.Message + (_lastAction is { } last ? $" The last action before this stop was {last}." : "");
+                if (exception is ScopeStop { Moved: { } moved } && guardedViewport?.Start.App.Items?.Nodes is { } startNodes)
+                {
+                    layoutMoved = new(moved, startNodes);
+                }
                 passesLeft = exception is ScopeStop { External: false } ? passes & ~begun : AndroidInvestigationPasses.None;
                 if (exception is ScopeStop { External: false } && guardedViewport is { } scrolled &&
                     await ListAfterStopAsync(scrolled, token).ConfigureAwait(false) is { } returned)
@@ -1397,6 +1412,7 @@ public sealed partial class AndroidInteractionExploration
                 .GroupBy(row => row.Candidate.ProposalIndex!.Value)
                 .ToDictionary(group => group.Key, group => placing.PlaceOf(group.First())!) :
                 new Dictionary<int, AndroidListPlace>(),
+            LayoutMoved = layoutMoved,
             PassesCompleted = (swipeCompleted ? AndroidInvestigationPasses.Swipe : AndroidInvestigationPasses.None) |
                 (tabCompleted ? AndroidInvestigationPasses.Tab : AndroidInvestigationPasses.None),
             StillScrollNotice = guardedViewport?.StillScrolls is { Count: > 0 } still ?
@@ -1790,8 +1806,42 @@ public sealed partial class AndroidInteractionExploration
             }
             var reason = beforeMode is not null ? "The app picture changed substantially while switching TalkBack modes." :
                 afterTap ? "The picture changed beyond the tapped target." : "The app picture changed substantially during input testing.";
-            throw new ScopeStop(reason + where + " Remaining input was not sent.", false, _activating, since);
+            throw new ScopeStop(reason + where + " Remaining input was not sent.", false, _activating, since)
+            {
+                Moved = viewport.LayoutMoved(current.App.Items)
+            };
         }
+    }
+
+    /// <summary>
+    /// The stop for content that moved within a container with no scroll event from it (see
+    /// <see cref="InvestigationViewport.LayoutMoved"/>), in words: the trees that show it, and the actions TalkBack's log
+    /// says it performed on views since the recorder's latest input, which can say why the layout changed.
+    /// </summary>
+    private string LayoutReport(InvestigationViewport viewport, AndroidInteractionSnapshot current, AndroidContentMove moved)
+    {
+        var text = $"The screen's layout changed with no scroll event: between tree {viewport.Start.App.Items?.SnapshotIndex}, read " +
+            $"when the investigation began, and tree {current.App.Items?.SnapshotIndex}, {moved.Words}, and Android reported no " +
+            "scroll event from that container (observation from the trees and the events).";
+        var since = _inputTimes.Count > 0 ? _inputTimes.Max() : viewport.Start.Frame?.PhoneNanoseconds ?? 0;
+        var actions = _talkBackActions?.Invoke().Where(action => action.Moves && action.PhoneMicroseconds * 1000 >= since).ToArray() ?? [];
+        if (actions.Length == 0)
+        {
+            return text;
+        }
+        var described = actions.Select(action =>
+        {
+            var kind = action.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "a view";
+            var id = action.ViewId is { Length: > 0 } view ? $" (view id {view[(view.IndexOf('/') + 1)..]})" : "";
+            var asked = action.Action == "ACTION_SHOW_ON_SCREEN" ? $"bring the {kind}{id} on screen" : $"scroll the {kind}{id}";
+            return $"{asked} ({action.Action}), which the app {(action.Accepted ? "accepted" : "refused")}";
+        }).Distinct().ToArray();
+        return text + $" After the latest input, TalkBack's log shows it asked the app to {Joined(described)} (observation from " +
+            "TalkBack's log). TalkBack does this when its focus moves to a view that is not wholly on screen, as it would for " +
+            "any user, so the layout change answered that input (inference from the order of the log and the trees).";
+
+        static string Joined(IReadOnlyList<string> parts) => parts.Count == 1 ? parts[0] :
+            string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
     }
 
     /// <summary>
@@ -1926,6 +1976,16 @@ public sealed partial class AndroidInteractionExploration
             {
                 throw Stop($"Android reported an unexpected action ({entry.EventTypeName}).");
             }
+        }
+        // Input that only moves focus, as a swipe, a key or a touch that TalkBack reads, should leave the layout as it was;
+        // content that moved within a container with no scroll event from it is the screen changing its layout, as a
+        // panel that slides open when TalkBack brings a view on screen. The stop comes at the input that did it.
+        if (!afterTap && viewport.LayoutMoved(current.App.Items) is { } moved)
+        {
+            throw new ScopeStop(LayoutReport(viewport, current, moved) + " Remaining input was not sent.", false, _activating, since)
+            {
+                Moved = moved
+            };
         }
         if (!viewport.UpdateTree(current.App.Items))
         {
@@ -3051,6 +3111,59 @@ public sealed partial class AndroidInteractionExploration
         public AndroidInteractionSnapshot Start { get; }
         public bool ProposalsOnly { get; }
 
+        private bool _listEverScrolled;
+        private AndroidLiveTreeItems? _layoutFor;
+        private AndroidContentMove? _layoutMove;
+
+        /// <summary>
+        /// A scroll container, other than the mapped list, whose content <paramref name="items"/> shows moved within it since
+        /// the investigation began: the screen's layout changed, as when a panel slides open or a page moves to bring a
+        /// view on screen, though no scroll event came from it. Its items are judged where they are on the screen, so a
+        /// panel whose own box slides, with its items, counts too. Once the mapped list has scrolled, only containers whose
+        /// own box stayed where it was count, as the list's scrolling can carry others along, as a row of chips in a header
+        /// that collapses when the list below it scrolls. Left out are the mapped list and the containers inside it or
+        /// holding it, whose movement the mapped-list checks judge, and containers mostly inside an area the quiet watch saw
+        /// changing by itself. Null when none moved.
+        /// </summary>
+        public AndroidContentMove? LayoutMoved(AndroidLiveTreeItems? items)
+        {
+            if (items is null)
+            {
+                return null;
+            }
+            if (ReferenceEquals(items, _layoutFor))
+            {
+                return _layoutMove;
+            }
+            _layoutFor = items;
+            var start = Start.App.Items?.Nodes ?? _originalItems.Nodes;
+            var byIndex = start.ToDictionary(node => node.Index);
+            var list = List is { } tested ? AndroidScrollContainers.Locate(start, tested.Target, exactBounds: false)?.Index : null;
+            bool Within(int inner, int outer)
+            {
+                for (int? at = inner; at is { } index && byIndex.TryGetValue(index, out var node); at = node.Parent)
+                {
+                    if (index == outer)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            bool Counted(AndroidScrollContainer container)
+            {
+                if (list is { } listNode && (Within(container.Node, listNode) || Within(listNode, container.Node)) ||
+                    !byIndex.TryGetValue(container.Node, out var was) || MostlyMoving(was.Bounds) ||
+                    AndroidScrollContainers.Locate(items.Nodes, container.Target, exactBounds: false) is not { } now)
+                {
+                    return false;
+                }
+                return !_listEverScrolled ||
+                    Math.Abs(now.Bounds.Left - was.Bounds.Left) <= 2 && Math.Abs(now.Bounds.Top - was.Bounds.Top) <= 2;
+            }
+            return _layoutMove = AndroidScrollMovement.Moving(start, items.Nodes, Counted);
+        }
+
         /// <summary>The picture the model's proposals were read from.</summary>
         public AndroidLivePreviewFrame? ProposalFrame { get; init; }
 
@@ -3459,6 +3572,7 @@ public sealed partial class AndroidInteractionExploration
                     return true;
                 }
                 Scrolled = true;
+                _listEverScrolled = true;
                 LastScroll = (action, entry.Index);
                 _viewScrolls.Add(entry);
                 var input = action ?? "content that moved with no recorder input in flight";
@@ -4396,6 +4510,9 @@ public sealed partial class AndroidInteractionExploration
         public bool InFlight { get; } = inFlight;
         public long Since { get; } = since;
         public long At { get; } = Stopwatch.GetTimestamp();
+
+        /// <summary>The container whose content moved within it since the investigation began, when the trees name one.</summary>
+        public AndroidContentMove? Moved { get; init; }
     }
 
     private sealed class WindowAppearedStop(AndroidWindowAppearance appearance) : InvestigationStop(appearance.Sentence)
@@ -4474,3 +4591,9 @@ internal sealed record AndroidTestedList(AndroidScrollTarget Target, AndroidScro
             }
         } : null;
 }
+
+/// <summary>
+/// A stop for content that moved within a container (see <see cref="AndroidInvestigationReport.LayoutMoved"/>): the
+/// container and how it moved, and the tree read when the investigation began, where the screen was tested.
+/// </summary>
+internal sealed record AndroidLayoutMove(AndroidContentMove Move, IReadOnlyList<AndroidTreeNode> Start);
