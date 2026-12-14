@@ -1249,20 +1249,14 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
-    /// Where to tap a control again: the one Android node on the screen with the same class, view id, text and
-    /// description, else the recorded box when the control had no node. Two matching nodes are not guessed between.
+    /// Where to tap a control again: its one Android node on the screen, by its class, view id, text and description, and
+    /// by the words below it when those are not enough (see <see cref="AndroidNavigationControl.NodeIn"/>), else the
+    /// recorded box when the control had no node. Two matching nodes are not guessed between.
     /// </summary>
-    internal static AndroidNodeBounds? Locate(AndroidInteractionSnapshot snapshot, AndroidNavigationControl control)
-    {
-        if (!control.HasNode)
-        {
-            return control.Box;
-        }
-        var matches = (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser && node.ClassName == control.ClassName &&
-            node.ViewId == control.ViewId && node.Text == control.Text && node.ContentDescription == control.Description)
-            .Take(2).ToArray();
-        return matches.Length == 1 ? AndroidInteractionInventory.Intersection(matches[0].Bounds, snapshot.App.Window.Bounds) : null;
-    }
+    internal static AndroidNodeBounds? Locate(AndroidInteractionSnapshot snapshot, AndroidNavigationControl control) =>
+        !control.HasNode ? control.Box :
+        control.NodeIn(snapshot.App.Items?.Nodes ?? []) is { } node ?
+            AndroidInteractionInventory.Intersection(node.Bounds, snapshot.App.Window.Bounds) : null;
 
     internal static AndroidNavigationControl ControlOf(AndroidInvestigationCandidate candidate, AndroidLiveTreeItems items,
         AndroidNodeBounds box)
@@ -1273,7 +1267,8 @@ public sealed partial class AndroidInteractionExploration
             ClassName = node?.ClassName,
             ViewId = node?.ViewId,
             Text = node?.Text,
-            Description = node?.ContentDescription
+            Description = node?.ContentDescription,
+            Words = node is null ? null : AndroidNavigationControl.WordsBelow(node, items.Nodes)
         };
     }
 
@@ -1450,10 +1445,11 @@ public sealed partial class AndroidInteractionExploration
                     Same = true
                 };
             }
-            if (arrival is { Relation: AndroidScreenRelation.Tab } && to.Relation == AndroidScreenRelation.Tab &&
-                ReferenceEquals(to.Parent, screen) && to.ReturnControl is { } tab)
+            if (arrival is { Relation: AndroidScreenRelation.Tab, ReturnControl: { } tab } && !ReferenceEquals(to, screen))
             {
-                // Back on a tab leaves the screen the tabs are on; a person taps the tab that was selected instead.
+                // Back on a tab leaves the screen the tabs are on; a person taps the tab that was selected instead. This
+                // tap's own trees say which that was, so it holds for a tab found before, as one tab reached from another,
+                // and for a tab on the way here, such as the first tab, which Back cannot return from.
                 if (Locate(after, tab) is not { } box || !TryPoint(after, box, out var point))
                 {
                     return new($"It showed another tab, {to.Name}, and the tab selected before, \"{tab.Label}\", was not found " +

@@ -273,7 +273,8 @@ public sealed record AndroidNavigationEdge(AndroidScreenNode From, string Action
 /// <summary>
 /// The control an action was taken on: the label shown for it, where it was on the screen, and the Android node
 /// matched to it, if any. A route finds the one node on the current screen with the same class, view id, text and
-/// description, and uses the box only when the control had no Android node.
+/// description, and uses the box only when the control had no Android node. When more than one node has those, as rows
+/// of a list whose words are on their children, it is the one whose children's words are the control's.
 /// </summary>
 public sealed record AndroidNavigationControl(string Label, AndroidNodeBounds Box)
 {
@@ -281,7 +282,61 @@ public sealed record AndroidNavigationControl(string Label, AndroidNodeBounds Bo
     public string? ViewId { get; init; }
     public string? Text { get; init; }
     public string? Description { get; init; }
+
+    /// <summary>
+    /// For a node with no text or description of its own: the words of the nodes below it, in tree order, as TalkBack
+    /// reads a row whose words are on its children. Null when the node has words of its own or none are below it.
+    /// </summary>
+    public string? Words { get; init; }
+
     public bool HasNode => ClassName is not null || ViewId is not null || Text is not null || Description is not null;
+
+    /// <summary>The words below a node with none of its own, as <see cref="Words"/> keeps them; null otherwise.</summary>
+    internal static string? WordsBelow(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        if (!string.IsNullOrWhiteSpace(node.Text) || !string.IsNullOrWhiteSpace(node.ContentDescription))
+        {
+            return null;
+        }
+        var below = nodes.Where(entry => entry.Parent is not null).ToLookup(entry => entry.Parent!.Value);
+        var words = new List<string>();
+        var seen = new HashSet<int> { node.Index };
+        void Walk(int index)
+        {
+            foreach (var child in below[index].OrderBy(entry => entry.Index))
+            {
+                if (!seen.Add(child.Index))
+                {
+                    continue;
+                }
+                var said = !string.IsNullOrWhiteSpace(child.Text) ? child.Text : child.ContentDescription;
+                if (!string.IsNullOrWhiteSpace(said))
+                {
+                    words.Add(said.Trim());
+                }
+                Walk(child.Index);
+            }
+        }
+        Walk(node.Index);
+        return words.Count == 0 ? null : string.Join(" ", words);
+    }
+
+    /// <summary>
+    /// The control's node among the visible nodes of a tree: the one with its class, view id, text and description, or,
+    /// when more than one has them, the one of those whose <see cref="WordsBelow"/> are the control's. Two that cannot be
+    /// told apart are not guessed between.
+    /// </summary>
+    internal AndroidTreeNode? NodeIn(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var same = nodes.Where(node => node.VisibleToUser && node.ClassName == ClassName && node.ViewId == ViewId &&
+            node.Text == Text && node.ContentDescription == Description).ToArray();
+        if (same is [var only])
+        {
+            return only;
+        }
+        return same.Length > 1 && Words is { } words && same.Where(node => WordsBelow(node, nodes) == words).Take(2).ToArray()
+            is [var worded] ? worded : null;
+    }
 }
 
 /// <summary>One step of a route: Back to the screen below, or an action that first reached the next screen.</summary>
@@ -547,22 +602,31 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>
     /// Notes how a screen first found in the same window as <paramref name="from"/> relates to it: a panel over it or
-    /// another tab beside it. Only a screen just found takes a relation, and never home or the starting window.
+    /// another tab beside it. Only a screen just found takes a relation, and never home or the starting window. When
+    /// <paramref name="from"/> is a panel and the tap took that panel out of the tree, as a menu item closes its menu, the
+    /// panel has closed, so what came is over or beside the screen the panel was over, not the panel. A screen with no
+    /// tree of its own recorded says nothing about the panel.
     /// </summary>
     public void InWindow(AndroidScreenNode screen, AndroidScreenNode from, AndroidInWindowArrival arrival)
     {
+        var closed = from is { Relation: AndroidScreenRelation.Overlay, Parent: { } under, PanelNode: { } panel } &&
+            screen.Signature.Nodes.Count > 0 &&
+            AndroidScrollContainers.Locate(screen.Signature.Nodes, panel, exactBounds: false) is not { VisibleToUser: true } ? under : null;
+        var host = closed ?? from;
         if (arrival.Relation == AndroidScreenRelation.None || screen.Relation != AndroidScreenRelation.None ||
             screen.Kind != AndroidScreenKind.Screen || ReferenceEquals(screen, Home) || ReferenceEquals(screen, Start) ||
-            ReferenceEquals(screen, from))
+            ReferenceEquals(screen, from) || ReferenceEquals(screen, host))
         {
             return;
         }
         screen.Relation = arrival.Relation;
-        screen.Parent = from;
+        screen.Parent = host;
         screen.Panel = arrival.Panel;
         screen.PanelNode = arrival.PanelNode;
         screen.ReturnControl = arrival.ReturnControl;
-        screen.RelationSignals = arrival.Signals;
+        screen.RelationSignals = closed is null ? arrival.Signals : [.. arrival.Signals,
+            $"{from.Name}'s panel, which the tap was on, was no longer shown in the tree after it, so the tap closed it and " +
+            $"this is over {host.Name}, not {from.Name} (observation from the tree)"];
         screen.Darkened = arrival.Darkened;
         screen.BehindInTree = arrival.BehindInTree;
         if (arrival.Relation != AndroidScreenRelation.Overlay || arrival.PanelNode is not { } target ||
@@ -584,7 +648,7 @@ public sealed class AndroidNavigationGraph
         screen.Number = known.Number;
         screen.Progress = AndroidScreenProgress.NotExplored;
         screen.Note = $"its own part of the tree has the same shape as {known.Name}'s panel, so it is taken as the same panel, " +
-            $"opened over {from.Name}; its controls were tested on {known.Name} and are not tested again here (inference from the trees)";
+            $"opened over {host.Name}; its controls were tested on {known.Name} and are not tested again here (inference from the trees)";
     }
 
     /// <summary>Notes the areas of a screen's moving content, from its quiet watch, for matching later arrivals.</summary>

@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: changed controls, closed panels, tab returns and alike rows
+
+- A lone new node drawn over content that stayed, such as a button
+  that took another's place, is no longer taken as a panel; a new
+  branch must hold nodes of its own.
+- A screen reached from an overlay whose panel the tap closed, as a
+  menu item closes its menu, is now over or beside the screen the
+  panel was over, not the panel.
+- A tap from one tab to another is now returned from by tapping the
+  tab selected before, whether that tab was found before or is the
+  first tab, instead of by Back.
+- Rows alike but for the words below them, such as list rows whose
+  words are on a child, are now told apart by those words when a
+  route finds a control again.
+
 ### Exploration: drawn content, checked tabs and the same panel again
 
 - Nodes below a drawing surface, such as the markers an app describes

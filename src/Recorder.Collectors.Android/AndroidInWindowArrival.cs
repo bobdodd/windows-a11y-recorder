@@ -75,20 +75,22 @@ internal static class AndroidInWindow
     internal static bool Discloses(AndroidTreeNode node) =>
         node.ExpandedState is > 0 || node.Actions.Any(action => action.Id is 262144 or 524288);
 
-    /// <summary>The one visible node in the snapshot that matches the control's class, view id, text and description.</summary>
+    /// <summary>
+    /// The one visible node in the snapshot that is the control, by its class, view id, text and description, and by the
+    /// words below it when those are not enough (see <see cref="AndroidNavigationControl.NodeIn"/>).
+    /// </summary>
     internal static AndroidTreeNode? NodeOf(AndroidInteractionSnapshot snapshot, AndroidNavigationControl control) =>
-        !control.HasNode ? null : (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser &&
-            node.ClassName == control.ClassName && node.ViewId == control.ViewId && node.Text == control.Text &&
-            node.ContentDescription == control.Description).Take(2).ToArray() is [var only] ? only : null;
+        !control.HasNode ? null : control.NodeIn(snapshot.App.Items?.Nodes ?? []);
 
     /// <summary>
     /// Says whether an in-window change is another tab, a panel over the screen, or neither. A tab: the tapped node
     /// became selected and the one sibling of the same class under the same parent that was selected stopped being so,
     /// with the parent in place; or the same with Android's checked state, for a row of checkable items, such as radio
     /// buttons, used as tabs. A panel: a new pane title, a new node that is dismissable or offers Android's dismiss
-    /// action, a new layer over at least 90% of the window holding a smaller new container, a new branch drawn over content
-    /// that stayed, after the app reported a window state change in its own window, or the picture outside a new container
-    /// darkened evenly. <paramref name="stateChange"/> is that report, from <see cref="StateChange"/>, when there was one.
+    /// action, a new layer over at least 90% of the window holding a smaller new container, a new branch, holding nodes
+    /// of its own, drawn over content that stayed, after the app reported a window state change in its own window, or the
+    /// picture outside a new container darkened evenly. <paramref name="stateChange"/> is that report, from
+    /// <see cref="StateChange"/>, when there was one.
     /// </summary>
     internal static AndroidInWindowArrival Classify(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,
         AndroidNavigationControl? tapped, AndroidAccessibilityEvent? stateChange = null)
@@ -213,13 +215,17 @@ internal static class AndroidInWindow
     /// The largest new branch drawn over content that stayed: a new node, visible, whose parent was in the tree before,
     /// over a sibling that was also there before, is still visible, overlaps it and is drawn before it, so under it.
     /// Android draws a parent's children in their drawing order. A new node beside the content, as one added at the end
-    /// of a column, is not over it. Null when there is none.
+    /// of a column, is not over it. A branch holds at least one node below its root: a lone new node, such as a button
+    /// that took another's place, is a control that changed, not a panel, whatever it is drawn over. Null when there is
+    /// none.
     /// </summary>
     private static (AndroidTreeNode Root, AndroidTreeNode Parent)? OverStayed(IReadOnlyList<AndroidTreeNode> now,
         IReadOnlySet<int> addedIds)
     {
         var byIndex = now.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
-        return now.Where(node => node.VisibleToUser && addedIds.Contains(node.Index) && node.Parent is { } up &&
+        var holders = now.Where(node => node.Parent is not null).Select(node => node.Parent!.Value).ToHashSet();
+        return now.Where(node => node.VisibleToUser && addedIds.Contains(node.Index) && holders.Contains(node.Index) &&
+                node.Parent is { } up &&
                 !addedIds.Contains(up) && byIndex.ContainsKey(up) &&
                 now.Any(sibling => sibling.Parent == up && sibling.VisibleToUser && !addedIds.Contains(sibling.Index) &&
                     (sibling.DrawingOrder < node.DrawingOrder || sibling.DrawingOrder == node.DrawingOrder && sibling.Index < node.Index) &&

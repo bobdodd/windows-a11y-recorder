@@ -284,6 +284,57 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(graph.Hierarchy(), line => line.StartsWith("Screen 1 > Screen 2: a tab beside Screen 1", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task ATapFromOneKnownTabToAnotherReturnsByTappingTheTabSelectedBeforeNotByBack()
+    {
+        // Three tabs, none below another: from the second tab, the third is a tab found before, from the first, and the
+        // first is the screen the walk started on. Back on either would leave the tabs, so the way back is the tab the
+        // tap's own trees say was selected before it.
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var bar = Node(1, new(0, 0, 300, 60)) with { WindowId = 11, ClassName = "android.widget.LinearLayout" };
+        AndroidTreeNode Tab(int index, string id, string label, int left, bool selected) =>
+            app.Button(index, id, label, new(left, 0, left + 100, 60)) with
+            {
+                Parent = 1, Selected = selected, ClassName = "android.app.ActionBar$Tab"
+            };
+        AndroidTreeNode[] Row(int chosen) =>
+            [bar, Tab(2, "first", "First", 0, chosen == 2), Tab(3, "second", "Second", 100, chosen == 3), Tab(4, "third", "Third", 200, chosen == 4)];
+        app.Add("first", null, [.. Row(2), app.Button(5, "count", "Fixture count visits", new(10, 100, 290, 150))]);
+        app.Add("second", null, [.. Row(3), app.Button(5, "tip", "Fixture show tip", new(10, 100, 290, 150)),
+            app.Button(6, "more", "Fixture show more", new(10, 160, 290, 210))]);
+        app.Add("third", null, [.. Row(4), app.Button(5, "note", "Fixture add note", new(10, 100, 290, 150)),
+            app.Button(6, "clear", "Fixture clear notes", new(10, 160, 290, 210)),
+            app.Button(7, "share", "Fixture share notes", new(10, 220, 290, 270))]);
+        foreach (var from in new[] { "first", "second", "third" })
+        {
+            foreach (var to in new[] { "first", "second", "third" })
+            {
+                app.Opens(from, to, to);
+            }
+        }
+        var shown = new List<string>();
+        app.Shown = name => shown.Add(name);
+        app.Show("first");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var asked = 0;
+        var report = await app.ExploreAsync(modes, () => asked++);
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe());
+        Assert.True(asked == 0, status);
+        Assert.True(app.BackOnHome == 0, status);
+        Assert.Equal(["Screen 1", "Screen 2", "Screen 3"], graph.Screens.Select(screen => screen.Name));
+        Assert.All(graph.Screens, screen => Assert.True(screen.Progress == AndroidScreenProgress.Investigated, status));
+        Assert.All(graph.Screens.Skip(1), screen => Assert.Equal(AndroidScreenRelation.Tab, screen.Relation));
+        // From the second tab: to the third, a tab found before, and to the first, the start, each followed by a tap on
+        // the second again, not by Back, which shows nothing here.
+        var walk = string.Join(" ", shown);
+        Assert.True(walk.Contains("second third second", StringComparison.Ordinal), walk);
+        Assert.True(walk.Contains("second first second", StringComparison.Ordinal), walk);
+        Assert.DoesNotContain("Back on", status, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// A small app whose screens are all in one Android window, as a single-activity app is: each state is the full
     /// list of nodes in that window, a tap on a button can show another state, a tap outside a panel can close it, and

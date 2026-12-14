@@ -3580,6 +3580,93 @@ and their stops are now given to the targets of later segments.
   swipe stops past the mapped part of an endless list (no test of an
   endless list has targets on later segments).
 
+### As built: slice 39, a control that changed, a panel that closed, and rows told apart by their words (2026-12-13)
+
+Run 184057 at 7410c08, on a real app on a phone running Android 17,
+no longer opened the same overlay again, but it stopped to ask the
+tester to return to the first screen, and three screens reached from
+rows of one list were never explored. The screens the report lists
+more than once are expected: the app's menu is opened once for each
+of its items, because Back from each item's page goes to the first
+screen, and the first screen took three visits because swipes slid
+its sheet, which the recorder put back each time (**checked** against
+the first tree of each screen).
+
+- **The stop (observed in the trees).** A menu item closed the menu:
+  the menu's branch left the tree, and a new floating button took the
+  place of the one that opened the menu. The rule for a new branch
+  drawn over content that stayed, after a window state change, took
+  that lone button as a panel, so the item's page became an overlay of
+  the menu. As an overlay, the mapping of its list did not record the
+  list as its layout target, so when a TalkBack swipe slid the sheet,
+  the check for content that moved had nothing to compare and the
+  recorder asked the tester. A second menu item was misjudged the same
+  way. Old: the rule dates from slice 23.
+- **Back on a tab (observed in the trees).** The tab return tapped the
+  tab selected before only when the tab reached had been found from
+  the screen it was reached from. A tap from one known tab to another
+  sent Back instead, which left the tabs for the first one, stopped
+  testing and forced a route, four times, with false lines saying Back
+  went to the wrong screen. Old code, reached more often now that
+  slice 38 takes checked rows as tabs.
+- **Rows not found again (observed in the trees; that the tapped
+  control was the row is inference from the tap point being the row's
+  centre).** Four rows of one list are clickable groups with no id,
+  text or description of their own; their words are on a child. A
+  route finds a control again by its one matching node, so with four
+  alike it gave up after two tries each. Old.
+- **Rule 1, a control that changed.** A new branch over content that
+  stayed must hold at least one node below its root. A lone new node,
+  such as a button that took another's place, is a control that
+  changed, not a panel, whatever it is drawn over and however large it
+  is.
+- **Rule 2, a panel that closed.** When a screen is reached from an
+  overlay and the overlay's panel node is no longer shown in the new
+  screen's tree, the tap closed the panel, so a panel or tab that came
+  is over or beside the screen the panel was over, not the panel. The
+  report says so, as observation from the tree. If the new screen is
+  that screen itself, it takes no relation. A screen with no tree of
+  its own recorded says nothing about the panel.
+- **Rule 3, the tab return.** A tap the tab rule judged a move to
+  another tab is returned from by tapping the tab that tap's own trees
+  say was selected before, whether the tab reached was found before or
+  is the first tab, on the way here. Back is not sent.
+- **Rule 4, words below a row.** A control kept for a route also keeps
+  the words below it when it has none of its own: the text, else the
+  description, of each node below it, in tree order, as TalkBack
+  reads such a row. To find it again, the one node with its class, id,
+  text and description is taken as before; only when more than one has
+  those is the one with the same words below it taken. Two with the
+  same words are not guessed between.
+- **Replay (checked).** This run's own trees, run through the new
+  rules: the two menu items that closed the menu are no longer
+  overlays, the menu and a panel opened from the first screen still
+  are, a tap from the second chip to the third is a tab with the second
+  as the way back, the menu's panel is found in the tree before the
+  tap and not after, and a list row is found by its words and not
+  without them. The trees stayed out of the repository.
+- **Tests.** Synthetic trees check that a lone new button over content
+  that stayed, after a state change, is not a panel, nor a lone node as
+  wide as a branch, while the same button with a node below it is; that
+  a sheet reached from a menu the tap closed is over the screen the
+  menu was over, with the signal, while one reached with the menu still
+  open is over the menu, and one with no tree recorded stays over the
+  menu; that rows alike but for their words are told apart by them, in
+  another order, but not without words, with words no row has, or with
+  two rows of the same words, and that a row alone is found even when
+  its words changed. A walk of three tabs returns from the second to
+  the third and to the first by tapping the second, with no Back.
+  Of 14 changes undoing parts of the rules, 13 fail a test. The
+  other, leaving the words off the tab to tap back, changed nothing,
+  because the tab rule already needs that tab to be the only node of
+  its kind, so it was taken out.
+- **Limits.** Back on an overlay opened after the menu closed may still
+  be expected to return to the menu if the app keeps it that way;
+  Rule 2 assumes the panel's closing means Back does not reopen it.
+  Words below a row change when its child text changes, as a time or a
+  count does, which is why they are used only to break a tie between
+  rows otherwise alike.
+
 ### As built: slice 38, drawn content, checked tabs and the same panel over other screens (2026-12-13)
 
 Run 172850 at 5e71f88, on a real app on a phone running Android 17,

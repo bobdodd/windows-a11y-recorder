@@ -361,6 +361,116 @@ public sealed class AndroidInWindowArrivalTests
     }
 
     [Fact]
+    public void ALoneNewControlDrawnOverContentThatStayedIsAControlThatChangedNotAPanel()
+    {
+        // A menu item that closes its menu can swap the button that opened it for another, drawn over the same list: a
+        // new node over content that stayed, after a window state change, but with nothing of its own below it.
+        AndroidTreeNode[] Swapped(AndroidTreeNode button) => [.. Holder().Where(node => node.Index != 4), button];
+        var before = Snapshot(Holder(), Plain(200));
+        var home = Button(5, "Home", 1) with { Bounds = new(20, 100, 80, 160), DrawingOrder = 2 };
+        var after = Snapshot(Swapped(home), Plain(200));
+        var arrival = AndroidInWindow.Classify(before, after, null, StateEvent(9));
+        Assert.Equal(AndroidScreenRelation.None, arrival.Relation);
+        Assert.DoesNotContain(arrival.Signals, signal => signal.Contains("drawn over", StringComparison.Ordinal));
+        // However large it is: a lone new node as wide as the branch is still one node.
+        var wide = Snapshot(Swapped(Branch()[0] with { ImportantForAccessibility = true }), Plain(200));
+        Assert.Equal(AndroidScreenRelation.None, AndroidInWindow.Classify(before, wide, null, StateEvent(9)).Relation);
+        // The same new button with a node of its own below it is a branch, and a branch over the list is a panel.
+        var holding = Snapshot([.. Swapped(home), Node(6, 5, "android.widget.ImageView") with { Bounds = new(30, 110, 70, 150) }], Plain(200));
+        Assert.Equal(AndroidScreenRelation.Overlay, AndroidInWindow.Classify(before, holding, null, StateEvent(9)).Relation);
+    }
+
+    [Fact]
+    public void AScreenReachedFromAPanelThatTheTapClosedIsOverTheScreenThePanelWasOver()
+    {
+        var home = Snapshot(Holder(), Plain(200));
+        var graph = new AndroidNavigationGraph(AndroidInteractionExploration.Sign(home, PackageName), "Drawer");
+        var open = Snapshot([.. Holder(), .. Branch(dismissAction: true)], Plain(200));
+        var menu = graph.Arrive(AndroidInteractionExploration.Sign(open, PackageName), "Drawer").Screen;
+        graph.InWindow(menu, graph.Home, AndroidInWindow.Classify(home, open, Control(Holder()[4])));
+        Assert.Equal(AndroidScreenRelation.Overlay, menu.Relation);
+        Assert.NotNull(menu.PanelNode);
+
+        // A menu item that closed the menu and opened a sheet of its own: the menu's branch left the tree.
+        AndroidTreeNode[] Sheet(int first) =>
+        [
+            Node(first, 0, "android.widget.FrameLayout") with { Bounds = new(0, 500, 360, 800), PaneTitle = "Synthetic sheet" },
+            Button(first + 1, "Sheet choice", first) with { Bounds = new(20, 560, 340, 620) }
+        ];
+        var closed = Snapshot([.. Holder(), .. Sheet(20)], Plain(200));
+        var sheet = graph.Arrive(AndroidInteractionExploration.Sign(closed, PackageName), "Drawer").Screen;
+        graph.InWindow(sheet, menu, AndroidInWindow.Classify(open, closed, Control(Branch()[2])));
+        Assert.Equal(AndroidScreenRelation.Overlay, sheet.Relation);
+        Assert.Same(graph.Home, sheet.Parent);
+        Assert.Contains(sheet.RelationSignals, signal => signal.Contains($"{menu.Name}'s panel, which the tap was on, was no longer shown",
+            StringComparison.Ordinal) && signal.Contains($"over {graph.Home.Name}, not {menu.Name}", StringComparison.Ordinal));
+
+        // The same sheet opened while the menu stayed open is over the menu.
+        var both = Snapshot([.. Holder(), .. Branch(dismissAction: true), .. Sheet(30)], Plain(200));
+        var over = graph.Arrive(AndroidInteractionExploration.Sign(both, PackageName), "Drawer").Screen;
+        graph.InWindow(over, menu, AndroidInWindow.Classify(open, both, Control(Branch()[2])));
+        Assert.Same(menu, over.Parent);
+        Assert.DoesNotContain(over.RelationSignals, signal => signal.Contains("no longer shown", StringComparison.Ordinal));
+
+        // A screen with no tree of its own recorded says nothing about the panel, so it stays over the menu.
+        var unknown = graph.Arrive(Sig("unknown"), "Drawer").Screen;
+        graph.InWindow(unknown, menu, new(AndroidScreenRelation.Overlay, ["a pane title appeared (observation from the tree)"]));
+        Assert.Same(menu, unknown.Parent);
+    }
+
+    [Fact]
+    public void RowsAlikeButForTheWordsBelowThemAreToldApartByThoseWords()
+    {
+        // Clickable rows with no id, text or description of their own, whose words are on a child, as list rows often are.
+        AndroidTreeNode Row(int index, int top) => Node(index, 1, "android.view.ViewGroup") with
+        {
+            Clickable = true, Bounds = new(0, top, 360, top + 60)
+        };
+        AndroidTreeNode Line(int index, int row, string text, int top) =>
+            Node(index, row, "android.widget.TextView") with { Text = text, Bounds = new(20, top + 10, 340, top + 50) };
+        AndroidTreeNode[] Rows(string first, string second, string third) =>
+        [
+            Root(), Column(),
+            Row(2, 100), Line(3, 2, first, 100),
+            Row(4, 200), Line(5, 4, second, 200), Node(6, 4, "android.widget.ImageView") with { ContentDescription = "Arrow", Bounds = new(300, 210, 340, 250) },
+            Row(7, 300), Line(8, 7, third, 300)
+        ];
+        var nodes = Rows("First line", "Second line", "Third line");
+        Assert.Equal("Second line Arrow", AndroidNavigationControl.WordsBelow(nodes[4], nodes));
+        Assert.Null(AndroidNavigationControl.WordsBelow(nodes[3], nodes));
+        // Words further down, inside a group in the row, are the row's too; a row with words of its own keeps those.
+        AndroidTreeNode[] Nested =
+        [
+            Root(), Column(), Row(2, 100), Node(3, 2, "android.widget.LinearLayout") with { Bounds = new(20, 110, 340, 150) },
+            Line(4, 3, "Nested line", 100)
+        ];
+        Assert.Equal("Nested line", AndroidNavigationControl.WordsBelow(Nested[2], Nested));
+        var described = Nested.Select(node => node.Index == 2 ? node with { ContentDescription = "Own words" } : node).ToArray();
+        Assert.Null(AndroidNavigationControl.WordsBelow(described[2], described));
+        var control = AndroidInteractionExploration.ControlOf(
+            new AndroidInvestigationCandidate(new AndroidInteractionCandidate("Second line", "Click", [nodes[4].Bounds], true, 4), true, true),
+            new AndroidLiveTreeItems(1, 0, nodes, Truncated: false, MissingChildren: 0), nodes[4].Bounds);
+        Assert.Equal("Second line Arrow", control.Words);
+
+        // On the screen again, with the rows in another order, the row is the one with its words.
+        var moved = Snapshot(Rows("Third line", "First line", "Second line").Select(node => node.Index switch
+        {
+            6 => node with { Index = 9, Parent = 7, Bounds = new(300, 310, 340, 350) },
+            _ => node
+        }).ToArray(), Plain(200));
+        Assert.Equal(new AndroidNodeBounds(0, 300, 360, 360), AndroidInteractionExploration.Locate(moved, control with { Words = "Second line Arrow" }));
+        Assert.Equal(7, AndroidInWindow.NodeOf(moved, control with { Words = "Second line Arrow" })?.Index);
+        // Without words, or with words no row has, or two rows with the same words, it is not guessed.
+        Assert.Null(AndroidInteractionExploration.Locate(moved, control with { Words = null }));
+        Assert.Null(AndroidInteractionExploration.Locate(moved, control with { Words = "Fourth line" }));
+        var twins = Snapshot(Rows("Same line", "Same line", "Other line").Where(node => node.Index != 6).ToArray(), Plain(200));
+        Assert.Null(AndroidInteractionExploration.Locate(twins, control with { Words = "Same line" }));
+        // A row that is the only one of its kind is found as before, even when its words have changed.
+        var alone = Snapshot([Root(), Column(), Row(2, 100), Line(3, 2, "Changed line", 100)], Plain(200));
+        Assert.Equal(new AndroidNodeBounds(0, 100, 360, 160), AndroidInteractionExploration.Locate(alone, control));
+    }
+
+    [Fact]
     public void ABranchDrawnBeforeTheContentIsUnderItAndNotAPanel()
     {
         var before = Snapshot(Holder(), Plain(200));
