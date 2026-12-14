@@ -63,6 +63,7 @@ tester to return the app to home.
 | 1a | Slide shows | Extends stage 1: a carousel is recognised, its slides counted and compared, and its pause control checked. |
 | 2 | Modal dialogs and the screen hierarchy | Modals drawn inside the app's window are recorded as new screens today. Slides become child screens here because they need the parent and child links this stage builds. |
 | 3 | Complete screens: scrolling | Only the visible part of a screen is tested today. Stages 1 and 2 tell scrolling apart from changes without input and set the container to scroll. |
+| 3a | Android widgets and selectors | Mapping and direct touch already send input to controls that hold a value or open a selector, as run 170011 on a real app showed. They can change an app's settings and leave a popup open. Stage 5's forms use these rules. |
 | 4 | Project description and screen understanding | The description field is small and can land at any point; screen purposes and predictions use the stitched screens of stage 3. |
 | 5 | Form fields and sign-in | Uses the example content and instructions of stage 4, and the questions to the tester. |
 
@@ -5692,6 +5693,365 @@ once. The slide show cut by the first screen is scrolled whole into
 view before it is watched, its pause check is made and each of its
 slides is tested.
 
+## Stage 3a: Android widgets and selectors
+
+Added 2026-12-14, after run 170011 at 52f1d9a on a real app stopped on
+a settings page. Mapping took a dropdown control for a scrolling list,
+and its setup drag opened the dropdown's list in a window of its own.
+The explorer then had no rule to close it, and asked the tester. The
+same gap covers every Android control that holds a value or opens a
+selector. Mapping can change such a control while calling it setup,
+and direct touch can change it and leave it changed. This stage
+handles them as a group, before stage 4. Stage 5's forms build on its
+rules, and its earlier list of other inputs (switches, sliders,
+spinners and pickers) moves here.
+
+The controls come from Android's own widgets (the
+[android.widget package](https://developer.android.com/reference/android/widget/package-summary)),
+Material's components (the
+[Material 3 component list](https://m3.material.io/components)) and
+Compose's roles (the
+[Compose Role reference](https://developer.android.com/reference/kotlin/androidx/compose/ui/semantics/Role):
+Button, Carousel, Checkbox, DropdownList, Image, RadioButton, Switch,
+Tab and ValuePicker).
+
+### What run 170011 showed
+
+What the recording showed, from Android's events and trees unless
+marked:
+
+- **The only scrollable node was a dropdown.** On the settings page,
+  the one node Android marked scrollable was a Spinner 59 pixels tall,
+  beside a row's label. It offered click, long click and Show on
+  screen, and no scroll action. The page had no list or scroll view.
+  Old: the container rule dates from stage 3, slice 1.
+- **Mapping took it as the main container (checked in the code).** The
+  container search counts every node on screen that Android marks
+  scrollable or that offers a scroll action, and the largest one that
+  does not scroll only sideways is the main container
+  (`AndroidScrollContainers.Find`). Old.
+- **The scroll action was refused, so a slow drag followed (checked in
+  the code).** Mapping's first step, a scroll action backward, was
+  refused, and nothing moved. Mapping then sent its slow drag: 800 ms,
+  from a quarter to three quarters of the container's length, here
+  about 30 pixels inside the Spinner (`AndroidScreenMapping.DragPoints`,
+  `DragLength`). Old.
+- **The drag opened the dropdown's list.** Android reported a long
+  click on the Spinner, then a new window of the app titled "Popup
+  Window", holding a list of three options under the Spinner. That the
+  slow drag counted as a long press is an inference: at about 37 pixels
+  a second, the finger stayed within Android's touch threshold for most
+  of the press. Which Android path opened the list is not checked (see
+  the open points).
+- **Android left the page out of its window list.** While the list was
+  open, Android reported the page's window as removed and the popup's
+  window as added, and the trees listed only the popup among the app's
+  windows. The popup counted as a dialog only because it was narrower
+  than the screen (`AndroidScreenSignature.Of`, checked in the code).
+  Old.
+- **The drag is missing from the report (checked in the code).** A
+  mapping step is added to the list of steps only after the tree read
+  that follows it. That read found another window in front and stopped
+  mapping, so the report gave one input, the refused action, when two
+  were sent. Old.
+- **Nothing closed the list (observed, and checked in the code).** A
+  mapping stop for leaving the screen ends the visit. The next route
+  found the phone on a screen not in the graph and asked the tester at
+  once (`AndroidAppExploration.FollowAsync`, `AskForHomeAsync`). No Back
+  or other key was sent between the stop and the request. Old.
+
+None of these was caused by slices 41 to 43.
+
+### Today
+
+- **Checked** (`AndroidScrollContainers.cs`): any node marked
+  scrollable or offering a scroll action is a container. No control
+  that holds a value is left out.
+- **Checked** (`PhoneTreeChecks.cs`, `PhoneContextChecks.cs`): the
+  passive checks already leave a Spinner out when judging scroll
+  containers, and name Spinner, SeekBar, RatingBar and Slider as
+  controls that select a setting. The explorer does not use either
+  rule.
+- **Checked** (`AndroidProposalInputPlan.AcceptsTouch`): a checkable or
+  editable node counts as accepting a touch, and direct touch taps it.
+  Nothing taps it again or reads its state to restore it.
+- **Checked** (`AndroidInWindowArrival.cs`): an expanded state, or an
+  expand or collapse action, is one of the signals for a panel opened
+  in the app's own window. It is not reported as the control's state.
+- **Checked** (`AndroidScreenSignature.cs`): a window is a dialog when
+  a window of the same app is below it, or when it is narrower than the
+  widest app window.
+- **Inference, from Android's source:**
+  - Android's seek bar, the base of SeekBar and RatingBar, offers
+    scroll forward and backward. Each one moves the value by a
+    twentieth of its range
+    ([AbsSeekBar](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/AbsSeekBar.java)).
+  - Android's NumberPicker, used in its time and date pickers, marks
+    itself scrollable. Its scroll actions change the value by one, and
+    with wrapping on they never reach an end
+    ([NumberPicker](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/NumberPicker.java)).
+  - So on a screen with no larger list, mapping can make a slider or a
+    number picker its main container, change its value at every step,
+    and report the input as setup. No phone run has shown this yet.
+  - A Spinner shows its options in a dropdown anchored to it or in a
+    dialog
+    ([Spinner](https://developer.android.com/reference/android/widget/Spinner)).
+
+### Rules for every control
+
+1. **Recognised by what Android reports, then by behaviour.**
+   - The class Android reports for the node, with the classes it is
+     built on.
+   - Its states: checkable and checked, including partly checked
+     ([AccessibilityNodeInfo](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo.html)),
+     selected, range info, expanded state and collection info.
+   - Its actions: set progress, expand and collapse, scroll, and the
+     others in Android's
+     [action list](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo.AccessibilityAction).
+
+   A class name is a declaration only, never proof. Good practice is
+   never assumed, so a control that declares nothing is recognised by
+   what it does after an input: a small window that opens beside it, a
+   value that changes in its own text, or content that is not a scroll.
+   Each recognition says which signals it used, as observation or
+   inference.
+2. **Setup never changes a value.** Mapping, routes and moving content
+   back send no input to a control that holds a value or opens a
+   selector. A change from a setup input that is not a scroll stops
+   that setup with a reason and is undone (change 4).
+3. **A test input that changes a value is put back.** The value is read
+   before and after the input, and restored. The restore is checked
+   and the result reported. A restore that fails is reported as an
+   item for review, with the value the app was left with.
+4. **Choosing an option is asked about first.** Options in a selector
+   change what the app does, so they are tapped only after the tester
+   allows it, as for risky controls (see
+   [Asking the tester](#asking-the-tester)), unless the project's
+   instructions explicitly allow it (stage 4). Until that question is
+   built, options are reported as skipped, with the reason.
+5. **States are reported.** For every control, the state before and
+   after each input, and whether TalkBack spoke the change.
+
+### Changes
+
+1. **Controls that hold a value are not containers.** Mapping leaves
+   out a node when any of these holds:
+   - Android reports it as a Spinner, Gallery, NumberPicker, SeekBar,
+     RatingBar, or a class built on one;
+   - it has range info, or offers the set progress action;
+   - it is checkable;
+   - after a scroll action, its own text, state description or range
+     value changed while nothing inside it moved.
+
+   The last rule catches a custom control that declares nothing else.
+   The report lists each control left out, with the reason, so a real
+   list that is left out by mistake can be seen.
+2. **Drags that are not long presses.**
+   - A setup drag moves fast enough to leave Android's touch threshold
+     well before the long-press time. The touch threshold scales with
+     the screen's density. The long-press time is read from the phone,
+     since a user can set it in Android's accessibility settings.
+   - Where the container allows, a drag starts away from nodes that
+     offer a long click and from the screen's edges, where Android's
+     system gestures and the edge swipe of a drawer start.
+   - A long click that Android reports during a setup drag is a stop,
+     with the node it was on.
+3. **Setup steps are listed as they are sent.** A step is added to the
+   list when it is sent, and its result is filled in once the tree is
+   read. A step after which mapping stopped is listed with that stop.
+4. **Undoing a setup input that opened a window.** When a setup input
+   brings another window of the app to the front:
+   - on screens other than home, one checked Back is sent, only while
+     that window is still in the tree, and the screen must then be the
+     one under test, with its controls' values as before;
+   - on home, Back is not sent (the rule above all stages). The window
+     is closed by a tap outside it, where no control declares a touch,
+     as overlays are closed in stage 2, or by Android's dismiss action
+     where the window offers it, and then checked the same way;
+   - when neither works, the tester is asked, and the request names
+     the window and the input that opened it.
+5. **Popups as selectors.**
+   - **Signals, without AI.** A new window of the app that appears
+     after an input on a node, near that node or over it, and holds a
+     list. Android may drop the window behind it from its list while
+     it shows, as in run 170011. A dialog holding a list of checkable
+     items is a selector too.
+   - **Selector or menu.** A selector has a chosen item, shown checked
+     or selected, or shown as the text of the control that opened it.
+     A menu's items are actions. Both are overlays.
+   - **Node.** The popup becomes an overlay node under the screen it
+     opened over, keyed by the control that opened it and its own
+     shape, as stage 2 does for panels. It is never a new screen.
+   - **Report, as separate items.**
+     - The options, and which one is chosen.
+     - Whether the opening control has a role and name, and whether
+       it gives its value and its expanded or collapsed state.
+     - Whether TalkBack focus moved into the list when it opened.
+     - Whether the options can be reached by TalkBack swipe, Explore by
+       Touch and Tab.
+     - Whether content behind it can be reached, as in stage 2.
+     - Whether Back closes it, and where focus goes afterwards.
+   - **Closing and checking.** After testing, the popup is closed as in
+     change 4. The opening control must show the same value as before.
+   - **Choosing.** Only under rule 4. After a choice, the original
+     option is chosen again the same way and checked.
+   - **Menus.** A menu item is a target like any other. It may open a
+     screen or change something, so the risky-control rules hold.
+6. **A popup as wide as the screen.** The dialog rule also takes a
+   window as one over the screen when it appeared after an input on
+   the screen, and the screen's window left Android's window list at
+   the same moment. Width alone does not decide it.
+7. **Two-state controls.**
+   - **Covers** Switch, CheckBox, RadioButton, ToggleButton,
+     CheckedTextView, chips that filter, segmented buttons and toggle
+     groups, and their Compose forms.
+   - **Evidence.** A change of state is the activation evidence: the
+     checked state, the partly checked state, or the selected state.
+     Whether TalkBack spoke the new state is reported.
+   - **Restore.** A second tap restores a toggle. A radio button or
+     segment is restored by tapping the one chosen before. Both are
+     then checked.
+   - **A system window opened by a change**, such as a permission
+     request after a switch is turned on, is another app in front. It
+     is closed with a checked Back, which refuses the request. The
+     switch's state is then read again, and the whole sequence is
+     reported.
+8. **Controls with a range.**
+   - **Covers** SeekBar, Slider and range sliders, RatingBar, and
+     Compose sliders.
+   - **Report.** The range info: its least, greatest and present
+     values, as Android gives them. Whether TalkBack speaks the value
+     on focus and on change.
+   - **Test.** Each method's own way of changing a value, one step at
+     a time, then one step back, with the value checked each time:
+     TalkBack's adjust gesture or scroll action, arrow keys for the
+     keyboard, and a short drag along the control for touch.
+9. **Pickers.**
+   - **Covers** DatePicker, TimePicker, CalendarView, NumberPicker and
+     Material's date and time pickers, in a dialog or on the screen.
+   - **Recognised** by their classes, or by a dialog holding controls
+     with a range or number wheels.
+   - **Testing.** They are tested for reaching and naming each part,
+     and for whether a value can be changed by each method. Any change
+     falls under rules 3 and 4. A picker in a dialog is closed by its
+     cancel control or by Back, and the value it was opened from is
+     checked.
+10. **Drags that do something else.**
+    - **Pull to refresh.** A drag at the start of a list, past its
+      edge, is the refresh gesture. Mapping's step back to the start
+      sends exactly that. At the start edge, mapping uses the scroll
+      action, or ends a drag before the edge. A refresh seen after a
+      setup step, such as a progress indicator at the top and the
+      list's items read again, is reported.
+    - **Swipe to dismiss.** Setup drags run only along the
+      container's axis, and never start on an item that offers a
+      dismiss action. An item that is gone after a setup drag is a
+      stop.
+    - **Drag handles.** A drag never starts on a node that offers
+      Android's drag start action.
+11. **Expanding and collapsing.**
+    - **Covers** groups in an expandable list, accordions, and controls
+      that show or hide content in place.
+    - **Report.** The expanded state before and after (collapsed,
+      partly expanded or fully expanded, as Android 16 added it,
+      [API 36 changes](https://developer.android.com/sdk/api_diff/36/changes/android.view.accessibility.AccessibilityNodeInfo)),
+      the expand and collapse actions offered, and whether TalkBack
+      spoke the change.
+    - **Restore.** The control is collapsed again and checked. Bottom
+      sheets keep the rules of stage 3.
+
+### Not in this stage
+
+- Text fields, search fields and Material text fields: stage 5.
+- Snackbars, which are timed and can hold an action, and tooltips,
+  which open on a long press: a later stage, with stage 1's rules for
+  content that changes without input.
+- Progress and loading indicators, which hold a state but take no
+  input: reported with stage 1's live regions.
+- Video players and media controls, which change by themselves: a
+  later stage.
+- Web views, whose content TalkBack reads as HTML: a later stage.
+
+### Fixture
+
+A Widget Fixture app, with fixed content and no network, and
+screens for:
+
+- a settings page whose only scrollable node is a dropdown Spinner,
+  beside switches, as in run 170011, with no list on the page;
+- a Spinner in dialog mode, an autocomplete field with a list, a
+  dropdown as wide as the screen, an overflow menu and a context menu
+  opened by a long press;
+- a screen whose only scrolling nodes are a seek bar, a rating bar and
+  a number picker;
+- a radio group, a checkbox that can be partly checked, filter chips
+  and a toggle group;
+- date and time pickers in dialogs;
+- a list with pull to refresh, a list whose items are dismissed by a
+  swipe, and a list with drag handles;
+- an expandable list and an accordion;
+- controls that declare nothing, to test rule 1 without good practice:
+  a dropdown drawn on a plain view that opens its own popup window,
+  and a switch drawn on a plain view with no checkable state;
+- the same controls built in Compose, on one screen.
+
+Each control records what the fixture did, such as a value changed or
+a list refreshed, so a test can tell a restored value from one never
+changed.
+
+### Tests
+
+- Unit tests on synthetic trees for each rule, with mutations, and a
+  replay on a synthetic settings page of the same shape as run
+  170011's, with no recorded content.
+- A phone run on the fixture, chosen by the owner, then a run on a
+  real app.
+
+### Order of work
+
+1. Controls that hold a value left out of mapping (change 1), safe
+   drags (change 2), steps listed as sent (change 3) and undoing a
+   setup input that opened a window (change 4). These settle run
+   170011.
+2. Popups as selectors, and as wide as the screen (changes 5 and 6),
+   without choosing options.
+3. Two-state controls, restored (change 7).
+4. Controls with a range, and pickers (changes 8 and 9).
+5. Drags that do something else (change 10).
+6. Expanding and collapsing (change 11).
+7. Choosing options, once the question to the tester is built
+   (rule 4).
+
+### Open points
+
+- **Not checked:** which Android path opened the dropdown in run
+  170011. Android reported a long click, and the tree marked the
+  Spinner as offering one. Android's code for opening a list by
+  dragging from its control ignores a view that has its own long click
+  handler
+  ([ForwardingListener](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/ForwardingListener.java)),
+  so the long click itself may have opened it. The fixture's first
+  screen settles it.
+- **Not checked:** whether Android leaves the window behind out of its
+  list for every popup that takes focus, or only for some. The
+  fixture's popups settle it.
+- **Not checked:** that the phone app can read the long-press time
+  the user set. Settled on the owner's phone.
+- **Not checked:** which class names Compose reports for its
+  DropdownList, ValuePicker and Carousel roles on Android 17. The
+  fixture's Compose screen settles it.
+- **Not checked:** that Back closes every kind of popup without
+  changing its value. A dropdown is expected to close unchanged
+  (inference). Each fixture popup settles it.
+
+### Done when
+
+On the Widget Fixture, mapping changes no control's value, every
+popup is an overlay of the screen it opened over and is closed without
+the tester, every value a test changed is restored and checked, and
+each control's states are reported. The settings page of run 170011's
+shape is mapped, tested and left without asking the tester.
+
 ## Stage 4: project description and screen understanding
 
 ### Today
@@ -5822,10 +6182,8 @@ matches or is listed.
    Fields are cleared afterwards when the screen is still showing. A
    form with no submit control gets only the fill step.
 5. **Other inputs.**
-   - Switches and checkboxes: a change of state is the evidence, and a
-     second tap restores it.
-   - Sliders: range changes through actions or swipes.
-   - Spinners and pickers: these open a list, which is closed again.
+   - Switches, checkboxes, sliders, spinners and pickers: see stage 3a,
+     whose rules hold for them in forms too.
    - Tab order through the fields, and the keyboard's Next and Done
      keys.
 

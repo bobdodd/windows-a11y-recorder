@@ -1128,7 +1128,8 @@ slice's full test goes into a validation plan,
   slide run confirmed, dropped or did not try.
   Stage 3 is activation by TalkBack and keyboard as edges of their own.
   The next work on complete screens, changes without input, modals,
-  screen understanding and form fields is planned in
+  Android widgets and selectors, screen understanding and form fields
+  is planned in
   [Live Android investigation: complete screens and screen understanding](android-screen-understanding-plan.md).
   Its stage 1 fixture is the separate dynamic fixture app
   (`android/dynamic-fixture/README.md`), whose one screen changes without
