@@ -8,6 +8,28 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: controls that hold a value and setup windows
+
+- Mapping a screen by scrolling no longer takes a control that holds a
+  value, such as a dropdown, seek bar, number picker, rating bar or
+  switch, for a list to scroll. When a scroll step changes a control's
+  value with nothing moving, the value is put back by one opposite
+  step, checked, and the screen is mapped again without that control.
+  The map names every control it left out and why.
+- Setup drags are timed and placed from the phone's own touch and
+  hold delay and density, so a slow, short drag is no longer taken by
+  Android for a touch and hold. Drags keep clear of the back gesture
+  edges, and none is shorter than twice Android's touch slop. When
+  Android still reports a touch and hold, mapping stops and names the
+  control.
+- Every mapping input is listed in the report, including the one sent
+  just before mapping stopped.
+- When mapping opens another window of the app, such as a dropdown's
+  list, the explorer closes it, by Back off the app's first screen or
+  by a tap outside it on that screen, and checks that the screen and
+  its controls' values are as before. When it cannot, it tells the
+  tester why before asking for help.
+
 ### Exploration: layout changes TalkBack asked for
 
 - Testing now stops at the input after which a container's content

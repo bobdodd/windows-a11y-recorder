@@ -92,6 +92,7 @@ public sealed partial class AndroidInteractionExploration
         _requestTrees = async cancellation => await companion.RequestAccessibilityTreesAsync(cancellation).ConfigureAwait(false);
         _scroll = companion.ScrollAsync;
         _drag = companion.DragAsync;
+        ConfigureTouch(cancellation => AndroidTouchTiming.ReadAsync(adb, serial, cancellation));
     }
 
     internal AndroidInteractionExploration(AndroidLivePreview preview, AndroidLiveTree tree, AndroidTalkBackSignals signals,

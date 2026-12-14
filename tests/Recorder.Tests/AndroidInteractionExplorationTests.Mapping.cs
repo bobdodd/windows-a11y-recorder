@@ -3458,7 +3458,34 @@ public sealed partial class AndroidInteractionExplorationTests
     {
         internal readonly Rig Rig = new();
         internal readonly List<(AndroidInteractionPoint From, AndroidInteractionPoint To)> Drags = [];
+        internal readonly List<TimeSpan> Durations = [];
         internal readonly List<AndroidListQuestion> Questions = [];
+
+        /// <summary>
+        /// When true, the list is a control that holds a value: each scroll action it accepts changes the value its state
+        /// description gives by one, the other way for the other way, and moves nothing, as a seek bar does.
+        /// </summary>
+        internal bool HoldsValue { get; init; }
+
+        /// <summary>The value a <see cref="HoldsValue"/> list gives.</summary>
+        internal int Value { get; set; } = 5;
+
+        /// <summary>The bounds of a window of the app open in front of the screen, as a selector's list; null for none.</summary>
+        internal AndroidNodeBounds? Popup { get; private set; }
+
+        /// <summary>Opens a window of the app in front of the screen, as a selector's list opens on a touch and hold.</summary>
+        internal void OpenPopup(AndroidNodeBounds bounds)
+        {
+            Popup = bounds;
+            Show();
+        }
+
+        /// <summary>Closes the window of the app in front, as Back or a tap outside it does.</summary>
+        internal void ClosePopup()
+        {
+            Popup = null;
+            Show();
+        }
         private int _items;
         private readonly int _labels;
         private long _tree = 2;
@@ -3855,6 +3882,12 @@ public sealed partial class AndroidInteractionExplorationTests
                 }
                 return Reply("accepted");
             }
+            if (HoldsValue)
+            {
+                Value += action == AndroidScrollAction.Forward ? 1 : -1;
+                Show();
+                return Reply("accepted");
+            }
             if (!Moves)
             {
                 return Reply("accepted");
@@ -3894,6 +3927,7 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             _scrolling = true;
             Drags.Add((from, to));
+            Durations.Add(length);
             _idle = 0;
             _pull = 0;
             if (Stuck || !Draggable)
@@ -3942,7 +3976,8 @@ public sealed partial class AndroidInteractionExplorationTests
                         // As Android does, the list offers to scroll only the ways it still can.
                         Actions = [.. Offset < End ? [new AndroidNodeAction(AndroidScrollContainers.ScrollForwardId, null)] : Array.Empty<AndroidNodeAction>(),
                             .. Offset > 0 ? [new AndroidNodeAction(AndroidScrollContainers.ScrollBackwardId, null)] : Array.Empty<AndroidNodeAction>()],
-                        CollectionInfo = Rows ? new(Shown, 1, false, 0) : null
+                        CollectionInfo = Rows ? new(Shown, 1, false, 0) : null,
+                        StateDescription = HoldsValue ? $"{Value} of 10" : null
                     }
                     : Node(1, ListBox) with { Parent = 0, ClassName = "android.widget.LinearLayout" },
                 Node(2, new(0, 0, 300, 60)) with { Parent = 0, Text = "Products", Heading = true },
@@ -4010,7 +4045,18 @@ public sealed partial class AndroidInteractionExplorationTests
                     .OrderBy(node => node.Index).ToList();
                 FocusedNode = FocusedNode is { } focused ? nodes.First(node => node.Bounds == focused.Bounds && node.Text == focused.Text) : null;
             }
-            Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && (Focus is not null || OnCompare), missingChildren: Incomplete ? 1 : 0);
+            if (Popup is { } popup)
+            {
+                // A window of the app in front, as a selector's list: the screen's window behind it is no longer active.
+                Rig.PublishWindows(++_tree, [
+                    App with { Active = false, Focused = false, Items = nodes },
+                    App with { Id = 41, Layer = 1, Bounds = popup, Focused = true, Title = "Choices",
+                        Items = [Node(0, popup) with { WindowId = 41, ClassName = "android.widget.ListView" }] }]);
+            }
+            else
+            {
+                Rig.Publish(++_tree, nodes: nodes, at: At, accessibilityFocused: TalkBack && (Focus is not null || OnCompare), missingChildren: Incomplete ? 1 : 0);
+            }
             if (ScrollBar && Offset != _drawnAt)
             {
                 // As Android's lists do, a scroll bar shows at the list's edge for a while after it moved, then fades.

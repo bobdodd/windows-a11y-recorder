@@ -401,6 +401,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         AndroidMapEnd.PhysicalInput => "physical phone input was detected.",
                         AndroidMapEnd.LeftScreen => "the active Android app or window changed.",
+                        AndroidMapEnd.LongPressed => $"a scroll step was taken as a long press ({stop.Detail ?? "no detail"}).",
                         _ => $"the phone app could not scroll the list ({stop.Detail ?? "no answer"}).",
                     } + StepsSent(_listReturnSteps)]
                 };

@@ -5960,6 +5960,147 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 1, value controls, safe drags, listed steps and closing a setup window (2026-12-14)
+
+Built for run 170011: changes 1 to 4, in the recorder only. The Widget
+Fixture app is not built yet, so no phone run has checked this slice.
+
+- **Change 1, controls that hold a value are left out**
+  (`AndroidScrollContainers.ValueControl`, `LeftOut`). A node that
+  scrolls or offers a scroll action is not a container when:
+  - Android reports its class as Spinner, AbsSpinner, Gallery,
+    NumberPicker, AbsSeekBar, SeekBar or RatingBar. The class is
+    compared as Android gives it. Android's widgets report their own
+    base class, so most app subclasses give one of these (inference);
+  - it has range info, or offers the set progress action
+    (`android.R.id.accessibilityActionSetProgress`, 16908349,
+    [AccessibilityAction](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo.AccessibilityAction));
+  - it is checkable;
+  - a scroll step changed its own text, state description or range
+    value while nothing moved (`AndroidScreenMapping.ValueChange`).
+    Then the opposite scroll action is sent once to put the value
+    back, the value is checked from the tree, and mapping stops with
+    the new end ValueControl. The control is learnt for the rest of
+    the exploration, by package, class, view id and place in the tree,
+    and the explorer maps the screen again without it. This repeats
+    only while each run learns a new control. The earlier mappings and
+    their steps are kept in the report, each under its own heading.
+
+  The map's summary names every control left out, with its class, its
+  words, its bounds and the reason. A page whose only scrolling node
+  is such a control, as in run 170011, is not mapped, and the summary
+  says why.
+- **Change 2, drags that are not long presses**
+  (`AndroidTouchTiming`).
+  - The phone's touch and hold delay and density are read once per
+    exploration with `settings get secure long_press_timeout` and
+    `wm density`, the override density first. Where either cannot be
+    read, Android's default of 400 ms is taken
+    ([ViewConfiguration](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/view/ViewConfiguration.java),
+    DEFAULT_LONG_PRESS_TIMEOUT), and 640 dpi, the highest usual
+    density, so the distances below are not too small.
+  - The touch slop is 8 dp (TOUCH_SLOP, same source). Each setup
+    drag's time is cut so the finger passes the slop within a quarter
+    of the touch and hold delay. Run 170011's drag moved 30 pixels
+    over 800 ms against the phone's 500 ms delay. The recording does
+    not give the phone's density. At 480 dpi, for example, the slop
+    is 24 pixels, so such a drag is not sent (see the next point), and
+    a 48 pixel drag would take 250 ms.
+  - No drag is shorter than twice the slop. Where the container
+    leaves no room for one, the drag is not sent and the scroll action
+    is used.
+  - Drag points stay 50 dp from the sides of the screen. Android's
+    back gesture area is 30 dp
+    ([gestural navigation overlay](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/packages/overlays/NavigationBarModeGesturalOverlay/res/values/config.xml)),
+    and the tester can widen it up to 1.66 times
+    ([config.xml](https://android.googlesource.com/platform/frameworks/base/+/633415235771dea4d2236ecfe900019f59b82d9a/core/res/res/values/config.xml),
+    [GestureNavigationSettingsObserver](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/com/android/internal/policy/GestureNavigationSettingsObserver.java)).
+    They stay 48 dp from the top and bottom, Android's navigation bar
+    height
+    ([dimens.xml](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/res/res/values/dimens.xml)).
+    The drag is moved whole inside that span, and shortened only where
+    the container is shorter.
+  - Across the container, the drag's line still crosses the fewest
+    touchable controls, and among equal lines it avoids starting on a
+    node that offers a long click.
+  - A TYPE_VIEW_LONG_CLICKED event from the app during any mapping
+    step stops mapping with the new end LongPressed, naming the control
+    from the event. When a stop for another reason follows the long
+    click, as when the dropdown's window then comes to the front, the
+    long click is given as the cause, unless physical input was seen.
+  - The report says how drags were timed and placed, and where each
+    figure came from.
+- **Change 3, steps listed as sent** (`InputAsync`, `MapSettledAsync`).
+  Every mapping input is kept until its step is judged. When mapping
+  stops first, the step is listed with the new outcome Stopped and the
+  reason, as "Mapping stopped before what the step did could be
+  judged". An input the phone app did not answer, or that the tester
+  stopped while it was being sent, is listed too.
+- **Change 4, closing a window a setup input opened**
+  (`AndroidAppExploration.UndoSetupWindowAsync`). When mapping ends
+  with LeftScreen or LongPressed and another window of the same app is
+  in front:
+  - off home, Back is sent once, after checking the window is still in
+    front;
+  - on home, Back is not sent. TalkBack is turned off, and a tap is
+    sent outside the window, at a point clear of every control of the
+    screen as read before mapping (`AndroidInWindow.OutsidePoint` with
+    `everyControl`), only while the window is still in front;
+  - then the screen must be found again in the graph. Its window id
+    may differ, as Android removed and added the page's window in run
+    170011. The values of its controls are compared with the tree read
+    before mapping (`ControlChanges`): checked state, range value,
+    text, state description and the text inside, for each checkable,
+    range, editable, described or value control, matched by view id,
+    class and order;
+  - when this works, the map says what was sent and what was found,
+    and the visit is finished partly, with a note. When it does not,
+    the reason, the window's title and bounds, and the step that opened
+    it are told to the tester first when the explorer next asks for
+    help.
+
+  Android's dismiss action is not used yet. It comes with popups as
+  selectors (slice 2).
+
+**What did not change.** `AndroidScreenSignature.IsList` still counts
+a Spinner as a list when it gives a screen's shape (checked in the
+code). TalkBack's own touch and hold is not affected. The touch rules
+are read only by the explorer on a phone; without them, as in older
+tests, drags are planned as before.
+
+**Seen while testing (old, checked in the code).** During a step that
+moved the content, any event with no scroll event from the container
+is taken as a change of layout (`LayoutChange`), even an event from
+another app's window. Not changed here.
+
+**Tests.** `AndroidWidgetControlsTests` (16 tests) and
+`AndroidInteractionExplorationTests.Widgets.cs` (19 tests): the
+settings page of run 170011's shape, with no recorded content; seek
+bar, number picker, set progress, checkable and learnt controls; the
+touch timing read and the time cut; the drag span; control values
+compared; a long click, from the app and from another app; the step
+after which a window came to the front; drags timed and placed for a
+160 dpi phone; a value change undone and the control left out, and the
+explorer's second mapping; and the window closed by a tap outside on
+home and by Back off home, with a value changed, a window that stays
+and Back that goes on to another screen. Others check that drags are
+cut for a short touch and hold delay, kept clear of the screen's top
+and of its side across a narrow container, and not sent when shorter
+than twice the slop, and that the tap outside is clear of a control
+that held the window's place.
+
+**Mutations.** 26 changes to the new rules were each run against these
+tests. Four had to be written another way first, because the compiler
+took the plain change for code that can never run, or for a possible
+null. 19 were caught by the tests written with the code. Seven were
+not, and a test was added for each, which catches it: timing applied
+to drags, the drag's place across the container, the shortest drag,
+the clearance from the screen's top and bottom, the tap outside clear
+of every control, Back off home when the same window is still in
+front, and the check that the phone came back to the same screen. That
+last one is caught only where the screen holds no value, since values
+not found again also fail.
+
 ### Not in this stage
 
 - Text fields, search fields and Material text fields: stage 5.

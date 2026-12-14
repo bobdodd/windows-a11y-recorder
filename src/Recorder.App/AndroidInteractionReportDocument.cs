@@ -214,6 +214,15 @@ internal static class AndroidInteractionReportDocument
                     blocks.Heading(level + 2, "What the mapping showed about the list's items");
                     blocks.List(list.Lines());
                 }
+                foreach (var (earlier, at) in map.Earlier.Select((earlier, at) => (earlier, at + 1)))
+                {
+                    blocks.Heading(level + 2, $"Mapping {at}, which stopped at a control that holds a value");
+                    blocks.Paragraph(earlier.Summary);
+                    if (earlier.Steps.Count > 0)
+                    {
+                        blocks.List(earlier.Lines());
+                    }
+                }
                 if (map.Steps.Count > 0)
                 {
                     blocks.Heading(level + 2, "Mapping steps");

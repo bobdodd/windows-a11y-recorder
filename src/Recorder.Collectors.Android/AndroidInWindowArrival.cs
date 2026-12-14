@@ -349,14 +349,16 @@ internal static class AndroidInWindow
     /// When the tree holds the panel's own node, the point is not on anything drawn above the panel's branch of the tree,
     /// such as an app bar drawn over a darkening layer, because a tap there reaches that instead of what holds the panel.
     /// </summary>
-    internal static AndroidNodeBounds? OutsidePoint(AndroidInteractionSnapshot snapshot, AndroidNodeBounds panel)
+    /// <param name="everyControl">Leaves out nodes that hold the panel too, for a tree read before the panel opened, where
+    /// what holds the panel's place is the screen behind, not a layer the panel is drawn on.</param>
+    internal static AndroidNodeBounds? OutsidePoint(AndroidInteractionSnapshot snapshot, AndroidNodeBounds panel, bool everyControl = false)
     {
         var window = snapshot.App.Window.Bounds;
         var above = DrawnAbove(snapshot.App.Items?.Nodes ?? [], window, panel);
         var actionable = (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser &&
             (node.Clickable || node.LongClickable || node.Checkable || node.Editable || node.ContextClickable ||
                 node.Actions.Any(action => action.Id is 16 or 32)) &&
-            !AndroidInteractionInventory.Contains(node.Bounds, panel)).Select(node => node.Bounds).ToArray();
+            (everyControl || !AndroidInteractionInventory.Contains(node.Bounds, panel))).Select(node => node.Bounds).ToArray();
         var covered = snapshot.Occluders;
         (int X, int Y, double Gap)? best = null;
         for (var y = window.Top + 48; y < window.Bottom - 48; y += 24)

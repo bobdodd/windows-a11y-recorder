@@ -75,7 +75,7 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
     public AndroidScreenMap? Map { get; init; }
 
     /// <summary>True when mapping ended the visit before any testing input: the phone left the screen, was touched, or the run was stopped.</summary>
-    public bool MappingStopped => Map?.End is AndroidMapEnd.LeftScreen or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually;
+    public bool MappingStopped => Map?.End is AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually;
 
     /// <summary>
     /// The mapped segments past the first, each read by the model on mapping's picture and tested once the list was
@@ -202,7 +202,8 @@ public sealed partial class AndroidInteractionExploration
                 }
                 else
                 {
-                    var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token)
+                    var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token,
+                            modes, () => modesTouched = true)
                         .ConfigureAwait(false);
                     if (!visits.ContainsKey(screen))
                     {
@@ -356,7 +357,8 @@ public sealed partial class AndroidInteractionExploration
         Dictionary<AndroidScreenNode, AndroidScreenVisit> visits, Navigator navigator,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover,
         Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidVisionProposal>, CancellationToken, Task<AndroidProposalTreeReport?>> rematch,
-        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token,
+        IAndroidInvestigationModes? modes = null, Action? touched = null)
     {
         var graph = navigator.Graph;
         var resume = visits.TryGetValue(screen, out var earlier);
@@ -405,18 +407,44 @@ public sealed partial class AndroidInteractionExploration
         {
             // Mapped before the model reads it, so the model and the tests start from the top of its content.
             marker($"Recorder app exploration {tag}: mapping {screen.Name} by scrolling; this input is setup, not test evidence.");
+            var premapped = current;
+            var learnt = ValueControlsLearnt;
             var (map, mapped) = await MapAsync(current, within, screen.Name, progress, token, panelNode).ConfigureAwait(false);
             current = mapped;
+            // A scroll step that set a control's value is undone and the control is left out, so the screen is mapped again
+            // until no new such control is found; each run learns one more, so this ends.
+            var earlierMaps = new List<AndroidScreenMap>();
+            while (map is { End: AndroidMapEnd.ValueControl } && ValueControlsLearnt > learnt)
+            {
+                learnt = ValueControlsLearnt;
+                earlierMaps.Add(map);
+                marker($"Recorder app exploration {tag}: mapping {screen.Name} again without a control that holds a value; this input is setup, not test evidence.");
+                (map, mapped) = await MapAsync(current = mapped, within, screen.Name, progress, token, panelNode).ConfigureAwait(false);
+                current = mapped;
+            }
+            if (earlierMaps.Count > 0 && map is not null)
+            {
+                map = map with { Earlier = earlierMaps };
+            }
+            if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed } &&
+                await UndoSetupWindowAsync(graph, screen, premapped, map, modes, package: premapped.PackageName, touched ?? (() => { }), token)
+                    .ConfigureAwait(false) is { } undo)
+            {
+                map = map with { Undo = undo };
+                marker($"Recorder app exploration {tag}: a window mapping opened on {screen.Name} was closed; this input is setup, not test evidence.");
+            }
             if (map is not null)
             {
                 graph.Mapped(screen, map);
                 marker($"Recorder app exploration {tag}: mapped {screen.Name}, {map.Segments.Count} segments, {map.Steps.Count} inputs; " +
                     $"ended: {map.End}.");
             }
-            if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually })
+            if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually })
             {
                 graph.Finish(screen, partly: true, note: map.End == AndroidMapEnd.StoppedManually ?
-                    "exploration was stopped manually while the screen was being mapped" : "mapping it stopped early; see its section");
+                    "exploration was stopped manually while the screen was being mapped" : map.Undo is not null ?
+                    "mapping it stopped early, and a window the mapping opened was closed; see its section" :
+                    "mapping it stopped early; see its section");
                 return new(screen, new AndroidScreenDiscovery(null, null, map.Summary)) { Map = map, InputUnavailable = map.Summary };
             }
             var found = await discover(current, token).ConfigureAwait(false);
@@ -623,6 +651,168 @@ public sealed partial class AndroidInteractionExploration
                 "(observation from the tree)." :
             $"A tap outside the panel, {where}, went to {arrived.Name} (observation from the tree).";
         marker($"Recorder app exploration {tag}: a tap outside the panel on {screen.Name} led to {arrived?.Name ?? "a screen that could not be read"}.");
+    }
+
+    // What the tester is told first when a window mapping opened could not be closed, or null; cleared once said.
+    private string? _setupWindow;
+
+    /// <summary>
+    /// After mapping stopped because another window of the app came to the front, as a selector's list opens on a long
+    /// press: closes that window and checks the screen is back with every control's value as before mapping. Off home it
+    /// sends Back. On home Back could leave the app, so it taps outside the window, on a point clear of every control
+    /// of the screen behind as read before mapping, with TalkBack off. Returns the undo in words, or null when no window
+    /// of the app was opened or it could not be undone; then the tester is told why before being asked for help.
+    /// </summary>
+    internal async Task<string?> UndoSetupWindowAsync(AndroidNavigationGraph graph, AndroidScreenNode screen, AndroidInteractionSnapshot before,
+        AndroidScreenMap map, IAndroidInvestigationModes? modes, string package, Action touched, CancellationToken token)
+    {
+        var opened = Capture();
+        if (opened is null || opened.PackageName != package || opened.App.Window.Id == before.App.Window.Id)
+        {
+            return null;
+        }
+        var window = opened.App.Window;
+        var name = $"a window{(window.Title is { Length: > 0 } title ? $" titled \"{title}\"" : "")} at {Box(window.Bounds)}";
+        var input = map.Steps.Count == 0 ? "mapping began" :
+            $"step {map.Steps.Count} of the mapping ({map.Steps[^1].Purpose}, by {map.Steps[^1].Method})";
+        string? Fail(string why)
+        {
+            _setupWindow = $"Mapping {screen.Name} opened {name} after {input}, and the recorder could not close it: {why}.";
+            return null;
+        }
+        if (modes is null)
+        {
+            return Fail("input controls were unavailable");
+        }
+        string how;
+        if (!ReferenceEquals(screen, graph.Home))
+        {
+            if (Capture() is not { } front || front.App.Window.Id != window.Id)
+            {
+                return Fail("the window was no longer in front when Back was about to be sent");
+            }
+            touched();
+            _lastAction = $"Back to close a window mapping opened on {screen.Name}";
+            if (await modes.BackAsync(token).ConfigureAwait(false) is { } problem)
+            {
+                return Fail($"Back could not be sent: {problem}");
+            }
+            how = "Back was sent";
+        }
+        else
+        {
+            if (AndroidInWindow.OutsidePoint(before, window.Bounds, everyControl: true) is not { } box)
+            {
+                return Fail("no point outside it was clear of every control on the screen behind, and Back could leave the app from home");
+            }
+            if (!TryPoint(before, box, out var point))
+            {
+                return Fail("the point chosen outside it could not be placed on the phone's screen");
+            }
+            touched();
+            if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+            {
+                return Fail($"TalkBack could not be turned off for a tap outside it: {off}");
+            }
+            await _modeSettle(token).ConfigureAwait(false);
+            if (Capture() is not { } fresh || fresh.App.Window.Id != window.Id)
+            {
+                return Fail("the window was no longer in front when the tap outside it was about to be sent");
+            }
+            _lastAction = $"the tap outside a window mapping opened on {screen.Name}";
+            var reply = await SendAsync(fresh, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+            if (reply.Status != "dispatched" || reply.Started <= 0)
+            {
+                return Fail($"the tap outside it was not completed: {InputProblem(reply.Status)}");
+            }
+            how = $"a tap outside it at ({point.X}, {point.Y}), where nothing on the screen behind declared a touch action, was sent";
+        }
+        await _settle(token).ConfigureAwait(false);
+        var after = await SettledAsync(token).ConfigureAwait(false);
+        if (after is null || graph.Find(Sign(after, package)) is not { } at || !ReferenceEquals(at, screen))
+        {
+            return Fail($"{how}, but the phone was not back on {screen.Name} afterwards (observation from the tree)");
+        }
+        var changed = ControlChanges(before.App.Items?.Nodes ?? [], after.App.Items?.Nodes ?? []);
+        if (changed.Count > 0)
+        {
+            return Fail($"{how}, and the phone was back on {screen.Name}, but {string.Join("; ", changed)} (observation from the trees)");
+        }
+        return $"Mapping opened {name} after {input}. {how[..1].ToUpperInvariant()}{how[1..]}, and the phone was back on {screen.Name} " +
+            "with every control's value as before mapping (observation from the trees).";
+    }
+
+    /// <summary>
+    /// The controls whose value differs between two trees of one screen, in words: each node that holds a value (checkable,
+    /// a range, editable, with a state description, or a value control such as a selector) is matched by its view id, class and place among nodes
+    /// with both, and compared by its checked state, range's current value, text, state description and its descendants' text.
+    /// </summary>
+    internal static IReadOnlyList<string> ControlChanges(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after)
+    {
+        var was = Values(before);
+        var now = Values(after);
+        var changes = new List<string>();
+        foreach (var (key, (node, value)) in was)
+        {
+            if (!now.TryGetValue(key, out var later))
+            {
+                changes.Add($"{AndroidInteractionExploration.Named(node)} was no longer there");
+            }
+            else if (later.Value != value)
+            {
+                changes.Add($"{AndroidInteractionExploration.Named(node)} changed from {value} to {later.Value}");
+            }
+        }
+        return changes;
+
+        static Dictionary<string, (AndroidTreeNode Node, string Value)> Values(IReadOnlyList<AndroidTreeNode> nodes)
+        {
+            var children = nodes.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
+            var places = new Dictionary<string, int>();
+            var values = new Dictionary<string, (AndroidTreeNode, string)>();
+            foreach (var node in nodes.Where(node => node.Checkable || node.RangeInfo is not null || node.Editable ||
+                !string.IsNullOrEmpty(node.StateDescription) || AndroidScrollContainers.ValueControl(node) is not null))
+            {
+                var kind = $"{node.ViewId}|{node.ClassName}";
+                places[kind] = places.GetValueOrDefault(kind) + 1;
+                var inner = new List<string>();
+                var queue = new Queue<int>([node.Index]);
+                while (queue.Count > 0)
+                {
+                    foreach (var child in children[queue.Dequeue()])
+                    {
+                        if (!string.IsNullOrEmpty(child.Text))
+                        {
+                            inner.Add(child.Text);
+                        }
+                        queue.Enqueue(child.Index);
+                    }
+                }
+                var parts = new List<string>();
+                if (node.Checkable)
+                {
+                    parts.Add(node.Checked);
+                }
+                if (node.RangeInfo is { } range)
+                {
+                    parts.Add($"value {range.Current}");
+                }
+                if (!string.IsNullOrEmpty(node.Text))
+                {
+                    parts.Add($"text \"{node.Text}\"");
+                }
+                if (!string.IsNullOrEmpty(node.StateDescription))
+                {
+                    parts.Add($"state \"{node.StateDescription}\"");
+                }
+                if (inner.Count > 0)
+                {
+                    parts.Add($"showing \"{string.Join(" ", inner)}\"");
+                }
+                values[$"{kind}|{places[kind]}"] = (node, parts.Count == 0 ? "no value" : string.Join(", ", parts));
+            }
+            return values;
+        }
     }
 
     /// <summary>
@@ -1094,6 +1284,11 @@ public sealed partial class AndroidInteractionExploration
                     $" Please go to {home} in the app.") +
                 " If the app has closed, open it from its icon, but do not force-stop it " +
                 "or clear its data. Then select Continue. Select Stop exploration to end it.";
+            if (attempt == 1 && _setupWindow is { } opened)
+            {
+                message = $"{opened} {message}";
+            }
+            _setupWindow = null;
             if (!await askTester(message, token).ConfigureAwait(false))
             {
                 throw new InvestigationStop("The tester stopped the exploration.");

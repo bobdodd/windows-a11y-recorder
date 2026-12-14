@@ -73,7 +73,7 @@ internal static class AndroidScrollContainers
     /// area are counted; without it, those mostly inside it.
     /// </summary>
     internal static IReadOnlyList<AndroidScrollContainer> Find(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds? within = null,
-        AndroidScrollTarget? panelNode = null)
+        AndroidScrollTarget? panelNode = null, Func<AndroidTreeNode, bool>? leaveOut = null)
     {
         var byIndex = nodes.ToDictionary(node => node.Index);
         var children = Children(nodes);
@@ -84,11 +84,7 @@ internal static class AndroidScrollContainers
         {
             var actions = node.Actions.Select(action => ScrollActions.TryGetValue(action.Id, out var known) ? known : (AndroidScrollAction?)null)
                 .OfType<AndroidScrollAction>().Distinct().ToArray();
-            if ((!node.Scrollable && actions.Length == 0 && !node.Actions.Any(action => action.Id == ScrollToPositionId)) ||
-                !node.VisibleToUser || Area(node.Bounds) == 0 ||
-                within is { } area && (inPanel is { } panelled ? !panelled.Contains(node.Index) :
-                    panelNode is not null ? !AndroidInteractionInventory.Contains(area, node.Bounds) :
-                    Area(Intersect(node.Bounds, area)) * 2 < Area(node.Bounds)))
+            if (!Offered(node, actions, within, panelNode, inPanel) || ValueControl(node) is not null || leaveOut?.Invoke(node) == true)
             {
                 continue;
             }
@@ -111,6 +107,87 @@ internal static class AndroidScrollContainers
             entry.Axis, entry.Parent, entry.Node.Index == main, entry.Actions, entry.Node.Scrollable,
             entry.Node.CollectionInfo is { RowCount: >= 0 } rows ? rows.RowCount : null,
             entry.Node.CollectionInfo is { ColumnCount: >= 0 } columns ? columns.ColumnCount : null)).ToArray();
+    }
+
+    /// <summary>
+    /// True when the node is one <see cref="Find"/> would count, before value controls are left out: on screen, marked
+    /// scrollable or offering a scroll action, and in the panel where there is one.
+    /// </summary>
+    private static bool Offered(AndroidTreeNode node, AndroidScrollAction[] actions, AndroidNodeBounds? within,
+        AndroidScrollTarget? panelNode, HashSet<int>? inPanel) =>
+        (node.Scrollable || actions.Length > 0 || node.Actions.Any(action => action.Id == ScrollToPositionId)) &&
+        node.VisibleToUser && Area(node.Bounds) > 0 &&
+        !(within is { } area && (inPanel is { } panelled ? !panelled.Contains(node.Index) :
+            panelNode is not null ? !AndroidInteractionInventory.Contains(area, node.Bounds) :
+            Area(Intersect(node.Bounds, area)) * 2 < Area(node.Bounds)));
+
+    /// <summary>The set progress action, by which a control's value is set directly (API 24).</summary>
+    internal const int SetProgressId = 16908349;
+
+    /// <summary>
+    /// Android's own controls whose scroll actions or scrollable mark set a value rather than move content: a dropdown
+    /// (Spinner, and AbsSpinner and Gallery it extends), a number picker, and a seek bar or rating bar (AbsSeekBar).
+    /// Matched by the class Android reports for the node, which its own subclasses keep.
+    /// </summary>
+    private static readonly HashSet<string> ValueClasses = new(StringComparer.Ordinal)
+    {
+        "android.widget.Spinner", "android.widget.AbsSpinner", "android.widget.Gallery", "android.widget.NumberPicker",
+        "android.widget.AbsSeekBar", "android.widget.SeekBar", "android.widget.RatingBar",
+    };
+
+    /// <summary>
+    /// Why the node is a control that holds a value rather than a container of content, in words, or null when it is not
+    /// one: its class is one of Android's value controls, it gives a range (a seek bar, slider or progress), it offers the
+    /// set progress action, or it is checkable (a switch, check box or radio button). Scroll actions on such a control
+    /// change its value, as a seek bar's move it by a twentieth of its range and a number picker's by one, and a slow drag
+    /// on a dropdown can open its list, so none is mapped by scrolling. Each is a fact read from the tree.
+    /// </summary>
+    internal static string? ValueControl(AndroidTreeNode node)
+    {
+        if (node.ClassName is { } name && ValueClasses.Contains(name))
+        {
+            return $"its class is {name}, one of Android's controls that hold a value";
+        }
+        if (node.RangeInfo is not null)
+        {
+            return "it gives a range, as a seek bar, slider or progress does";
+        }
+        if (node.Actions.Any(action => action.Id == SetProgressId))
+        {
+            return "it offers the set progress action, which sets a value";
+        }
+        return node.Checkable ? "it is checkable, as a switch, check box or radio button is" : null;
+    }
+
+    /// <summary>
+    /// The nodes <see cref="Find"/> leaves out because they hold a value, by <see cref="ValueControl"/> or by
+    /// <paramref name="leaveOut"/> with <paramref name="learnt"/> as the reason, each with its reason in words.
+    /// </summary>
+    internal static IReadOnlyList<(AndroidTreeNode Node, string Reason)> LeftOut(IReadOnlyList<AndroidTreeNode> nodes,
+        AndroidNodeBounds? within = null, AndroidScrollTarget? panelNode = null, Func<AndroidTreeNode, bool>? leaveOut = null,
+        string learnt = "a scroll step changed its value while nothing moved")
+    {
+        var children = Children(nodes);
+        var inPanel = within is null || panelNode is null ? null : InPanel(nodes, panelNode, children);
+        var left = new List<(AndroidTreeNode Node, string Reason)>();
+        foreach (var node in nodes.OrderBy(node => node.Index))
+        {
+            var actions = node.Actions.Select(action => ScrollActions.TryGetValue(action.Id, out var known) ? known : (AndroidScrollAction?)null)
+                .OfType<AndroidScrollAction>().Distinct().ToArray();
+            if (!Offered(node, actions, within, panelNode, inPanel))
+            {
+                continue;
+            }
+            if (ValueControl(node) is { } reason)
+            {
+                left.Add((node, reason));
+            }
+            else if (leaveOut?.Invoke(node) == true)
+            {
+                left.Add((node, learnt));
+            }
+        }
+        return left;
     }
 
     /// <summary>
@@ -704,6 +781,8 @@ public enum AndroidScrollOutcome
     AcceptedNotMoved,
     /// <summary>The app refused the action and nothing moved.</summary>
     Refused,
+    /// <summary>The input was sent, or may have been, but mapping stopped before what it did could be judged.</summary>
+    Stopped,
 }
 
 internal static class AndroidScrollStep
