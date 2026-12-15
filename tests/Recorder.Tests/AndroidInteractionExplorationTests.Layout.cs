@@ -297,10 +297,11 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Empty(asked);
         Assert.Equal(SlidingPanel.Half, panel.Top);
         Assert.Equal(5, panel.Drags.Count - before);
-        // The last drag up, sent 30 pixels for the start's items 90 pixels away, takes off the 60 that drags up taught.
+        // The last drag up, sent 30 pixels for the start's items 90 pixels away, takes off the 60 that drags up taught. It is
+        // moved along the panel so it does not start and end on one row that responds to a touch.
         Assert.Contains(markers, marker => marker.Contains("the move back ended after 5 inputs. The app is on Screen 1.",
             StringComparison.Ordinal) && marker.EndsWith("Step 5, back to the screen as first seen: measured slow drag up 30 pixels, " +
-            "for the start's items 90 pixels away, from (150, 428) to (150, 398) in screen pixels. The drag was sent. The content moved: " +
+            "for the start's items 90 pixels away, from (150, 409) to (150, 379) in screen pixels. The drag was sent. The content moved: " +
             "3 matched items shifted 90 pixels up. Tree 15, frame 14.", StringComparison.Ordinal));
     }
 

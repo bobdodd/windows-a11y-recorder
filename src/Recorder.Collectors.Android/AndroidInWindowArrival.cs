@@ -188,6 +188,78 @@ internal static class AndroidInWindow
         };
     }
 
+    /// <summary>
+    /// A panel a mapping step opened inside the app's window rather than scrolling, such as a dropdown's list, or null
+    /// (stage 3a). Two general rules, neither naming an app or a toolkit. First, the change is an overlay by the rules of
+    /// <see cref="Classify"/>, with a panel that is not part of the container's content: its node, or with none, every
+    /// new node in its area, lies outside the container. Second, over the container, as for web content the app's
+    /// tree holds as the container's own: a new visible node whose class name names a dialog (declaration), wherever it
+    /// is in the tree, or a panel node <see cref="Classify"/> found that is part of the container's content, lying whole
+    /// inside the container's area and
+    /// more than <paramref name="reach"/> from each of its edges along <paramref name="axis"/>, the way its content
+    /// scrolls, or along both ways when that is not known, so no scroll of that size could have brought it in.
+    /// The second rule is off when <paramref name="reach"/> is null, as when how far the step moved the content is not
+    /// known. Returns the panel's area, the node it is known again by, which is the node it was recognised by or, with
+    /// none, the largest new node in its area, and the reasons.
+    /// </summary>
+    internal static (AndroidNodeBounds Panel, AndroidTreeNode Key, IReadOnlyList<string> Signals)? Opened(AndroidInteractionSnapshot before,
+        AndroidInteractionSnapshot after, AndroidScrollTarget container, int? reach, AndroidAccessibilityEvent? stateChange,
+        AndroidScrollAxis? axis = null)
+    {
+        if (after.PackageName != before.PackageName || after.App.Window.Id != before.App.Window.Id || Partial(before) || Partial(after))
+        {
+            return null;
+        }
+        var was = before.App.Items?.Nodes ?? [];
+        var now = after.App.Items?.Nodes ?? [];
+        var holder = AndroidScrollContainers.Locate(now, container, exactBounds: false);
+        var byIndex = now.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        bool Within(AndroidTreeNode node)
+        {
+            for (int? up = node.Index; up is { } at && byIndex.TryGetValue(at, out var step); up = step.Parent)
+            {
+                if (holder is not null && at == holder.Index)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        bool Deep(AndroidNodeBounds bounds, int far) => holder is { Bounds: var box } &&
+            bounds.Left >= box.Left && bounds.Right <= box.Right && bounds.Top >= box.Top && bounds.Bottom <= box.Bottom &&
+            (axis == AndroidScrollAxis.Vertical || bounds.Left - box.Left > far && box.Right - bounds.Right > far) &&
+            (axis == AndroidScrollAxis.Horizontal || bounds.Top - box.Top > far && box.Bottom - bounds.Bottom > far);
+        var added = Added(was, now);
+        var arrival = Classify(before, after, null, stateChange);
+        if (arrival is { Relation: AndroidScreenRelation.Overlay, Panel: { } panel })
+        {
+            var node = arrival.PanelNode is { } named ? AndroidScrollContainers.Locate(now, named) : null;
+            var inPanel = added.Where(entry => entry.VisibleToUser && Inside(entry.Bounds, panel)).ToArray();
+            var inside = node is not null ? Within(node) : inPanel.Any(Within);
+            if (!inside && (node ?? inPanel.OrderByDescending(entry => Area(entry.Bounds)).FirstOrDefault()) is { } key)
+            {
+                return (panel, key, arrival.Signals);
+            }
+            if (reach is { } far && node is not null && Deep(node.Bounds, far))
+            {
+                return (panel, node, [.. arrival.Signals,
+                    $"it lies inside the container, more than {far} pixels from its edges, further than the step moved the content (measurement from the tree)"]);
+            }
+        }
+        if (reach is not { } limit || holder is null)
+        {
+            return null;
+        }
+        if (added.Where(node => node.VisibleToUser && node.ClassName is { } name && name.Contains("Dialog", StringComparison.Ordinal) &&
+            Deep(node.Bounds, limit)).OrderBy(node => node.Depth).FirstOrDefault() is { } dialog)
+        {
+            return (dialog.Bounds, dialog, [
+                $"a new {Kind(dialog)} appeared, whose class name names a dialog (declaration)",
+                $"it lies over the container, more than {limit} pixels from its edges, further than the step moved the content (measurement from the tree)"]);
+        }
+        return null;
+    }
+
     private const int DismissAction = 0x00100000;
     private const int PaneAppeared = 0x10;
     private const int PaneDisappeared = 0x20;

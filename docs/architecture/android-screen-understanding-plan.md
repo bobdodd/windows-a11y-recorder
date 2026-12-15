@@ -5960,6 +5960,137 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 2, drags kept off one control and panels a step opened (2026-12-14)
+
+Built for the phone run after slice 1, where the explorer stopped on
+screen 27. Fixes A and B, in the recorder only. Fix C, a check of the
+screen's shape before investigating, is held. Fix D is held too, because the
+recording showed its premise was wrong (see below). No phone run has
+checked this slice.
+
+**What the recording showed (observed from the trees and events).**
+The page was a web page in one WebView. A slow setup drag went down
+and up on a dropdown in the page without moving the content much
+(scroll events of 1 to 6 pixels). The page took it as a tap and opened
+the dropdown's list, an AlertDialog inside the WebView's own tree, in
+the app's window. The list appeared about 0.27 seconds after the
+step's settled tree was read, so mapping did not see it, and ended as
+NothingNew. The keyboard pass that followed then stopped on a window
+state change that came from the open list, not from its own input.
+
+- **Fix A, no drag goes down and up on one control**
+  (`AndroidScreenMapping.DragLine`, `Apart`). A finger that goes down
+  and up on one control, with the content under it not moving with
+  the finger, can be taken as a tap on it (inference from the run: a
+  web page can keep its content still under a slow drag).
+  - Controls here are visible nodes that are clickable, long
+    clickable, or offer the click or long click action (16 and 32,
+    [AccessibilityAction](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo.AccessibilityAction)),
+    other than the container and what holds it.
+  - When one control holds both the drag's start and its end, the
+    drag is moved whole along the container, by the least distance
+    that takes one end past one of that control's edges. It keeps its
+    length and way, stays inside the span clear of the screen's edges
+    (slice 1, change 2), must not then go down and up on another
+    control, and must still start on the content where the container
+    has parts that stay still.
+  - Places across the container are now tried in order: fewest
+    controls crossed, then not starting on a control that responds to
+    a touch and hold, then the usual order. The next place is tried
+    only where the drag cannot be moved off a control at one place.
+  - Where no place works, no drag is sent and the scroll action is
+    used, as for a drag that is too short.
+  - The map's summary says each drag that was moved, by how much and
+    off which control, and each place where none could be sent.
+  - Change in behaviour (checked in the tests): a drag on a single
+    tappable row is now moved. An existing test's expected drag moved
+    from (150, 428) to (150, 398) to (150, 409) to (150, 379).
+- **Fix B, mapping stops when a step opens a panel in the app's
+  window** (`AndroidInWindow.Opened`, `AndroidScreenMapping.Panel`,
+  `Reach`, new end PanelOpened). After each mapping step, the tree
+  before the input is compared with the tree read after it, in the
+  same window of the same app:
+  - a panel the in-window rules already find (an overlay, as in slice
+    23) that lies outside the container stops mapping;
+  - a panel inside the container stops mapping only when it lies
+    further from the container's edges, along the way the container
+    scrolls, than the step can have moved the content;
+  - a new visible node over the container whose class name contains
+    "Dialog" stops mapping on the same distance rule, wherever it is in
+    the tree. This is a declaration from the app, not proof. The web
+    page's list was such a node, inside the WebView's own tree;
+  - how far a step can have moved the content (`Reach`) is the most
+    of the finger's travel, the shift of items seen on both sides,
+    and the scroll events' deltas, or their change of position where
+    an event gives no delta. It is unknown, and the last two rules are
+    off, when an event gives neither, or when no item is seen on both
+    sides of the step, as when a scroll action jumped a whole page;
+  - the last tree read is compared again with the tree read when
+    mapping ends, for a panel that opened after its step was read, as
+    in that run.
+  When mapping stops this way, the step is listed with why, and the
+  panel's area and the node it was known by are kept. The explorer
+  then closes it (`UndoSetupWindowAsync`): with TalkBack off, a tap
+  outside the panel at a point clear of every control on the screen
+  behind, only while the panel is still open; off home, if the panel
+  is still open, Back. It then checks the panel is gone, the screen is
+  found again and every control's value is as before mapping, as in
+  slice 1, change 4. The visit is finished partly, with a note.
+
+**Fix D held (old issue, checked from the recording).** D proposed
+leaving the navigation bar's focus event out of the keyboard pass's
+stop. That event came from leaving touch mode, a side effect of the
+pass, and was not what stopped it. The stop came from the window state
+change from the open list (`IsWindowChange`). Fix B removes the cause.
+A narrower rule, D′, is offered and not built: during passes, window
+changes that are only focus or accessibility focus changes would not
+count. Whether those alone would have stopped the pass is unchecked.
+
+**Limits (inference).** The distance rule is cautious: where the
+distance is unknown, a dialog inside the container is not found. A
+panel outside the container that a scroll itself brings in, rare in
+apps, would stop mapping. After a clean close the visit is still
+finished partly, as in slice 1.
+
+**Tests.** `AndroidInteractionExplorationTests.Panels.cs` (23 tests,
+32 cases): a drag moved off one control keeping its length and way,
+and by how much; a drag not moved onto another control; a drag beside
+a control, or on a container that responds to a touch, not moved; the
+place across that crosses the fewest controls taken first; no drag
+where every place is on one control; a drag over several controls not
+moved; the summary's words, and the next mapping starting with no
+notes; a dialog inside the content and a panel outside the container
+stop mapping; a panel that opens after the last read is found when
+mapping ends; a dialog class scrolled in at the edge, after a jump of
+unknown distance, or within the finger's travel, does not stop it; the
+step's reach from the finger, items, deltas and positions; the panel
+closed by a tap outside on home and by Back off home, with the tap
+leaving it open on home and off it; nothing closed when it has gone,
+or when only a node of another class or area, or a hidden one, is
+left; a window in front closed as a window; and the explorer closing
+the panel and finishing the screen partly. `AndroidInWindowArrivalTests`
+gained 4 tests (14 cases) of `Opened` itself: the distance along the
+way the list scrolls, or both ways when that is not known; a node that
+sticks out of the list; a class that names no dialog; a hidden node; a
+dismissable panel near the list's edge, deep in it and outside it; and
+a panel found only by the darker picture, inside the list and outside
+it. The list in the mapping tests gained a panel, inside or outside
+it and hidden, item classes, a control over the list, and hooks before
+an action and after settling.
+
+**Mutations.** 63 changes to the new rules were each run against
+these tests. 32 were caught by the tests written with the code. Of the
+31 that were not, three showed code that made no difference, which was
+taken out: a check that the step read before was the one just sent
+(every mapping input reads the screen first), a filter that kept the
+stop from listing the step twice (listing is already once only), and,
+for the dialog rule, the node being in the container's own tree (a
+dialog over the container that no scroll could bring in is a panel
+either way). A test was added for each of the other 28, which now
+catches it. Four more changes to the simplified code were run: one
+showed one more check that made no difference, a step having been
+sent, which was taken out, and the other three were caught.
+
 ### As built: slice 1, value controls, safe drags, listed steps and closing a setup window (2026-12-14)
 
 Built for run 170011: changes 1 to 4, in the recorder only. The Widget

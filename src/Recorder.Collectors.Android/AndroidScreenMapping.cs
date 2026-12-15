@@ -38,6 +38,11 @@ public enum AndroidMapEnd
     /// </summary>
     LongPressed,
     /// <summary>
+    /// A step opened a panel inside the app's window, such as a dropdown's list, rather than scrolling, so mapping went no
+    /// further (stage 3a).
+    /// </summary>
+    PanelOpened,
+    /// <summary>
     /// A scroll step changed the value of the container it was sent to while nothing moved, as on a control that holds a
     /// value the tree does not show as one; the step was undone where it could be, and the control left out of mapping.
     /// </summary>
@@ -188,6 +193,18 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
     public string? Touch { get; init; }
 
     /// <summary>
+    /// For a mapping that ended with <see cref="AndroidMapEnd.PanelOpened"/>, the panel's area, and the area and class of
+    /// the node it is known again by.
+    /// </summary>
+    internal (AndroidNodeBounds Bounds, AndroidNodeBounds KeyBounds, string? KeyClass)? OpenedPanel { get; init; }
+
+    /// <summary>
+    /// Where a slow drag would have gone down and up on one control that responds to a touch: each drag moved off it or not
+    /// sent, in words.
+    /// </summary>
+    public IReadOnlyList<string> Drags { get; init; } = [];
+
+    /// <summary>
     /// When mapping stopped because a setup input opened another window of the app: what the recorder did to close it and
     /// what it found after, in words (stage 3a, change 4). Null otherwise.
     /// </summary>
@@ -335,6 +352,10 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 AndroidMapEnd.LongPressed => $"Mapping stopped after {count}: {Detail ?? "Android reported a touch and hold during a setup drag"} " +
                     "(observation from Android's events). A touch and hold can open a control's menu or list, so mapping went no " +
                     "further. No testing input was sent.",
+                AndroidMapEnd.PanelOpened => $"Mapping stopped after {count}: a step opened a panel inside the app's window rather " +
+                    $"than scrolling ({Detail ?? "a panel appeared"}). A finger that goes down and up on a control without moving the " +
+                    "content can be taken as a tap on it, which opens a dropdown's list or a menu, so mapping went no further " +
+                    "(inference from the trees). No testing input was sent.",
                 AndroidMapEnd.ValueControl => $"Mapping stopped after {count}: a scroll step changed the value of {Container} while nothing " +
                     $"moved{(Detail is null ? "" : $" ({Detail})")}, so it is a control that holds a value, not a container of content " +
                     "(observation from the tree). It is left out of mapping from now on." + (ValueRestored is { } restored ? $" {restored}" : ""),
@@ -385,6 +406,8 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
                 "(observation from the tree).";
             var undo = Undo is { } undone ? $" {undone}" : "";
             var touch = Touch is { } timed && Steps.Any(step => step.DragFrom is not null) ? $" {timed}" : "";
+            var drags = Drags.Count == 0 ? "" : $" A finger that goes down and up on one control can be taken as a tap on it, so " +
+                $"{string.Join("; ", Drags)} (observation from the tree).";
             if (Loaded is { } judged && End != AndroidMapEnd.LoadsMore)
             {
                 main += $" After {Plural(judged.JudgedAt, "segment")}, the list was judged to keep loading more, and mapping went on to " +
@@ -392,7 +415,7 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
             }
             var earlier = Earlier.Count == 0 ? "" : $"Mapping was run again after {(Earlier.Count == 1 ? "a scroll step" : $"{Earlier.Count} scroll steps")} " +
                 "showed a control that holds a value, with it left out; its steps are listed separately. ";
-            return earlier + main + rows + others + behind + left + above + back + wrong + undo + touch +
+            return earlier + main + rows + others + behind + left + above + back + wrong + undo + touch + drags +
                 (Steps.Count > 0 ? " Mapping input is setup for testing, not test evidence." : "");
         }
     }
@@ -597,6 +620,19 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>How many controls the mapper has learnt hold a value, so a caller can tell a remap would see something new.</summary>
     internal int ValueControlsLearnt => _valueControls.Count;
 
+    // Whether each mapping step is checked for a panel it opened in the app's window; set only while a screen is mapped,
+    // so the moves back of testing are not stopped by one. The screen before the step just sent, with the event cursor
+    // then and how far the finger moved along the container, null for a scroll action; and the last screen read.
+    private bool _panelCheck;
+    private (AndroidInteractionSnapshot Before, long Cursor, int? Finger)? _stepBefore;
+    private (AndroidInteractionSnapshot Read, long Cursor)? _lastRead;
+    private (AndroidNodeBounds Bounds, AndroidNodeBounds KeyBounds, string? KeyClass)? _openedPanel;
+    // The way the main container being mapped scrolls, for telling content a step could have scrolled in.
+    private AndroidScrollAxis? _panelAxis;
+
+    // What was done where a slow drag would have gone down and up on one control, in words, for the map (see Apart).
+    private readonly List<string> _heldDrags = [];
+
     // How the phone's touch and hold delay and density are read, once; without it no drag is timed or placed for them.
     private Func<CancellationToken, Task<AndroidTouchTiming>>? _readTouch;
     private AndroidTouchTiming? _touch;
@@ -643,6 +679,8 @@ public sealed partial class AndroidInteractionExploration
     {
         var cursor = _signals.Cursor;
         _unlisted = null;
+        _stepBefore = _panelCheck && Capture() is { } shown ? (shown, cursor,
+            points is { } line ? Math.Max(Math.Abs(line.To.X - line.From.X), Math.Abs(line.To.Y - line.From.Y)) : null) : null;
         AndroidMapStep Unjudged(string answer) => new(purpose, method, answer, AndroidScrollOutcome.Stopped, 0, 0, 0, 0, null, null, true)
         {
             DragFrom = points is { } from ? (from.From.X, from.From.Y) : null,
@@ -702,6 +740,20 @@ public sealed partial class AndroidInteractionExploration
     internal async Task<(AndroidScreenMap? Map, AndroidInteractionSnapshot Current)> MapAsync(AndroidInteractionSnapshot start,
         AndroidNodeBounds? within, string name, IProgress<string>? progress, CancellationToken token, AndroidScrollTarget? panelNode = null)
     {
+        (_panelCheck, _stepBefore, _lastRead, _openedPanel, _panelAxis) = (true, null, null, null, null);
+        try
+        {
+            return await MapStepsAsync(start, within, name, progress, token, panelNode).ConfigureAwait(false);
+        }
+        finally
+        {
+            (_panelCheck, _stepBefore, _lastRead, _panelAxis) = (false, null, null, null);
+        }
+    }
+
+    private async Task<(AndroidScreenMap? Map, AndroidInteractionSnapshot Current)> MapStepsAsync(AndroidInteractionSnapshot start,
+        AndroidNodeBounds? within, string name, IProgress<string>? progress, CancellationToken token, AndroidScrollTarget? panelNode)
+    {
         if (_scroll is null || start.App.Items is not { } items)
         {
             return (null, start);
@@ -718,6 +770,8 @@ public sealed partial class AndroidInteractionExploration
         await ReadTouchAsync(token).ConfigureAwait(false);
         var described = Describe(main, items.Nodes);
         (_dragsOff, _shownAtStart, _layoutCheck, _measuredOff, _parts, _valueRestored, _unlisted) = (null, null, true, false, null, null, null);
+        _heldDrags.Clear();
+        _panelAxis = main.Axis;
         var steps = new List<AndroidMapStep>();
         var segments = new List<AndroidMapSegment>();
         // Each segment's tree and the container's scroll events since the segment before, for stitching.
@@ -985,6 +1039,11 @@ public sealed partial class AndroidInteractionExploration
             // The screen as testing will start from: read once more after the scrolling has ended.
             await _motionSettle(token).ConfigureAwait(false);
             current = Checked(Capture(), start);
+            if (_lastRead is { } last)
+            {
+                // A panel can open a moment after the step that opened it was read, as a web page's dropdown does.
+                Panel(last.Read, current, target, last.Cursor, 0);
+            }
             if (forwardMoves > 0 && SetupRanOn(target, main.Axis, "mapping") is { } setup)
             {
                 ranOnList.Add(setup);
@@ -1036,7 +1095,7 @@ public sealed partial class AndroidInteractionExploration
             _unlisted = null;
             return (new(end, described, segments, steps)
             {
-                Others = containers.Count - 1, Behind = behind, LeftOut = leftOut, Touch = _touch?.Words, ValueRestored = _valueRestored, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
+                Others = containers.Count - 1, Behind = behind, LeftOut = leftOut, Touch = _touch?.Words, Drags = [.. _heldDrags.Distinct()], OpenedPanel = end == AndroidMapEnd.PanelOpened ? _openedPanel : null, ValueRestored = _valueRestored, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked, cameRoundByPositions) : null,
                 Target = startTarget, Axis = main.Axis, MappedItems = watch.Mapped, MappedPlaces = watch.Places, ShownAtStart = shownAtStart,
                 LayoutStep = layoutStep, Restored = restored, RestoreEnded = restoreEnded, RestoredOff = restoredOff, LayoutTarget = layoutStep is null ? null : main.Target,
@@ -1485,7 +1544,7 @@ public sealed partial class AndroidInteractionExploration
                 break;
             }
             var finger = outward ? -Math.Sign(remaining) * shortest : Math.Sign(remaining) * Math.Min(Math.Max(need, shortest), longest);
-            if (MeasuredDragPoints(current, target, axis, finger, _parts, _touch) is not { } points)
+            if (MeasuredDragPoints(current, target, axis, finger, _parts, _touch, _heldDrags) is not { } points)
             {
                 break;
             }
@@ -1635,7 +1694,7 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var forward = now.First < at.First;
-        if (DragPoints(current, target, axis, forward, _parts, _touch) is not { } points)
+        if (DragPoints(current, target, axis, forward, _parts, _touch, _heldDrags) is not { } points)
         {
             return null;
         }
@@ -1987,7 +2046,7 @@ public sealed partial class AndroidInteractionExploration
         var draggedFirst = false;
         if (measured && _drag is not null && _dragsOff is null && !_measuredOff && Length(before, target, axis) is { } length &&
             Box(before, target) is { } box && Reach(nodes, target, box, axis) is var (reach, keeps) &&
-            MeasuredDragPoints(before, target, axis, forward ? -reach : reach, _parts, _touch) is { } measuredPoints)
+            MeasuredDragPoints(before, target, axis, forward ? -reach : reach, _parts, _touch, _heldDrags) is { } measuredPoints)
         {
             // A measured slow drag, so the segments overlap: a scroll action can move the content by a whole page, as
             // Android's own lists do, leaving no item in view on both sides of the step to place the segments by.
@@ -2034,7 +2093,7 @@ public sealed partial class AndroidInteractionExploration
             return new(before, target, false);
         }
         if (!forward && first?.First == 0 && offered?.Backward is not null && _dragsOff is null && _drag is not null &&
-            DragPoints(before, target, axis, forward: false, _parts, _touch) is { } near)
+            DragPoints(before, target, axis, forward: false, _parts, _touch, _heldDrags) is { } near)
         {
             // Its first item is in view, so less than a whole step is left to its start: a scroll action of a whole step
             // would reach the edge with distance to go, where a list can be carried past it and thrown back. A slow drag,
@@ -2082,7 +2141,7 @@ public sealed partial class AndroidInteractionExploration
             return nextTarget is null ? null : new(after, nextTarget, true);
         }
         if (_drag is null || draggedFirst || (measured && _measuredOff) || nextTarget is null ||
-            DragPoints(after, nextTarget, axis, forward, _parts, _touch) is not { } points)
+            DragPoints(after, nextTarget, axis, forward, _parts, _touch, _heldDrags) is not { } points)
         {
             return nextTarget is null ? null : new(after, nextTarget, false);
         }
@@ -2256,9 +2315,18 @@ public sealed partial class AndroidInteractionExploration
                 List(held);
                 throw new MapStop(AndroidMapEnd.LongPressed, held);
             }
+            if (_panelCheck && _stepBefore is { } prior)
+            {
+                // Every mapping input is sent by InputAsync, which read the screen before it.
+                Panel(prior.Before, read.Current, target, prior.Cursor, prior.Finger);
+            }
+            if (_panelCheck)
+            {
+                _lastRead = (read.Current, _signals.Cursor);
+            }
             return read;
         }
-        catch (MapStop stop) when (stop.End != AndroidMapEnd.LongPressed && sent is { } input)
+        catch (MapStop stop) when (stop.End is not AndroidMapEnd.LongPressed && sent is { } input)
         {
             var held = LongClick(input.Cursor, start);
             var detail = held is null ? stop.Detail ?? Words(stop.End) : $"{held}, and then {stop.Detail ?? Words(stop.End)}";
@@ -2299,6 +2367,73 @@ public sealed partial class AndroidInteractionExploration
             throw new MapStop(AndroidMapEnd.PhysicalInput, null);
         }
         return current;
+    }
+
+    /// <summary>
+    /// Stops mapping when the screen after an input shows a panel the input opened inside the app's window, by
+    /// <see cref="AndroidInWindow.Opened"/>, with the reach of the input from <see cref="Reach"/>; the stop lists the
+    /// step with why, and the panel is kept for closing it (stage 3a).
+    /// </summary>
+    private void Panel(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidScrollTarget target, long cursor,
+        int? finger)
+    {
+        var events = _signals.After(cursor).Events.OfType<AndroidAccessibilityEvent>().ToArray();
+        var reach = Reach(before, after, target, [.. Scrolls(cursor, target)], finger);
+        if (AndroidInWindow.Opened(before, after, target, reach, AndroidInWindow.StateChange(before, events), _panelAxis) is not { } opened)
+        {
+            return;
+        }
+        _openedPanel = (opened.Panel, opened.Key.Bounds, opened.Key.ClassName);
+        var detail = $"after the step, a panel was open at {Box(opened.Panel)} inside the app's window: {string.Join("; ", opened.Signals)}";
+        throw new MapStop(AndroidMapEnd.PanelOpened, detail);
+    }
+
+    /// <summary>
+    /// How far an input can have moved the container's content, in pixels: the most of the finger's travel along it, the
+    /// matched items' shift between the trees, and the distance its scroll events report, by their deltas, or by the
+    /// change of position from one event to the next where an event gives no delta. Null when an event gives neither, or
+    /// when no item is seen on both sides of the step, as when a scroll action jumped the content a whole page or more;
+    /// then nothing is taken as out of the input's reach.
+    /// </summary>
+    internal static int? Reach(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidScrollTarget target,
+        IReadOnlyList<AndroidAccessibilityEvent> scrolls, int? finger)
+    {
+        var reach = finger ?? 0;
+        var matched = false;
+        var compared = false;
+        if (before.App.Items is { } was && after.App.Items is { } now)
+        {
+            var moved = AndroidScrollMovement.Compare(was.Nodes, now.Nodes, target);
+            reach = Math.Max(reach, Math.Max(Math.Abs(moved.ShiftX), Math.Abs(moved.ShiftY)));
+            (matched, compared) = (moved.Matched > 0, true);
+        }
+        if (!matched && (compared || finger is null && scrolls.Count == 0))
+        {
+            // No item seen on both sides of the step: the content can have moved further than the container shows, and an
+            // event's delta, or a finger's travel, does not bound a fling or a jump; or a scroll action that Android
+            // reported no scroll for. How far it moved is not known.
+            return null;
+        }
+        var total = 0;
+        (int X, int Y)? last = null;
+        foreach (var entry in scrolls)
+        {
+            if (entry.ScrollDeltaX != -1 || entry.ScrollDeltaY != -1)
+            {
+                total += Math.Max(entry.ScrollDeltaX == -1 ? 0 : Math.Abs(entry.ScrollDeltaX), entry.ScrollDeltaY == -1 ? 0 : Math.Abs(entry.ScrollDeltaY));
+            }
+            else if (last is { } previous && (entry.ScrollX >= 0 || entry.ScrollY >= 0))
+            {
+                total += Math.Max(entry.ScrollX >= 0 && previous.X >= 0 ? Math.Abs(entry.ScrollX - previous.X) : 0,
+                    entry.ScrollY >= 0 && previous.Y >= 0 ? Math.Abs(entry.ScrollY - previous.Y) : 0);
+            }
+            else
+            {
+                return null;
+            }
+            last = (entry.ScrollX, entry.ScrollY);
+        }
+        return Math.Max(reach, total);
     }
 
     /// <summary>
@@ -2379,7 +2514,8 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     internal static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragPoints(AndroidInteractionSnapshot current,
         AndroidScrollTarget target, AndroidScrollAxis axis, bool forward,
-        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null, AndroidTouchTiming? touch = null)
+        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null, AndroidTouchTiming? touch = null,
+        ICollection<string>? held = null)
     {
         if (!current.HasScreenCoordinates || current.Frame is not { } frame || current.Display is not { } display ||
             Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is not { } box)
@@ -2396,7 +2532,7 @@ public sealed partial class AndroidInteractionExploration
         var near = (across ? box.Left : box.Top) + length / 4;
         var far = (across ? box.Left : box.Top) + length * 3 / 4;
         var (from, to) = forward ? (far, near) : (near, far);
-        return DragLine(current, box, axis, from, to, parts, touch);
+        return DragLine(current, box, axis, from, to, parts, touch, held);
     }
 
     /// <summary>
@@ -2408,7 +2544,8 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     internal static (AndroidInteractionPoint From, AndroidInteractionPoint To)? MeasuredDragPoints(AndroidInteractionSnapshot current,
         AndroidScrollTarget target, AndroidScrollAxis axis, int finger,
-        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null, AndroidTouchTiming? touch = null)
+        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null, AndroidTouchTiming? touch = null,
+        ICollection<string>? held = null)
     {
         if (!current.HasScreenCoordinates || current.Frame is not { } frame || current.Display is null || finger == 0 ||
             Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is not { } box)
@@ -2424,12 +2561,13 @@ public sealed partial class AndroidInteractionExploration
         }
         var reach = Math.Min(Math.Abs(finger), length * 3 / 4);
         var from = finger > 0 ? low + length / 8 : low + length - length / 8;
-        return DragLine(current, box, axis, from, finger > 0 ? from + reach : from - reach, parts, touch);
+        return DragLine(current, box, axis, from, finger > 0 ? from + reach : from - reach, parts, touch, held);
     }
 
     private static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragLine(AndroidInteractionSnapshot current,
         AndroidNodeBounds box, AndroidScrollAxis axis, int from, int to,
-        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts, AndroidTouchTiming? touch)
+        (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts, AndroidTouchTiming? touch,
+        ICollection<string>? held = null)
     {
         var frame = current.Frame!;
         var display = current.Display!;
@@ -2441,26 +2579,30 @@ public sealed partial class AndroidInteractionExploration
         }
         // Along the drag, the points are kept clear of the screen's edges, where Android's system gestures start, by moving
         // the whole drag inwards within the container, and shortening it only where the container leaves no room.
+        var span = (Low: across ? box.Left : box.Top, High: (across ? box.Right : box.Bottom) - 1);
         if (touch is not null)
         {
-            if (Clear(touch, frame, across, box) is not { } span)
+            if (Clear(touch, frame, across, box) is not { } clear)
             {
                 return null;
             }
+            span = clear;
             (from, to) = Inside(from, to, span);
         }
         var (near, far) = (Math.Min(from, to), Math.Max(from, to));
         var nodes = current.App.Items!.Nodes;
         var touchable = nodes.Where(node => node.VisibleToUser &&
-            (node.Clickable || node.LongClickable || node.Actions.Any(entry => entry.Id is 16 or 32))).Select(node => node.Bounds).ToArray();
+            (node.Clickable || node.LongClickable || node.Actions.Any(entry => entry.Id is 16 or 32))).ToArray();
         // Controls that respond to a touch and hold, other than the container and what holds it: a finger that starts on
         // one and is slow to pass the touch slop is a touch and hold on it.
         var holdable = nodes.Where(node => node.VisibleToUser && (node.LongClickable || node.Actions.Any(entry => entry.Id == 32)) &&
             !AndroidInteractionInventory.Contains(node.Bounds, box)).Select(node => node.Bounds).ToArray();
+        // Controls that respond to a touch, other than the container and what holds it, for keeping a drag from going down
+        // and up on one of them (see Apart).
+        var controls = touchable.Where(node => !AndroidInteractionInventory.Contains(node.Bounds, box)).ToArray();
         var occluders = current.Occluders;
         var (crossLow, crossHigh) = touch is null ? (int.MinValue, int.MaxValue) : across ? (touch.End, frame.Height - touch.End) : (touch.Side, frame.Width - touch.Side);
-        int? best = null;
-        var fewest = (int.MaxValue, int.MaxValue);
+        var places = new List<(int Place, (int Crossed, int Held) Score, int Order)>();
         foreach (var share in new[] { 3, 2, 4, 1, 5 })
         {
             var place = (across ? box.Top : box.Left) + breadth * share / 6;
@@ -2473,32 +2615,87 @@ public sealed partial class AndroidInteractionExploration
             {
                 continue;
             }
-            var crossed = touchable.Count(bounds => AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(bounds, line)) > 0 &&
-                !AndroidInteractionInventory.Contains(bounds, box));
+            var crossed = touchable.Count(node => AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(node.Bounds, line)) > 0 &&
+                !AndroidInteractionInventory.Contains(node.Bounds, box));
             var start = across ? (X: from, Y: place) : (X: place, Y: from);
-            var held = touch is not null && holdable.Any(bounds => bounds.Left <= start.X && start.X < bounds.Right &&
+            var heldAt = touch is not null && holdable.Any(bounds => bounds.Left <= start.X && start.X < bounds.Right &&
                 bounds.Top <= start.Y && start.Y < bounds.Bottom) ? 1 : 0;
-            if ((crossed, held).CompareTo(fewest) < 0)
+            places.Add((place, (crossed, heldAt), places.Count));
+        }
+        // The place across that crosses the fewest controls, then the fewest that start on one that responds to a touch and
+        // hold, the first in the order above among equals; the next is tried only where a drag there would go down and up on
+        // one control and cannot be moved off it.
+        var tried = new List<string>();
+        foreach (var (at, _, _) in places.OrderBy(entry => entry.Score).ThenBy(entry => entry.Order))
+        {
+            var (start, end) = parts is { } seen ? StartOnContent(seen, box, across, at, from, to) : (from, to);
+            if (touch is not null && Math.Abs(end - start) < touch.Shortest)
             {
-                (best, fewest) = (place, (crossed, held));
+                // Shorter than twice the touch slop, the drag could end inside it, and a finger held still there is a touch and hold.
+                return null;
             }
+            if (Apart(controls, across, at, start, end, span, parts, box, tried) is not { } placed)
+            {
+                continue;
+            }
+            if (placed != (start, end))
+            {
+                held?.Add(tried[^1]);
+            }
+            AndroidInteractionPoint Point(int along) => across ?
+                new(along, at, frame.Width, frame.Height, display.Rotation) : new(at, along, frame.Width, frame.Height, display.Rotation);
+            return (Point(placed.From), Point(placed.To));
         }
-        if (best is not { } at)
+        foreach (var note in tried.Distinct())
         {
-            return null;
+            held?.Add(note);
         }
-        if (parts is { } seen)
+        return null;
+    }
+
+    /// <summary>
+    /// The drag along the line at <paramref name="at"/>, kept from going down and up on one control that responds to a
+    /// touch (stage 3a). A finger that goes down and up on one control can be taken as a tap
+    /// on it, as where the content under it does not move with the finger, which a web page can do: such a drag opened a
+    /// dropdown's list. Unchanged when no one control holds both its start and its end. Otherwise moved whole along the
+    /// line, keeping its length and way, by the least distance that takes its start or its end off each such control, within
+    /// <paramref name="span"/> and, when <paramref name="parts"/> are known, still starting on content that moves. Null when
+    /// no such move is left; then no drag is sent there. Each drag moved or not sent is said in <paramref name="held"/>.
+    /// </summary>
+    internal static (int From, int To)? Apart(IReadOnlyList<AndroidTreeNode> controls, bool across, int at, int from, int to,
+        (int Low, int High) span, (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts,
+        AndroidNodeBounds box, ICollection<string>? held = null)
+    {
+        bool On(AndroidNodeBounds bounds, int along) => across ?
+            bounds.Left <= along && along < bounds.Right && bounds.Top <= at && at < bounds.Bottom :
+            bounds.Top <= along && along < bounds.Bottom && bounds.Left <= at && at < bounds.Right;
+        AndroidTreeNode? Holding(int start, int end) => controls.FirstOrDefault(node => On(node.Bounds, start) && On(node.Bounds, end));
+        if (Holding(from, to) is not { } first)
         {
-            (from, to) = StartOnContent(seen, box, across, at, from, to);
+            return (from, to);
         }
-        if (touch is not null && Math.Abs(to - from) < touch.Shortest)
+        var shifts = controls.Where(node => On(node.Bounds, from) && On(node.Bounds, to))
+            .SelectMany(node =>
+            {
+                var (low, high) = across ? (node.Bounds.Left, node.Bounds.Right) : (node.Bounds.Top, node.Bounds.Bottom);
+                return new[] { low - 1 - from, high - from, low - 1 - to, high - to };
+            })
+            .Distinct().OrderBy(Math.Abs).ThenBy(shift => shift);
+        foreach (var shift in shifts)
         {
-            // Shorter than twice the touch slop, the drag could end inside it, and a finger held still there is a touch and hold.
-            return null;
+            var (start, end) = (from + shift, to + shift);
+            if (Math.Min(start, end) < span.Low || Math.Max(start, end) > span.High || Holding(start, end) is not null ||
+                (parts is { } seen && StartOnContent(seen, box, across, at, start, end) != (start, end)))
+            {
+                continue;
+            }
+            held?.Add($"a slow drag was moved {Math.Abs(shift)} pixels along the container, so it did not start and end on " +
+                $"{AndroidInteractionExploration.Named(first)}");
+            return (start, end);
         }
-        AndroidInteractionPoint Point(int along) => across ?
-            new(along, at, frame.Width, frame.Height, display.Rotation) : new(at, along, frame.Width, frame.Height, display.Rotation);
-        return (Point(from), Point(to));
+        held?.Add($"no slow drag was sent where it would have started and ended on {AndroidInteractionExploration.Named(first)} " +
+            "and could not be moved off it");
+        return null;
     }
 
     /// <summary>

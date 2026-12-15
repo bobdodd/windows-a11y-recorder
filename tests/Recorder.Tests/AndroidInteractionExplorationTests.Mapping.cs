@@ -3486,6 +3486,45 @@ public sealed partial class AndroidInteractionExplorationTests
             Popup = null;
             Show();
         }
+
+        /// <summary>
+        /// The bounds of a panel open in the screen's own window, holding one option row; null for none. Inside the list it
+        /// is part of the list's content with a class naming a dialog, as a web page's dropdown in a web view is; with
+        /// <see cref="PanelOutside"/> it is beside the list, over the screen, declared dismissable.
+        /// </summary>
+        internal AndroidNodeBounds? Panel { get; private set; }
+
+        /// <summary>When true, <see cref="Panel"/> is over the screen outside the list rather than in the list's content.</summary>
+        internal bool PanelOutside { get; init; }
+
+        /// <summary>When true, the panel's node is in the tree but Android reports it as not visible to the user.</summary>
+        internal bool PanelHidden { get; init; }
+
+        /// <summary>
+        /// The bounds of a control over the list that responds to a touch, child of the screen rather than of the list, as a
+        /// web page's large button can be; null for none.
+        /// </summary>
+        internal AndroidNodeBounds? Cover { get; set; }
+
+        /// <summary>Opens a panel in the screen's own window, as a tap on a dropdown does.</summary>
+        internal void OpenPanel(AndroidNodeBounds bounds)
+        {
+            Panel = bounds;
+            Show();
+        }
+
+        /// <summary>Closes the panel in the screen's own window, as a tap outside it or Back does.</summary>
+        internal void ClosePanel()
+        {
+            Panel = null;
+            Show();
+        }
+
+        /// <summary>The class of each item; null for Android's default.</summary>
+        internal Func<int, string?>? Classes { get; init; }
+
+        /// <summary>Called each time the recorder waits for motion to settle.</summary>
+        internal Action<ScrollingList>? Settled { get; init; }
         private int _items;
         private readonly int _labels;
         private long _tree = 2;
@@ -3709,6 +3748,7 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>The recorder waited for motion to settle.</summary>
         internal void Settle()
         {
+            Settled?.Invoke(this);
             if (_pull != 0 && Releases && ++_settles >= 2)
             {
                 _pull = 0;
@@ -3761,6 +3801,9 @@ public sealed partial class AndroidInteractionExplorationTests
 
         /// <summary>Called before each action or drag with how many have been sent.</summary>
         internal Action<ScrollingList, int>? Before { get; init; }
+
+        /// <summary>Called before each scroll action, after <see cref="Before"/>, with how many actions have been sent.</summary>
+        internal Action<ScrollingList, int>? BeforeAction { get; init; }
 
         /// <summary>
         /// How many items load each time the loading row at the end has been shown, as a feed does; 0 for a list that
@@ -3840,6 +3883,7 @@ public sealed partial class AndroidInteractionExplorationTests
             CancellationToken token)
         {
             Before?.Invoke(this, Actions + Drags.Count);
+            BeforeAction?.Invoke(this, Actions);
             token.ThrowIfCancellationRequested();
             Actions++;
             _scrolling = true;
@@ -4009,6 +4053,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 nodes.Add(Node(nodes.Count, box) with
                 {
                     Parent = 1, Text = Words ? $"Item {label + 1}" : null, Clickable = Button is null, ViewId = Kinds?.Invoke(item),
+                    ClassName = Classes?.Invoke(item),
                     CollectionItemInfo = ItemPositions ? new(PositionsOnScreen ? item - first : item, 1, 0, 1, false, null, null) : null,
                     Focusable = onItem, Focused = !TalkBack && onItem, AccessibilityFocused = TalkBack && onItem
                 });
@@ -4044,6 +4089,22 @@ public sealed partial class AndroidInteractionExplorationTests
                 nodes = nodes.Select(node => node with { Index = Swap(node.Index), Parent = node.Parent is { } up ? Swap(up) : null })
                     .OrderBy(node => node.Index).ToList();
                 FocusedNode = FocusedNode is { } focused ? nodes.First(node => node.Bounds == focused.Bounds && node.Text == focused.Text) : null;
+            }
+            if (Panel is { } panel)
+            {
+                nodes.Add(Node(nodes.Count, panel) with
+                {
+                    Parent = PanelOutside ? 0 : 1, ClassName = PanelOutside ? "android.widget.FrameLayout" : "android.app.AlertDialog",
+                    Dismissable = PanelOutside, VisibleToUser = !PanelHidden
+                });
+                nodes.Add(Node(nodes.Count, new(panel.Left, panel.Top, panel.Right, panel.Top + 40)) with
+                {
+                    Parent = nodes.Count - 1, Text = "Option", Clickable = true
+                });
+            }
+            if (Cover is { } cover)
+            {
+                nodes.Add(Node(nodes.Count, cover) with { Parent = 0, Text = "Choose", Clickable = true, ClassName = "android.widget.Button" });
             }
             if (Popup is { } popup)
             {

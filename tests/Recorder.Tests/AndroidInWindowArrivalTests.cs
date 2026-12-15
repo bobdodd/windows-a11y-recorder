@@ -701,6 +701,88 @@ public sealed class AndroidInWindowArrivalTests
         Assert.Equal(AndroidScreenProgress.NotInvestigated, other.Progress);
     }
 
+    // Stage 3a, slice 2: a panel a mapping step opened, told from content the step scrolled into a list from 100 to 700.
+    private static readonly AndroidNodeBounds ListArea = new(0, 100, 360, 700);
+
+    private static AndroidTreeNode[] Listed(params AndroidTreeNode[] added) =>
+        [Root(), Column(), Node(7, 1, "android.widget.ListView") with { Bounds = ListArea, Scrollable = true }, .. added];
+
+    private static (AndroidNodeBounds Panel, AndroidTreeNode Key, IReadOnlyList<string> Signals)? Opens(AndroidScrollAxis? axis,
+        bool dimmed, params AndroidTreeNode[] added)
+    {
+        var before = Snapshot(Listed(), Plain(200));
+        var after = Snapshot(Listed(added), dimmed ? Dimmed(200, 0.4) : Plain(200));
+        return AndroidInWindow.Opened(before, after, AndroidScrollContainers.TargetOf(after.App.Items!.Nodes, 7), 50, null, axis);
+    }
+
+    private static AndroidTreeNode Added(int parent, string className, AndroidNodeBounds bounds) =>
+        Node(20, parent, className) with { Bounds = bounds };
+
+    [Theory]
+    [InlineData(100, 110, 260, 690, "across", true)]
+    [InlineData(100, 110, 260, 690, "down", false)]
+    [InlineData(40, 110, 320, 300, "down", false)]
+    [InlineData(40, 200, 320, 690, "down", false)]
+    [InlineData(40, 200, 400, 300, "down", false)]
+    [InlineData(40, 200, 320, 300, "down", true)]
+    [InlineData(60, 200, 300, 300, "unknown", true)]
+    [InlineData(10, 200, 320, 300, "unknown", false)]
+    public void ANewDialogInAListIsAPanelOnlyFurtherFromTheListsEdgesThanTheStepMovedItTheWayItScrolls(int left, int top, int right,
+        int bottom, string way, bool panel)
+    {
+        AndroidScrollAxis? axis = way switch { "across" => AndroidScrollAxis.Horizontal, "down" => AndroidScrollAxis.Vertical, _ => null };
+        var opened = Opens(axis, false, Added(7, "android.app.AlertDialog", new(left, top, right, bottom)));
+
+        Assert.Equal(panel, opened is not null);
+        if (opened is { } found)
+        {
+            Assert.Equal(new AndroidNodeBounds(left, top, right, bottom), found.Panel);
+            Assert.Contains(found.Signals, signal => signal.Contains("names a dialog", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void ANewNodeInAListWhoseClassNamesNoDialogOrThatIsNotVisibleIsNotAPanel()
+    {
+        Assert.Null(Opens(AndroidScrollAxis.Vertical, false, Added(7, "android.widget.FrameLayout", new(40, 200, 320, 300))));
+        Assert.Null(Opens(AndroidScrollAxis.Vertical, false, Added(7, "android.app.AlertDialog", new(40, 200, 320, 300)) with { VisibleToUser = false }));
+    }
+
+    [Theory]
+    [InlineData(7, 110, false)]
+    [InlineData(7, 200, true)]
+    [InlineData(1, 110, true)]
+    public void ADismissablePanelIsAPanelOutsideTheListOrDeepInIt(int parent, int top, bool panel)
+    {
+        var opened = Opens(AndroidScrollAxis.Vertical, false,
+            Added(parent, "android.widget.FrameLayout", new(40, top, 320, top + 100)) with { Dismissable = true });
+
+        Assert.Equal(panel, opened is not null);
+        if (opened is { } found && parent == 7)
+        {
+            Assert.Contains(found.Signals, signal => signal.Contains("more than 50 pixels from its edges", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(7, false)]
+    [InlineData(1, true)]
+    public void AnAreaFoundByTheDarkerPictureIsAPanelWhenItsNewNodesAreOutsideTheList(int parent, bool panel)
+    {
+        // No node declares the panel: it is found by the new nodes' area and the picture outside it going darker.
+        var opened = Opens(AndroidScrollAxis.Vertical, true,
+            Added(parent, "android.widget.TextView", new(Card.Left, Card.Top, Card.Right, 380)) with { Text = "First" },
+            Node(21, parent, "android.widget.TextView") with { Bounds = new(Card.Left, 380, Card.Right, Card.Bottom), Text = "Second" });
+
+        Assert.Equal(panel, opened is not null);
+        if (opened is { } found)
+        {
+            Assert.Equal(Card, found.Panel);
+            // The largest new node in it is the one it is known again by.
+            Assert.Equal(380, found.Key.Bounds.Top);
+        }
+    }
+
     private static readonly AndroidNodeBounds BranchBounds = new(0, 0, 310, 800);
 
     /// <summary>A holder with a full-window list drawn first and a menu button drawn over it.</summary>

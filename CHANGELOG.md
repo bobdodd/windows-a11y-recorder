@@ -8,6 +8,20 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: drags kept off one control, and panels mapping opened
+
+- A setup drag that would go down and up on one control, such as a
+  dropdown on a web page, is moved along the list off it, keeping its
+  length, so the page does not take it for a tap. Where it cannot be
+  moved, no drag is sent there and a scroll action is used. The map
+  says each drag that was moved.
+- Mapping now stops when a step opens a panel in the app's own window,
+  such as a dropdown's list or a menu, including one that opens a
+  moment after the step was read. The explorer closes the panel with
+  a tap outside it, or Back off the app's first screen, checks the
+  screen and its controls' values are as before, and finishes the
+  screen partly.
+
 ### Exploration: controls that hold a value and setup windows
 
 - Mapping a screen by scrolling no longer takes a control that holds a

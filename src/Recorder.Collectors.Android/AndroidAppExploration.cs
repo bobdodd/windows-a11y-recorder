@@ -75,7 +75,8 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
     public AndroidScreenMap? Map { get; init; }
 
     /// <summary>True when mapping ended the visit before any testing input: the phone left the screen, was touched, or the run was stopped.</summary>
-    public bool MappingStopped => Map?.End is AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually;
+    public bool MappingStopped => Map?.End is AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PanelOpened or
+        AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually;
 
     /// <summary>
     /// The mapped segments past the first, each read by the model on mapping's picture and tested once the list was
@@ -426,12 +427,13 @@ public sealed partial class AndroidInteractionExploration
             {
                 map = map with { Earlier = earlierMaps };
             }
-            if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed } &&
+            if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PanelOpened } &&
                 await UndoSetupWindowAsync(graph, screen, premapped, map, modes, package: premapped.PackageName, touched ?? (() => { }), token)
                     .ConfigureAwait(false) is { } undo)
             {
                 map = map with { Undo = undo };
-                marker($"Recorder app exploration {tag}: a window mapping opened on {screen.Name} was closed; this input is setup, not test evidence.");
+                marker($"Recorder app exploration {tag}: {(map.End == AndroidMapEnd.PanelOpened ? "a panel" : "a window")} mapping opened on " +
+                    $"{screen.Name} was closed; this input is setup, not test evidence.");
             }
             if (map is not null)
             {
@@ -439,11 +441,12 @@ public sealed partial class AndroidInteractionExploration
                 marker($"Recorder app exploration {tag}: mapped {screen.Name}, {map.Segments.Count} segments, {map.Steps.Count} inputs; " +
                     $"ended: {map.End}.");
             }
-            if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually })
+            if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PanelOpened or AndroidMapEnd.PhysicalInput or
+                AndroidMapEnd.StoppedManually })
             {
                 graph.Finish(screen, partly: true, note: map.End == AndroidMapEnd.StoppedManually ?
                     "exploration was stopped manually while the screen was being mapped" : map.Undo is not null ?
-                    "mapping it stopped early, and a window the mapping opened was closed; see its section" :
+                    $"mapping it stopped early, and {(map.End == AndroidMapEnd.PanelOpened ? "a panel" : "a window")} the mapping opened was closed; see its section" :
                     "mapping it stopped early; see its section");
                 return new(screen, new AndroidScreenDiscovery(null, null, map.Summary)) { Map = map, InputUnavailable = map.Summary };
             }
@@ -656,23 +659,37 @@ public sealed partial class AndroidInteractionExploration
     // What the tester is told first when a window mapping opened could not be closed, or null; cleared once said.
     private string? _setupWindow;
 
+    /// <summary>Why the window or panel a mapping opened could not be closed, kept until the explorer next asks for help.</summary>
+    internal string? SetupWindowProblem => _setupWindow;
+
     /// <summary>
     /// After mapping stopped because another window of the app came to the front, as a selector's list opens on a long
-    /// press: closes that window and checks the screen is back with every control's value as before mapping. Off home it
-    /// sends Back. On home Back could leave the app, so it taps outside the window, on a point clear of every control
-    /// of the screen behind as read before mapping, with TalkBack off. Returns the undo in words, or null when no window
-    /// of the app was opened or it could not be undone; then the tester is told why before being asked for help.
+    /// press, or because a step opened a panel inside the app's window, as a web page's dropdown opens on a tap: closes
+    /// that window or panel and checks the screen is back with every control's value as before mapping. For another window
+    /// off home it sends Back. On home Back could leave the app, so it taps outside the window, on a point clear of every
+    /// control of the screen behind as read before mapping, with TalkBack off. A panel in the app's window is closed by
+    /// such a tap first, as Back could also take a web page or the app back a page; off home Back follows when the tap
+    /// did not close it. Returns the undo in words, or null when nothing of the app was opened or it could not be undone;
+    /// then the tester is told why before being asked for help.
     /// </summary>
     internal async Task<string?> UndoSetupWindowAsync(AndroidNavigationGraph graph, AndroidScreenNode screen, AndroidInteractionSnapshot before,
         AndroidScreenMap map, IAndroidInvestigationModes? modes, string package, Action touched, CancellationToken token)
     {
         var opened = Capture();
-        if (opened is null || opened.PackageName != package || opened.App.Window.Id == before.App.Window.Id)
+        if (opened is null || opened.PackageName != package)
+        {
+            return null;
+        }
+        var panel = map is { End: AndroidMapEnd.PanelOpened, OpenedPanel: { } shown } && opened.App.Window.Id == before.App.Window.Id ? shown :
+            ((AndroidNodeBounds Bounds, AndroidNodeBounds KeyBounds, string? KeyClass)?)null;
+        if (panel is null && opened.App.Window.Id == before.App.Window.Id || panel is { } open && !Open(opened, open))
         {
             return null;
         }
         var window = opened.App.Window;
-        var name = $"a window{(window.Title is { Length: > 0 } title ? $" titled \"{title}\"" : "")} at {Box(window.Bounds)}";
+        var area = panel?.Bounds ?? window.Bounds;
+        var name = panel is { } found ? $"a panel in the app's window at {Box(found.Bounds)}" :
+            $"a window{(window.Title is { Length: > 0 } title ? $" titled \"{title}\"" : "")} at {Box(window.Bounds)}";
         var input = map.Steps.Count == 0 ? "mapping began" :
             $"step {map.Steps.Count} of the mapping ({map.Steps[^1].Purpose}, by {map.Steps[^1].Method})";
         string? Fail(string why)
@@ -680,14 +697,17 @@ public sealed partial class AndroidInteractionExploration
             _setupWindow = $"Mapping {screen.Name} opened {name} after {input}, and the recorder could not close it: {why}.";
             return null;
         }
+        // Whether what was opened is still in front: the window, or the panel in the app's window.
+        bool Front(AndroidInteractionSnapshot? now) => now is not null && now.App.Window.Id == window.Id && (panel is not { } kept || Open(now, kept));
         if (modes is null)
         {
             return Fail("input controls were unavailable");
         }
+        var home = ReferenceEquals(screen, graph.Home);
         string how;
-        if (!ReferenceEquals(screen, graph.Home))
+        if (panel is null && !home)
         {
-            if (Capture() is not { } front || front.App.Window.Id != window.Id)
+            if (!Front(Capture()))
             {
                 return Fail("the window was no longer in front when Back was about to be sent");
             }
@@ -701,9 +721,11 @@ public sealed partial class AndroidInteractionExploration
         }
         else
         {
-            if (AndroidInWindow.OutsidePoint(before, window.Bounds, everyControl: true) is not { } box)
+            var what = panel is null ? "window" : "panel";
+            if (AndroidInWindow.OutsidePoint(before, area, everyControl: true) is not { } box)
             {
-                return Fail("no point outside it was clear of every control on the screen behind, and Back could leave the app from home");
+                return Fail(panel is null ? "no point outside it was clear of every control on the screen behind, and Back could leave the app from home" :
+                    "no point outside it was clear of every control on the screen behind");
             }
             if (!TryPoint(before, box, out var point))
             {
@@ -715,11 +737,11 @@ public sealed partial class AndroidInteractionExploration
                 return Fail($"TalkBack could not be turned off for a tap outside it: {off}");
             }
             await _modeSettle(token).ConfigureAwait(false);
-            if (Capture() is not { } fresh || fresh.App.Window.Id != window.Id)
+            if (Capture() is not { } fresh || !Front(fresh))
             {
-                return Fail("the window was no longer in front when the tap outside it was about to be sent");
+                return Fail($"the {what} was no longer in front when the tap outside it was about to be sent");
             }
-            _lastAction = $"the tap outside a window mapping opened on {screen.Name}";
+            _lastAction = $"the tap outside a {what} mapping opened on {screen.Name}";
             var reply = await SendAsync(fresh, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
             if (reply.Status != "dispatched" || reply.Started <= 0)
             {
@@ -729,6 +751,22 @@ public sealed partial class AndroidInteractionExploration
         }
         await _settle(token).ConfigureAwait(false);
         var after = await SettledAsync(token).ConfigureAwait(false);
+        if (panel is not null && !home && Front(after) && Capture() is { } still && Front(still))
+        {
+            // The tap left the panel open; off home Back closes it as a person would.
+            _lastAction = $"Back to close a panel mapping opened on {screen.Name}";
+            if (await modes.BackAsync(token).ConfigureAwait(false) is { } problem)
+            {
+                return Fail($"{how}, but the panel stayed open, and Back could not be sent: {problem}");
+            }
+            how += ", and, with the panel still open, Back was sent";
+            await _settle(token).ConfigureAwait(false);
+            after = await SettledAsync(token).ConfigureAwait(false);
+        }
+        if (panel is not null && Front(after))
+        {
+            return Fail($"{how}, but the panel was still open afterwards (observation from the tree)");
+        }
         if (after is null || graph.Find(Sign(after, package)) is not { } at || !ReferenceEquals(at, screen))
         {
             return Fail($"{how}, but the phone was not back on {screen.Name} afterwards (observation from the tree)");
@@ -741,6 +779,10 @@ public sealed partial class AndroidInteractionExploration
         return $"Mapping opened {name} after {input}. {how[..1].ToUpperInvariant()}{how[1..]}, and the phone was back on {screen.Name} " +
             "with every control's value as before mapping (observation from the trees).";
     }
+
+    /// <summary>Whether the panel is still open: a visible node of the app with the area and class of the node it is known by.</summary>
+    private static bool Open(AndroidInteractionSnapshot snapshot, (AndroidNodeBounds Bounds, AndroidNodeBounds KeyBounds, string? KeyClass) panel) =>
+        (snapshot.App.Items?.Nodes ?? []).Any(node => node.VisibleToUser && node.Bounds == panel.KeyBounds && node.ClassName == panel.KeyClass);
 
     /// <summary>
     /// The controls whose value differs between two trees of one screen, in words: each node that holds a value (checkable,
