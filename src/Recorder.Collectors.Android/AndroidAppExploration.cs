@@ -321,6 +321,15 @@ public sealed partial class AndroidInteractionExploration
         {
             status = "The phone evidence or command connection was interrupted. No further input was requested.";
         }
+        catch (Exception ex)
+        {
+            // Any other error ends the run, as the others do, and what was found until then is still reported. The recording
+            // says what the error was and where in the recorder it was raised.
+            marker($"Recorder app exploration {tag}: stopped by an error in the recorder: {FailureWords(ex)}");
+            status = $"The exploration stopped at an error in the recorder ({ex.GetType().Name}). No further input was requested. " +
+                "This report covers the screens tested until then. The results of the screen being tested when it happened are not in it, " +
+                "though its input is in the recording, and the navigation section lists it with the screens not yet investigated.";
+        }
         finally
         {
             // A stop asked for by the tester is said as such whichever step it ended, including a request to the tester
@@ -347,7 +356,25 @@ public sealed partial class AndroidInteractionExploration
                 Volatile.Write(ref _exploring, 0);
             }
         }
-        return new(status, graph, order.Select(node => Credited(visits[node])).ToArray(), restoration);
+        // A screen whose testing an error ended before its visit was kept is left to the navigation section.
+        return new(status, graph, order.Where(visits.ContainsKey).Select(node => Credited(visits[node])).ToArray(), restoration);
+    }
+
+    /// <summary>
+    /// An error in words for the recording: its type, its message, and where in the recorder it was raised, as the names
+    /// of up to four of the recorder's own methods, from the innermost out, so a run that an error ended can be told apart from one that finished.
+    /// </summary>
+    public static string FailureWords(Exception error)
+    {
+        var frames = (error.StackTrace ?? "").Split('\n')
+            .Select(line => line.Trim())
+            .Where(line => line.StartsWith("at Recorder.", StringComparison.Ordinal))
+            .Select(line => line[3..] is var frame && frame.IndexOf('(') is var at and > 0 ? frame[..at] : frame)
+            .Distinct()
+            .Take(4)
+            .ToArray();
+        var message = string.Join(" ", error.Message.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)).Trim().TrimEnd('.');
+        return $"{error.GetType().FullName}: {message}" + (frames.Length == 0 ? "." : $", raised in {string.Join(", called from ", frames)}.");
     }
 
     /// <summary>

@@ -5960,6 +5960,114 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 6, a return that meets a layout change, and errors that end a run (2026-12-15)
+
+Built after the phone run at slice 5, which ended after about half an
+hour with the message that the app exploration report could not be
+completed, so no report was made. It holds fixes for three old issues;
+none was caused by slice 5. In the recorder only. No phone run has
+checked this slice.
+
+**What the recording showed.**
+
+- **Old, since the placement rule for a list scrolled part way (cause
+  checked from the trees, markers and code; the error's type is an
+  inference).** Testing of a screen ended when its bottom sheet slid up
+  to fill the screen. The explorer took the phone as another screen
+  already found, with its list scrolled part way, and scrolled that
+  list back to its start before testing. The first step back slid the
+  whole sheet down most of the screen's height. Android sent content
+  change events for it but no scroll event (observed in the events).
+  A step that moves items with no scroll event is taken as a change of
+  layout, not a scroll, and ends the step with an error that only
+  mapping handled. The return to the start before a visit did not
+  handle it, nor did the exploration, so the error ended the run. The
+  error's type was not recorded, so that it was this one is an
+  inference: it fits the timing, the trees and the code, and no other
+  path fits.
+- **Old (checked in the code).** Any error the exploration does not
+  expect ended the whole run in the window that shows the report. What
+  had been found and tested until then was not reported.
+- **Old (checked in the code).** The error's type went only to the
+  program's trace, which is not kept, and not to the recording.
+
+**Fix A, a return to the start ends at a step that was not a scroll**
+(`AndroidInteractionExploration.ToStartAsync`, `ListToStartAsync`).
+
+- The return to a list's start before a later visit ends at a step
+  taken as a change of layout, as mapping's does. The step is kept,
+  with its words saying why it was not taken as a scroll, and the screen
+  is read again once the phone has settled, for the caller's own
+  checks.
+- The return of a list to where testing began, during testing and
+  after testing stopped, ends there too. Its report line says the
+  return stopped at that step, which was taken as a change of layout,
+  and testing goes on as for any return that did not get back.
+- A segment's placement uses the same return. Its steps' words already
+  say the step was taken as a change of layout, so nothing was added to
+  its report line.
+
+**Fix B, an unexpected error ends the run with its report**
+(`AndroidInteractionExploration.ExploreAppAsync`).
+
+- Any error the exploration does not handle itself now ends the run as
+  the expected stops do. The report is still made, with every screen
+  tested until then. Its status says the exploration stopped at an
+  error in the recorder, names the error's type, and says that no
+  further input was requested.
+- The results of the screen or slide being tested when the error came
+  are not in the report, since its testing did not end. Its input is in
+  the recording, and the navigation section lists it with the screens
+  not yet investigated.
+- Errors the window meets in making the report itself still show that
+  the report could not be completed.
+
+**Fix C, the error is named in the recording**
+(`AndroidInteractionExploration.FailureWords`).
+
+- An error that ends an exploration, or that stops its report being
+  made, is written in the recording as a marker: its type, its message
+  on one line, and the names of up to four of the recorder's own
+  methods it was raised in, from the innermost out, without file paths
+  or parameters.
+
+**Tests.** In `AndroidInteractionExplorationTests.Errors.cs`: a return
+to the start before a visit ends at a step that was not a scroll, with
+no error, and returns the screen as read once a sheet still moving has
+settled; a return to where testing began, during testing and after a
+long click stopped testing, ends at such a step and says so in its
+report line; an error in model discovery of the second screen ends the
+exploration with a report of the first screen, the second listed as not
+yet investigated, the error named in a marker, and the end marker still
+written; an error while a slide is tested leaves that slide out of the
+report and the report is still made; and an error is put in words with
+its type, its message on one line and the recorder's own methods.
+
+**Mutation testing.** Each mutant was run against the tests for this
+slice.
+
+- Fix A: 7 of 8 mutants were killed, for the return before a visit
+  ending at the step, its wait for the phone to settle, the screen read
+  again after it, the return of a list to where testing began ending at
+  the step, its words, and each of the two report lines that say why.
+  One made no difference, so it was removed: taking the list's place
+  from the step, which the return finds again from the screen read
+  after it.
+- Fix B: all 3 mutants were killed, for the run ending with its report,
+  the marker naming the error, and leaving out a slide whose testing
+  did not end.
+- Fix C: all 7 mutants were killed, for naming only the recorder's own
+  methods, leaving out parameters, naming a method that called itself
+  once, the limit of four, the message on one line, its full stop, and
+  an error with no methods to name. Three of them first made no
+  difference, so the test was made to raise an error from a library
+  method and from a method that calls itself, and a mutant first
+  written wrongly was written again.
+
+The full test suite passed apart from tests that need PostgreSQL,
+Chromium or Windows processes, which this build environment lacks;
+none of them is an Android test.
+
 ### As built: slice 5, drags kept off cards, status bar windows, bare buttons and lost route controls (2026-12-15)
 
 Built after the phone run at slice 4, which ended early with most

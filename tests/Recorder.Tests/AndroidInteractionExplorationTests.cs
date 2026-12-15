@@ -3793,6 +3793,9 @@ public sealed partial class AndroidInteractionExplorationTests
                 ClassName = "android.widget.Button"
             }, button.Opens)).ToArray());
 
+        /// <summary>When it gives an error for the screen in front, model discovery of that screen throws it, as a recorder fault.</summary>
+        public Func<string, Exception?>? Fails { get; set; }
+
         /// <summary>Called before each screen is shown, with the screen in front and the one about to be shown.</summary>
         public Action<string, string>? Showing { get; set; }
 
@@ -3847,7 +3850,8 @@ public sealed partial class AndroidInteractionExplorationTests
         }
 
         public Task<AndroidAppExplorationReport> ExploreAsync(AndroidInteractionExploration service, CancellationToken token) =>
-            service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(Discover(snapshot)),
+            service.ExploreAppAsync(service.Capture(), (snapshot, _) => Fails?.Invoke(Current) is { } error ? throw error :
+                    Task.FromResult(Discover(snapshot)),
                 (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
                 (message, _) =>
                 {

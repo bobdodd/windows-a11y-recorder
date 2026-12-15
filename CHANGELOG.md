@@ -8,6 +8,19 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: layout changes on the way back, errors that end a run
+
+- A return of a list to its start, before a later visit or to where
+  testing began, now ends at a step that moved the content without a
+  scroll, as a bottom sheet sliding down, and says why. Such a step
+  ended the whole exploration before.
+- An error the exploration does not expect now ends the run with its
+  report, covering every screen tested until then, and a status naming
+  the error. Before, no report was made.
+- The error that ends an exploration, or that stops its report being
+  made, is now named in the recording, with the recorder's methods it
+  was raised in.
+
 ### Exploration: drags kept off cards, status bar windows, bare buttons, lost route controls
 
 - A setup drag moved off a control no longer starts on a card, bar or

@@ -4382,7 +4382,7 @@ public sealed partial class AndroidInteractionExploration
     /// match what is in view (stage 3, step 6).
     /// </summary>
     private Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned, string? Held,
-        IReadOnlyList<AndroidMapStep> Steps)> ListHomeAsync(AndroidInteractionSnapshot current, InvestigationViewport viewport,
+        string? Layout, IReadOnlyList<AndroidMapStep> Steps)> ListHomeAsync(AndroidInteractionSnapshot current, InvestigationViewport viewport,
         AndroidTestedList list, CancellationToken token) => list.Segment is { } segment ?
         ListToStartAsync(current, viewport.Start, list.Target, list.Axis, token, viewport.Start, AndroidSegmentRuns.Place(segment),
             words => AndroidSegmentRuns.Way(list.SegmentWords, segment, words)) :
@@ -4431,7 +4431,7 @@ public sealed partial class AndroidInteractionExploration
                     (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
                         $"way turned (observation from Android's item positions{(list.Segment is null ? "" : " or, without them, the words in view")})" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
-                    Held(back.Held) + $". The exploration looks for the screen from where the list was left.{StepsSent(back.Steps)}";
+                    Held(back.Held) + Layout(back.Layout) + $". The exploration looks for the screen from where the list was left.{StepsSent(back.Steps)}";
         }
         catch (MapStop stop)
         {
@@ -4466,6 +4466,9 @@ public sealed partial class AndroidInteractionExploration
         $"the slow drag that moves the list by the distance left could not be used ({AndroidScreenMap.Answered(held).TrimEnd('.')}) " +
         "(observation from the tree and the phone app's answer)";
 
+    /// <summary>Why the return stopped at a step taken as a change of layout, not a scroll, when it did.</summary>
+    private static string Layout(string? layout) => layout is null ? "" : $"; {layout}";
+
     /// <summary>
     /// Before the next pass, touch or the end of testing: when input scrolled the mapped list, scrolls it back to the
     /// start, as mapping does, and checks the screen again. Testing stops when it cannot be brought back, because input
@@ -4491,7 +4494,7 @@ public sealed partial class AndroidInteractionExploration
         try
         {
             (AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned, string? Held,
-                IReadOnlyList<AndroidMapStep> Steps) back;
+                string? Layout, IReadOnlyList<AndroidMapStep> Steps) back;
             try
             {
                 back = await ListHomeAsync(phase, viewport, list, token).ConfigureAwait(false);
@@ -4521,7 +4524,7 @@ public sealed partial class AndroidInteractionExploration
                     (back.Turned ? "; the steps went past where testing began, as each step moves the list a whole step, so the " +
                         $"way turned (observation from Android's item positions{(list.Segment is null ? "" : " or, without them, the words in view")})" : "") +
                     (back.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") + Held(back.Held) +
-                    $", so the recorder could not return to {viewport.Home}. Remaining input was not sent.{StepsSent(back.Steps)}", false, false,
+                    Layout(back.Layout) + $", so the recorder could not return to {viewport.Home}. Remaining input was not sent.{StepsSent(back.Steps)}", false, false,
                     phase.Cursor);
             }
             viewport.BackAtStart(next, back.Inputs, verified);

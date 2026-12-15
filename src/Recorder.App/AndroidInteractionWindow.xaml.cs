@@ -160,6 +160,8 @@ public partial class AndroidInteractionWindow : Window
             catch (Exception ex)
             {
                 Trace.TraceWarning("Android app exploration stopped: {0}", ex.GetType().Name);
+                // The recording says what the error was, so a report that could not be made can be diagnosed from it.
+                marker($"Recorder app exploration report: could not be completed: {AndroidInteractionExploration.FailureWords(ex)}");
                 if (!_isClosed)
                 {
                     ShowStatus("The app exploration report could not be completed.");

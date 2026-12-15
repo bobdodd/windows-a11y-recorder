@@ -3597,7 +3597,7 @@ public sealed partial class AndroidInteractionExplorationTests
         internal Func<int, string?>? Classes { get; init; }
 
         /// <summary>Called each time the recorder waits for motion to settle.</summary>
-        internal Action<ScrollingList>? Settled { get; init; }
+        internal Action<ScrollingList>? Settled { get; set; }
         private int _items;
         private readonly int _labels;
         private long _tree = 2;
@@ -3784,7 +3784,7 @@ public sealed partial class AndroidInteractionExplorationTests
         /// When set, once this many scroll actions or drags, either way, have moved the list, each later one sends a content change
         /// event from the list and no scroll event, as a list moved by its layout does.
         /// </summary>
-        internal int? LayoutAfter { get; init; }
+        internal int? LayoutAfter { get; set; }
 
         /// <summary>When false, a drag is sent but does not move the list, as in a list that takes no drags; actions still do.</summary>
         internal bool Draggable { get; set; } = true;

@@ -1189,6 +1189,13 @@ public sealed partial class AndroidInteractionExploration
             // The investigation's own checks then find where the phone is.
             return (Capture() ?? current, steps);
         }
+        catch (LayoutStop layout)
+        {
+            // Not a scroll: the step moved the content some other way, as a sheet that slides. The return ends there, as
+            // mapping's does, the step says why in its words, and the caller's own checks find where the phone is.
+            await _motionSettle(token).ConfigureAwait(false);
+            return (Capture() ?? layout.Current, steps);
+        }
     }
 
     /// <summary>
@@ -1204,11 +1211,12 @@ public sealed partial class AndroidInteractionExploration
     /// where they do not tell. Each check is against
     /// <paramref name="start"/>, the screen as testing began: the same window, and no physical input since. Returns the
     /// screen as it was left, settled, whether it is back at the start, how many inputs were sent, whether the way
-    /// turned, and the steps, with where each drag began and ended. The steps so far are also kept in
+    /// turned, why the return stopped at a step taken as a change of layout, not a scroll, as a sheet that slides, in
+    /// words, and the steps, with where each drag began and ended. The steps so far are also kept in
     /// <see cref="_listReturnSteps"/>, for a return that a stop ends part way.
     /// </summary>
     internal async Task<(AndroidInteractionSnapshot Current, bool AtStart, int Inputs, string? WrongWay, string? RanOn, bool Turned,
-        string? Held, IReadOnlyList<AndroidMapStep> Steps)> ListToStartAsync(AndroidInteractionSnapshot current, AndroidInteractionSnapshot start, AndroidScrollTarget target,
+        string? Held, string? Layout, IReadOnlyList<AndroidMapStep> Steps)> ListToStartAsync(AndroidInteractionSnapshot current, AndroidInteractionSnapshot start, AndroidScrollTarget target,
         AndroidScrollAxis axis, CancellationToken token, AndroidInteractionSnapshot? destination = null, string? place = null,
         Func<HashSet<(string?, string?, string?, string?)>, bool?>? wayByWords = null)
     {
@@ -1238,74 +1246,84 @@ public sealed partial class AndroidInteractionExploration
         // What the drags teach is kept for the whole return. Testing's input goes to places planned from the start of
         // testing, so the approach does not stop with the items merely as close as the drags bring them.
         var learning = new DragLearning(stopNear: false, intoEdge: startAtEdge);
-        while (!Back(startNodes, startPicture, current, located, axis, startAtEdge))
+        string? layoutWords = null;
+        try
         {
-            if (Remaining(startNodes, current, located, axis) is { } remaining)
+            while (!Back(startNodes, startPicture, current, located, axis, startAtEdge))
             {
-                // The start's items are in view: the rest of the way is a measured drag, as a whole step would go past.
-                if (_drag is not null && _dragsOff is null)
+                if (Remaining(startNodes, current, located, axis) is { } remaining)
                 {
-                    string? notSent;
-                    (current, located, notSent, _) = await ApproachAsync(current, located, axis, startNodes, startPicture, steps,
-                        $"to {to}", start, learning, token).ConfigureAwait(false);
-                    if (notSent is null)
+                    // The start's items are in view: the rest of the way is a measured drag, as a whole step would go past.
+                    if (_drag is not null && _dragsOff is null)
                     {
+                        string? notSent;
+                        (current, located, notSent, _) = await ApproachAsync(current, located, axis, startNodes, startPicture, steps,
+                            $"to {to}", start, learning, token).ConfigureAwait(false);
+                        if (notSent is null)
+                        {
+                            break;
+                        }
+                    }
+                    // Without drags, a whole step is sent only towards a place at the list's own start or end, where the edge
+                    // stops it; anywhere else it would go past, so the return stops and says why.
+                    if (!(startAtEdge != 0 && Math.Sign(remaining) == startAtEdge))
+                    {
+                        held = _dragsOff ?? "no-drag";
                         break;
                     }
                 }
-                // Without drags, a whole step is sent only towards a place at the list's own start or end, where the edge
-                // stops it; anywhere else it would go past, so the return stops and says why.
-                if (!(startAtEdge != 0 && Math.Sign(remaining) == startAtEdge))
+                else if (await NearDragAsync(current, located, axis, startShown, steps, $"to {to}", start, token)
+                    .ConfigureAwait(false) is { } near)
                 {
-                    held = _dragsOff ?? "no-drag";
+                    (current, located) = (near.Current, near.Target);
+                    if (!near.Moved)
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                // Without Android's item positions, the way is from the mapped segment whose words best match what is in view,
+                // where that is known, and otherwise back to a start and forward to a mapped segment further on.
+                var forward = startAt is { } at && FirstInView(located, null) is { } inView ? inView < at :
+                    wayByWords?.Invoke(AndroidScrollMovement.Words(current.App.Items!.Nodes, located)) ?? destination is not null;
+                if (way is { } before && before != forward)
+                {
+                    turned = true;
                     break;
                 }
-            }
-            else if (await NearDragAsync(current, located, axis, startShown, steps, $"to {to}", start, token)
-                .ConfigureAwait(false) is { } near)
-            {
-                (current, located) = (near.Current, near.Target);
-                if (!near.Moved)
+                way = forward;
+                var step = await StepAsync(current, located, axis, forward, steps,
+                    forward ? $"forward to {to}" : place is null ? "back to the start" : $"back to {to}", start, token).ConfigureAwait(false);
+                if (step is null)
                 {
                     break;
                 }
-                continue;
+                (current, located) = (step.Current, step.Target);
+                if (step.WrongWay is { } wrong)
+                {
+                    wrongWay = wrong;
+                    break;
+                }
+                if (!step.Moved || step.Edge)
+                {
+                    break;
+                }
+                var words = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
+                var places = AndroidScrollMovement.Places(current.App.Items.Nodes, located);
+                if (!words.Any(word => !seen.Contains(word)) && !(words.Count == 0 && seen.Count == 0) &&
+                    !places.Any(place => !placesSeen.Contains(place)) && !Back(startNodes, startPicture, current, located, axis, startAtEdge))
+                {
+                    break;
+                }
+                seen.UnionWith(words);
+                placesSeen.UnionWith(places);
             }
-            // Without Android's item positions, the way is from the mapped segment whose words best match what is in view,
-            // where that is known, and otherwise back to a start and forward to a mapped segment further on.
-            var forward = startAt is { } at && FirstInView(located, null) is { } inView ? inView < at :
-                wayByWords?.Invoke(AndroidScrollMovement.Words(current.App.Items!.Nodes, located)) ?? destination is not null;
-            if (way is { } before && before != forward)
-            {
-                turned = true;
-                break;
-            }
-            way = forward;
-            var step = await StepAsync(current, located, axis, forward, steps,
-                forward ? $"forward to {to}" : place is null ? "back to the start" : $"back to {to}", start, token).ConfigureAwait(false);
-            if (step is null)
-            {
-                break;
-            }
-            (current, located) = (step.Current, step.Target);
-            if (step.WrongWay is { } wrong)
-            {
-                wrongWay = wrong;
-                break;
-            }
-            if (!step.Moved || step.Edge)
-            {
-                break;
-            }
-            var words = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
-            var places = AndroidScrollMovement.Places(current.App.Items.Nodes, located);
-            if (!words.Any(word => !seen.Contains(word)) && !(words.Count == 0 && seen.Count == 0) &&
-                !places.Any(place => !placesSeen.Contains(place)) && !Back(startNodes, startPicture, current, located, axis, startAtEdge))
-            {
-                break;
-            }
-            seen.UnionWith(words);
-            placesSeen.UnionWith(places);
+        }
+        catch (LayoutStop layout)
+        {
+            // Not a scroll: the step moved the content some other way, as a sheet that slides. The return ends there, as
+            // mapping's does, and the caller's own checks find where the phone is, from the screen read again below.
+            layoutWords = $"the return stopped at step {layout.Step}, which was taken as a change of layout, not a scroll (observation from the events)";
         }
         await _motionSettle(token).ConfigureAwait(false);
         current = Checked(Capture(), start);
@@ -1315,7 +1333,7 @@ public sealed partial class AndroidInteractionExploration
         // A drag the phone app did not send is in the steps, for the report, but is not an input.
         var inputs = steps.Count(step => step.Outcome != AndroidScrollOutcome.NotSent);
         return (current, Back(startNodes, startPicture, current, now, axis, startAtEdge), inputs, wrongWay,
-            inputs > 0 ? SetupRanOn(located, axis, "return") : null, turned, held, steps);
+            inputs > 0 ? SetupRanOn(located, axis, "return") : null, turned, held, layoutWords, steps);
     }
 
     // The steps of the latest return of a mapped list to the start of testing, kept as they are sent, so a return that a
