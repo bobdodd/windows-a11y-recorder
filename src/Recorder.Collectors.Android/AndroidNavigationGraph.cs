@@ -375,6 +375,10 @@ public sealed class AndroidNavigationGraph
     private readonly List<AndroidScreenNode> _slides = [];
     private readonly Dictionary<string, AndroidScreenNode> _byKey = [];
     private readonly List<AndroidNavigationEdge> _edges = [];
+    private readonly Dictionary<(AndroidScreenNode Screen, AndroidNavigationControl Control), int> _notFound = new();
+
+    /// <summary>How many times a control on a screen is not found there again before routes stop using it.</summary>
+    public const int LostAfter = 2;
     private readonly HashSet<(AndroidScreenNode, string, AndroidNavigationMethod)> _attempts = [];
 
     public AndroidNavigationGraph(AndroidScreenSignature home, string label)
@@ -838,6 +842,34 @@ public sealed class AndroidNavigationGraph
         }
     }
 
+    /// <summary>
+    /// Notes that a route's control on a screen was not found there again, and returns how many times that control on
+    /// that screen has not been found, over every route that used it.
+    /// </summary>
+    public int NotFound(AndroidScreenNode screen, AndroidNavigationControl control)
+    {
+        var times = _notFound.GetValueOrDefault((screen, control)) + 1;
+        _notFound[(screen, control)] = times;
+        return times;
+    }
+
+    /// <summary>Whether a control on a screen has not been found there again <see cref="LostAfter"/> times.</summary>
+    public bool Lost(AndroidScreenNode screen, AndroidNavigationControl control) =>
+        _notFound.GetValueOrDefault((screen, control)) >= LostAfter;
+
+    /// <summary>
+    /// Gives up every screen whose path from home takes a control on a screen, as the control is not found there again:
+    /// each screen reached through it, not one at a time.
+    /// </summary>
+    public void GiveUpThrough(AndroidScreenNode screen, AndroidNavigationControl control, string note)
+    {
+        foreach (var target in _screens.Where(target => PathTo(target).Any(on => on.FoundBy is { } edge &&
+            ReferenceEquals(edge.From, screen) && Equals(edge.Control, control))).ToArray())
+        {
+            GiveUp(target, note);
+        }
+    }
+
     /// <summary>Whether Back on a screen has gone somewhere other than <paramref name="expected"/>, staying put among them.</summary>
     public bool BackLeadsElsewhere(AndroidScreenNode screen, AndroidScreenNode expected) => _edges.Any(edge =>
         ReferenceEquals(edge.From, screen) && edge.Method == AndroidNavigationMethod.Back && !ReferenceEquals(edge.To, expected));
@@ -845,7 +877,7 @@ public sealed class AndroidNavigationGraph
     /// <summary>A tap on a screen, with the control it was on, that reached another screen, direct touch first; or null.</summary>
     private AndroidNavigationEdge? ControlTo(AndroidScreenNode screen, AndroidScreenNode to) => _edges
         .Where(edge => ReferenceEquals(edge.From, screen) && ReferenceEquals(edge.To, to) && Activations.Contains(edge.Method) &&
-            edge.Control is not null)
+            edge.Control is not null && !Lost(screen, edge.Control))
         .OrderBy(edge => edge.Method == AndroidNavigationMethod.Touch ? 0 : 1).FirstOrDefault();
 
     /// <summary>The screens from home to this one along the actions that first reached each, home first.</summary>

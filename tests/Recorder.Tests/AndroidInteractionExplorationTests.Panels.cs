@@ -252,6 +252,103 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("moved 138 pixels", Assert.Single(held));
     }
 
+    // A page whose content is a sheet holding a row near its foot that responds to a touch, with, when asked, a card that
+    // does not, a later child of the page drawn over the sheet's foot, as an app's alert bar is.
+    private static AndroidInteractionSnapshot SheetWithCard(bool card, int cardOrder = 0, bool cardShown = true, AndroidNodeBounds? row = null,
+        AndroidNodeBounds? cardAt = null)
+    {
+        var rig = new Rig();
+        rig.Publish(5, nodes: [
+            Node(0, Viewport),
+            Node(1, Viewport) with { Parent = 0, ClassName = "android.webkit.WebView", Scrollable = true },
+            Node(2, Viewport) with { Parent = 1, ClassName = "android.view.ViewGroup" },
+            Node(3, row ?? new(0, 400, 300, 450)) with { Parent = 2, ClassName = "android.widget.Button", Text = "Row", Clickable = true },
+            .. card ? [Node(4, cardAt ?? new(0, 445, 300, 500)) with
+                {
+                    Parent = 1, ClassName = "android.widget.FrameLayout", DrawingOrder = cardOrder, VisibleToUser = cardShown
+                }] :
+                Array.Empty<AndroidTreeNode>()]);
+        return rig.Service(() => throw new InvalidOperationException("No tap is sent.")).Capture()!;
+    }
+
+    [Fact]
+    public void ADragMovedOffAControlDoesNotStartOnACardDrawnOverTheContent()
+    {
+        // A drag up from 438 starts on the row. Without the card it is moved down the least, 12 pixels, to start just below
+        // the row. With the card there, a touch at 450 is offered to the card first, so the drag would move the card, not
+        // the content: it is moved up past the row's top instead.
+        var held = new List<string>();
+
+        var open = AndroidInteractionExploration.MeasuredDragPoints(SheetWithCard(card: false), Page, AndroidScrollAxis.Vertical, finger: -60);
+        var covered = AndroidInteractionExploration.MeasuredDragPoints(SheetWithCard(card: true), Page, AndroidScrollAxis.Vertical, finger: -60,
+            held: held);
+
+        Assert.NotNull(open);
+        Assert.Equal((450, 390), (open.Value.From.Y, open.Value.To.Y));
+        Assert.NotNull(covered);
+        Assert.Equal((399, 339), (covered.Value.From.Y, covered.Value.To.Y));
+        Assert.StartsWith("a slow drag was moved 39 pixels along the container, so it did not start on the Button \"Row\"", Assert.Single(held),
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(0, false)]
+    public void ACardBehindTheContentOrNotShownDoesNotKeepAMovedDragOffIt(int cardOrder, bool cardShown)
+    {
+        // The same card drawn before the sheet, behind it, or one Android reports as not visible to the user: a touch at 450
+        // is offered to the sheet first, so the drag moved just below the row starts on the content.
+        var drag = AndroidInteractionExploration.MeasuredDragPoints(SheetWithCard(card: true, cardOrder, cardShown), Page,
+            AndroidScrollAxis.Vertical, finger: -60);
+
+        Assert.NotNull(drag);
+        Assert.Equal(450, drag.Value.From.Y);
+    }
+
+    [Fact]
+    public void AContainerWhoseBoundsHaveChangedStillKeepsAMovedDragOffACardDrawnOverIt()
+    {
+        // The list's bounds as mapped reach past the window, as a list's do while a bar above it collapses: the container
+        // is still found, and the drag is still kept off the card.
+        var drag = AndroidInteractionExploration.MeasuredDragPoints(SheetWithCard(card: true), Page with { Bounds = new(0, 0, 300, 520) },
+            AndroidScrollAxis.Vertical, finger: -60);
+
+        Assert.NotNull(drag);
+        Assert.Equal((399, 339), (drag.Value.From.Y, drag.Value.To.Y));
+    }
+
+    [Fact]
+    public void ASetupDragMovedOffAControlDoesNotStartOnACardDrawnOverTheContent()
+    {
+        // A setup drag up from three quarters of the page starts on the row. Moved down the least, it would start on the card.
+        var open = AndroidInteractionExploration.DragPoints(SheetWithCard(card: false, row: new(0, 360, 300, 380)), Page,
+            AndroidScrollAxis.Vertical, forward: true);
+        var covered = AndroidInteractionExploration.DragPoints(SheetWithCard(card: true, row: new(0, 360, 300, 380),
+            cardAt: new(0, 378, 300, 500)), Page, AndroidScrollAxis.Vertical, forward: true);
+
+        Assert.NotNull(open);
+        Assert.NotNull(covered);
+        Assert.Equal(380, open.Value.From.Y);
+        Assert.Equal(359, covered.Value.From.Y);
+    }
+
+    [Fact]
+    public void WhereEveryStartIsOnAControlOrACardDrawnOverTheContentNoDragIsSent()
+    {
+        // The row covers the page down to the card at its foot. A drag up from 438 starts on the row and cannot be moved off it
+        // within the page except onto the card, where it would move the card and not the content, so no drag is sent.
+        var held = new List<string>();
+        var open = AndroidInteractionExploration.MeasuredDragPoints(SheetWithCard(card: false, row: new(0, 0, 300, 450)), Page,
+            AndroidScrollAxis.Vertical, finger: -60);
+        var covered = AndroidInteractionExploration.MeasuredDragPoints(SheetWithCard(card: true, row: new(0, 0, 300, 450)), Page,
+            AndroidScrollAxis.Vertical, finger: -60, held: held);
+
+        Assert.NotNull(open);
+        Assert.Equal(450, open.Value.From.Y);
+        Assert.Null(covered);
+        Assert.Contains(held, note => note.StartsWith("no slow drag was sent", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void AMovedDragIsSaidInTheMapsSummary()
     {

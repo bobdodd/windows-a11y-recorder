@@ -3800,6 +3800,11 @@ public sealed partial class AndroidInteractionExplorationTests
         public void Retarget(string screen, int button, string opens) =>
             _screens[screen].Buttons[button] = (_screens[screen].Buttons[button].Node, opens);
 
+        /// <summary>Gives a button of a screen another label, as an app whose wording changed between visits.</summary>
+        public void Relabel(string screen, int button, string label) =>
+            _screens[screen].Buttons[button] = (_screens[screen].Buttons[button].Node with { Text = label },
+                _screens[screen].Buttons[button].Opens);
+
         public void Show(string name)
         {
             Showing?.Invoke(Current, name);

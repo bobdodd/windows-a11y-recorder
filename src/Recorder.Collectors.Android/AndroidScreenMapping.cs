@@ -2537,7 +2537,7 @@ public sealed partial class AndroidInteractionExploration
         var near = (across ? box.Left : box.Top) + length / 4;
         var far = (across ? box.Left : box.Top) + length * 3 / 4;
         var (from, to) = forward ? (far, near) : (near, far);
-        return DragLine(current, box, axis, from, to, parts, touch, held);
+        return DragLine(current, box, axis, from, to, parts, touch, held, Container(current, target));
     }
 
     /// <summary>
@@ -2566,13 +2566,16 @@ public sealed partial class AndroidInteractionExploration
         }
         var reach = Math.Min(Math.Abs(finger), length * 3 / 4);
         var from = finger > 0 ? low + length / 8 : low + length - length / 8;
-        return DragLine(current, box, axis, from, finger > 0 ? from + reach : from - reach, parts, touch, held);
+        return DragLine(current, box, axis, from, finger > 0 ? from + reach : from - reach, parts, touch, held, Container(current, target));
     }
+
+    private static AndroidTreeNode? Container(AndroidInteractionSnapshot current, AndroidScrollTarget target) =>
+        current.App.Items?.Nodes is { } nodes ? AndroidScrollContainers.Locate(nodes, target, exactBounds: false) : null;
 
     private static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragLine(AndroidInteractionSnapshot current,
         AndroidNodeBounds box, AndroidScrollAxis axis, int from, int to,
         (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts, AndroidTouchTiming? touch,
-        ICollection<string>? held = null)
+        ICollection<string>? held = null, AndroidTreeNode? container = null)
     {
         var frame = current.Frame!;
         var display = current.Display!;
@@ -2634,6 +2637,11 @@ public sealed partial class AndroidInteractionExploration
         var ordered = places.OrderBy(entry => entry.Score).ThenBy(entry => entry.Order).Select(entry => entry.Place).ToArray();
         AndroidInteractionPoint Point(int at, int along) => across ?
             new(along, at, frame.Width, frame.Height, display.Rotation) : new(at, along, frame.Width, frame.Height, display.Rotation);
+        Func<int, bool> Over(int at, int start)
+        {
+            var (x, y) = across ? (start, at) : (at, start);
+            return CoveredFrom(nodes, container, x, y) is { } covered ? along => across ? covered(along, at) : covered(at, along) : _ => false;
+        }
         foreach (var at in ordered)
         {
             var (start, end) = parts is { } seen ? StartOnContent(seen, box, across, at, from, to) : (from, to);
@@ -2642,7 +2650,7 @@ public sealed partial class AndroidInteractionExploration
                 // Shorter than twice the touch slop, the drag could end inside it, and a finger held still there is a touch and hold.
                 return null;
             }
-            if (Free(controls, across, at, start, end, span, parts, box, held) is { } free)
+            if (Free(controls, across, at, start, end, span, parts, box, held, Over(at, start)) is { } free)
             {
                 return (Point(at, free.From), Point(at, free.To));
             }
@@ -2651,7 +2659,7 @@ public sealed partial class AndroidInteractionExploration
         foreach (var at in ordered)
         {
             var (start, end) = parts is { } seen ? StartOnContent(seen, box, across, at, from, to) : (from, to);
-            if (Apart(controls, across, at, start, end, span, parts, box, tried) is not { } placed)
+            if (Apart(controls, across, at, start, end, span, parts, box, tried, Over(at, start)) is not { } placed)
             {
                 continue;
             }
@@ -2676,11 +2684,13 @@ public sealed partial class AndroidInteractionExploration
     /// started on a web page's dropdown and ended off it opened its list. Unchanged when its start is on no such control.
     /// Otherwise moved whole along the line, keeping its length and way, by the least distance that takes its start off
     /// every such control, within <paramref name="span"/> and, when <paramref name="parts"/> are known, still starting on
-    /// content that moves; the move is said in <paramref name="held"/>. Null when no such move is left.
+    /// content that moves, and not where <paramref name="over"/> says it would be on something drawn over what the first
+    /// start was on (see <see cref="CoveredFrom"/>); the move is said in <paramref name="held"/>. Null when no such move
+    /// is left.
     /// </summary>
     internal static (int From, int To)? Free(IReadOnlyList<AndroidTreeNode> controls, bool across, int at, int from, int to,
         (int Low, int High) span, (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts,
-        AndroidNodeBounds box, ICollection<string>? held = null)
+        AndroidNodeBounds box, ICollection<string>? held = null, Func<int, bool>? over = null)
     {
         bool Crosses(AndroidNodeBounds bounds) => across ? bounds.Top <= at && at < bounds.Bottom : bounds.Left <= at && at < bounds.Right;
         bool On(AndroidNodeBounds bounds, int along) => Crosses(bounds) &&
@@ -2702,7 +2712,7 @@ public sealed partial class AndroidInteractionExploration
         {
             var (start, end) = (from + shift, to + shift);
             if (Math.Min(start, end) < span.Low || Math.Max(start, end) > span.High || Under(start) is not null ||
-                (parts is { } seen && StartOnContent(seen, box, across, at, start, end) != (start, end)))
+                (parts is { } seen && StartOnContent(seen, box, across, at, start, end) != (start, end)) || over?.Invoke(start) == true)
             {
                 continue;
             }
@@ -2719,12 +2729,13 @@ public sealed partial class AndroidInteractionExploration
     /// on it, as where the content under it does not move with the finger, which a web page can do: such a drag opened a
     /// dropdown's list. Unchanged when no one control holds both its start and its end. Otherwise moved whole along the
     /// line, keeping its length and way, by the least distance that takes its start or its end off each such control, within
-    /// <paramref name="span"/> and, when <paramref name="parts"/> are known, still starting on content that moves. Null when
+    /// <paramref name="span"/> and, when <paramref name="parts"/> are known, still starting on content that moves, and not
+    /// where <paramref name="over"/> says it would be on something drawn over what the first start was on. Null when
     /// no such move is left; then no drag is sent there. Each drag moved or not sent is said in <paramref name="held"/>.
     /// </summary>
     internal static (int From, int To)? Apart(IReadOnlyList<AndroidTreeNode> controls, bool across, int at, int from, int to,
         (int Low, int High) span, (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts,
-        AndroidNodeBounds box, ICollection<string>? held = null)
+        AndroidNodeBounds box, ICollection<string>? held = null, Func<int, bool>? over = null)
     {
         bool On(AndroidNodeBounds bounds, int along) => across ?
             bounds.Left <= along && along < bounds.Right && bounds.Top <= at && at < bounds.Bottom :
@@ -2745,7 +2756,7 @@ public sealed partial class AndroidInteractionExploration
         {
             var (start, end) = (from + shift, to + shift);
             if (Math.Min(start, end) < span.Low || Math.Max(start, end) > span.High || Holding(start, end) is not null ||
-                (parts is { } seen && StartOnContent(seen, box, across, at, start, end) != (start, end)))
+                (parts is { } seen && StartOnContent(seen, box, across, at, start, end) != (start, end)) || over?.Invoke(start) == true)
             {
                 continue;
             }
@@ -2776,6 +2787,48 @@ public sealed partial class AndroidInteractionExploration
         var shift = near < span.Low ? span.Low - near : far > span.High ? span.High - far : 0;
         (near, far) = (Math.Max(span.Low, near + shift), Math.Min(span.High, far + shift));
         return from <= to ? (near, far) : (far, near);
+    }
+
+    /// <summary>
+    /// The nodes a touch at the point is offered to first, from the window's root down: at each level the child Android
+    /// reports as visible that holds the point and is drawn last, since Android offers a touch to a parent's children
+    /// from the one drawn last, over the others. Whether a node takes the touch is not known from the tree, so the
+    /// first offered is taken as the one that may.
+    /// </summary>
+    internal static IReadOnlySet<int> TouchedFirst(IReadOnlyList<AndroidTreeNode> nodes, int x, int y)
+    {
+        var chain = new HashSet<int>();
+        var known = nodes.Select(node => node.Index).ToHashSet();
+        var children = nodes.ToLookup(node => node.Parent is { } parent && known.Contains(parent) ? parent : -1);
+        var parent = -1;
+        while (children[parent].Where(node => node.VisibleToUser && Holds(node.Bounds, x, y))
+            .OrderBy(node => node.DrawingOrder).ThenBy(node => node.Index).LastOrDefault() is { } top && chain.Add(top.Index))
+        {
+            parent = top.Index;
+        }
+        return chain;
+    }
+
+    private static bool Holds(AndroidNodeBounds bounds, int x, int y) =>
+        bounds.Left <= x && x < bounds.Right && bounds.Top <= y && y < bounds.Bottom;
+
+    /// <summary>
+    /// For a drag that would start at the point: whether a start moved elsewhere would be on something drawn over what
+    /// this start is on, so that a touch there goes to that first. What the start is on is the container's child that a
+    /// touch there is offered first, or the container itself where none of its children is offered it, as where the
+    /// start is already on something drawn over the container. A start moved off a control onto a card, bar or panel
+    /// that the app draws over the container's content, in the container or outside it, would drag that and not the
+    /// content: such a moved drag moved nothing. Null when the container is not found.
+    /// </summary>
+    internal static Func<int, int, bool>? CoveredFrom(IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode? container, int x, int y)
+    {
+        if (container is null)
+        {
+            return null;
+        }
+        var chain = TouchedFirst(nodes, x, y);
+        var under = nodes.FirstOrDefault(node => node.Parent == container.Index && chain.Contains(node.Index)) ?? container;
+        return (movedX, movedY) => Holds(under.Bounds, movedX, movedY) && !TouchedFirst(nodes, movedX, movedY).Contains(under.Index);
     }
 
     /// <summary>

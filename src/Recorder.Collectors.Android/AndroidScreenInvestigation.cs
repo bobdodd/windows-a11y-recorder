@@ -1936,7 +1936,7 @@ public sealed partial class AndroidInteractionExploration
                 continue;
             }
             if (IsWindowChange(entry, current, beforeMode, viewport.ProposalsOnly) && !PaneStateChange(entry, viewport.Start, current) &&
-                !ToastWindow(entry, viewport.Start, toasts))
+                !ToastWindow(entry, viewport.Start, toasts) && !BarWindow(entry, viewport.Start, current))
             {
                 throw (entry.PackageName == viewport.Start.PackageName && entry.WindowId != startingWindow.Id ?
                     Appeared(viewport, "A window of this app") : null) ?? Stop("Android reported a window change.");
@@ -2086,6 +2086,33 @@ public sealed partial class AndroidInteractionExploration
         bool Holds(AndroidLiveTreeItems? items) => items?.Nodes.Count(node => node.PaneTitle == title &&
             node.ClassName == source.ClassName && node.Bounds == source.Bounds) == 1;
         return Holds(start.App.Items) && Holds(current.App.Items);
+    }
+
+    /// <summary>
+    /// Whether a TYPE_WINDOWS_CHANGED event is for a window of Android's system type, neither active nor
+    /// focused, that lies wholly inside another system window listed with the same bounds in the tree read when testing
+    /// began and in the one read now, as the status bar holds the chip saying a camera, microphone or location is in use.
+    /// Android adds and removes such a window as the phone's state changes, with no input, and it adds nothing to the
+    /// app's screen nor takes anything from it. A system window over the app's content, as a shade pulled down over it,
+    /// lies inside no such window, so it still counts as a window change.
+    /// </summary>
+    internal static bool BarWindow(AndroidAccessibilityEvent entry, AndroidInteractionSnapshot start, AndroidInteractionSnapshot current)
+    {
+        const int systemType = 3;
+        // The window under test is of Android's application type (see AndroidTalkBackScope.ActiveApp), so the system type
+        // below already leaves it out.
+        if (entry.EventTypeName != AndroidAccessibilityRecords.WindowsChangedName)
+        {
+            return false;
+        }
+        var (before, now) = (start.Tree.Windows.Select(listed => listed.Window).ToArray(), current.Tree.Windows.Select(listed => listed.Window).ToArray());
+        if ((now.FirstOrDefault(window => window.Id == entry.WindowId) ?? before.FirstOrDefault(window => window.Id == entry.WindowId)) is not
+            { Type: systemType, Active: false, Focused: false } shown)
+        {
+            return false;
+        }
+        return before.Any(bar => bar.Id != shown.Id && bar.Type == systemType && bar.DisplayId == shown.DisplayId &&
+            now.Any(again => again.Id == bar.Id && again.Bounds == bar.Bounds) && AndroidInteractionInventory.Contains(bar.Bounds, shown.Bounds));
     }
 
     private static bool IsWindowChange(AndroidAccessibilityEvent entry, AndroidInteractionSnapshot current,

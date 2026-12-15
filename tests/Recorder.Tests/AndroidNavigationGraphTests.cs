@@ -287,6 +287,60 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void AKnownTapOffAScreenNotFoundThereAgainTwiceIsNoLongerTakenAndBackIsPlannedInstead()
+    {
+        var (graph, home, menu, prompt, other) = Prompted();
+        var close = new AndroidNavigationControl("Close", new(0, 0, 100, 100));
+        graph.Record(prompt, "Close", AndroidNavigationMethod.Touch, home, control: close);
+        // Not found once, on any route, the tap is still taken: the screen may not have settled.
+        Assert.Equal(1, graph.NotFound(prompt, close));
+        Assert.False(graph.Lost(prompt, close));
+        Assert.Same(close, graph.NextRoute([home, menu, prompt])!.Steps[0].Control);
+        // A tap on another screen with the same control is counted apart.
+        Assert.Equal(1, graph.NotFound(menu, close));
+        Assert.Equal(2, graph.NotFound(prompt, close));
+        Assert.True(graph.Lost(prompt, close));
+        Assert.False(graph.Lost(menu, close));
+        // The first step is Back again, which the route then declines to send, asking the tester instead.
+        var route = graph.NextRoute([home, menu, prompt])!;
+        Assert.Same(other, route.Target);
+        Assert.Equal(AndroidNavigationMethod.Back, route.Steps[0].Method);
+        Assert.Null(route.Steps[0].Control);
+    }
+
+    [Fact]
+    public void AControlOnTheWayToScreensNotFoundAgainGivesUpEveryScreenReachedThroughItAndNoOther()
+    {
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var open = new AndroidNavigationControl("Open menu", new(0, 0, 100, 100));
+        var other = new AndroidNavigationControl("Open other", new(0, 100, 100, 200));
+        var (menu, _) = graph.Arrive(Sig("menu"), "Menu");
+        graph.Record(home, "Open menu", AndroidNavigationMethod.Touch, menu, control: open);
+        var (first, _) = graph.Arrive(Sig("first"), "First page");
+        graph.Record(menu, "Open first", AndroidNavigationMethod.Touch, first, control: open);
+        var (second, _) = graph.Arrive(Sig("second"), "Second page");
+        graph.Record(first, "Open second", AndroidNavigationMethod.Touch, second, control: other);
+        var (apart, _) = graph.Arrive(Sig("apart"), "Apart");
+        graph.Record(home, "Open other", AndroidNavigationMethod.Touch, apart, control: other);
+        // The same control on another screen, reached another way, is not the one that was not found.
+        var (beyond, _) = graph.Arrive(Sig("beyond"), "Beyond");
+        graph.Record(apart, "Open beyond", AndroidNavigationMethod.Touch, beyond, control: open);
+        graph.Finish(home);
+        graph.GiveUpThrough(home, open, "the control was not found again");
+        Assert.All(new[] { menu, first, second }, screen =>
+        {
+            Assert.Equal(AndroidScreenProgress.NotExplored, screen.Progress);
+            Assert.Equal("the control was not found again", screen.Note);
+        });
+        // A screen reached by another control from the same screen is still to be explored, as is one reached by the same
+        // control on another screen.
+        Assert.Equal(AndroidScreenProgress.NotInvestigated, apart.Progress);
+        Assert.Equal(AndroidScreenProgress.NotInvestigated, beyond.Progress);
+        Assert.Same(apart, graph.NextRoute([home])!.Target);
+    }
+
+    [Fact]
     public void ATapOffAScreenWhoseBackWentElsewhereGoesToTheNearestScreenDownTheStackItIsKnownToReach()
     {
         var graph = new AndroidNavigationGraph(Sig("home"), "Start");

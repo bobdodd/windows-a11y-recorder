@@ -72,4 +72,81 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(graph.Edges, edge => pages.Contains(edge.From) && edge.Method == AndroidNavigationMethod.Back &&
             ReferenceEquals(edge.To, graph.Home) && ReferenceEquals(edge.Expected, graph.Home));
     }
+
+    /// <summary>
+    /// The same prompt, whose close button has other words when the prompt is found again, so the route's way off it is
+    /// not found: the route tries it once more, then asks the tester to return to the first screen, and goes on from
+    /// there to the screen not yet investigated, which is not given up.
+    /// </summary>
+    [Fact]
+    public async Task AWayOffAScreenNotFoundAgainAsksTheTesterForHomeAndTheRouteGoesOnFromThere()
+    {
+        var (rig, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("second", "Fixture open second", "second"), ("menu", "Fixture open menu", "menu"));
+        app.Add("second", 30, Viewport, null, "home", ("again", "Fixture open prompt again", "prompt"));
+        app.Add("menu", 31, Viewport, null, "home", ("prompt", "Fixture open prompt", "prompt"), ("other", "Fixture open other", "other"));
+        app.Add("prompt", 32, Viewport, null, "prompt", ("close", "Fixture close", "home"));
+        app.Add("other", 33, Viewport, null, "menu", ("stay", "Fixture stay", null));
+        app.Tapped = label =>
+        {
+            if (label == "Fixture close")
+            {
+                app.Relabel("prompt", 0, "Fixture shut");
+            }
+        };
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var status = string.Join("\n", rig.Markers);
+        Assert.True(app.Asked == 1, status);
+        Assert.All(graph.Screens, screen => Assert.True(screen.Progress == AndroidScreenProgress.Investigated, status));
+        Assert.Equal("Exploration finished: every screen found in the app was investigated.", report.Status);
+        var missing = rig.Markers.FindIndex(marker => marker.Contains("Fixture close on", StringComparison.Ordinal) &&
+            marker.EndsWith("was not found again (1 of 2).", StringComparison.Ordinal));
+        Assert.True(missing >= 0, status);
+        var lost = rig.Markers.FindIndex(missing + 1, marker => marker.EndsWith("was not found again (2 of 2).", StringComparison.Ordinal));
+        Assert.True(lost > missing, status);
+        Assert.Contains(rig.Markers.Skip(lost + 1).Take(1), marker => marker.Contains("asked the tester", StringComparison.Ordinal));
+        // The close button was tapped once, by the touch pass on the prompt's first visit.
+        Assert.Equal(1, graph.Edges.Where(edge => edge.Action == "Fixture close").Sum(edge => edge.Times));
+    }
+
+    /// <summary>
+    /// A menu whose button to one page has other words once the page is found, so the route forward to it is not found:
+    /// after the second time the page is given up, with the reason, and the other page and the rest of the app are still
+    /// explored, with no help from the tester.
+    /// </summary>
+    [Fact(Timeout = 120_000)]
+    public async Task AControlForwardNotFoundAgainTwiceGivesUpTheScreensReachedThroughIt()
+    {
+        var (rig, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("menu", "Fixture open menu", "menu"));
+        app.Add("menu", 31, Viewport, null, "home", ("first", "Fixture open first page", "first"),
+            ("second", "Fixture open second page", "second"));
+        app.Add("first", 32, Viewport, null, "menu", ("stay_first", "Fixture stay first", null));
+        app.Add("second", 33, Viewport, null, "menu", ("stay_second", "Fixture stay second", null));
+        // The first page is found by the menu's touch pass, which goes straight back, and is investigated later.
+        app.Tapped = label =>
+        {
+            if (label == "Fixture open first page")
+            {
+                app.Relabel("menu", 0, "Fixture open the first page");
+            }
+        };
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var status = string.Join("\n", rig.Markers);
+        Assert.True(app.Asked == 0, status);
+        var first = graph.Screens.Single(screen => screen.Signature.Nodes.Any(node => node.Text == "Fixture stay first"));
+        var menu = graph.Screens.Single(screen => screen.Signature.Nodes.Any(node => node.Text == "Fixture open second page"));
+        Assert.True(first.Progress == AndroidScreenProgress.NotExplored, status);
+        Assert.Equal($"the control on {menu.Name} that leads to it was not found again 2 times", first.Note);
+        Assert.All(graph.Screens.Where(screen => screen != first), screen =>
+            Assert.True(screen.Progress == AndroidScreenProgress.Investigated, status));
+        Assert.Equal(2, rig.Markers.Count(marker => marker.Contains("Fixture open first page on", StringComparison.Ordinal) &&
+            marker.Contains("was not found again", StringComparison.Ordinal)));
+    }
 }

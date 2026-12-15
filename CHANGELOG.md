@@ -8,6 +8,28 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: drags kept off cards, status bar windows, bare buttons, lost route controls
+
+- A setup drag moved off a control no longer starts on a card, bar or
+  panel that the app draws over the list's content, such as an alert
+  card over the foot of a bottom sheet. Such a drag moved the card and
+  not the list, and mapping ended early. Where every start is on a
+  control or on such a card, no drag is sent there, and the map says so.
+- A small system window coming or going inside the status bar, such as
+  the chip saying the location is in use, no longer stops a screen's
+  testing. A system window over the app's content, or reaching past the
+  bar, still does.
+- A route's control saved as a bare button that does not respond to a
+  touch, inside a clickable area, is now saved as that area when the
+  button cannot be told apart from others and the area can. Such a
+  dialog's close button was not found again.
+- A route's control not found again is counted on its screen, for every
+  route that takes it, not for each screen it leads to. A way back off a
+  screen not found twice makes the explorer ask the tester to return to
+  home, from where the other screens are reached; the run no longer
+  ends there. A way forward not found twice gives up every screen
+  reached through it at once.
+
 ### Exploration: drags start off controls, panels that hide the page, taps-only visits
 
 - A setup drag no longer starts on a control that responds to a touch,

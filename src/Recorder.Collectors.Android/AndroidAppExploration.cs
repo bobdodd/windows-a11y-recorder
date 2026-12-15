@@ -1437,7 +1437,28 @@ public sealed partial class AndroidInteractionExploration
             {
                 if (step.Control is not { } control || Locate(snapshot, control) is not { } box || !TryPoint(snapshot, box, out var point))
                 {
-                    GiveUpAfterFailures(graph, failures, route.Target, "the control that reached it was not found again");
+                    if (step.Control is not { } missing)
+                    {
+                        GiveUpAfterFailures(graph, failures, route.Target, "the control that reached it was not found again");
+                        return (false, snapshot);
+                    }
+                    // A control not found again is counted on its screen, for every route that takes it, not for one target.
+                    var times = graph.NotFound(top, missing);
+                    marker($"Recorder app exploration {tag}: {step.Action} on {top.Name} was not found again " +
+                        $"({times} of {AndroidNavigationGraph.LostAfter}).");
+                    if (stack.IndexOf(step.Expected) is var below and >= 0 && below < stack.Count - 1)
+                    {
+                        // A way back down that is not found again leaves no known way off the screen; the routes stop
+                        // using it, and the tester is asked to return to home, from where the screens left are reached.
+                        return times < AndroidNavigationGraph.LostAfter ? (false, snapshot) :
+                            (false, await AskForHomeAsync(graph, stack, top, package, askTester, marker, progress, tag, token)
+                                .ConfigureAwait(false));
+                    }
+                    if (times >= AndroidNavigationGraph.LostAfter)
+                    {
+                        graph.GiveUpThrough(top, missing,
+                            $"the control on {top.Name} that leads to it was not found again {AndroidNavigationGraph.LostAfter} times");
+                    }
                     return (false, snapshot);
                 }
                 _lastAction = $"the route tap on {top.Name}";
@@ -1530,19 +1551,50 @@ public sealed partial class AndroidInteractionExploration
         control.NodeIn(snapshot.App.Items?.Nodes ?? []) is { } node ?
             AndroidInteractionInventory.Intersection(node.Bounds, snapshot.App.Window.Bounds) : null;
 
+    /// <summary>
+    /// The control a tap was sent to, to be found again (see <see cref="Locate"/>): by the node it was matched to, or,
+    /// when that node does not respond to a touch and cannot be told apart from others in the tree it was matched in, as
+    /// a bare button inside a clickable area in a dialog with other bare buttons, by its nearest ancestor that responds
+    /// to a touch, holds it and can be told apart, as by the words below it. Android gives a tap on a node that does not
+    /// respond to a touch to that ancestor, so it is the control the tap reached. The node as matched otherwise.
+    /// </summary>
     internal static AndroidNavigationControl ControlOf(AndroidInvestigationCandidate candidate, AndroidLiveTreeItems items,
         AndroidNodeBounds box)
     {
         var node = candidate.Item.NodeIndex is { } index ? items.Nodes.FirstOrDefault(entry => entry.Index == index) : null;
-        return new(candidate.VisionLabel ?? candidate.Item.Label, box)
+        var label = candidate.VisionLabel ?? candidate.Item.Label;
+        var control = ControlOf(label, box, node, items.Nodes);
+        if (node is null || Touchable(node) || control.NodeIn(items.Nodes) is not null)
         {
-            ClassName = node?.ClassName,
-            ViewId = node?.ViewId,
-            Text = node?.Text,
-            Description = node?.ContentDescription,
-            Words = node is null ? null : AndroidNavigationControl.WordsBelow(node, items.Nodes)
-        };
+            return control;
+        }
+        var byIndex = items.Nodes.GroupBy(entry => entry.Index).ToDictionary(group => group.Key, group => group.First());
+        var seen = new HashSet<int> { node.Index };
+        for (var up = node.Parent; up is { } at && seen.Add(at) && byIndex.TryGetValue(at, out var parent); up = parent.Parent)
+        {
+            if (!Touchable(parent))
+            {
+                continue;
+            }
+            var lifted = ControlOf(label, box, parent, items.Nodes);
+            return AndroidInteractionInventory.Contains(parent.Bounds, node.Bounds) && lifted.NodeIn(items.Nodes)?.Index == parent.Index ?
+                lifted : control;
+        }
+        return control;
     }
+
+    private static bool Touchable(AndroidTreeNode node) =>
+        node.Clickable || node.LongClickable || node.Actions.Any(entry => entry.Id is 16 or 32);
+
+    private static AndroidNavigationControl ControlOf(string label, AndroidNodeBounds box, AndroidTreeNode? node,
+        IReadOnlyList<AndroidTreeNode> nodes) => new(label, box)
+    {
+        ClassName = node?.ClassName,
+        ViewId = node?.ViewId,
+        Text = node?.Text,
+        Description = node?.ContentDescription,
+        Words = node is null ? null : AndroidNavigationControl.WordsBelow(node, nodes)
+    };
 
     private static AndroidNavigationControl ControlOf(Finding target, AndroidLiveTreeItems items, AndroidNodeBounds box) =>
         ControlOf(target.Candidate, items, box);

@@ -5960,6 +5960,169 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 5, drags kept off cards, status bar windows, bare buttons and lost route controls (2026-12-15)
+
+Built after the phone run at slice 4, which ended early with most
+screens partly explored or not explored. It holds a fix for an issue
+slice 4 caused, and fixes A, B and C for three old issues. Fix E, Back
+once on a screen not found before, and the shape-change choice offered
+after slice 3 are still held. In the recorder only. No phone run has
+checked this slice.
+
+**What the recording showed.**
+
+- **New, caused by slice 4's fix A (checked from the trees and
+  markers).** On a screen with a bottom sheet over a map, a measured
+  drag up started on a row that responds to a touch. Slice 4 moved it
+  down the least distance that took its start off the row. The new start
+  was on an alert card, a later child of the same scrolling container,
+  drawn over the foot of the sheet. The drag moved the card, not the
+  sheet, and nothing was seen to move. The next step's scroll action
+  overshot, a drag back down opened a panel, and mapping ended with
+  `PanelOpened`. In the run before slice 4 the same drag, sent from its
+  first start, moved the sheet, and mapping finished.
+- **Old (checked from the events and trees).** A later visit to a
+  sign-in dialog, in its own window, stopped before any input. Android
+  had removed a small system window inside the status bar, the chip
+  saying the location is in use, with a TYPE_WINDOWS_CHANGED event that
+  named no package. The window change stop took it as the screen
+  changing.
+- **Old (checked from the trees).** The dialog's close control was
+  saved for routes as a bare `android.widget.Button`, with no text,
+  description, view id or children, which does not respond to a touch.
+  The dialog held three such buttons, so the control could not be told
+  apart and was "not found again". The clickable area holding it, with
+  the description "Close" below it, was the only one of its kind.
+- **Old (observed from the markers).** Five screens not yet explored
+  were each tried twice and given up, each time failing on the same
+  first step, the dialog's close control. The run then ended with no
+  screen left to route to, without trying another way off the dialog
+  or asking the tester.
+
+- **Drag-start fix, a moved drag starts on no card drawn over the
+  content** (`AndroidScreenMapping.Free`, `Apart`, `CoveredFrom`,
+  `TouchedFirst`). Android offers a touch to a parent's children from
+  front to back, the one drawn last first, and to the parent itself
+  only when no child takes it
+  ([ViewGroup](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/view/ViewGroup.java),
+  `dispatchTouchEvent`). Whether a view takes a touch is not in the
+  tree: a card that reports no click can still take it, as the one in
+  the run did (observed: nothing moved). So the first offered is taken
+  as the one that may take it.
+  - What a drag's first start is on is taken as the container's child
+    that a touch there is offered first, following, at each level from
+    the window's root, the visible child that holds the point and is
+    drawn last, by drawing order and then by place in the tree. Where
+    no child of the container is offered it, the container is taken.
+  - A start moved off a control, by slice 4's fix A or by slice 2's rule,
+    is not taken where it would still be inside what the first start
+    was on but a touch there would be offered first to something else,
+    a card, bar or panel the app draws over it, in the container or
+    outside it.
+  - Where no move is left, slice 4's rules apply as before: the drag is
+    not sent there, and the map says so.
+  - A card drawn before the content, behind it, or reported as not
+    visible, does not count. The container is found as mapping finds
+    it elsewhere, with its bounds allowed to have changed.
+- **Fix A, a system window inside the status bar is not a window
+  change** (`AndroidInteractionExploration.BarWindow`). A
+  TYPE_WINDOWS_CHANGED event does not stop testing when its window is
+  of Android's system type, neither active nor focused, and lies wholly
+  inside another system window, on the same display, listed with the
+  same bounds in the tree read when testing began and in the one read
+  now. Such a window adds nothing to the app's screen. A system window
+  over the app's content, or reaching past the bar, still stops it, as
+  does the bar itself moving or going. The window under test is always
+  of Android's application type, so the system type rules it out with
+  no separate check (checked in the code).
+- **Fix B, a bare button is saved as the area a tap reaches**
+  (`AndroidInteractionExploration.ControlOf`). When the node a tap was
+  matched to does not respond to a touch (not clickable, not long
+  clickable, no click or long click action) and cannot be told apart
+  from others in the tree, the control is saved as its nearest ancestor
+  that responds to a touch, when that ancestor holds the node and can
+  be told apart as itself, as by the words below it. A touch no child
+  takes goes to the parent as an ordinary view, so a tap on the bare
+  button reaches the area
+  ([ViewGroup](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/view/ViewGroup.java),
+  `dispatchTouchEvent`). Otherwise the node is saved as before.
+- **Fix C, a route control not found is counted on its screen**
+  (`AndroidNavigationGraph.NotFound`, `Lost`, `GiveUpThrough`,
+  `AndroidInteractionExploration.FollowAsync`). A route's control that
+  is not found again is counted for that control on that screen, for
+  every route that takes it, not for the one screen the route was going
+  to. After two such failures it is lost.
+  - A lost way back down off a screen is no longer planned. On the
+    second failure the explorer asks the tester to return the app to
+    home, and goes on from there to the screens left. Later routes off
+    that screen plan Back, which the explorer already declines to send
+    where Back went elsewhere, so they ask the tester too. The tester
+    request keeps its own limit.
+  - A lost way forward gives up, at once, every screen whose path from
+    home takes that control on that screen, with the reason. A screen
+    reached by another control, or by the same control on another
+    screen, is still explored.
+  - A step with no control keeps the old rule, counted for its target.
+
+**Tests.** In `AndroidInteractionExplorationTests.Panels.cs`: a
+measured drag moved off a row does not start on a card drawn over the
+content, and moves the other way; a card drawn behind the content or
+not visible does not keep it off; the container is still found when its
+bounds have changed; a setup drag likewise; where every start is on the
+row or the card, no drag is sent and the map says so. In
+`AndroidInteractionExplorationTests.FocusWindowEvents.cs`: a system
+window inside the status bar coming or going does not stop testing,
+while one over the content or past the bar does; and each condition of
+the rule on its own (event type, window type, active, focused, inside
+itself, inside an application window, other display, bar moved, bar
+gone, reaching past the bar). In `AndroidInWindowArrivalTests.cs`: a
+bare button is saved as its clickable, long clickable or click action
+area when the area's words tell it apart; it is kept when the area has
+no words, when it is the only one of its kind, when it responds to a
+touch itself, when it reaches past the area, and when the area is not
+visible. In `AndroidNavigationGraphTests.cs`: a known tap off a screen
+not found twice is no longer planned and Back is planned instead, with
+counts kept per screen; giving up through a control gives up only the
+screens reached through it on that screen. In
+`AndroidInteractionExplorationTests.FurtherDown.cs`: a dialog's close
+button with other words when found again is tried twice, then the
+tester is asked, and the screen left is still investigated; a menu
+button with other words is tried twice and gives up only the page it
+leads to.
+
+**Mutation testing.** Each mutant was run against the tests for its fix.
+
+- Drag-start fix: 14 of 15 mutants were killed. These covered the new
+  check in `Free` and in `Apart`, each call that passes it, the
+  container for setup and measured drags, each axis, the child drawn
+  last, drawing order, visibility, what the start is on, the moved
+  start staying inside it, and the container found with its bounds
+  allowed to change. One made no difference, so it was removed: a check
+  that the first start was offered to the container at all. Without it,
+  a start already on something drawn over the container is taken as on
+  the container, which keeps a moved start off other things drawn over
+  it too.
+- Fix A: 13 of 15 mutants were killed, for the event type, the call,
+  each of active, focused and system type, the window looked up now and
+  when testing began, the bar being another window, of system type, on
+  the same display, still listed now with the same bounds, and holding
+  the window. Two made no difference, so they were removed: the checks
+  that the window was not the one under test, at the start and now,
+  which the system type already rules out.
+- Fix B: all 9 mutants were killed, for each condition on keeping the
+  node, passing over a layout that does not respond to a touch, the
+  area holding the node, the area found as itself, and each of click,
+  long click and the click actions.
+- Fix C: all 10 mutants were killed, for routes ignoring a lost
+  control, the limit and its comparison, asking the tester at once or
+  never, treating a way back as a way forward, the old rule for every
+  step, and giving up through a control without the screen or the
+  control check, or not at all.
+
+The full test suite passed apart from tests that need PostgreSQL,
+Chromium or Windows processes, which this build environment lacks;
+none of them is an Android test.
+
 ### As built: slice 4, drags that start off controls, panels that hide the page, and taps-only visits (2026-12-15)
 
 Built as fixes A, B and D, offered after the phone run at slice 3, which

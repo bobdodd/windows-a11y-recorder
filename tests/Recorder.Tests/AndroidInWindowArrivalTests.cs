@@ -470,6 +470,60 @@ public sealed class AndroidInWindowArrivalTests
         Assert.Equal(new AndroidNodeBounds(0, 100, 360, 160), AndroidInteractionExploration.Locate(alone, control));
     }
 
+    [Theory]
+    [InlineData("worded", "android.view.View", "Close", 0)]
+    [InlineData("unworded", "android.widget.Button", null, null)]
+    [InlineData("only one", "android.widget.Button", null, 10)]
+    [InlineData("bare responds", "android.widget.Button", null, null)]
+    [InlineData("long press area", "android.view.View", "Close", 0)]
+    [InlineData("click action area", "android.view.View", "Close", 0)]
+    [InlineData("button past area", "android.widget.Button", null, null)]
+    [InlineData("area not shown", "android.widget.Button", null, null)]
+    [InlineData("wrapped", "android.view.View", "Close", 0)]
+    public void ABareNodeThatCannotBeToldApartIsKeptByTheClickableAreaHoldingIt(string change, string kept, string? words, int? foundLeft)
+    {
+        // A dialog's close area responds to a touch and holds a description and a bare button that does not, as do its
+        // other buttons' areas, so the bare buttons are alike. The tap matched the close area's bare button; it is kept by
+        // the area, which its words tell apart, whether the area responds to a click, a long press or only the click
+        // action. Without the words the area is not told apart either, and a bare button that is the only one of its kind
+        // is kept as it is. So is one that responds to a touch itself, one reaching past the area, which a tap there
+        // would not reach through it, and one whose area Android reports as not visible, which the area is not found by. A
+        // layout between the button and the area that does not respond to a touch is passed over.
+        AndroidTreeNode Area(int index, int top) => Node(index, 1, "android.view.View") with
+        {
+            Clickable = !(index == 2 && change is "long press area" or "click action area"),
+            LongClickable = index == 2 && change == "long press area",
+            Actions = index == 2 && change == "click action area" ? [new AndroidNodeAction(16, null)] : [],
+            VisibleToUser = !(index == 2 && change == "area not shown"),
+            Bounds = new(0, top, 360, top + 60)
+        };
+        AndroidTreeNode Bare(int index, int area, int top) => Node(index, area, "android.widget.Button") with
+        {
+            Clickable = change == "bare responds", Bounds = new(10, top + 5, 350, top + (index == 4 && change == "button past area" ? 75 : 55))
+        };
+        AndroidTreeNode[] nodes =
+        [
+            Root(), Column(),
+            Area(2, 100), .. change != "unworded" ?
+                [Node(3, 2, "android.view.View") with { ContentDescription = "Close", Bounds = new(20, 110, 60, 150) }] :
+                Array.Empty<AndroidTreeNode>(),
+            .. change == "wrapped" ?
+                new[] { Node(8, 2, "android.widget.FrameLayout") with { Bounds = new(5, 102, 355, 158) }, Bare(4, 8, 100) } :
+                [Bare(4, 2, 100)],
+            Area(5, 200), Node(6, 5, "android.widget.TextView") with { Text = "Continue", Bounds = new(20, 210, 340, 250) },
+            .. change != "only one" ? [Bare(7, 5, 200)] : Array.Empty<AndroidTreeNode>()
+        ];
+        var control = AndroidInteractionExploration.ControlOf(
+            new AndroidInvestigationCandidate(new AndroidInteractionCandidate("Close X", "Click", [nodes.First(node => node.Index == 4).Bounds], true, 4),
+                true, true),
+            new AndroidLiveTreeItems(1, 0, nodes, Truncated: false, MissingChildren: 0), new(10, 105, 350, 155));
+
+        Assert.Equal(kept, control.ClassName);
+        Assert.Equal(words, control.Words);
+        // Found again: the area, or the button where it is the only one of its kind; nothing where neither is told apart.
+        Assert.Equal(foundLeft, AndroidInteractionExploration.Locate(Snapshot(nodes, Plain(200)), control)?.Left);
+    }
+
     [Fact]
     public void ABranchDrawnBeforeTheContentIsUnderItAndNotAPanel()
     {
