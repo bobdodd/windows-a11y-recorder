@@ -5960,6 +5960,129 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 4, drags that start off controls, panels that hide the page, and taps-only visits (2026-12-15)
+
+Built as fixes A, B and D, offered after the phone run at slice 3, which
+stopped about 40 minutes in. Fix C, a check of the screen's shape before
+testing begins, is the next slice. Fix E, Back once on a screen not
+found before, is held. In the recorder only. No phone run has checked
+this slice.
+
+**What the recording showed.** Each step below is an old issue, not
+one caused by slices 1 to 3; slice 2's fixes A and B did not cover it.
+
+- A setup drag on a form page in a WebView started on a dropdown's
+  button, which sat inside a larger clickable section, and ended past
+  the button. The page moved about 12 pixels, and the dropdown's list
+  opened anyway (observed from the trees and events). Slice 2 moved the
+  drag only so that it did not start and end on one control.
+- The list, a dialog in the WebView's own tree, hid the page's nodes,
+  so no item was seen on both sides of the step. The panel check then
+  took the step's reach as unknown and did not apply its dialog rule
+  (checked in the code). The step's events were scroll events of 44
+  pixels in all; the finger travelled 251.
+- Testing began with the list open, the first Tab closed it, and
+  Android's window change stopped the pass (observed). The screen
+  that was left was taken for another screen scrolled, and the explorer
+  asked the tester for help (observed); the run waited there until it
+  was stopped.
+- Earlier in the same run, one screen went back and forth for about
+  six minutes between visits that sent only the taps left and visits
+  that ran only the methods left, sending its close button again on
+  each (observed from the markers).
+
+- **Fix A, a drag starts on no control** (`AndroidScreenMapping.DragLine`,
+  `Free`). A finger that goes down on a control can be taken as a tap
+  on it even when it lifts off elsewhere (inference from the run).
+  - Controls are as in slice 2: visible nodes that respond to a touch,
+    other than the container and what holds it. A control inside a
+    larger one counts, as does the larger one.
+  - At each place across the container, in slice 2's order, the drag
+    is kept where it is when its start is on no control. Otherwise it
+    is moved whole along the line, keeping its length and way, by the
+    least distance that takes its start off every control, within the
+    span clear of the screen's edges and, where the container has
+    parts that stay still, still starting on content that moves. Each
+    control's ends are tried, nearest first.
+  - Only where no place allows such a start does the drag start on a
+    control, with slice 2's rule: not to go down and up on one, moved
+    off it, or no drag at all.
+  - The map's summary says each drag that was moved and off which
+    control, and, once, that drags started on controls where no place
+    was clear of them. The second note is expected on lists whose rows
+    each respond to a touch and abut, such as most native lists
+    (checked in the tests). There a slow drag starting on a row is how
+    a person scrolls, and the list takes the touch over once the finger
+    moves.
+  - Change in behaviour (checked in the tests): a drag that started on
+    one control and ended past it is now moved off its start. An
+    existing test's expected drag moved from (150, 409) to (150, 379)
+    to (150, 379) to (150, 349).
+
+- **Fix B, a panel that hides the page is found**
+  (`AndroidInteractionExploration.Reach`). After a slow drag, or with
+  no input since the step was read, the content moved no further than
+  the finger's travel and the scroll events say, even when no item is
+  seen on both sides of the step. Mapping's drags end with a hold, so
+  the content does not fling on, and a snap to a page, which can move
+  it further, comes with scroll events. The reach is still unknown
+  after a scroll action with no item seen on both sides, and when an
+  event gives neither a distance nor a position. With the reach known,
+  slice 2's dialog rule finds the list, mapping stops with
+  `PanelOpened`, and slice 2 closes it before testing.
+
+- **Fix D, a taps-only visit leaves no methods**
+  (`AndroidSegmentRuns.MethodsLeft`, used for screens and for segments
+  further down). A visit that only sends the taps left runs no method of
+  its own; its taps are kept as pending taps. Its stop no longer leaves
+  its direct touch pass as a method for a later visit, which sent every
+  tap of the screen again, including one that leaves it. A taps-only
+  visit that stops before its first tap now finishes the screen
+  partly, and its note adds that the taps left were not tried. The
+  other half offered, never sending a tap that was already sent, then
+  follows: a method left is only one that had not begun, so its taps
+  were not sent (checked in the code), and no separate check was
+  added.
+
+**Tests.** In `AndroidInteractionExplorationTests.Panels.cs`: a drag
+starting on a button and ending past it is moved off its start; a drag
+does not start on a button inside a larger control; a drag is not moved
+out of the container, either way, to start off a control; a moved drag
+still starts on content that moves; where abutting controls cover the
+line, the drag starts on one but not to end on it, and the map says
+so; the reach after a step with no item on both sides, with and without
+a finger and events; a panel that hides the list from the tree when it
+opens is found and closed. In `AndroidInteractionExplorationTests.cs`:
+a taps-only visit that stops before its first tap finishes the screen
+partly, with the note, and is not followed by a "remaining methods
+only" visit; one that stops just after sending every tap left gets no
+such note. In `AndroidInteractionExplorationTests.Mapping.cs`: a
+segment further down whose taps-only run stops before its first tap
+is finished, and the tap that left it is sent once. In
+`AndroidSegmentTargetsTests.cs`: what a stop leaves
+for a later visit, for each kind of visit. Five existing tests were
+updated for the new start rule and summary wording.
+
+**Mutation testing.** Each mutant was run against the tests for its
+fix.
+
+- Fix A: all 15 mutants were killed. These covered turning off the
+  first phase, each condition on a moved drag (still on a control, out
+  of the container at either end, no longer starting on content that
+  moves), the order of the shifts tried, each shift's edge, both notes,
+  and the direction of each overlap check. Two parts made no
+  difference, so they were removed: a second ordering of the shifts,
+  and a filter that took shifts only from controls the line crosses.
+- Fix B: both mutants were killed (the old condition, and the
+  condition without the finger).
+- Fix D: the mutants for each part of `MethodsLeft`, for the screen's
+  use of it, for the segment's use of it, and for the note's "taps not
+  sent" condition were all killed. Two mutants survived against every
+  exploration and segment test: dropping the "appeared without input"
+  flag at the screen and at the segment. Both rules were there before
+  this slice and were only moved into `MethodsLeft`, so these are old
+  gaps in the tests, not new behaviour.
+
 ### As built: slice 3, focus moving between windows (2026-12-14)
 
 Built as D′, offered after slice 2. In the recorder only. No phone run

@@ -696,6 +696,76 @@ public sealed partial class AndroidInteractionExplorationTests
         }
     }
 
+    [Fact(Timeout = 120_000)]
+    public async Task ASegmentsTapsOnlyRunThatStopsBeforeItsFirstTapFinishesTheSegmentWithoutTappingItAgain()
+    {
+        // The first tap on a segment further down opens another app, which neither Back nor the first opening of the app
+        // from its launcher entry leaves, so the segment's other taps are left for a later visit, once the tester has
+        // brought the app back. On that visit, the run that sends only those taps stops before its first one, on
+        // Android's report of a window added elsewhere as TalkBack is switched off for the taps. The segment is finished:
+        // its direct touch pass is not left as a method to run later, which would send the tap that left again.
+        var token = TestContext.Current.CancellationToken;
+        var list = new ScrollingList(items: 30) { ItemPositions = true, ScrollEvents = true, EventPositions = true };
+        var service = list.Build();
+        var reopened = 0;
+        var modes = new ModeRig { OnReopen = () => { if (++reopened > 1) list.Return(); } };
+        var taps = new List<int>();
+        int? leaving = null;
+        var reported = false;
+        service.ConfigureInvestigation((_, point, kind, _) =>
+            {
+                if (kind == AndroidInvestigationInput.Tap)
+                {
+                    var item = (point.Y - ListBox.Top + list.Offset) / 50;
+                    taps.Add(item);
+                    if (list.Offset > 0 && leaving is null)
+                    {
+                        leaving = item;
+                        list.Leave();
+                    }
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started));
+            }, () => modes, _ => Task.CompletedTask, settleMotion: _ =>
+            {
+                list.Settle();
+                return Task.CompletedTask;
+            });
+        modes.Switched = on =>
+        {
+            list.TouchExploration = on;
+            if (!on && !reported && list.Rig.Markers.Any(marker => marker.Contains("remaining segments only", StringComparison.Ordinal)) &&
+                list.Rig.Markers[^1].Contains(": started; ", StringComparison.Ordinal))
+            {
+                reported = true;
+                list.Rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, windowChanges: 0x1, windowId: App.Id + 7,
+                    package: "org.example.system");
+            }
+        };
+        static IReadOnlyList<AndroidTreeNode> Targets(AndroidInteractionSnapshot snapshot) => snapshot.App.Items!.Nodes
+            .Where(node => node.Text?.StartsWith("Item ", StringComparison.Ordinal) == true).ToArray();
+
+        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            {
+                var targets = Targets(snapshot);
+                return Task.FromResult(new AndroidScreenDiscovery(targets.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+                    new("Fixture tree", targets.Select(Match).ToArray()), null));
+            },
+            (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", proposals.Select(proposal =>
+                Targets(snapshot).FirstOrDefault(node => node.Text == proposal.Label) is { } node ? Match(node) : NoMatch).ToArray())),
+            (_, _) => { list.Return(); return Task.FromResult(true); }, list.Rig.Marker, null, token);
+
+        var status = string.Join("\n", list.Rig.Markers);
+        Assert.True(reported, status);
+        Assert.NotNull(leaving);
+        Assert.True(taps.Count(item => item == leaving) == 1, status);
+        var visit = report.Screens.First(screen => screen.Segments.Count > 0);
+        var stopped = Assert.Single(visit.Segments, segment => segment.Input?.Status.Contains("Android reported a window change",
+            StringComparison.Ordinal) == true);
+        Assert.True(stopped.Done, status);
+        Assert.Equal(AndroidInvestigationPasses.None, stopped.PendingPasses);
+        Assert.Empty(stopped.Pending);
+    }
+
     /// <summary>
     /// Stage 3, steps 5 and 6: TalkBack swipe and Tab run once, from the start of the screen, scrolling the list as they go,
     /// and their stops are given to the targets of the segments further down: by the item's row in the list where Android
@@ -3500,6 +3570,9 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, the panel's node is in the tree but Android reports it as not visible to the user.</summary>
         internal bool PanelHidden { get; init; }
 
+        /// <summary>When true, the open panel hides the list's items from the tree, as a web page's dropdown list can.</summary>
+        internal bool PanelHides { get; init; }
+
         /// <summary>
         /// The bounds of a control over the list that responds to a touch, child of the screen rather than of the list, as a
         /// web page's large button can be; null for none.
@@ -3847,6 +3920,13 @@ public sealed partial class AndroidInteractionExplorationTests
             Rig.PublishInFront(++_tree, 40, "org.example.other", Started - 30_000_000);
         }
 
+        /// <summary>Shows the list again after <see cref="Leave"/>, where it was, as the app opened again from its launcher entry.</summary>
+        internal void Return()
+        {
+            _left = false;
+            Show();
+        }
+
         internal AndroidInteractionExploration Build(bool scrolling = true)
         {
             Show();
@@ -4038,7 +4118,7 @@ public sealed partial class AndroidInteractionExplorationTests
             var picture = Paint();
             _loaderShown = false;
             var first = Offset / 50;
-            for (var item = first; item < Shown && item * 50 - Offset + _pull < Length; item++)
+            for (var item = first; !(PanelHides && Panel is not null) && item < Shown && item * 50 - Offset + _pull < Length; item++)
             {
                 var top = ListBox.Top + item * 50 - Offset + _pull;
                 var box = new AndroidNodeBounds(0, Math.Max(ListBox.Top, top), 300, Math.Min(ListBox.Bottom, top + 50));

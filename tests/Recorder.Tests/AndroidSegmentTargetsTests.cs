@@ -244,4 +244,21 @@ public sealed class AndroidSegmentTargetsTests
         Assert.Equal(["swipe 3 (right)", "later visit, Tab 2"], merged.ListStops.Select(stop => stop.Where));
         Assert.Equal(AndroidInvestigationPasses.Tab, merged.PassesCompleted);
     }
+
+    /// <summary>
+    /// What a stop leaves for a later visit, on a screen or a segment: the methods not begun, except where the visit made
+    /// no progress. A visit that only sent the taps left runs no method of its own, so its stop leaves none, and a tap that
+    /// leaves the screen cannot keep it going back and forth between taps-only visits and method visits.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 0, 6, false, 6)]
+    [InlineData(false, 0, 6, true, 0)]
+    [InlineData(true, 0, 8, false, 0)]
+    [InlineData(true, 6, 6, false, 0)]
+    [InlineData(true, 6, 4, false, 4)]
+    [InlineData(true, 6, 4, true, 0)]
+    public void AStopLeavesTheMethodsNotBegunForALaterVisitUnlessTheVisitMadeNoProgress(bool resumed, int pending, int reported,
+        bool dropped, int left) =>
+        Assert.Equal((AndroidInvestigationPasses)left, AndroidSegmentRuns.MethodsLeft(resumed, (AndroidInvestigationPasses)pending,
+            (AndroidInvestigationPasses)reported, dropped));
 }

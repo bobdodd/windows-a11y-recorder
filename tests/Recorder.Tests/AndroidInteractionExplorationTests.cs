@@ -2719,6 +2719,69 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ATouchOnlyVisitThatStopsBeforeItsFirstTapFinishesTheScreenAndLeavesNoMethodToRunLater()
+    {
+        // Screen 2's first tap goes up to Screen 1, so its other tap is left for a later visit that sends only the taps left.
+        // That visit stops before its first tap, on Android's report of a window added elsewhere as TalkBack is switched off
+        // for the taps. Its direct touch pass is not left as a method to run later: that would send the tap that leaves the
+        // screen again, and a screen can then go back and forth between the two kinds of visit without end.
+        var (rig, app, service, modes) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("open", "Fixture open detail", "detail"));
+        app.Add("detail", 30, Viewport, null, "home", ("up", "Fixture return home", "home"), ("stay", "Fixture stay", null));
+        var reported = false;
+        modes.Switched = on =>
+        {
+            if (!on && !reported && rig.Markers.Any(marker => marker.Contains("remaining taps only", StringComparison.Ordinal)))
+            {
+                reported = true;
+                rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, windowChanges: 0x1, windowId: App.Id + 7,
+                    package: "org.example.system");
+            }
+        };
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var detail = report.Graph!.Screens[1];
+        Assert.Single(rig.Markers, marker => marker.Contains("investigating Screen 2, remaining taps only.", StringComparison.Ordinal));
+        Assert.DoesNotContain(rig.Markers, marker => marker.Contains("remaining methods only", StringComparison.Ordinal));
+        Assert.Equal(AndroidScreenProgress.PartlyInvestigated, detail.Progress);
+        Assert.Equal(AndroidInvestigationPasses.None, detail.PendingPasses);
+        Assert.Empty(detail.Pending);
+        Assert.Equal("testing stopped early; see its section; the taps left for it that this visit did not send were not tried", detail.Note);
+        Assert.Equal([AndroidTouchOutcome.LeftScreen, AndroidTouchOutcome.NotRun], report.Screens[1].Input!.Findings.Select(finding => finding.TouchOutcome));
+        Assert.Contains("Android reported a window change", report.Screens[1].Input!.Status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATouchOnlyVisitThatStopsAfterSendingEveryTapLeftDoesNotSayTapsWereLeftUntried()
+    {
+        // As above, Screen 2's other tap is left for a visit that sends only the taps left. Android reports a window added
+        // elsewhere just after that tap, so the visit stops, but no tap left for it was left unsent.
+        var (rig, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("open", "Fixture open detail", "detail"));
+        app.Add("detail", 30, Viewport, null, "home", ("up", "Fixture return home", "home"), ("stay", "Fixture stay", null));
+        var reported = false;
+        app.Tapped = label =>
+        {
+            if (label == "Fixture stay" && !reported &&
+                rig.Markers.Any(marker => marker.Contains("remaining taps only", StringComparison.Ordinal)))
+            {
+                reported = true;
+                rig.Event(AndroidAccessibilityRecords.WindowsChangedName, null, windowChanges: 0x1, windowId: App.Id + 7,
+                    package: "org.example.system");
+            }
+        };
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var detail = report.Graph!.Screens[1];
+        Assert.True(reported);
+        Assert.Contains("Android reported a window change", report.Screens[1].Input!.Status, StringComparison.Ordinal);
+        Assert.Empty(detail.Pending);
+        Assert.Equal("testing stopped early; see its section", detail.Note);
+    }
+
+    [Fact]
     public async Task ABackThatOpensADialogHasTheDialogInvestigatedWhereItIsAndIsNeverSentThereAgainToGoBack()
     {
         var (_, app, service, modes) = ExplorationRig();
@@ -3759,7 +3822,14 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 Show(to);
             }
+            if (hit.Node is { } node)
+            {
+                Tapped?.Invoke(node.Text!);
+            }
         }
+
+        /// <summary>Called after each tap that lands on a button, with the button's label.</summary>
+        public Action<string>? Tapped { get; set; }
 
         public void Back()
         {

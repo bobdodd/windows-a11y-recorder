@@ -549,7 +549,10 @@ public sealed partial class AndroidInteractionExploration
         // again. There is no limit on these visits: each must begin at least one of the methods left for it, otherwise
         // it made no progress and the screen is finished with them untried. The set left shrinks with each visit.
         var methodsStalled = methods && report.PassesLeft == later;
-        var left = unroutable || methodsStalled ? AndroidInvestigationPasses.None : report.PassesLeft;
+        // A visit that only sends the taps left runs no method of its own, so its stop leaves none for later (see MethodsLeft);
+        // one that sends none of its taps finishes the screen with them untried.
+        var tapsOnly = resume && !methods;
+        var left = AndroidSegmentRuns.MethodsLeft(resume, later, report.PassesLeft, unroutable);
         var stoppedNote = !finished && !navigated ? token.IsCancellationRequested ? "testing was stopped manually; see its section" :
             "testing stopped early; see its section" : null;
         if (methods)
@@ -572,7 +575,8 @@ public sealed partial class AndroidInteractionExploration
             null;
         graph.Finish(screen, partly: methods || !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
             passes: left,
-            note: methodsNote ?? (stoppedNote is not null ? stoppedNote :
+            note: methodsNote ?? (stoppedNote is not null ? stoppedNote + (tapsOnly && planned.Except(sent).Any() ?
+                    "; the taps left for it that this visit did not send were not tried" : "") :
                 closed && planned.Except(sent).Any() ? "it was open when exploration started and has closed; a dialog cannot be " +
                     "brought back on request, so its remaining taps were not sent" :
                 navigator.Closed is not null && planned.Except(sent).Any() ? "it appeared without input and has closed; a dialog " +

@@ -51,6 +51,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(free.Value.To.Y - free.Value.From.Y, to.Y - from.Y);
         Assert.True(free.Value.From.Y is >= 40 and < 200 && free.Value.To.Y is >= 40 and < 200, $"{free.Value.From.Y} to {free.Value.To.Y}");
         Assert.False(from.Y is >= 40 and < 200 && to.Y is >= 40 and < 200, $"{from.Y} to {to.Y}");
+        // Up 23 pixels, to start just above the button, is nearer than down past its bottom.
+        Assert.Equal(39, from.Y);
         Assert.Contains($"a slow drag was moved {Math.Abs(from.Y - free.Value.From.Y)} pixels", Assert.Single(held));
         Assert.Contains("the Button \"Choose\"", held[0]);
     }
@@ -58,16 +60,16 @@ public sealed partial class AndroidInteractionExplorationTests
     [Fact]
     public void ADragIsNotMovedOntoAnotherControl()
     {
-        // Left alone, the drag goes from 62 to 122, on the button; moved up 23 pixels it would start and end on the control
-        // above, which overlaps the button, so it is moved down off the button's bottom instead.
+        // Left alone, the drag starts at 62, on the button; moved up 23 pixels it would start on the control above, which
+        // overlaps the button, so it is moved down to start just past the button's bottom instead.
         var held = new List<string>();
 
         var moved = AndroidInteractionExploration.MeasuredDragPoints(OneButton(new(0, 40, 300, 200), other: new(0, 0, 300, 100)), Page,
             AndroidScrollAxis.Vertical, finger: 60, held: held);
 
         Assert.NotNull(moved);
-        Assert.Equal((140, 200), (moved.Value.From.Y, moved.Value.To.Y));
-        Assert.Contains("moved 78 pixels", Assert.Single(held));
+        Assert.Equal((200, 260), (moved.Value.From.Y, moved.Value.To.Y));
+        Assert.Contains("moved 138 pixels", Assert.Single(held));
     }
 
     [Fact]
@@ -131,9 +133,13 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.NotNull(covered);
         Assert.Contains(covered.Drags, note => note.StartsWith("no slow drag was sent where it would have started and ended on", StringComparison.Ordinal));
-        Assert.Contains("A finger that goes down and up on one control can be taken as a tap on it", covered.Summary);
+        Assert.Contains("A finger that goes down on a control can be taken as a tap on it, even when it lifts off elsewhere, and so " +
+            "can one that goes down and up on one control", covered.Summary);
         Assert.NotNull(clear);
-        Assert.Empty(clear.Drags);
+        // The list's rows each respond to a touch and abut, so its drags start on them, which the map says; nothing of the
+        // mapping before is carried over.
+        Assert.Equal(["where no place along the container was clear of every control that responds to a touch, a slow drag started on one"],
+            clear.Drags);
     }
 
     [Fact]
@@ -168,16 +174,82 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
-    public void ADragOverSeveralControlsIsNotMoved()
+    public void ADragThatWouldStartOnAControlAndEndPastItIsMovedOffItsStart()
     {
         var current = OneButton(new(0, 40, 300, 200));
         var held = new List<string>();
 
-        // A long drag starts on the button but ends past it.
+        // A long drag from 62 starts on the button but ends past it; a finger that goes down on a control can be taken as a
+        // tap on it even when it lifts off elsewhere, so it is moved up the least, 23 pixels, to start just above it.
         var drag = AndroidInteractionExploration.MeasuredDragPoints(current, Page, AndroidScrollAxis.Vertical, finger: 300, held: held);
 
         Assert.NotNull(drag);
-        Assert.Empty(held);
+        Assert.Equal((39, 339), (drag.Value.From.Y, drag.Value.To.Y));
+        Assert.StartsWith("a slow drag was moved 23 pixels along the container, so it did not start on the Button \"Choose\" at", Assert.Single(held),
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0, 200, 60, 200, 260)]
+    [InlineData(300, 500, -60, 299, 239)]
+    public void ADragIsNotMovedOutOfTheContainerToStartOffAControl(int top, int bottom, int finger, int from, int to)
+    {
+        // The nearest start off the button, just past the page's top or bottom edge, is outside the page, so the drag is moved
+        // the other way, past the button's other end.
+        var drag = AndroidInteractionExploration.MeasuredDragPoints(OneButton(new(0, top, 300, bottom)), Page, AndroidScrollAxis.Vertical,
+            finger: finger);
+
+        Assert.NotNull(drag);
+        Assert.Equal((from, to), (drag.Value.From.Y, drag.Value.To.Y));
+    }
+
+    [Fact]
+    public void ADragDoesNotStartOnAControlInsideALargerOneThatRespondsToATouch()
+    {
+        // A button inside a larger control that also responds to a touch, as a web page's dropdown inside a clickable
+        // section: the drag from 62 starts on the larger one, and the start is moved past both.
+        var held = new List<string>();
+
+        var drag = AndroidInteractionExploration.MeasuredDragPoints(OneButton(new(0, 100, 300, 160), other: new(0, 0, 300, 250)), Page,
+            AndroidScrollAxis.Vertical, finger: 60, held: held);
+
+        Assert.NotNull(drag);
+        Assert.Equal((250, 310), (drag.Value.From.Y, drag.Value.To.Y));
+        Assert.Contains("so it did not start on the Button \"Other\"", Assert.Single(held));
+    }
+
+    [Fact]
+    public void WhereNoPlaceIsClearOfEveryControlADragStartsOnOneButNotToEndOnItAndSaysSo()
+    {
+        // Two controls that abut and cover the whole page, as rows of a list that each respond to a touch: no start is clear
+        // of both, so the drag starts on one, kept from going down and up on it, and the map says so.
+        var held = new List<string>();
+
+        var drag = AndroidInteractionExploration.MeasuredDragPoints(OneButton(new(0, 0, 300, 250), other: new(0, 250, 300, 500)), Page,
+            AndroidScrollAxis.Vertical, finger: 60, held: held);
+
+        Assert.NotNull(drag);
+        var (from, to) = (drag.Value.From.Y, drag.Value.To.Y);
+        Assert.Equal(60, to - from);
+        Assert.True(from < 250 && to >= 250, $"{from} to {to}");
+        Assert.Equal("where no place along the container was clear of every control that responds to a touch, a slow drag started on one",
+            held[^1]);
+    }
+
+    [Fact]
+    public void ADragMovedOffAControlStillStartsOnContentThatMoves()
+    {
+        // The drag from 62 starts on the button; moved up, its start at 39 would be on a heading that stays put, so it is
+        // moved down past the button's bottom, where the content moves.
+        var held = new List<string>();
+        (IReadOnlyList<AndroidNodeBounds>, IReadOnlyList<AndroidNodeBounds>) parts = ([new(0, 40, 300, 500)], [new(0, 0, 300, 40)]);
+
+        var drag = AndroidInteractionExploration.MeasuredDragPoints(OneButton(new(0, 40, 300, 200)), Page, AndroidScrollAxis.Vertical,
+            finger: 60, parts: parts, held: held);
+
+        Assert.NotNull(drag);
+        Assert.Equal(200, drag.Value.From.Y);
+        Assert.Contains("moved 138 pixels", Assert.Single(held));
     }
 
     [Fact]
@@ -185,9 +257,9 @@ public sealed partial class AndroidInteractionExplorationTests
     {
         var map = new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the page", [], []) { Drags = ["a slow drag was moved 41 pixels along the container"] };
 
-        Assert.Contains("A finger that goes down and up on one control can be taken as a tap on it, so a slow drag was moved 41 pixels",
-            map.Summary);
-        Assert.DoesNotContain("goes down and up", new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the page", [], []).Summary);
+        Assert.Contains("A finger that goes down on a control can be taken as a tap on it, even when it lifts off elsewhere, and so " +
+            "can one that goes down and up on one control, so a slow drag was moved 41 pixels", map.Summary);
+        Assert.DoesNotContain("goes down", new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the page", [], []).Summary);
     }
 
     [Fact]
@@ -308,6 +380,61 @@ public sealed partial class AndroidInteractionExplorationTests
         var unread = new AndroidInteractionSnapshot(before.Tree, before.App with { Items = null }, before.Scope, before.Preview,
             before.Display, before.Input, before.Cursor);
         Assert.Null(AndroidInteractionExploration.Reach(unread, after, target, [], null));
+    }
+
+    [Theory]
+    [InlineData(120, -1, 120)]
+    [InlineData(120, 200, 200)]
+    [InlineData(0, -1, 0)]
+    [InlineData(null, 200, null)]
+    [InlineData(null, -1, null)]
+    public void WithNoItemSeenOnBothSidesASlowDragsReachIsStillItsTravelAndItsEvents(int? finger, int delta, int? reach)
+    {
+        // The list is read before the step at its start and after it far down, so no item is in both trees, as when a panel
+        // that opened hid the content from the tree. A slow drag, or no input at all, moved the content no further than the
+        // finger and the events say; a scroll action, with no finger, can have jumped it any distance.
+        var before = new ScrollingList(items: 30).Build().Capture()!;
+        var after = new ScrollingList(items: 30) { Offset = 1000 }.Build().Capture()!;
+        var target = new AndroidScrollTarget([0], "android.widget.ListView", null, ListBox);
+        AndroidAccessibilityEvent Scroll(int deltaY) => new()
+        {
+            Index = 1, EventType = 4096, EventTimeMilliseconds = 0, HandledPhoneNanoseconds = 0, ReceivedPhoneNanoseconds = 0,
+            EventTypeName = "TYPE_VIEW_SCROLLED", PackageName = PackageName, WindowId = App.Id, ScrollY = -1, ScrollX = -1,
+            ScrollDeltaY = deltaY, ScrollDeltaX = -1
+        };
+
+        Assert.Equal(reach, AndroidInteractionExploration.Reach(before, after, target, delta == -1 ? [] : [Scroll(delta)], finger));
+    }
+
+    [Fact]
+    public async Task APanelThatHidesTheContentFromTheTreeWhenItOpensIsFoundAndClosed()
+    {
+        // As a web page's dropdown list can, the panel hides every item of the list from the tree, so no item is seen on both
+        // sides; it opens a moment after the last step was read, with no input between.
+        var opened = false;
+        var settledAfter = -1;
+        var list = new ScrollingList(items: 12)
+        {
+            ScrollEvents = true, ScrollDeltas = moved => moved, PanelHides = true,
+            Settled = list =>
+            {
+                var sent = list.Actions + list.Drags.Count;
+                if (!opened && list.Offset == 0 && sent > 2 && sent == settledAfter)
+                {
+                    opened = true;
+                    list.OpenPanel(Dropdown);
+                }
+                settledAfter = sent;
+            }
+        };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.True(opened);
+        Assert.Equal(AndroidMapEnd.PanelOpened, map.End);
+        Assert.Contains("names a dialog", map.Detail);
+        Assert.Equal(Dropdown, map.OpenedPanel?.Bounds);
     }
 
     [Fact]

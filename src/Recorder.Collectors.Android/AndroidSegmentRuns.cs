@@ -46,6 +46,19 @@ public sealed record AndroidSegmentVisit(int Number, AndroidScreenDiscovery Disc
 
 public static class AndroidSegmentRuns
 {
+    /// <summary>
+    /// The methods left for a later visit once testing stopped early, given the methods <paramref name="pending"/> for
+    /// this visit and the methods <paramref name="reported"/> as not begun when it stopped. None when nothing can be run
+    /// later (<paramref name="dropped"/>), and on a <paramref name="resumed"/> visit that made no progress: one that ran
+    /// methods left and began none of them, or one that only sent the taps left, which runs no method of its own. Those
+    /// taps are kept as pending taps; were its direct touch pass kept as a method left, the next visit would send all of
+    /// the taps again, and a tap that leaves the screen would keep it going back and forth between the two kinds of
+    /// visit without end. There is no limit on visits: each later visit either begins a method left or ends them.
+    /// </summary>
+    internal static AndroidInvestigationPasses MethodsLeft(bool resumed, AndroidInvestigationPasses pending,
+        AndroidInvestigationPasses reported, bool dropped) =>
+        dropped || resumed && (pending == AndroidInvestigationPasses.None || reported == pending) ? AndroidInvestigationPasses.None : reported;
+
     /// <summary>The place a segment's testing begins at, in the words of the setup steps that scroll the list there.</summary>
     internal static string Place(int segment) => $"where mapping read segment {segment}";
 
@@ -449,8 +462,8 @@ public sealed partial class AndroidInteractionExploration
             // As on the first segment: a visit that sent none of the taps planned made no progress, so they are left untried.
             var stalled = !planned.Intersect(sent).Any();
             var pending = navigated && !stalled ? planned.Except(sent).ToHashSet() : [];
-            var methodsStalled = !firstRun && segment.PendingPasses != AndroidInvestigationPasses.None && report.PassesLeft == segment.PendingPasses;
-            var passesLeft = methodsStalled || appeared is not null ? AndroidInvestigationPasses.None : report.PassesLeft;
+            // As on the first segment (see MethodsLeft).
+            var passesLeft = AndroidSegmentRuns.MethodsLeft(!firstRun, segment.PendingPasses, report.PassesLeft, appeared is not null);
             segments[at] = segment = segment with
             {
                 Input = firstRun ? report : Merge(segment.Input!, report, passes),

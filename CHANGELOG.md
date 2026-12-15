@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: drags start off controls, panels that hide the page, taps-only visits
+
+- A setup drag no longer starts on a control that responds to a touch,
+  including one inside a larger control, wherever the list leaves room:
+  it is moved along the list, keeping its length, so its start is clear
+  of every control. A finger that goes down on a web page's dropdown
+  and lifts off elsewhere can still open it. Where no start is clear,
+  as on a list of tappable rows, the drag starts on a control but does
+  not end on the same one, and the map says so.
+- Mapping now finds a panel that hides the page from the tree when it
+  opens, such as a web page's dropdown list. After a slow drag, how far
+  the content can have moved is taken from the finger's travel and the
+  scroll events even when no item is seen on both sides of the step.
+- A visit that only sends a screen's remaining taps no longer leaves
+  its touch pass as a method for a later visit when it stops early. A
+  screen could go back and forth between taps-only visits and visits
+  for the methods left, sending a tap that leaves it each time. Such a
+  stop now finishes the screen partly, and says the taps left were not
+  tried. The same applies to segments further down a scrolled screen.
+
 ### Investigation: focus moving between windows
 
 - Android's report that a window became active or focused, or gained
