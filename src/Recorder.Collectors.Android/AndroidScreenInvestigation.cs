@@ -2095,6 +2095,16 @@ public sealed partial class AndroidInteractionExploration
         {
             return false;
         }
+        // Input moves focus, so Android reports a window becoming active or focused, or gaining or losing accessibility
+        // focus (WINDOWS_CHANGE_ACTIVE, _FOCUSED and _ACCESSIBILITY_FOCUSED), on the app's window or any other. None
+        // adds, removes, moves or retitles a window. Focus that leaves the app's window is still found from the tree
+        // read after each input: the active window, and the app's window holding the focused node. Only
+        // TYPE_WINDOWS_CHANGED carries change types; none given says nothing about what changed.
+        const int focusOnly = 0x20 | 0x40 | 0x80;
+        if (entry.WindowChanges != 0 && (entry.WindowChanges & ~focusOnly) == 0)
+        {
+            return false;
+        }
         if (!proposalsOnly)
         {
             return beforeMode is null || entry.PackageName == current.PackageName;

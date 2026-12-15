@@ -5960,6 +5960,59 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 3, focus moving between windows (2026-12-14)
+
+Built as D′, offered after slice 2. In the recorder only. No phone run
+has checked this slice.
+
+**The rule.** Input moves focus, and Android reports that as a change to
+the windows: a window becoming active or focused, or gaining or losing
+accessibility focus (`WINDOWS_CHANGE_ACTIVE`, `WINDOWS_CHANGE_FOCUSED`
+and `WINDOWS_CHANGE_ACCESSIBILITY_FOCUSED`, on `TYPE_WINDOWS_CHANGED`,
+[AccessibilityEvent](https://developer.android.com/reference/android/view/accessibility/AccessibilityEvent)).
+A `TYPE_WINDOWS_CHANGED` event whose change types are only these no
+longer stops an investigation, for the app's window or any other, in
+the Explore app's passes and in the live investigation's. None of them
+adds, removes, moves or retitles a window. Any other change type in the
+same event (added, removed, title, bounds, layer, or none given) still
+stops it, as does every `TYPE_WINDOW_STATE_CHANGED`.
+
+**What still finds focus leaving the app (checked in the code).** The
+tree read after each input gives the active app window; another app
+window becoming active stops the investigation as before. A Tab, swipe
+or Explore by Touch point is credited only when the app's window holds
+the focused node, so keys that move focus to another window, as the
+navigation bar, give no stop, and two such keys in a row end the Tab
+pass.
+
+**What it changes for the run after slice 1 (checked from the
+recording, a correction).** Slice 2 left unchecked whether the
+accessibility-focus window events alone would have stopped the pass.
+They would not have. Both had only `WINDOWS_CHANGE_ACCESSIBILITY_FOCUSED`,
+and the recorder's event buffer already leaves out window events with
+only that change type, so the stop check never saw them. The stop came
+from the open list's window state change, which slice 2's fix B
+removes. This slice changes the outcome only where the active or
+focused window changes, or accessibility focus changes along with
+them, during input.
+
+**Tests.** `AndroidInteractionExplorationTests.FocusWindowEvents.cs`
+(2 tests, 16 cases): in an Explore app Tab pass, active, focused and
+accessibility-focus changes, alone or together, on another window or
+the app's, do not stop it and the pass and touch go on; added, removed,
+title, bounds and layer changes with a focus change, and a change with
+no types given, still stop it. In a live investigation's touch pass,
+focused and active changes do not stop it and an added window still
+does.
+
+**Mutation testing.** 12 mutants of the new rule: 11 were killed, with the
+change types left out or added one at a time, the rule turned off,
+taken for any focus bit, or allowed with no change types given. One
+made no difference: the check that the event is `TYPE_WINDOWS_CHANGED`.
+Android gives change types only on that event, so the check was
+removed. Dropping accessibility focus from the existing rule for the
+app's own window's layer changes was killed too.
+
 ### As built: slice 2, drags kept off one control and panels a step opened (2026-12-14)
 
 Built for the phone run after slice 1, where the explorer stopped on
@@ -6042,9 +6095,8 @@ leaving the navigation bar's focus event out of the keyboard pass's
 stop. That event came from leaving touch mode, a side effect of the
 pass, and was not what stopped it. The stop came from the window state
 change from the open list (`IsWindowChange`). Fix B removes the cause.
-A narrower rule, D′, is offered and not built: during passes, window
-changes that are only focus or accessibility focus changes would not
-count. Whether those alone would have stopped the pass is unchecked.
+A narrower rule, D′, was offered here and is built as slice 3, which
+also checks whether those events alone would have stopped the pass.
 
 **Limits (inference).** The distance rule is cautious: where the
 distance is unknown, a dialog inside the container is not found. A

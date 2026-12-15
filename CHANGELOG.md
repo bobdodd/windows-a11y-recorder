@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Investigation: focus moving between windows
+
+- Android's report that a window became active or focused, or gained
+  or lost accessibility focus, with no other change to the windows, no
+  longer stops an investigation. Input moves focus, so these come with
+  it. A window added, removed, moved, retitled or restacked still stops
+  it, and focus that leaves the app is still found from the tree.
+
 ### Exploration: drags kept off one control, and panels mapping opened
 
 - A setup drag that would go down and up on one control, such as a
