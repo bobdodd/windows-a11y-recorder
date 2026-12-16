@@ -628,6 +628,8 @@ public sealed partial class AndroidInteractionExploration
     private (AndroidInteractionSnapshot Before, long Cursor, int? Finger)? _stepBefore;
     private (AndroidInteractionSnapshot Read, long Cursor)? _lastRead;
     private (AndroidNodeBounds Bounds, AndroidNodeBounds KeyBounds, string? KeyClass)? _openedPanel;
+    // The screen as mapping first saw it, the reference a panel found after a step is also judged against (see Panel).
+    private AndroidInteractionSnapshot? _firstSeen;
     // The way the main container being mapped scrolls, for telling content a step could have scrolled in.
     private AndroidScrollAxis? _panelAxis;
 
@@ -741,14 +743,14 @@ public sealed partial class AndroidInteractionExploration
     internal async Task<(AndroidScreenMap? Map, AndroidInteractionSnapshot Current)> MapAsync(AndroidInteractionSnapshot start,
         AndroidNodeBounds? within, string name, IProgress<string>? progress, CancellationToken token, AndroidScrollTarget? panelNode = null)
     {
-        (_panelCheck, _stepBefore, _lastRead, _openedPanel, _panelAxis) = (true, null, null, null, null);
+        (_panelCheck, _stepBefore, _lastRead, _openedPanel, _panelAxis, _firstSeen) = (true, null, null, null, null, start);
         try
         {
             return await MapStepsAsync(start, within, name, progress, token, panelNode).ConfigureAwait(false);
         }
         finally
         {
-            (_panelCheck, _stepBefore, _lastRead, _panelAxis) = (false, null, null, null);
+            (_panelCheck, _stepBefore, _lastRead, _panelAxis, _firstSeen) = (false, null, null, null, null);
         }
     }
 
@@ -2391,20 +2393,56 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>
     /// Stops mapping when the screen after an input shows a panel the input opened inside the app's window, by
     /// <see cref="AndroidInWindow.Opened"/>, with the reach of the input from <see cref="Reach"/>; the stop lists the
-    /// step with why, and the panel is kept for closing it (stage 3a).
+    /// step with why, and the panel is kept for closing it (stage 3a). A panel the screen as first seen already showed is
+    /// not one the input opened, by <see cref="FirstSeenShows"/>: a step can hide part of the screen, as content moved
+    /// over it does, and a later step that brings the content back shows that part again, new against the step before but
+    /// the screen coming back.
     /// </summary>
     private void Panel(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidScrollTarget target, long cursor,
         int? finger)
     {
         var events = _signals.After(cursor).Events.OfType<AndroidAccessibilityEvent>().ToArray();
         var reach = Reach(before, after, target, [.. Scrolls(cursor, target)], finger);
-        if (AndroidInWindow.Opened(before, after, target, reach, AndroidInWindow.StateChange(before, events), _panelAxis) is not { } opened)
+        if (AndroidInWindow.Opened(before, after, target, reach, AndroidInWindow.StateChange(before, events), _panelAxis) is not { } opened ||
+            FirstSeenShows(before, after, opened.Panel, opened.Key))
         {
             return;
         }
         _openedPanel = (opened.Panel, opened.Key.Bounds, opened.Key.ClassName);
         var detail = $"after the step, a panel was open at {Box(opened.Panel)} inside the app's window: {string.Join("; ", opened.Signals)}";
         throw new MapStop(AndroidMapEnd.PanelOpened, detail);
+    }
+
+    /// <summary>
+    /// Whether the screen as mapping first saw it already showed the panel found after a step: its key node, and every new
+    /// node visible in its area or holding the key node, as a layer over the screen it is in, against the screen before
+    /// the step, were visible in the first tree with the same class, view id, text, description and bounds. Then the step
+    /// brought back part of the screen, not a panel; anything in the area the first tree did not show makes it a panel,
+    /// as before. False when the first tree is not known or not whole.
+    /// </summary>
+    private bool FirstSeenShows(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidNodeBounds panel,
+        AndroidTreeNode key)
+    {
+        // The window's items read whole: from a tree with no update missing before it, or sent whole in that tree.
+        if (_firstSeen?.App.Items is not { Truncated: false, MissingChildren: 0 } first ||
+            _firstSeen.Tree.EarlierUpdateMissing && first.SnapshotIndex != _firstSeen.Tree.Index ||
+            _firstSeen.App.Window.Id != after.App.Window.Id || _firstSeen.PackageName != after.PackageName)
+        {
+            return false;
+        }
+        var shown = first.Nodes.Where(node => node.VisibleToUser).ToArray();
+        var now = after.App.Items?.Nodes ?? [];
+        var byIndex = now.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        var holders = new HashSet<int>();
+        var up = key.Parent;
+        while (up is { } at && byIndex.TryGetValue(at, out var holder) && holders.Add(at))
+        {
+            up = holder.Parent;
+        }
+        var added = AndroidInWindow.Added(before.App.Items?.Nodes ?? [], now)
+            .Where(node => node.VisibleToUser && (node.Index == key.Index || holders.Contains(node.Index) ||
+                AndroidInWindow.Inside(node.Bounds, panel))).ToArray();
+        return key.VisibleToUser && AndroidInWindow.Added(shown, [key]).Count == 0 && AndroidInWindow.Added(shown, added).Count == 0;
     }
 
     /// <summary>

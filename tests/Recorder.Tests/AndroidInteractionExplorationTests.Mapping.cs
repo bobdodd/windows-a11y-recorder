@@ -3567,6 +3567,18 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>When true, <see cref="Panel"/> is over the screen outside the list rather than in the list's content.</summary>
         internal bool PanelOutside { get; init; }
 
+        /// <summary>
+        /// When true, the screen has a layer of its own over the whole window, holding a part at its top, as a search bar's
+        /// layer over a map can be: shown while the list is at its start, and still in the tree but shrunk and reported as
+        /// not visible to the user while the list is scrolled, as when content moved over it hides it.
+        /// </summary>
+        internal bool HidingLayer { get; init; }
+
+        /// <summary>When true, the <see cref="HidingLayer"/> holds one more part once the list has been scrolled and comes back.</summary>
+        internal bool LayerGains { get; init; }
+
+        private bool _layerHidden;
+
         /// <summary>When true, the panel's node is in the tree but Android reports it as not visible to the user.</summary>
         internal bool PanelHidden { get; init; }
 
@@ -4181,6 +4193,27 @@ public sealed partial class AndroidInteractionExplorationTests
                 {
                     Parent = nodes.Count - 1, Text = "Option", Clickable = true
                 });
+            }
+            if (HidingLayer)
+            {
+                var shown = Offset == 0;
+                _layerHidden |= !shown;
+                var layer = nodes.Count;
+                nodes.Add(Node(layer, shown ? Viewport : new(0, 0, 300, 300)) with
+                {
+                    Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "layer", VisibleToUser = shown
+                });
+                nodes.Add(Node(layer + 1, shown ? new(0, 0, 300, 100) : new(0, 0, 300, 10)) with
+                {
+                    Parent = layer, ClassName = "android.view.ViewGroup", ViewId = "layer_top", VisibleToUser = shown
+                });
+                if (LayerGains && shown && _layerHidden)
+                {
+                    nodes.Add(Node(layer + 2, new(20, 20, 280, 80)) with
+                    {
+                        Parent = layer + 1, Text = "Suggestion", Clickable = true, VisibleToUser = true
+                    });
+                }
             }
             if (Cover is { } cover)
             {

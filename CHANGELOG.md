@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: a screen coming back is not taken for a panel
+
+- Mapping no longer stops with "a step opened a panel" when a step
+  brings back part of the screen that an earlier step had hidden, such
+  as a layer over a map hidden while a sheet covered it. A panel found
+  after a step is now also compared with the screen as first seen: if
+  everything new in it was visible there, at the same place, mapping
+  goes on. Anything the first screen did not show is still a panel.
+
 ### Exploration: each screen and overlay understood and named by the model
 
 - On its first visit, each new screen, overlay and dialog is now

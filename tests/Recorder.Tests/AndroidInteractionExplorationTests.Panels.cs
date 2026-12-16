@@ -157,7 +157,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
 
         Assert.NotNull(map);
-        Assert.NotEqual(AndroidMapEnd.PanelOpened, map.End);
+        Assert.True(map.End != AndroidMapEnd.PanelOpened, map.Detail);
         Assert.NotNull(list.Panel);
     }
 
@@ -376,6 +376,32 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ALayerTheScreenShowedWhenFirstSeenThatComesBackWhenTheListReturnsIsNotTakenForAPanel()
+    {
+        // The layer is hidden while the list is scrolled, so against the step before, the step that brings the list back
+        // shows it as new; against the screen as first seen, it is the screen coming back.
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, HidingLayer = true };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.True(map.End != AndroidMapEnd.PanelOpened, map.Detail);
+        Assert.Null(map.OpenedPanel);
+        Assert.True(map.BackAtStart);
+    }
+
+    [Fact]
+    public async Task ALayerTheScreenShowedWhenFirstSeenThatComesBackHoldingSomethingNewIsStillAPanel()
+    {
+        var list = new ScrollingList(items: 30) { ScrollEvents = true, HidingLayer = true, LayerGains = true };
+
+        var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotNull(map);
+        Assert.Equal(AndroidMapEnd.PanelOpened, map.End);
+    }
+
+    [Fact]
     public async Task MappingStopsWhenAStepOpensAPanelOverTheScreenOutsideTheContainer()
     {
         var list = new ScrollingList(items: 30)
@@ -442,7 +468,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var (map, _) = await list.MapAsync(TestContext.Current.CancellationToken);
 
         Assert.NotNull(map);
-        Assert.NotEqual(AndroidMapEnd.PanelOpened, map.End);
+        Assert.True(map.End != AndroidMapEnd.PanelOpened, map.Detail);
     }
 
     [Theory]

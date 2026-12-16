@@ -7251,6 +7251,44 @@ Phone runs resume only after these pass, and the owner chooses the run.
 4. The recovery planner and verified reset, proved by replay.
 5. Prevention.
 
+### As built: the screen as first seen, a reference for the panel check (2026-12-16)
+
+A fix to mapping's panel check (stage 3a), found in a phone run after
+step 2. It is not one of the steps above, and it changes no matching,
+routing or recovery.
+
+- **What went wrong (observed in a recording).** A screen had a layer
+  of its own over the whole window, holding a search bar at its top. A
+  step that pulled the screen's sheet over the whole window left the
+  layer in the tree, but shrunk and reported as not visible. The next
+  step brought the screen back almost exactly as first seen, and the
+  layer was visible again at its first size. Against the screen just
+  before that step, the layer was new, so the check found a panel the
+  step had opened, mapping stopped, and the screen was not tested.
+- **The rule.** A panel found after a step is also judged against the
+  screen as mapping first saw it. When the panel's key node, every new
+  node visible in its area and every new node holding the key node
+  were visible in the first tree with the same class, view id, text,
+  description and bounds, the step brought back part of the screen;
+  it did not open a panel, and mapping goes on. Anything in the area
+  the first tree did not show makes it a panel, as before. The check
+  holds after each step and when the screen is read once more after
+  the scrolling has ended.
+- **When the first tree does not count.** When it was cut short, had
+  missing children, was read after a missing update without the window
+  being sent whole, or was of another window or app, the panel check
+  is as before.
+- **Not changed.** What makes a panel, how a panel is closed, and the
+  stop after a real one.
+
+#### Tests
+
+- A layer the screen showed when first seen, hidden while the list is
+  scrolled and shown again when it returns, does not stop mapping, and
+  mapping ends back at the start.
+- The same layer coming back holding a control the first tree did not
+  have still stops mapping as a panel.
+
 ### As built: step 2, screen understanding with names (2026-12-16)
 
 Step 2 of the order of work. It changes no matching, routing or
