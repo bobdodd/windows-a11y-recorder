@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Replays the trees of an exploration recording through the explorer's own screen identity, for checking
+       matching and recovery against past runs (docs/architecture/android-screen-understanding-plan.md). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Recorder.ExploreReplay</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Recorder.Collectors.Android/Recorder.Collectors.Android.csproj" />
+    <ProjectReference Include="../../src/Recorder.Database/Recorder.Database.csproj" />
+  </ItemGroup>
+</Project>

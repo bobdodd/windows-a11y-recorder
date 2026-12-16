@@ -17,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Recorder.Tests" />
+    <InternalsVisibleTo Include="ExploreReplay" />
   </ItemGroup>
 </Project>

@@ -28,5 +28,6 @@
     <Project Path="tests/WindowSnapshotProbe/WindowSnapshotProbe.csproj" />
     <Project Path="tests/MouseHookProbe/MouseHookProbe.csproj" />
     <Project Path="tests/AccessibilityRequestProbe/AccessibilityRequestProbe.csproj" />
+    <Project Path="tests/ExploreReplay/ExploreReplay.csproj" />
   </Folder>
 </Solution>
