@@ -816,6 +816,100 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void AListNearlyTheSizeOfTheScreenOnlyMatchesAScreenWithTheSameFrameRoundIt()
+    {
+        // A list nearly as big as the window, so every view the size of the window falls inside its area with the margin:
+        // without the frame round the list kept, only the root is left, and any screen in the same window parts matches.
+        var box = new AndroidNodeBounds(0, 160, 1080, 2290);
+        AndroidTreeNode Item(int index, int parent, int place, string words) =>
+            Node(index, parent, "android.widget.TextView") with { Bounds = new(0, 300 + place * 400, 1080, 600 + place * 400), Text = words, ViewId = "row" };
+        AndroidTreeNode Frame(int index, int parent, string id) =>
+            Node(index, parent, "android.widget.FrameLayout") with { Bounds = Display, ViewId = id };
+        AndroidTreeNode Rows(int index, int parent) =>
+            Node(index, parent, "android.widget.ListView") with { Bounds = box, Scrollable = true, ViewId = "rows" };
+        AndroidLiveWindowSnapshot Page(string[] words) => Window(1, "Fixture app", Display,
+            [Root() with { Bounds = Display }, Frame(1, 0, "page"), Rows(2, 1),
+             .. words.Select((text, place) => Item(3 + place, 2, place, text))]);
+        var first = Page(["Row 1", "Row 2", "Row 3"]);
+        var graph = new AndroidNavigationGraph(Signature(first), "Rows");
+        var target = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2);
+        var step = new AndroidMapStep("forward", "scroll action forward", "accepted", AndroidScrollOutcome.Scrolled, 0, -400, 2, 1, 2, 2, true);
+        var mapped = AndroidListWatch.Items(first.Items.Nodes, target).Where(item => !item.Cut).Select(item => item.Key).ToHashSet();
+        graph.Mapped(graph.Home, new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "the main scrolling container (ListView)", [], [step])
+            { Target = target, MappedItems = mapped });
+
+        // The same screen, its list scrolled, still matches, and so does the same frame with items not seen before.
+        Assert.Same(graph.Home, graph.Find(Signature(Page(["Row 2", "Row 3", "Row 4"]))));
+        Assert.Same(graph.Home, graph.ScrolledLike(Signature(Page(["Row 8", "Row 9"]))));
+
+        // Another screen in the same window parts with no such list, as a sheet over a map: not like it.
+        var sheet = Window(1, "Fixture app", Display,
+            [Root() with { Bounds = Display }, Frame(1, 0, "page"), Frame(2, 1, "sheet"),
+             Node(3, 2, "android.widget.TextView") with { Bounds = new(0, 1300, 1080, 1400), Text = "Row 8" },
+             Node(4, 2, "android.widget.TextView") with { Bounds = new(0, 1500, 1080, 1600), Text = "Row 9" }]);
+        Assert.Null(graph.ScrolledLike(Signature(sheet)));
+        Assert.Null(graph.Find(Signature(sheet)));
+        // Nor is a screen with the same list held in another frame.
+        var held = Window(1, "Fixture app", Display,
+            [Root() with { Bounds = Display }, Frame(1, 0, "page"), Frame(5, 1, "other"), Rows(2, 5),
+             Item(3, 2, 0, "Row 8"), Item(4, 2, 1, "Row 9")]);
+        Assert.Null(graph.ScrolledLike(Signature(held)));
+
+        // Moving areas noted later, as a slide show's, keep the frame in the shape too.
+        graph.Moving(graph.Home, [new AndroidNodeBounds(0, 300, 1080, 600)]);
+        Assert.Same(graph.Home, graph.ScrolledLike(Signature(Page(["Row 8", "Row 9"]))));
+        Assert.Null(graph.ScrolledLike(Signature(sheet)));
+    }
+
+    [Fact]
+    public void AFrameHoldingAListAndViewsNotShownStaysInTheShapeRoundTheList()
+    {
+        // A frame that holds the list and a view Android reports as not visible, as a pager keeps its other pages, would be
+        // left out whole with the list's nodes, and with it the frame that tells the screen apart.
+        var box = new AndroidNodeBounds(0, 200, 1080, 1800);
+        AndroidTreeNode[] Tree(string frame) =>
+        [
+            Root(), Node(1, 0, "android.widget.FrameLayout") with { Bounds = box, ViewId = frame },
+            Node(2, 1, "android.widget.ListView") with { Bounds = box, Scrollable = true, ViewId = "rows" },
+            Node(3, 2, "android.widget.TextView") with { Bounds = new(0, 300, 1080, 400), Text = "Row 1" },
+            Node(4, 1, "android.widget.TextView") with { Bounds = new(1080, 300, 2160, 400), Text = "Next page", VisibleToUser = false }
+        ];
+        var first = Window(1, "Fixture app", Display, Tree("pages"));
+        var target = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2);
+        Assert.NotEqual(Signature(first).ShapeAround([], target),
+            Signature(Window(1, "Fixture app", Display, Tree("other"))).ShapeAround([], target));
+    }
+
+    [Fact]
+    public void ContentMovedInAContainerNearlyTheSizeOfTheScreenIsOnlyLikeAScreenWithTheSameFrameRoundIt()
+    {
+        var box = new AndroidNodeBounds(0, 160, 1080, 2290);
+        AndroidLiveWindowSnapshot Panel(int shift, string frame) => Window(1, "Fixture app", Display,
+            [Root() with { Bounds = Display }, Node(1, 0, "android.widget.FrameLayout") with { Bounds = Display, ViewId = frame },
+             Node(2, 1, "android.widget.FrameLayout") with { Bounds = box, ViewId = "panel" },
+             Node(3, 2, "android.widget.TextView") with { Bounds = new(0, 1300 + shift, 1080, 1400 + shift), Text = "First row" },
+             Node(4, 2, "android.widget.TextView") with { Bounds = new(0, 1500 + shift, 1080, 1600 + shift), Text = "Second row" }]);
+        var first = Panel(0, "page");
+        var graph = new AndroidNavigationGraph(Signature(first), "Places");
+        graph.Mapped(graph.Home, new AndroidScreenMap(AndroidMapEnd.ReachedEnd, "x", [], [])
+            { LayoutTarget = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2), Axis = AndroidScrollAxis.Vertical });
+        var moved = Panel(400, "page");
+        Assert.Same(graph.Home, graph.MovedLike(Signature(moved), moved.Items!.Nodes));
+        var elsewhere = Panel(400, "other");
+        Assert.Null(graph.MovedLike(Signature(elsewhere), elsewhere.Items!.Nodes));
+    }
+
+    [Fact]
+    public void TheShapeAroundAContainerIsNullWhenTheContainerIsNotInTheTree()
+    {
+        var first = Window(1, "Fixture app", Display, Root(), Heading(1, "Feed"), List(2) with { Bounds = new(0, 200, 1080, 1800) });
+        var target = AndroidScrollContainers.TargetOf(first.Items!.Nodes, 2);
+        Assert.NotNull(Signature(first).ShapeAround([], target));
+        var none = Window(1, "Fixture app", Display, Root(), Heading(1, "Feed"));
+        Assert.Null(Signature(none).ShapeAround([], target));
+    }
+
+    [Fact]
     public void ItemsSeenInTestingAreNotKeptForAScreenWithNoMappedList()
     {
         var first = Window(1, "Fixture app", Display, Root(), Heading(1, "Feed"), Button(2, "Newest"));

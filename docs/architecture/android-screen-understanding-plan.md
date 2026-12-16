@@ -5960,6 +5960,211 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 7, the frame round a list, setups tried in turn, the edge that moved, and segments past an empty first (2026-12-15)
+
+Built after the phone run at slice 6, which reached 26 screens and then
+asked the tester to go back to the first screen while the phone was
+already on it. The tester stopped the run. It holds fixes for five old
+issues seen in that run, and for a sixth old issue found while testing
+this slice; none was caused by slice 6. Slice 6's fix A worked in that run
+(observed). In the recorder only. No phone run has checked this slice.
+
+**What the recording showed.**
+
+- **Old, since the match of a list scrolled to items not seen (checked
+  in the trees and the code).** The phone was on the first screen, in
+  its own window. The explorer took it as a screen found later, in
+  another window, whose list ran nearly the full height of the screen.
+  Two screens in the same window parts are told apart by their shape
+  with the list's nodes left out. The rule that leaves them out allows
+  a margin of a tenth of the list's size round it, so with a list that
+  big, every view the size of the screen was left out too. Only the
+  root was left, and every screen of the app has one, so any screen
+  with the same window title matched.
+- **Old, a consequence of the first (observed).** The explorer then
+  scrolled that screen's list back to its start. On the first screen
+  that scroll went to a bottom sheet, which slid down, so the map above
+  it grew to fill most of the screen.
+- **Old (inference from the code and the markers).** Placing the phone
+  tried a scroll back or a move back, but a single flag stood for both.
+  After the scroll back found no known screen, the move back of
+  content a container moved was not tried, and the move back of a
+  layout change that stopped testing had been dropped. So the first
+  screen, in a sheet layout not seen before, was never set up again,
+  and the tester was asked.
+- **Old (checked in the trees and the code).** The line that says what
+  moved quoted the leading edge of the first item, here the map's top.
+  The map's top was at the edge of its container both times, where
+  Android cuts an item's bounds, so the line gave the same place for
+  its top before and after. Its bottom was what had moved.
+- **Old, since the model read each segment further down (checked from
+  the report's words and the code; model replies are not in the
+  recording).** On the screen with the
+  long list, the model correctly saw no targets on the first segment,
+  which held only text. Testing then ended before the model read the
+  segments further down, so two links on the last segment, which
+  Android gives as clickable and focusable, were never tested. The
+  report listed the screen as investigated, with no word that the
+  segments further down were not read.
+
+**Found while testing this slice.**
+
+- **Old, since the model read each segment further down (checked by a
+  test and the code).** A segment further down that the model did not
+  read, because it could not be placed in the stitched screen or had no
+  picture lined up with the phone's screen, was to be given its reason.
+  The loop that gave it changed the list of segments while reading it,
+  which .NET does not allow, so the run stopped at a recorder error.
+  It holds for any long screen with such a segment, as when TalkBack's
+  touch exploration is on and Android gives no scroll distances. Fix D
+  sends more screens down this path, so it is fixed here (Fix F).
+
+**Fix A, the frame round a list is compared**
+(`AndroidScreenSignature.ShapeAround`, used by
+`AndroidNavigationGraph.Find`, `ScrolledLike` and `MovedLike`).
+
+- The shape compared for a screen with a mapped list, and for content a
+  container moves, leaves out the nodes inside the container, as
+  before, but keeps the container and every view that holds it. So what
+  is compared is the screen's own frame round its list, whatever the
+  list's size.
+- A tree in which the container is not found has no such shape, so it
+  is not like that screen.
+- The views kept stay in the shape even when every node below them was
+  left out, which would otherwise count them as empty.
+
+**Fix B, each setup is tried once in one placing**
+(`AndroidInteractionExploration.PlaceAsync`).
+
+- On an app screen not known, the scroll back of a list left scrolled
+  and the move back of content a container moved are each tried at most
+  once in one placing, whichever comes first.
+- A scroll back that finds no known screen leaves the move back to be
+  tried, both the move back found by mapping and that of a layout
+  change that stopped testing. The scroll may itself have moved the
+  content, as on a sheet that answers a scroll by changing its size.
+- The tester is asked only when neither finds a known screen.
+
+**Fix C, the edge that moved is named**
+(`AndroidScrollMovement.Described`).
+
+- The line follows the first item whose leading edge moved by the
+  content's shift, as an item seen whole does.
+- When every item that moved is cut by an edge of the container, the
+  first item's trailing edge, its bottom or its right edge, is named,
+  with a note that its other edge is at an edge of the container, where
+  Android cuts an item's bounds.
+
+**Fix D, segments past a first segment with no targets are read**
+(`AndroidInteractionExploration.VisitAsync`, `SegmentSightsAsync`).
+
+- When the model sees no targets on the first segment of a mapped,
+  stitched screen, it still reads each segment further down, and the
+  segments with targets are tested in their own sections, as when every
+  target of the first segment was seen more whole further down.
+- A screen that is not mapped, or not stitched, ends as before.
+- TalkBack swipes and Tab keys run once for the whole screen, from its
+  start, with the testing of the first segment. With nothing tested
+  there, they do not run; this is not changed here.
+
+**Fix E, the report says what was read**
+(`AndroidInvestigationSummary`, `AndroidInteractionReportDocument`).
+
+- With no targets on any segment, the screen's line says the model
+  proposed no vision targets on any of the segments it read, and how
+  many, so no phone input was sent.
+- With targets further down only, it says none were on the first
+  segment, and how many segments further down are tested in their own
+  sections. The report's summary line for the screen says the first
+  segment was not tested and gives each later segment's result.
+- A later segment's summary, and the screen's mapping note, say that
+  TalkBack swipes and Tab keys did not run, as nothing was tested on
+  the first segment, where they start.
+
+**Fix F, a segment not read no longer stops the run**
+(`AndroidInteractionExploration.SegmentSightsAsync`).
+
+- Each segment further down that the model did not read is given its
+  reason in place, by its index, not while the list is enumerated. The
+  run goes on to the next screen.
+
+**Tests.**
+
+- In `AndroidNavigationGraphTests`: a list nearly the size of the
+  screen matches only a screen with the same frame round it, and not
+  a screen in the same window parts with a sheet and no such list, nor
+  one with the same list in another frame; the shape round a container
+  is null when the container is not in the tree.
+- In `AndroidScrollContainersTests`: the words for a move follow the
+  first item whose leading edge moved, and otherwise name the bottom or
+  right edge with the note, down and across.
+- In `AndroidInteractionExplorationTests.NoTargetsFirst.cs`: with no
+  targets on the first segment, every segment is read; with targets
+  further down they are tested there, and with none no input is sent;
+  the reason given is the headline in both cases. With no targets and
+  any other reason, the headline says nothing was tested. A screen that
+  is not mapped and has no targets still says no model proposals were
+  available. Segments that could not be placed are not counted as read,
+  each says why it was not read, and the run does not stop at an error.
+- In `AndroidInteractionExplorationTests.Placing.cs`: a scroll back
+  that finds no known screen still leaves the move back to be tried,
+  for the move back found by mapping and for that of a layout change
+  that stopped testing, and the first screen is found without the
+  tester; when neither finds a known screen, each is tried once and the
+  tester is asked once, whether or not mapping found the layout change.
+  A move back that finds no known screen still leaves the scroll back to
+  be tried, again each once, for both kinds of move back.
+- Also in `AndroidNavigationGraphTests`: a frame that holds a list and
+  views not shown stays in the shape round the list; the shape kept for
+  a mapped screen's list is the frame round it; content moved in a
+  container nearly the size of the screen is only like a screen with the
+  same frame round it.
+- The report document's words are not covered by tests, as the test
+  project does not build the app's window code. They were checked by
+  reading.
+
+**Mutation testing.** Each mutant was run against the tests for this
+slice.
+
+- Fix A: 12 of 13 mutants were killed, for the container's views kept
+  in the shape, the shape being null when the container is not found,
+  the views that hold it, the views kept being left out or used as
+  wholes, the views kept counted as empty, and the shape round the list
+  in each place it is compared or kept. Three of them first made no
+  difference, so tests were added: a frame that holds a list and views
+  not shown, the shape kept for a moving list, and content moved in a
+  container nearly the size of the screen. One made no difference, so
+  the code was simplified: a check that the shape round the container
+  was found, before it is compared with the screen's, which the split
+  of the moved content already needs.
+- Fix B: 8 of 9 mutants were killed, for each setup's guard, the
+  layout change that stopped testing being kept past the scroll back,
+  and each flag passed on by each of the three setups. Five of them
+  first made no difference, so tests were added for a move back that
+  comes first and for placing with and without a layout change found
+  by mapping; one of them, which tries the scroll back without end,
+  crashes the test process. One made no difference, so the code was
+  simplified: the guard on the move back of a layout change that
+  stopped testing, as the move backs pass no such change on.
+- Fix C: all 8 mutants were killed, for the first item whose leading
+  edge moved, the trailing edge, the words for the bottom and the right
+  edge, the place given for each, the note on the cut edge, and when an
+  item counts as whole.
+- Fix D: all 8 mutants were killed, for the return before the model
+  reads the segments further down, the condition on mapping in it,
+  ending the screen, the count of segments read and of those not read,
+  the count of segments tested, and the guard that let only a first
+  segment with targets go on. Two of them first made no difference, so
+  tests were added for a screen not mapped and for segments not placed.
+- Fix E: the 1 mutant, for the headline taking the reason that counts
+  the segments, was killed.
+- Fix F: both mutants were killed, for the list being changed while it
+  is read, and the reason not given.
+
+The full test suite passed apart from tests that need PostgreSQL,
+Chromium or Windows processes, which this build environment lacks;
+none of them is an Android test.
+
 ### As built: slice 6, a return that meets a layout change, and errors that end a run (2026-12-15)
 
 Built after the phone run at slice 5, which ended after about half an

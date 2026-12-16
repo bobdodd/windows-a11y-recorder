@@ -80,8 +80,16 @@ public static class AndroidSegmentRuns
     }
 
     /// <summary>
+    /// For a later segment's summary when nothing was tested on the first segment, as when the model saw no targets there:
+    /// TalkBack swipe and Tab, which run from the start of the screen with that testing, did not run.
+    /// </summary>
+    public const string SwipeAndTabNotRun = "not run: they run once for the whole screen, from its start, with the testing of the " +
+        "first segment, and nothing was tested on the first segment.";
+
+    /// <summary>
     /// For a later segment's summary: TalkBack swipe and Tab run once for the whole screen, from its start, as they move
     /// into content off screen and the list scrolls with them, and how their stops are tied to this segment's targets.
+    /// When nothing was tested on the first segment they did not run, and <see cref="SwipeAndTabNotRun"/> says so.
     /// </summary>
     public const string SwipeAndTab = "run once for the whole screen, from its start, as far as they scrolled the list; see the " +
         "first segment's results for the passes. A stop is tied to a target here by its item's row in the list, where Android " +
@@ -196,17 +204,18 @@ internal sealed record AndroidListStop(AndroidInvestigationPasses Method, Androi
 public sealed partial class AndroidInteractionExploration
 {
     /// <summary>
-    /// After the model read the first segment of a mapped screen: the model reads each placed segment past it, on the
-    /// picture mapping took there, and the targets seen on more than one segment are merged (stage 3, step 5). Returns the
-    /// segments past the first, and the first segment's proposals that are tested on a segment further on. A segment that
-    /// was not placed, or has no picture lined up with the phone's screen, is not read, and says why.
+    /// After the model read the first segment of a mapped screen, whether or not it saw any targets there: the model
+    /// reads each placed segment past it, on the picture mapping took there, and the targets seen on more than one
+    /// segment are merged (stage 3, step 5). Returns the segments past the first, and the first segment's proposals that
+    /// are tested on a segment further on. A segment that was not placed, or has no picture lined up with the phone's
+    /// screen, is not read, and says why.
     /// </summary>
     private async Task<(IReadOnlyList<AndroidSegmentVisit> Segments, IReadOnlyDictionary<int, string> FirstElsewhere)> SegmentSightsAsync(
         AndroidScreenNode screen, AndroidScreenMap? map, AndroidScreenDiscovery first, AndroidInteractionSnapshot start,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover, Func<string, bool> marker,
         IProgress<string>? progress, string tag, CancellationToken token)
     {
-        if (map is not { Stitch: { } stitch, Target: not null, Pieces.Count: > 1 } || first.Proposals is not { Count: > 0 } proposals ||
+        if (map is not { Stitch: { } stitch, Target: not null, Pieces.Count: > 1 } || first.Proposals is not { } proposals ||
             start.Frame is not { } startFrame)
         {
             return ([], new Dictionary<int, string>());
@@ -260,9 +269,13 @@ public sealed partial class AndroidInteractionExploration
                     "another segment, where it was tested, so nothing was tested here." : null
             };
         }
-        foreach (var segment in segments.Where(segment => segment.Discovery.Proposals is null && segment.InputUnavailable is null))
+        // Each segment the model did not read says why. The list is changed by place, not while it is enumerated.
+        for (var at = 0; at < segments.Count; at++)
         {
-            segments[segments.IndexOf(segment)] = segment with { InputUnavailable = segment.Discovery.Problem ?? "The model's reading was not available." };
+            if (segments[at] is { Discovery.Proposals: null, InputUnavailable: null } segment)
+            {
+                segments[at] = segment with { InputUnavailable = segment.Discovery.Problem ?? "The model's reading was not available." };
+            }
         }
         return (segments, Elsewhere(merged[0]));
     }

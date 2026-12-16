@@ -168,6 +168,35 @@ public sealed class AndroidScrollContainersTests
     }
 
     [Fact]
+    public void TheWordsForAMoveFollowTheFirstItemWhoseLeadingEdgeMovedAndOtherwiseNameTheEdgeThatDid()
+    {
+        AndroidTreeNode[] Tree(params (string Text, AndroidNodeBounds Bounds)[] items) =>
+        [
+            Node(0, null, new(0, 0, 300, 1000)),
+            Node(1, 0, Page) with { ClassName = "android.widget.ListView", Scrollable = true },
+            .. items.Select((item, place) => Node(place + 2, 1, item.Bounds) with { ClassName = "android.widget.TextView", Text = item.Text })
+        ];
+
+        // An item cut by the list's top keeps its top there as the content moves; the item seen whole is the one named.
+        var words = AndroidScrollMovement.Described(Tree(("Top", new(0, 100, 300, 150)), ("Next", new(0, 200, 300, 250))),
+            Tree(("Top", new(0, 100, 300, 250)), ("Next", new(0, 300, 300, 350))));
+        Assert.EndsWith("is 100 pixels further down: \"Next\" had its top at y 200 and now has it at y 300", words);
+
+        // With every item that moved cut by the list's top, its bottom shows the move, and the words say why.
+        words = AndroidScrollMovement.Described(Tree(("Top", new(0, 100, 300, 300))), Tree(("Top", new(0, 100, 300, 600))));
+        Assert.EndsWith("is 300 pixels further down: \"Top\" had its bottom at y 300 and now has it at y 600 (its top is at an " +
+            "edge of the container, where Android cuts an item's bounds, so its other edge shows the move)", words);
+
+        // Across, the same with the left and right edges.
+        words = AndroidScrollMovement.Described(Tree(("Side", new(0, 200, 100, 250))), Tree(("Side", new(0, 200, 250, 250))));
+        Assert.EndsWith("is 150 pixels further right: \"Side\" had its right edge at x 100 and now has it at x 250 (its left " +
+            "edge is at an edge of the container, where Android cuts an item's bounds, so its other edge shows the move)", words);
+        words = AndroidScrollMovement.Described(Tree(("Side", new(0, 200, 100, 250)), ("Far", new(150, 200, 200, 250))),
+            Tree(("Side", new(0, 200, 150, 250)), ("Far", new(200, 200, 250, 250))));
+        Assert.EndsWith("is 50 pixels further right: \"Far\" had its left edge at x 150 and now has it at x 200", words);
+    }
+
+    [Fact]
     public void NewWordsBesideItemsThatStayedPutAreAChangeNotAScroll()
     {
         var before = List(("Alpha", 200), ("Highlight 1 of 4", 300));

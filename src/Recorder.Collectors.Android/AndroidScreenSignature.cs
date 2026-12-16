@@ -61,6 +61,28 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
     internal string ShapeWithout(IReadOnlyList<AndroidNodeBounds> areas) => ShapeOf(Kept(areas));
 
     /// <summary>
+    /// The shape with the nodes inside <paramref name="container"/>'s area, and inside <paramref name="areas"/>, left out,
+    /// as <see cref="ShapeWithout"/> leaves them out, but with the container itself and every view that holds it kept: a
+    /// container nearly as big as the screen would otherwise take with it, by the margin, every view the size of the
+    /// screen, and only the root would be left, which every screen of the app has, so any of them would match. With the
+    /// views round the container kept, what is compared is the screen's own frame round its list. Null when the container
+    /// is not in this tree, as then this is not a screen with that list.
+    /// </summary>
+    internal string? ShapeAround(IReadOnlyList<AndroidNodeBounds> areas, AndroidScrollTarget container)
+    {
+        if (AndroidScrollContainers.Locate(Nodes, container, exactBounds: false) is not { } found)
+        {
+            return null;
+        }
+        var parents = Nodes.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First().Parent);
+        var held = new HashSet<int>();
+        for (int? at = found.Index; at is { } here && held.Add(here); at = parents.GetValueOrDefault(here))
+        {
+        }
+        return ShapeOf(Kept([.. areas, container.Bounds], held), held);
+    }
+
+    /// <summary>
     /// The nodes <see cref="ShapeWithout"/> keeps: those not inside one of the areas, nor below one that is. A container
     /// below the root is left out whole, with everything below it, when it holds a node inside one of the areas and a
     /// node Android reports as not visible to the user, and every node below it that Android reports as visible is a
@@ -69,7 +91,10 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
     /// so without this which of its nodes are left out, and so the shape, changes each time it turns. A visible item
     /// outside the areas keeps its container in the shape, so a change round the moving content is still a change.
     /// </summary>
-    internal IReadOnlyList<AndroidTreeNode> Kept(IReadOnlyList<AndroidNodeBounds> areas)
+    internal IReadOnlyList<AndroidTreeNode> Kept(IReadOnlyList<AndroidNodeBounds> areas) => Kept(areas, null);
+
+    // As Kept, with the nodes in around never left out, nor left out whole: see ShapeAround.
+    private IReadOnlyList<AndroidTreeNode> Kept(IReadOnlyList<AndroidNodeBounds> areas, IReadOnlySet<int>? around)
     {
         static bool Inside(AndroidNodeBounds node, AndroidNodeBounds area)
         {
@@ -79,8 +104,8 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
             return centreX >= area.Left && centreX < area.Right && centreY >= area.Top && centreY < area.Bottom &&
                 node.Left >= area.Left - x && node.Right <= area.Right + x && node.Top >= area.Top - y && node.Bottom <= area.Bottom + y;
         }
-        var left = new HashSet<int>(Nodes.Where(node => node.Parent is not null && areas.Any(area => Inside(node.Bounds, area)))
-            .Select(node => node.Index));
+        var left = new HashSet<int>(Nodes.Where(node => node.Parent is not null && around?.Contains(node.Index) != true &&
+            areas.Any(area => Inside(node.Bounds, area))).Select(node => node.Index));
         var parents = Nodes.ToDictionary(node => node.Index, node => node.Parent);
         bool Out(int index)
         {
@@ -95,7 +120,8 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
         }
         var below = Nodes.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
         var wholes = new List<int>();
-        foreach (var container in Nodes.Where(node => node.Parent is not null && below.Contains(node.Index)))
+        foreach (var container in Nodes.Where(node => node.Parent is not null && below.Contains(node.Index) &&
+            around?.Contains(node.Index) != true))
         {
             var held = new List<AndroidTreeNode>();
             var seen = new HashSet<int> { container.Index };
@@ -223,9 +249,10 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
     /// words, a pane title, or a tap, long press, check or typing action of its own, and a node at the top of the tree
     /// stays. A list shows nothing when it has no items, so an app that keeps an empty one, such as an area for notices
     /// when there are none, and later drops it, or the other way round, shows the same screen; the number of items a
-    /// list shows is already left out of the shape, and none is one more count.
+    /// list shows is already left out of the shape, and none is one more count. Nodes in <paramref name="keep"/> always
+    /// stay: a list whose items were left out on purpose, and the views that hold it (see <see cref="ShapeAround"/>).
     /// </summary>
-    internal static IReadOnlyList<AndroidTreeNode> WithoutEmpty(IReadOnlyList<AndroidTreeNode> nodes)
+    internal static IReadOnlyList<AndroidTreeNode> WithoutEmpty(IReadOnlyList<AndroidTreeNode> nodes, IReadOnlySet<int>? keep = null)
     {
         var indices = nodes.Select(node => node.Index).ToHashSet();
         var below = nodes.Where(node => node.Parent is { } up && indices.Contains(up)).ToLookup(node => node.Parent!.Value);
@@ -238,7 +265,7 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
             }
             empty[node.Index] = false;
             var children = below[node.Index].ToArray();
-            var result = node.Parent is { } up && indices.Contains(up) && !Says(node) && !Acts(node) &&
+            var result = keep?.Contains(node.Index) != true && node.Parent is { } up && indices.Contains(up) && !Says(node) && !Acts(node) &&
                 (children.Length == 0 ? IsList(node) && node.ChildCount == 0 : children.All(Empty));
             empty[node.Index] = result;
             return result;
@@ -287,9 +314,9 @@ public sealed record AndroidScreenSignature(string PackageName, AndroidScreenKin
         return part.Count < 2 ? null : ShapeOf(part.OrderBy(node => node.Index).ToArray());
     }
 
-    internal static string ShapeOf(IReadOnlyList<AndroidTreeNode> nodes)
+    internal static string ShapeOf(IReadOnlyList<AndroidTreeNode> nodes, IReadOnlySet<int>? keep = null)
     {
-        nodes = WithoutEmpty(WithoutDrawn(nodes));
+        nodes = WithoutEmpty(WithoutDrawn(nodes), keep);
         var children = nodes.Where(node => node.Parent is not null).GroupBy(node => node.Parent!.Value)
             .ToDictionary(group => group.Key, group => group.OrderBy(node => node.Index).ToArray());
         var shapes = new Dictionary<int, string>();

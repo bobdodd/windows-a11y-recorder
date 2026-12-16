@@ -520,10 +520,12 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     /// <summary>
     /// Which of the screen's scroll containers shows its content moved between two trees of the same window, in words:
     /// the container, by its class and view id, up to three of the words of the items that moved with its content, how
-    /// far and which way they moved, and where the first of them, the one nearest the start before, had its leading edge
-    /// before and has it now, such as "the content of the ScrollView (view id page) holding "Saved", "Times" and
-    /// "Routes" is 1081 pixels further down: "Saved" had its top at y 1010 and now has it at y 2091". The
-    /// container whose items most agree on the shift is named. Null when no container's items moved together.
+    /// far and which way they moved, and where the first of them, the one nearest the start before, whose leading edge
+    /// moved with the content, had that edge before and has it now, such as "the content of the ScrollView (view id page)
+    /// holding "First", "Second" and "Third" is 300 pixels further down: "First" had its top at y 100 and now has it at
+    /// y 400". When every item that moved is cut by an edge of the container, the first item's trailing edge is named,
+    /// with why. The container whose items most agree on the shift is named. Null when no container's items moved
+    /// together.
     /// </summary>
     internal static string? Described(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after) =>
         Moving(before, after)?.Words;
@@ -566,13 +568,23 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
         };
         var shift = across ? split.Movement.ShiftX : split.Movement.ShiftY;
         var way = across ? shift > 0 ? "right" : "left" : shift > 0 ? "down" : "up";
-        var lead = ordered[0];
+        // The item the words follow is the first one whose leading edge moved by the shift, as an item seen whole does.
+        // An item cut by an edge of the container moved by its other edge, its trailing edge, which is named then, as its
+        // leading edge stayed at the container's edge and would show no move.
+        static (int Was, int Now) Leading(AndroidTreeNode before, AndroidTreeNode after, bool across) => across ?
+            (before.Bounds.Left, after.Bounds.Left) : (before.Bounds.Top, after.Bounds.Top);
+        var whole = ordered.FirstOrDefault(pair => Leading(pair.Before, pair.After, across) is var (from, to) && to - from == shift);
+        var lead = whole.Before is null ? ordered[0] : whole;
         var named = Words(lead.Before) is { } text ? $"\"{text}\"" : "its first item";
-        var edge = across ? "left edge at x" : "top at y";
-        var (was, now) = across ? (lead.Before.Bounds.Left, lead.After.Bounds.Left) : (lead.Before.Bounds.Top, lead.After.Bounds.Top);
+        var trailing = whole.Before is null;
+        var edge = across ? trailing ? "right edge at x" : "left edge at x" : trailing ? "bottom at y" : "top at y";
+        var (was, now) = !trailing ? Leading(lead.Before, lead.After, across) : across ?
+            (lead.Before.Bounds.Right, lead.After.Bounds.Right) : (lead.Before.Bounds.Bottom, lead.After.Bounds.Bottom);
+        var cut = trailing ? $" (its {(across ? "left edge" : "top")} is at an edge of the container, where Android cuts an " +
+            "item's bounds, so its other edge shows the move)" : "";
         return new(best.Container.Target, across ? AndroidScrollAxis.Horizontal : AndroidScrollAxis.Vertical, shift,
             $"the content of the {kind}{id}{holding} is {Math.Abs(shift)} pixels further {way}: {named} had its {edge} {was} " +
-            $"and now has it at {(across ? "x" : "y")} {now}");
+            $"and now has it at {(across ? "x" : "y")} {now}{cut}");
     }
 
     /// <summary>

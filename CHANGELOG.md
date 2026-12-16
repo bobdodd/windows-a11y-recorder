@@ -8,6 +8,30 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: the frame round a list, setups tried in turn, the edge that moved, segments past an empty first
+
+- A screen with a list nearly as big as the screen is no longer taken
+  for any other screen with the same window title. The frame round the
+  list is now compared, with the list itself, not only the root that
+  every screen has.
+- Placing the phone on a screen not found before now tries both the
+  scroll back of a list and the move back of content that a container
+  moved, each once. Before, a scroll back that found nothing stopped
+  the move back being tried, and the tester was asked.
+- The status line for content that moved with no scroll event now
+  names an edge that moved. For an item cut by the container's edge,
+  where Android cuts its bounds, it names the other edge and says why.
+  Before, it could give the same place before and after.
+- When the model sees no targets on the first segment of a long
+  screen, it now reads the segments further down, and those with
+  targets are tested. Before, testing of the screen ended there.
+- The report now says how many segments the model read when it saw no
+  targets, and says that TalkBack swipes and Tab keys did not run when
+  nothing was tested on the first segment.
+- A segment of a long screen that the model could not read, because it
+  could not be placed or had no picture, no longer stops the whole run
+  at a recorder error. The segment says why it was not read.
+
 ### Exploration: layout changes on the way back, errors that end a run
 
 - A return of a list to its start, before a later visit or to where

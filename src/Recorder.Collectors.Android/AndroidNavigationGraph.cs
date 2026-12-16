@@ -111,7 +111,7 @@ public sealed class AndroidScreenNode
     {
         MovingAreas = areas;
         SteadyShape = areas.Count == 0 ? null : Signature.ShapeWithout(areas);
-        ListShape = ListTarget is { } target ? Signature.ShapeWithout([.. MovingAreas, target.Bounds]) : null;
+        ListShape = ListTarget is { } target ? Signature.ShapeAround(MovingAreas, target) : null;
     }
 
     /// <summary>
@@ -121,7 +121,11 @@ public sealed class AndroidScreenNode
     internal AndroidScrollTarget? ListTarget { get; private set; }
     internal IReadOnlySet<string> ListItems { get; private set; } = new HashSet<string>();
 
-    /// <summary>The shape with the nodes inside the mapped list, and inside the moving areas, left out.</summary>
+    /// <summary>
+    /// The shape with the nodes inside the mapped list, and inside the moving areas, left out, and the list and the views
+    /// that hold it kept (see <see cref="AndroidScreenSignature.ShapeAround"/>); null when the list is not in the screen's
+    /// own tree.
+    /// </summary>
     internal string? ListShape { get; private set; }
 
     /// <summary>Whether an arrival was matched to this screen only with the nodes inside its mapped list left out.</summary>
@@ -137,7 +141,7 @@ public sealed class AndroidScreenNode
     {
         ListTarget = target;
         ListItems = items;
-        ListShape = Signature.ShapeWithout([.. MovingAreas, target.Bounds]);
+        ListShape = Signature.ShapeAround(MovingAreas, target);
     }
 
     /// <summary>How many times the screen was investigated again from the start after a window interrupted it.</summary>
@@ -491,7 +495,7 @@ public sealed class AndroidNavigationGraph
         // so another screen with a list of its own in the same window is not taken for it, and nothing new is drawn over
         // the list, so a drawer or sheet opened over it is not either.
         var listed = _screens.FirstOrDefault(screen => screen.ListShape is { } shape && screen.ListTarget is { } target &&
-            screen.Signature.SameWindow(signature) && signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == shape &&
+            screen.Signature.SameWindow(signature) && signature.ShapeAround(screen.MovingAreas, target) == shape &&
             AndroidListWatch.Items(signature.Nodes, target).Any(item => !item.Cut && screen.ListItems.Contains(item.Key)) &&
             screen.NothingNewOver(signature, target));
         if (listed is not null)
@@ -543,7 +547,7 @@ public sealed class AndroidNavigationGraph
     internal AndroidScreenNode? MovedLike(AndroidScreenSignature signature, IReadOnlyList<AndroidTreeNode> nodes) =>
         _screens.FirstOrDefault(screen => screen.LayoutTarget is { } target && screen.Kind == AndroidScreenKind.Screen &&
             screen.Signature.SameWindow(signature) && screen.Signature.Nodes.Count > 0 &&
-            signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == screen.Signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) &&
+            signature.ShapeAround(screen.MovingAreas, target) == screen.Signature.ShapeAround(screen.MovingAreas, target) &&
             AndroidScrollMovement.Split(screen.Signature.Nodes, nodes, target) is { Moved.Count: > 0 } && screen.NothingNewOver(signature, target));
 
     /// <summary>
@@ -562,13 +566,14 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>
     /// A known screen with a mapped list that this arrival has the shape of, with the list's nodes and its moving areas
-    /// left out, in the same window parts, though <see cref="Find"/> did not take it as that screen: no item mapping or
+    /// left out, and the list and the views that hold it kept, so the arrival has the list too, in the same window parts,
+    /// though <see cref="Find"/> did not take it as that screen: no item mapping or
     /// testing saw whole there is in view, and nothing new is drawn over the list. It may be that screen with its list
     /// scrolled to items not seen before, or another screen with a list of its own; null when there is none.
     /// </summary>
     internal AndroidScreenNode? ScrolledLike(AndroidScreenSignature signature) =>
         _screens.FirstOrDefault(screen => screen.ListShape is { } shape && screen.ListTarget is { } target &&
-            screen.Signature.SameWindow(signature) && signature.ShapeWithout([.. screen.MovingAreas, target.Bounds]) == shape &&
+            screen.Signature.SameWindow(signature) && signature.ShapeAround(screen.MovingAreas, target) == shape &&
             screen.NothingNewOver(signature, target));
 
     private static AndroidScreenNode Seen(AndroidScreenNode screen, AndroidScreenSignature signature)

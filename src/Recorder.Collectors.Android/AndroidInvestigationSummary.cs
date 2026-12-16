@@ -16,6 +16,11 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     public const string TouchMethod = "Direct touch";
     /// <summary>Ends the headline when targets need review; a summary of several screens leaves it out.</summary>
     public const string ListedBelow = "Each is listed below under the method that did not verify it.";
+    /// <summary>
+    /// Begins the headline when the model proposed no targets; a reason given for no input that begins with it, as an
+    /// exploration's that says how many segments the model read, is the headline.
+    /// </summary>
+    public const string NoTargets = "The model proposed no vision targets";
     public const string LookAlikeGroup = "Looks like a control, but isn't";
     public const string ChangesGroup = "Changes without input";
     public const string HiddenGroup = "Reached but not shown on screen";
@@ -184,7 +189,9 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         string headline;
         if (proposals.Count == 0)
         {
-            headline = "The model proposed no vision targets, so nothing was tested.";
+            // An exploration that read more than one segment says how many, and what was tested further down.
+            headline = inputUnavailable is { } why && why.StartsWith(NoTargets, StringComparison.Ordinal) ? why :
+                NoTargets + ", so nothing was tested.";
         }
         else if (input is null)
         {

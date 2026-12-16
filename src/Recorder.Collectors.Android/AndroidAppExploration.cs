@@ -479,17 +479,35 @@ public sealed partial class AndroidInteractionExploration
             }
             var found = await discover(current, token).ConfigureAwait(false);
             visit = new(screen, found with { Frame = current.Frame }) { Map = map };
-            if (found.Proposals is not { Count: > 0 } proposals || found.Tree is null)
+            if (found.Proposals is not { } proposals || found.Tree is null ||
+                proposals.Count == 0 && map is not { Stitch: not null, Target: not null, Pieces.Count: > 1 })
             {
                 graph.Finish(screen, partly: found.Problem is not null, note: found.Problem is null ? null : "model discovery did not complete");
                 return visit with { InputUnavailable = (found.Problem ?? "No model proposals were available.") + " No phone input was sent." };
             }
             // The model reads each segment further down on mapping's picture there, and targets seen on more than one are
-            // merged, so each is tested once, on the segment where it was seen most whole (stage 3, step 5).
+            // merged, so each is tested once, on the segment where it was seen most whole (stage 3, step 5). This holds when
+            // the model saw nothing to operate on the first segment: a long page can begin with words alone and hold its
+            // links or buttons further down.
             var (segments, elsewhere) = await SegmentSightsAsync(screen, map, visit.Discovery, current, discover, marker, progress, tag, token)
                 .ConfigureAwait(false);
             visit = visit with { Segments = segments, Elsewhere = elsewhere };
             screen.SegmentsPending = segments.Any(segment => !segment.Done);
+            if (proposals.Count == 0)
+            {
+                // Nothing is tested on the first segment; the segments further down with targets are tested next, as when
+                // every target of the first segment was seen more whole further down.
+                graph.Finish(screen, partly: false);
+                var read = 1 + segments.Count(segment => segment.Discovery.Proposals is not null);
+                var tested = segments.Count(segment => !segment.Done);
+                return visit with
+                {
+                    InputUnavailable = AndroidInvestigationSummary.NoTargets + (tested == 0 ?
+                        $" on any of the {read} segments the model read, so no phone input was sent." :
+                        $" on the first segment, so no phone input was sent on it; the model's targets on " +
+                        $"{(tested == 1 ? "1 segment" : $"{tested} segments")} further down are tested there, each in its own section.")
+                };
+            }
             plan = AndroidProposalInputPlan.Build(current, proposals, found.Tree);
         }
         else
@@ -1045,13 +1063,14 @@ public sealed partial class AndroidInteractionExploration
     /// once, so this happens at most once for each. An app screen or dialog already known, with a route from home,
     /// takes that route the same way, and the exploration goes on from it without the tester: its next route leaves it
     /// as those steps came, checked on arrival, and a Back that went elsewhere is not sent again, nor a route that went
-    /// elsewhere twice followed again, so this cannot go round without end. Anywhere else, the tester is asked to put the
-    /// app on home.
+    /// elsewhere twice followed again, so this cannot go round without end. On an app screen not known, before the tester
+    /// is asked, a list left scrolled is scrolled back, and content a container moved is moved back, each at most once in
+    /// one placing, whichever comes first, so placing ends. Anywhere else, the tester is asked to put the app on home.
     /// </summary>
-    private async Task<AndroidInteractionSnapshot> PlaceAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
+    internal async Task<AndroidInteractionSnapshot> PlaceAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
         AndroidInteractionSnapshot? here, AndroidScreenNode? at, string package, Func<string, CancellationToken, Task<bool>> askTester,
-        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token, bool scrolled = false,
-        (AndroidScreenNode Screen, AndroidLayoutMove Move)? stopped = null)
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token, bool listTried = false,
+        (AndroidScreenNode Screen, AndroidLayoutMove Move)? stopped = null, bool layoutTried = false)
     {
         if (here is not null && at is not null && stack.IndexOf(at) is var index and >= 0)
         {
@@ -1084,7 +1103,7 @@ public sealed partial class AndroidInteractionExploration
                 "going on from there.");
             return here;
         }
-        if (!scrolled && here is not null && at is null && here.PackageName == package &&
+        if (!listTried && here is not null && at is null && here.PackageName == package &&
             graph.ScrolledLike(Sign(here, package)) is { } like)
         {
             // The app may be on a screen whose list was left showing items not seen before. The list is scrolled back to
@@ -1099,10 +1118,13 @@ public sealed partial class AndroidInteractionExploration
             var (back, found) = await LocateAsync(graph, package, token).ConfigureAwait(false);
             marker($"Recorder app exploration {tag}: the scroll back ended. {Where(back, found, package, labels: false, graph)}" +
                 StepsSent(toStart));
-            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
-                .ConfigureAwait(false);
+            // The scroll back is tried once. It leaves a layout that moved, as a panel that slides, for the steps below
+            // that move content back: the scroll may itself have moved it, as on a sheet that answers a scroll by changing
+            // its size, so a scroll that found no known screen does not stop the phone being placed by them.
+            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, listTried: true,
+                stopped, layoutTried).ConfigureAwait(false);
         }
-        if (!scrolled && here is not null && at is null && here.PackageName == package && here.App.Items is { } items &&
+        if (!layoutTried && here is not null && at is null && here.PackageName == package && here.App.Items is { } items &&
             graph.MovedLike(Sign(here, package), items.Nodes) is { LayoutTarget: { } target } moved)
         {
             // The app may be on a screen whose mapping found its layout changes, as a panel that slides, with the content
@@ -1123,10 +1145,11 @@ public sealed partial class AndroidInteractionExploration
             marker($"Recorder app exploration {tag}: the move back ended after {(inputs == 1 ? "1 input" : $"{inputs} inputs")}" +
                 near + (restored ? "" : ended is null ? "" : $", as {ended}") + $". {Where(back, found, package, labels: false, graph)}" +
                 StepsSent(steps));
-            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
-                .ConfigureAwait(false);
+            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, listTried,
+                layoutTried: true).ConfigureAwait(false);
         }
-        if (!scrolled && here is not null && at is null && here.PackageName == package && here.App.Items is { } now &&
+        // The move backs pass no stopped layout on, so this is tried at most once in one placing, as the one above.
+        if (here is not null && at is null && here.PackageName == package && here.App.Items is { } now &&
             stopped is ({ } tested, { } layout) && tested.Signature.SameWindow(Sign(here, package)) &&
             AndroidScrollContainers.Locate(now.Nodes, layout.Move.Target, exactBounds: false) is not null)
         {
@@ -1149,8 +1172,8 @@ public sealed partial class AndroidInteractionExploration
             marker($"Recorder app exploration {tag}: the move back ended after {(inputs == 1 ? "1 input" : $"{inputs} inputs")}" +
                 near + (restored ? "" : ended is null ? "" : $", as {ended}") + $". {Where(back, found, package, labels: false, graph)}" +
                 StepsSent(steps));
-            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, scrolled: true)
-                .ConfigureAwait(false);
+            return await PlaceAsync(graph, stack, back, found, package, askTester, marker, progress, tag, token, listTried,
+                layoutTried: true).ConfigureAwait(false);
         }
         return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
     }

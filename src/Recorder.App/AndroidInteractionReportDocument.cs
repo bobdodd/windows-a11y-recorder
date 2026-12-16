@@ -102,7 +102,9 @@ internal static class AndroidInteractionReportDocument
             var name = visit.Screen.Relation == AndroidScreenRelation.Slide ? visit.Screen.Name : $"{visit.Screen.Name}, {visit.Screen.Label}";
             if (visit.Discovery.Detail is not AndroidModelDiscoveryReport || visit.Input is null)
             {
-                lines.Add($"{name}: input not tested. {visit.InputUnavailable ?? visit.Discovery.Problem ?? ""}".TrimEnd());
+                // The segments further down are listed too: they can be tested when the first segment was not.
+                var untested = visit.Segments.Any(segment => segment.Input is not null) ? "first segment not tested" : "input not tested";
+                lines.Add($"{name}: {untested}. {visit.InputUnavailable ?? visit.Discovery.Problem ?? ""}".TrimEnd() + SegmentsNote(visit));
                 continue;
             }
             // The visit's own proposals and matches: on a slide, only those inside the slide show's area.
@@ -159,7 +161,8 @@ internal static class AndroidInteractionReportDocument
     private static string MapNote(AndroidScreenVisit visit) => visit.Map is { LayoutStep: not null } ?
         " Mapping stopped where a step changed the layout rather than scrolling." : visit.Map is { Scrolls: true } map ?
         $" Mapped by scrolling in {map.SegmentCount}." + (visit.Segments.Count > 0 ? " Explore by Touch and direct touch tested each segment the " +
-            "model read, once the list was scrolled back there; TalkBack swipes and Tab keys ran once from the start, as far as they scrolled the list." :
+            "model read, once the list was scrolled back there; " + (visit.Input is null ? "TalkBack swipes and Tab keys did not run, as nothing was " +
+                "tested on the first segment, where they start." : "TalkBack swipes and Tab keys ran once from the start, as far as they scrolled the list.") :
             " Explore by Touch and direct touch tested only the first screen; TalkBack swipes and Tab keys tested as far as they scrolled the list.") +
         map.End switch
         {
@@ -170,11 +173,18 @@ internal static class AndroidInteractionReportDocument
             _ => "",
         } : "";
 
+    /// <summary>
+    /// What a later segment's summary says of TalkBack swipe and Tab: they run with the first segment's testing, so they did
+    /// not run when nothing was tested there.
+    /// </summary>
+    private static string SwipeAndTab(AndroidScreenVisit visit) =>
+        visit.Input is null ? AndroidSegmentRuns.SwipeAndTabNotRun : AndroidSegmentRuns.SwipeAndTab;
+
     /// <summary>For the summary: how each segment further down was tested, when the screen was tested segment by segment.</summary>
     private static string SegmentsNote(AndroidScreenVisit visit) => string.Concat(visit.Segments.Select(segment =>
         segment.Input is { } input && segment.Discovery.Proposals is { } proposals ?
             $" Segment {segment.Number}: " + AndroidInvestigationSummary.Build(proposals, segment.Rematch ?? segment.Discovery.Tree, input,
-                segment.InputUnavailable, segment.Elsewhere, AndroidSegmentRuns.SwipeAndTab).Headline
+                segment.InputUnavailable, segment.Elsewhere, SwipeAndTab(visit)).Headline
                 .Replace(AndroidInvestigationSummary.ListedBelow, "See its section for which methods did not verify them.", StringComparison.Ordinal) :
             $" Segment {segment.Number}: not tested. {segment.InputUnavailable ?? segment.Discovery.Problem ?? (segment.Done ? "" : "Exploration ended before it was tested.")}".TrimEnd()));
 
@@ -269,7 +279,9 @@ internal static class AndroidInteractionReportDocument
                     "the segment where the model saw it largest: this is inference from the model's boxes and the stitched offsets. " +
                     "TalkBack was turned off to scroll the list back there, as TalkBack takes a one-finger drag to explore, and the " +
                     "list was checked against mapping's tree and picture there before Explore by Touch and direct touch tested the " +
-                    "segment's targets. TalkBack swipes and Tab keys ran once for the whole screen, from its start.");
+                    "segment's targets. " + (visit.Input is null ? "TalkBack swipes and Tab keys did not run: they run once for the whole " +
+                        "screen, from its start, with the testing of the first segment, and nothing was tested there." :
+                        "TalkBack swipes and Tab keys ran once for the whole screen, from its start."));
                 if (segment.Placing.Count > 0)
                 {
                     blocks.Heading(level + 2, "Scrolling the list to this segment");
@@ -283,7 +295,7 @@ internal static class AndroidInteractionReportDocument
                         InputUnavailable = segment.InputUnavailable ?? (segment.Done || segment.Input is not null ? null :
                             "Exploration ended before this segment was tested."),
                         Proposals = proposals, Tree = segment.Rematch ?? segment.Discovery.Tree ?? seen.Tree
-                    }, level + 2, segment.Elsewhere, AndroidSegmentRuns.SwipeAndTab);
+                    }, level + 2, segment.Elsewhere, SwipeAndTab(visit));
                 }
                 else
                 {
