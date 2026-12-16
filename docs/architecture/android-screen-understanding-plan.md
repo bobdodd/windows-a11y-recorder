@@ -64,6 +64,7 @@ tester to return the app to home.
 | 2 | Modal dialogs and the screen hierarchy | Modals drawn inside the app's window are recorded as new screens today. Slides become child screens here because they need the parent and child links this stage builds. |
 | 3 | Complete screens: scrolling | Only the visible part of a screen is tested today. Stages 1 and 2 tell scrolling apart from changes without input and set the container to scroll. |
 | 3a | Android widgets and selectors | Mapping and direct touch already send input to controls that hold a value or open a selector, as run 170011 on a real app showed. They can change an app's settings and leave a popup open. Stage 5's forms use these rules. |
+| 3b | Screens, states, overlays and recovery | Every real-app run has ended on a screen the explorer could not place or leave. It uses stage 4's project description and brings its screen understanding forward, with names for every screen and overlay. |
 | 4 | Project description and screen understanding | The description field is small and can land at any point; screen purposes and predictions use the stitched screens of stage 3. |
 | 5 | Form fields and sign-in | Uses the example content and instructions of stage 4, and the questions to the tester. |
 
@@ -6975,6 +6976,297 @@ the tester, every value a test changed is restored and checked, and
 each control's states are reported. The settings page of run 170011's
 shape is mapped, tested and left without asking the tester.
 
+## Stage 3b: screens, states, overlays and recovery
+
+Added 2026-12-16, and agreed by the owner the same day. Every phone run
+on a real app so far has ended on a screen the explorer could not
+place or could not leave. The owner stopped the cycle of one fix per
+run and asked for a design (owner, 2026-12-16: "please think this
+through carefully and plan a course of remediation rather than fixing
+each issue as if it is in isolation"). This stage is that design. It
+was checked first by replaying past recordings outside the repository,
+with the replay tool `tests/ExploreReplay`, and by a blind trial of the
+screen understanding on two of them. Every rule is general, for any
+real app, and nothing assumes good practice by the app.
+
+### What the replay showed
+
+From the recorded trees, events and screenshots, unless marked:
+
+- **A state change became a new screen.** A list with its search field
+  opened, and a page still loading its content, were each recorded as
+  screens of their own.
+- **Shape matches put the phone on the wrong screen.** A sheet moved to
+  a new height matched another screen of a similar shape.
+- **Two rules for "where is the phone".** The investigation's return
+  check and the graph's lookup used different tests, so one rejected
+  places the other accepted.
+- **No replanning.** A route step that reached a known screen other
+  than the one expected ended the route and asked the tester, though a
+  route from there existed.
+- **Back known not to work was tried again.** An edge already recorded
+  as Back leading elsewhere was not used to plan.
+- **The tester was asked while the phone was home.**
+- **Another app in the app's own task**, such as a browser page, was
+  not left by relaunching the app.
+- **Setup input opened a dialog**, and a sheet over a screen was not
+  moved back, so later passes started from the wrong place.
+- **The same rejection repeated** for the same input on the same
+  target.
+- **Inference:** the tree alone cannot settle these. Much of what
+  identifies a screen, such as a map's share of the screen or a panel
+  drawn without nodes, is only in the picture.
+
+### What the trial showed
+
+A strong vision model, given the project description, the screenshot
+and a summary of the tree, was asked blind where the phone was at each
+recorded decision of two runs.
+
+- **Measurement:** it named the right screen at every decision. The
+  explorer was wrong at about one decision in four, and the model was
+  right at each of those.
+- **Measurement:** after the owner's answers on full-screen overlays,
+  the model's only remaining errors called a full-screen overlay a
+  state of the screen beneath. Rule 4 below and the prompt address it.
+- **Limits:** one scoring rule was settled after the answers were
+  seen; the tree summary left out nodes with no name, which hid a
+  control with no name, role, state or action; repeatability and cost
+  were not measured.
+
+### Today
+
+- **Checked** (`AndroidNavigationGraph.cs`): the graph has one kind of
+  node, `AndroidScreenNode`. Its `Relation` marks it as a screen, an
+  overlay or a tab, but an overlay is numbered, stored and routed like
+  a screen. There are no states.
+- **Checked** (`AndroidScreenSignature.LabelOf`): a screen's label is
+  its first heading, else its window title, else its first pane title,
+  else "Untitled screen". It is for the report only, and markers name
+  screens by number only.
+- **Checked** (`AndroidInteractionExploration.cs`): the route
+  follower, the investigation's return and the move back each have
+  their own exit that asks the tester.
+
+### Rules
+
+1. **A menu that opens over content is an overlay, never a screen**
+   (owner, 2026-12-16).
+2. **A screen keeps its identity in every state.** A map screen is the
+   same screen at any map size, and a screen with tab panels is the
+   same screen whichever panel is open (owner, 2026-12-16).
+3. **Each screen and overlay is understood** by the project's model
+   for complex vision questions, from the project description (owner,
+   2026-12-16).
+4. **A view that fills the screen but can only go back to the screen
+   it opened from is a full-screen overlay** over that screen, such as
+   a full-screen search or a full-screen sign-in prompt with a close
+   control (owner, 2026-12-16).
+5. **A screen with the same layout and controls showing different
+   content is one screen**, such as the details pages of two list
+   entries (owner, 2026-12-16).
+6. **Each screen and overlay has a meaningful name, given by the
+   model**, as well as its number (owner, 2026-12-16: "I want the
+   models to name each screen and overlay ... The numbers are a good
+   identifier, but I need actual meaningful names too").
+7. **The tree and the model complement each other.** The model is given
+   every visible node, including nodes with no name, and what it sees
+   that the tree lacks is evidence too (owner: "We should be also using
+   the model analysis of content on the screen to complement the tree
+   use and catch content and controls otherwise unknown").
+
+### Changes
+
+1. **Screen, state and overlay.** The graph keeps three ideas apart.
+   - **Screen:** a place in the app and a node in the graph. It carries
+     its reference tree, reference picture and words, and its
+     understanding (change 2). Its identity holds across states, open
+     overlays and the item it shows.
+   - **State:** how a screen currently looks, as a set of facts, each
+     with a type, a value and its evidence:
+
+     | Fact type | How it is seen | How it is restored |
+     |---|---|---|
+     | Split or sheet position | A container's bounds differ from the reference; an area in the picture grew or shrank | The learnt move back, on any screen or overlay |
+     | Open tab panel | The selected tab in the tree; the panel's content; the model's reading of the tab row | Tap the tab that was selected |
+     | List scroll position | List content moved within the same frame | The scroll back, as now |
+     | Text field open or holding text | An editable node not in the reference, or holding text; a field and clear control in the picture | The field's clear or close control if there is one, then Back, each step verified |
+     | Loading | Few or no words, a progress node, or a picture still changing | Wait until the tree and the picture are both stable, with the wait as a setting |
+     | Section, selector or value | The widget and tab rules of stages 2 and 3a | Their restore rules |
+     | Item shown | Same layout and controls as the reference, different text; the understanding says it is the same screen | Not restored; it is part of the visit |
+
+   - **Overlay:** opens over a screen's content without replacing it:
+     a menu, a pop-up, dialog or sheet, a sign-in prompt, Android's
+     keyboard, or a full-screen overlay (rule 4). It belongs to the
+     screen it opened over, has its own reference and understanding,
+     and is investigated like a screen, but is never counted as one.
+     It is closed by its own close, cancel or dismiss control if there
+     is one, else by Back, and each step is verified.
+   - **Full-screen overlay or screen.** The understanding and the tree
+     (the screen beneath often stays in the tree) give a provisional
+     answer when it is found. Each later edge confirms or corrects it.
+     A view taken as an overlay that is later seen to lead somewhere
+     other than its screen becomes a screen, and the change is
+     recorded with its evidence.
+   - **Placement** is where the phone is: screen, state and open
+     overlays. A new screen is made only when no known screen explains
+     the evidence in any of its known states, with or without its
+     known overlays. A screen seen while loading is placed only once it
+     settles.
+2. **Screen understanding.** Made once for each new screen or overlay,
+   when it has settled. It replaces stage 4's changes 2 and 3.
+   - **The model gets:** the project description; the screenshot, and
+     the stitched screenshot once the screen is mapped; every visible
+     node of the tree, with its role, name, view id, flags and bounds,
+     including nodes with no name; the screen's own titles where
+     Android gives them (pane title, window title, first heading); and
+     how the screen was reached.
+   - **It answers in a fixed structure:** name (change 3); kind
+     (screen, overlay, full-screen overlay, another app's window, or
+     still loading); purpose; parts, with their bounds on the
+     screenshot; which parts are state; which controls open overlays;
+     and visible controls with no tree node.
+   - The model runs with a fixed seed, and the first valid answer is
+     kept. Every statement from it is marked as inference.
+   - **Uses:** telling screens apart when placement is ambiguous
+     (change 4); masking the state parts when pictures are compared;
+     stage 4's predictions and risky-control checks; and a finding for
+     each visible control with no tree node, marked as model
+     observation.
+3. **Names for screens and overlays.**
+   - **Every screen and overlay is named** by the understanding call,
+     so naming adds no model call. The name says what the place is for
+     the user, such as "Route list", "Item details" or "Main menu".
+   - **Evidence:** the project description, the screen's visible title
+     and headings, its purpose and how it was reached. Android's own
+     titles go to the model as evidence and are not used alone,
+     because a window title is often the app's name on every screen.
+     This is why naming needs the model: the non-AI title cannot tell
+     such screens apart.
+   - **The number stays the identifier.** Markers, the graph and the
+     report give both, such as "Screen 12, Route list" and "Overlay 2,
+     Main menu, over Screen 1, Home". Other records refer to the
+     number.
+   - **The app's own words** are kept where the screen shows a title,
+     in whatever language it uses. Otherwise the name is in the
+     report's language.
+   - **Unique in a run.** A name already used by another place is asked
+     again with both understandings, to tell them apart. If the model
+     still cannot, the number tells them apart, and the report says so.
+   - **Stable.** The first valid name is kept. If a later finding
+     changes what the place is, such as a full-screen overlay found to
+     be a screen, the new name and the reason are recorded. A name is
+     never changed silently.
+   - **Without a model**, or when its answer is not valid, the place is
+     named by its number and today's label, and the report says the
+     model's name is missing.
+   - **Marked as inference.** The report states once that names and
+     purposes are the model's, and gives each place's evidence.
+   - **Questions to the tester** name the place the explorer believes
+     the phone is on by number and name.
+4. **One placement resolver.** It answers "which screen, which state,
+   which overlays" for every caller: the investigation's return check,
+   the graph's lookup, placement after a move back, the route follower
+   and the recovery planner.
+   - **Tree:** the signature, shape, moving areas, list match and
+     words, as today, scored rather than taken as a first match.
+   - **Picture:** the screenshot compared with each screen's
+     reference, with Android's status bar and navigation bar cropped
+     and the state parts masked.
+   - **Model:** asked only when the tree and the picture do not give
+     one clear candidate. It gets the known places' understandings and
+     reference pictures, and answers from a fixed list, with the first
+     valid answer kept.
+   - The channels' scores, the model's answer and the reason are
+     recorded with each placement. A disagreement between channels is
+     recorded, and content one channel shows that another lacks is a
+     finding.
+5. **One recovery planner.** It replaces the separate exits that ask
+   the tester.
+   1. On the goal screen, close its overlays and restore its state.
+   2. Otherwise route from the resolved placement on observed edges. A
+      Back known to lead to a screen is an edge to that screen.
+   3. Where the graph has no edge, try exits that work for any app:
+      Back; a control the tree or the understanding labels as close,
+      cancel, dismiss, done or navigate up; the app's own home control
+      if one was seen; and another app's own close control.
+   4. Resolve after each step. On a known screen other than expected,
+      replan from there. Routes start only from the resolved placement,
+      never from a remembered stack. Each step's real result is
+      recorded as an edge.
+   5. **No-progress guard:** stop only when every route and exit from
+      the current placement has been tried without reaching a placement
+      not already visited in this recovery. There is no fixed count or
+      time limit, and any cap is a setting. Then reset (change 6), and
+      ask the tester only if that fails, naming the placement.
+6. **Verified reset to home.** At the start, the explorer records the
+   launcher's package, the result of launching the app and home's
+   placement. A reset relaunches and resolves. If the same other window
+   comes back, its exits are tried, then the app is relaunched. If the
+   phone is still not home, Back is sent one step at a time, resolving
+   after each, until home or the launcher, where the app is launched
+   and checked. A reset that ends anywhere but home is not counted as
+   one. The app is still never started with a clear-task flag.
+7. **Prevention.** Before each investigation input pass, the screen's
+   placement is recorded, and the planner restores it before the next
+   pass. When the same input on the same target produces the same
+   change again, the result is reused instead of restarting the pass.
+
+### Proof before the phone
+
+Replayed on past recordings, outside the repository:
+
+1. **Resolver:** at every recorded decision, the placement agrees with
+   the checked ground truth, and differences are listed with reasons.
+   Model answers are stored, so reruns repeat.
+2. **Planner:** at each recorded stop, the first step is not to ask the
+   tester, and the recording shows it is possible there. Whether the
+   whole recovery works stays inference until a phone run.
+3. **Graph rebuild:** each run's graph is rebuilt with screens, states
+   and overlays. State duplicates collapse, and screens that really
+   differ stay apart.
+4. **Understanding and names:** the understandings and names for two
+   runs are read by the owner before they are relied on.
+
+Phone runs resume only after these pass, and the owner chooses the run.
+
+### Tests
+
+- The fact types, placement before a new screen, the full-screen
+  overlay rule and its correction by a later edge, on recorded trees.
+- Names: unique in a run, kept once given, recorded when changed, and
+  the fallback without a model.
+- The resolver's channels and their recorded scores, with stored model
+  answers.
+- The planner's steps, replanning, generic exits, the no-progress
+  guard and the reset, on scripted placements.
+
+### Order of work
+
+1. The project description (stage 4, change 1), built.
+2. Screen understanding with names, stored with each place and shown
+   in the report, the markers and the graph.
+3. Screen, state and overlay, and the placement resolver, proved by
+   replay.
+4. The recovery planner and verified reset, proved by replay.
+5. Prevention.
+
+### Open points
+
+- **Not checked:** how often the resolver needs the model on a real
+  app, and its cost. Settled by the resolver replay.
+- **Not checked:** whether the model's answers repeat with a fixed
+  seed. Settled by running the understanding twice on the same runs.
+- **Not checked:** how well picture comparison with masked state parts
+  tells similar screens apart. Settled by the resolver replay.
+
+### Done when
+
+On replay, every recorded decision is placed as the ground truth says,
+every recorded stop has a first recovery step other than asking the
+tester, and every screen and overlay has an understanding and a
+meaningful, unique name the owner has read.
+
 ## Stage 4: project description and screen understanding
 
 ### As built: the project description (2026-12-16)
@@ -7020,17 +7312,12 @@ settings"). See `projects.md`, "The project's description".
    The purpose, example content and instructions are passed to every
    model prompt for the project. Each report states the text used, so a
    run can be repeated.
-2. **Screen titles, without AI first.** Pane title, then window title,
-   then the first heading. Only a screen with none of these gets a
-   model title, marked as such.
-3. **Screen purpose, by the model, once per screen node.** It uses:
-   - the project description;
-   - the stitched screenshot;
-   - a summary of the tree's roles and names;
-   - how the screen was reached and where it leads.
-
-   The model runs with a fixed seed, and the first valid answer is
-   used. The purpose is marked as inference.
+2. **Screen names.** Moved to stage 3b, change 3. Every screen and
+   overlay is named by the model, with Android's titles as evidence,
+   because a window title can be the same on every screen (owner,
+   2026-12-16).
+3. **Screen purpose.** Moved to stage 3b, change 2, as part of each
+   screen's and overlay's understanding.
 4. **Predicted outcomes.**
    - Before testing, the model predicts what each target will do: open
      a named screen, close an overlay, change a state, or nothing. The
@@ -7051,7 +7338,7 @@ settings"). See `projects.md`, "The project's description".
 ### Done when
 
 On the fixtures, the description is shown in the report, every screen
-has a title and a purpose, and every target has a prediction that
+and overlay has a name and a purpose (stage 3b), and every target has a prediction that
 matches or is listed.
 
 ## Stage 5: form fields and sign-in
