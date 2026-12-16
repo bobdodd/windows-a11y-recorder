@@ -202,6 +202,55 @@ public sealed class ProjectCatalogTests(EmbeddedPostgresFixture fixture) : IClas
         Assert.Equal(to, await Store.ProjectOfAsync(unnamed.Key, Token));
     }
 
+    [Fact]
+    public async Task AProjectsDescription_IsNoneAtFirst_AndIsSavedTrimmed_WithItsModels_InOneStep()
+    {
+        var project = (await Store.CreateProjectAsync(Unique("Described"), Token))!.Value;
+        var catalog = AnalysisCatalog.For(fixture.Server.DataSource);
+        Assert.Equal(ProjectDescription.None, await catalog.ProjectDescriptionAsync(project, Token));
+
+        var models = ProjectModels.None with { LiveTargetCap = 7 };
+        var typed = ProjectDescription.Typed("  Plans trips.\nFor riders.  ", " ", "Deleting a favourite is fine.\n", "protected-password");
+        Assert.True(await catalog.SaveProjectSettingsAsync(project, models, typed, Token));
+
+        Assert.Equal(
+            new ProjectDescription("Plans trips.\nFor riders.", null, "Deleting a favourite is fine.") { ProtectedTestPassword = "protected-password" },
+            await catalog.ProjectDescriptionAsync(project, Token));
+        Assert.Equal(7, (await catalog.ProjectModelsAsync(project, Token))!.LiveTargetCap);
+
+        // Saving the models alone leaves the description as it was.
+        Assert.True(await catalog.SaveProjectModelsAsync(project, ProjectModels.None, Token));
+        Assert.Equal("Plans trips.\nFor riders.", (await catalog.ProjectDescriptionAsync(project, Token))!.Purpose);
+
+        // Saved untrimmed, as a caller could pass it, each part is still trimmed, and empty is none.
+        Assert.True(await catalog.SaveProjectSettingsAsync(project, models, new ProjectDescription(" ", "\tName: Test Rider ", null), Token));
+        Assert.Equal(new ProjectDescription(null, "Name: Test Rider", null), await catalog.ProjectDescriptionAsync(project, Token));
+    }
+
+    [Fact]
+    public async Task ADescriptionSavedForNoProject_SavesNothing_AndANoProjectHasNoDescription()
+    {
+        var catalog = AnalysisCatalog.For(fixture.Server.DataSource);
+        var missing = Guid.NewGuid();
+        Assert.False(await catalog.SaveProjectSettingsAsync(missing, ProjectModels.None, new ProjectDescription("Purpose", null, null), Token));
+        Assert.Null(await catalog.ProjectDescriptionAsync(missing, Token));
+    }
+
+    [Fact]
+    public async Task ADescriptionTheDatabaseRefuses_LeavesTheModelsAsTheyWere()
+    {
+        var project = (await Store.CreateProjectAsync(Unique("All or none"), Token))!.Value;
+        var catalog = AnalysisCatalog.For(fixture.Server.DataSource);
+        Assert.True(await catalog.SaveProjectSettingsAsync(project, ProjectModels.None with { LiveTargetCap = 5 }, new ProjectDescription("Before", null, null), Token));
+
+        // PostgreSQL text cannot hold a NUL character, so the description's
+        // update fails after the models' update, and the whole save is undone.
+        await Assert.ThrowsAsync<PostgresException>(() =>
+            catalog.SaveProjectSettingsAsync(project, ProjectModels.None with { LiveTargetCap = 9 }, new ProjectDescription("A\0B", null, null), Token));
+        Assert.Equal(5, (await catalog.ProjectModelsAsync(project, Token))!.LiveTargetCap);
+        Assert.Equal("Before", (await catalog.ProjectDescriptionAsync(project, Token))!.Purpose);
+    }
+
     private async Task<(Guid Id, string Key)> RecordingAsync(Guid projectId, DateTimeOffset started, string? name = null)
     {
         var key = "project-" + Guid.NewGuid().ToString("N");

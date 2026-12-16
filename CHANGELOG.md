@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Projects: the project's description
+
+- Project settings now starts with the project's description: the app's
+  purpose, the example content to type, and the instructions for the
+  recorder, each in a wrapped box whose text can be selected and
+  copied, and the test account's password.
+- The password is protected for the Windows user before it is saved,
+  and is never shown again.
+- The settings are saved together, so either all of them are saved or
+  none.
+- No model or report uses the description yet.
+
 ### Exploration: the frame round a list, setups tried in turn, the edge that moved, segments past an empty first
 
 - A screen with a list nearly as big as the screen is no longer taken

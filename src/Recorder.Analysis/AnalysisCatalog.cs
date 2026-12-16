@@ -356,26 +356,86 @@ public sealed class AnalysisCatalog(Func<CancellationToken, Task<NpgsqlDataSourc
 
     /// <summary>Saves a project's models and its API key, as given; false where there is no such project.</summary>
     public Task<bool> SaveProjectModelsAsync(Guid projectId, ProjectModels models, CancellationToken cancellationToken) =>
-        UseAsync<bool>(async connection =>
+        UseAsync(connection => UpdateModelsAsync(connection, null, projectId, models, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// A project's description (projects.md, "The project's description"),
+    /// with its test account password as protected, or null where there is
+    /// no such project.
+    /// </summary>
+    public Task<ProjectDescription?> ProjectDescriptionAsync(Guid projectId, CancellationToken cancellationToken) =>
+        UseAsync<ProjectDescription?>(async connection =>
         {
-            ArgumentNullException.ThrowIfNull(models);
             await using var command = new NpgsqlCommand(
-                "UPDATE projects SET report_model = $2, text_checks_model = $3, vision_checks_model = $4, anthropic_api_key = $5, " +
-                "complex_text_checks_model = $6, complex_vision_checks_model = $7, live_vision_target_cap = $8, live_vision_answer_cap = $9, live_toast_wait_cap = $10 " +
-                "WHERE project_id = $1",
+                "SELECT description_purpose, description_examples, description_instructions, test_account_password FROM projects WHERE project_id = $1",
                 connection);
             command.Parameters.AddWithValue(projectId);
-            command.Parameters.AddWithValue((object?)models.Report ?? DBNull.Value);
-            command.Parameters.AddWithValue((object?)models.TextChecks ?? DBNull.Value);
-            command.Parameters.AddWithValue((object?)models.VisionChecks ?? DBNull.Value);
-            command.Parameters.AddWithValue((object?)models.ProtectedAnthropicKey ?? DBNull.Value);
-            command.Parameters.AddWithValue((object?)models.ComplexTextChecks ?? DBNull.Value);
-            command.Parameters.AddWithValue((object?)models.ComplexVisionChecks ?? DBNull.Value);
-            command.Parameters.AddWithValue(models.LiveTargetCap);
-            command.Parameters.AddWithValue(models.LiveAnswerCap);
-            command.Parameters.AddWithValue(models.LiveToastWaitCap);
-            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+                ? new ProjectDescription(
+                    reader.IsDBNull(0) ? null : reader.GetString(0),
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetString(2))
+                {
+                    ProtectedTestPassword = reader.IsDBNull(3) ? null : reader.GetString(3)
+                }
+                : null;
         }, cancellationToken);
+
+    /// <summary>
+    /// Saves a project's models, its API key and its description together,
+    /// as given, so that either all of them are saved or none; false where
+    /// there is no such project. Each part of the description is saved as
+    /// trimmed, and an empty one as none.
+    /// </summary>
+    public Task<bool> SaveProjectSettingsAsync(Guid projectId, ProjectModels models, ProjectDescription description, CancellationToken cancellationToken) =>
+        UseAsync(async connection =>
+        {
+            ArgumentNullException.ThrowIfNull(description);
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            if (!await UpdateModelsAsync(connection, transaction, projectId, models, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            await using (var command = new NpgsqlCommand(
+                             "UPDATE projects SET description_purpose = $2, description_examples = $3, description_instructions = $4, " +
+                             "test_account_password = $5 WHERE project_id = $1",
+                             connection, transaction))
+            {
+                command.Parameters.AddWithValue(projectId);
+                command.Parameters.AddWithValue((object?)ProjectDescription.Part(description.Purpose) ?? DBNull.Value);
+                command.Parameters.AddWithValue((object?)ProjectDescription.Part(description.ExampleContent) ?? DBNull.Value);
+                command.Parameters.AddWithValue((object?)ProjectDescription.Part(description.Instructions) ?? DBNull.Value);
+                command.Parameters.AddWithValue((object?)(string.IsNullOrEmpty(description.ProtectedTestPassword) ? null : description.ProtectedTestPassword) ?? DBNull.Value);
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken);
+
+    private static async Task<bool> UpdateModelsAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid projectId, ProjectModels models, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(models);
+        await using var command = new NpgsqlCommand(
+            "UPDATE projects SET report_model = $2, text_checks_model = $3, vision_checks_model = $4, anthropic_api_key = $5, " +
+            "complex_text_checks_model = $6, complex_vision_checks_model = $7, live_vision_target_cap = $8, live_vision_answer_cap = $9, live_toast_wait_cap = $10 " +
+            "WHERE project_id = $1",
+            connection, transaction);
+        command.Parameters.AddWithValue(projectId);
+        command.Parameters.AddWithValue((object?)models.Report ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)models.TextChecks ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)models.VisionChecks ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)models.ProtectedAnthropicKey ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)models.ComplexTextChecks ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)models.ComplexVisionChecks ?? DBNull.Value);
+        command.Parameters.AddWithValue(models.LiveTargetCap);
+        command.Parameters.AddWithValue(models.LiveAnswerCap);
+        command.Parameters.AddWithValue(models.LiveToastWaitCap);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
 
     private static ProjectModels ModelsOf(NpgsqlDataReader reader) =>
         new(reader.IsDBNull(0) ? null : reader.GetString(0),

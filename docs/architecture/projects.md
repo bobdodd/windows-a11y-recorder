@@ -287,6 +287,38 @@ add escalation".
   "The same model as simple questions", then "No model", then the
   profiles. Their text wraps, with no scrolling sideways.
 
+## The project's description
+
+Built 2026-12-16, not yet checked on the development PC. The owner asked
+for screen understanding "based on a project description of what the app
+does (this is in the plans somewhere for the recorder and we should
+implement it now)", then: "Start building the project description in
+project settings". The plan is stage 4 of
+`android-screen-understanding-plan.md`.
+
+- **Where it is.** Project settings starts with the description, above
+  the models. Each part is a wrapped box whose text can be selected and
+  copied, with no sideways scrolling:
+  - **Purpose**: what the app or website is for and who uses it.
+  - **Example content**: the test data to type, such as names,
+    addresses, search terms, dates and the test account's user name.
+  - **Instructions for the recorder**: what it may do without asking.
+  - **Test account password**: a password box.
+- **How it is kept.** Each part is saved trimmed, in its own nullable
+  column on `projects` (migration 0051), and a part with nothing but
+  white space is saved as none. The models and the description are saved
+  in one transaction, so either all of the settings are saved or none.
+- **The password.** It is kept exactly as typed. It is protected for the
+  Windows user with the Windows Data Protection API before it is written,
+  with its own entropy, so it cannot be read as the project's API key. It
+  is never shown again: the window says only whether one is saved, and
+  typing another replaces it.
+- **Not used yet.** No model prompt, marker or report uses the
+  description yet, and the window says so. Passing the purpose, example
+  content and instructions to the project's model prompts, stating the
+  text used in each report, and sending the password only to the phone,
+  are the next parts of stage 4.
+
 ## Grouping screens across recordings
 
 Each recording's screens and visits are found as before, within the

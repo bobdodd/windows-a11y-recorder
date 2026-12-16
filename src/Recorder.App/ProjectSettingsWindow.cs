@@ -12,7 +12,12 @@ namespace Recorder.App;
 /// text-based checks and for vision-based checks, each kind of check with
 /// a model for its simple questions and one for its complex questions,
 /// the same model by default (projects.md, "Simple and complex
-/// questions"), and the project's Anthropic API key. Each list offers no model, the Claude models, each
+/// questions"), and the project's Anthropic API key. It also has the
+/// project's description (projects.md, "The project's description"):
+/// the app's purpose, the example content to type and the instructions for
+/// the recorder, in wrapped boxes whose text can be selected and copied,
+/// and the test account's password, protected for this Windows user
+/// before it is saved, and never shown again. Each list offers no model, the Claude models, each
 /// the project's own with its defaults, and the models set up on this PC
 /// that can do what the use needs. The key is protected for this Windows
 /// user before it is saved, and never shown again. The two caps on a live
@@ -35,7 +40,13 @@ internal sealed class ProjectSettingsWindow : Window
     private readonly TextBox _targetCap;
     private readonly TextBox _answerCap;
     private readonly TextBox _toastWaitCap;
+    private readonly TextBox _purpose;
+    private readonly TextBox _examples;
+    private readonly TextBox _instructions;
+    private readonly PasswordBox _password;
+    private readonly SelectableText _passwordState;
     private ProjectModels? _read;
+    private ProjectDescription? _readDescription;
     private ProjectModels? _saved;
 
     public ProjectSettingsWindow(Window owner, AnalysisCatalog catalog, AnalysisSettings settings, Guid projectId, string projectName)
@@ -52,6 +63,44 @@ internal sealed class ProjectSettingsWindow : Window
         ShowInTaskbar = false;
 
         var page = new StackPanel { Margin = new Thickness(12) };
+        page.Children.Add(new SelectableText
+        {
+            Text = $"The description of the project {projectName}: what the app or website does, for the recorder's models to understand its screens. " +
+                "It is saved with the project. It is not yet given to any model or shown in any report.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+        _purpose = Description("_Purpose: what the app or website is for and who uses it:", "Purpose");
+        _examples = Description("E_xample content: the test data to type, such as names, addresses, search terms, dates and the test account's user name:", "Example content");
+        _instructions = Description("_Instructions for the recorder: what it may do without asking:", "Instructions for the recorder");
+
+        TextBox Description(string label, string name)
+        {
+            var box = new TextBox
+            {
+                MinHeight = 88, MaxHeight = 240, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Margin = new Thickness(0, 0, 0, 12), IsEnabled = false
+            };
+            AutomationProperties.SetName(box, name);
+            page.Children.Add(new Label { Content = new AccessText { Text = label, TextWrapping = TextWrapping.Wrap }, Target = box, Padding = new Thickness(0, 0, 0, 4) });
+            page.Children.Add(box);
+            return box;
+        }
+
+        _password = new PasswordBox { MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4), IsEnabled = false };
+        AutomationProperties.SetName(_password, "Test account password");
+        page.Children.Add(new Label
+        {
+            Content = new AccessText { Text = "Test acco_unt password, for signing in on the phone:", TextWrapping = TextWrapping.Wrap },
+            Target = _password,
+            Padding = new Thickness(0, 0, 0, 4)
+        });
+        page.Children.Add(_password);
+        _passwordState = new SelectableText { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) };
+        AutomationProperties.SetName(_passwordState, "Test account password saved");
+        page.Children.Add(_passwordState);
+
         page.Children.Add(new SelectableText
         {
             Text = $"The models the project {projectName} uses. No model means none is asked, cloud or local, and what needs one is not done: " +
@@ -164,15 +213,18 @@ internal sealed class ProjectSettingsWindow : Window
     private async Task ReadAsync()
     {
         ProjectModels models;
+        ProjectDescription description;
         try
         {
-            if (await _catalog.ProjectModelsAsync(_projectId, CancellationToken.None) is not { } found)
+            if (await _catalog.ProjectModelsAsync(_projectId, CancellationToken.None) is not { } found ||
+                await _catalog.ProjectDescriptionAsync(_projectId, CancellationToken.None) is not { } described)
             {
                 _status.Text = "The project is no longer in the catalog.";
                 return;
             }
 
             models = found;
+            description = described;
         }
         catch (NpgsqlException exception)
         {
@@ -181,6 +233,17 @@ internal sealed class ProjectSettingsWindow : Window
         }
 
         _read = models;
+        _readDescription = description;
+        _purpose.Text = description.Purpose ?? "";
+        _examples.Text = description.ExampleContent ?? "";
+        _instructions.Text = description.Instructions ?? "";
+        _purpose.IsEnabled = true;
+        _examples.IsEnabled = true;
+        _instructions.IsEnabled = true;
+        _password.IsEnabled = true;
+        _passwordState.Text = description.ProtectedTestPassword is null
+            ? "No test account password is saved for this project."
+            : "A test account password is saved for this project, protected for this Windows user. Type another only to replace it.";
         var choices = models.Choices(_settings);
         foreach (var (use, box) in _choices)
         {
@@ -208,12 +271,12 @@ internal sealed class ProjectSettingsWindow : Window
             : "A key is saved for this project, protected for this Windows user. Paste another only to replace it.";
         _save.IsEnabled = true;
         _status.Text = "";
-        _choices[ModelUses.Report].Focus();
+        _purpose.Focus();
     }
 
     private async Task SaveAsync()
     {
-        if (_read is null)
+        if (_read is null || _readDescription is null)
         {
             return;
         }
@@ -260,6 +323,21 @@ internal sealed class ProjectSettingsWindow : Window
             return;
         }
 
+        var description = ProjectDescription.Typed(_purpose.Text, _examples.Text, _instructions.Text, _readDescription.ProtectedTestPassword);
+        try
+        {
+            // A password is kept exactly as typed, spaces and all.
+            if (_password.Password.Length > 0)
+            {
+                description = description with { ProtectedTestPassword = new CurrentUserTestPasswordProtector().Protect(_password.Password) };
+            }
+        }
+        catch (System.Security.Cryptography.CryptographicException exception)
+        {
+            _status.Text = "The test account password could not be protected for this Windows user, so nothing was saved: " + exception.Message;
+            return;
+        }
+
         var choices = models.Choices(_settings);
         if (ModelUses.All.Select(use => models.For(use)).OfType<string>().FirstOrDefault(name => choices.Profile(name)?.SendsToAnthropic == true) is { } claude &&
             models.ProtectedAnthropicKey is null)
@@ -271,7 +349,7 @@ internal sealed class ProjectSettingsWindow : Window
 
         try
         {
-            if (!await _catalog.SaveProjectModelsAsync(_projectId, models, CancellationToken.None))
+            if (!await _catalog.SaveProjectSettingsAsync(_projectId, models, description, CancellationToken.None))
             {
                 _status.Text = "The project is no longer in the catalog, so its settings were not saved.";
                 return;
@@ -284,6 +362,7 @@ internal sealed class ProjectSettingsWindow : Window
         }
 
         _key.Clear();
+        _password.Clear();
         _saved = models;
         DialogResult = true;
     }

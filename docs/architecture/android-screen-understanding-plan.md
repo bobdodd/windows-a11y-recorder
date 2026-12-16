@@ -6977,6 +6977,27 @@ shape is mapped, tested and left without asking the tester.
 
 ## Stage 4: project description and screen understanding
 
+### As built: the project description (2026-12-16)
+
+Built 2026-12-16, not yet checked on the development PC. The owner moved
+the description ahead of the rest of stage 4, as the basis of the screen
+understanding that the screen-and-state redesign needs (owner,
+2026-12-16: "Start building the project description in project
+settings"). See `projects.md`, "The project's description".
+
+- **Built.** Item 1 below, in project settings: the purpose, example
+  content and instructions for the recorder, each in its own nullable
+  column (migration 0051), and the test account password, protected for
+  the Windows user before it is written and never shown again. The
+  models and the description are saved in one transaction.
+- **Not yet built.** Passing the description to model prompts, stating
+  it in reports, sending the password to the phone, and items 2 to 5.
+- **Tests.** `ProjectCatalogTests`: a new project has no description; the
+  parts are saved trimmed, with empty as none, together with the models;
+  saving the models alone keeps the description; a save for no project
+  saves nothing; and a description the database refuses undoes the
+  models' change too.
+
 ### Today
 
 - **Checked** (`0001_core.sql` and later migrations): a project has a
