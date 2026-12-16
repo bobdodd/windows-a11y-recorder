@@ -24,6 +24,7 @@ public partial class AndroidInteractionWindow : Window
         AndroidLiveTreeSnapshot tree, IPhoneDisplay? display,
         AndroidInteractionExploration? exploration, AndroidInteractionSnapshot? start,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> vision,
+        Func<CancellationToken, Task<ProjectDescription?>> description,
         Func<string, bool> marker, Action<Task> track, bool exploreApp = false)
     {
         InitializeComponent();
@@ -113,6 +114,34 @@ public partial class AndroidInteractionWindow : Window
 
         async Task ExploreAsync(IProgress<string> progress)
         {
+            // The project's description is what the model reads to understand and name each place (stage 3b). The
+            // recording keeps what was given, never the test account's password.
+            ProjectDescription? described = null;
+            try
+            {
+                described = await description(_closed.Token);
+            }
+            catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+            {
+                throw;
+            }
+            marker($"Recorder project description for app exploration: {AndroidScreenUnderstandingVision.DescriptionJson(described)}");
+            exploration?.UnderstandScreensWith(async (question, token) =>
+            {
+                var tag = Guid.NewGuid().ToString("N")[..8];
+                if (!marker($"Recorder model screen understanding {tag}: started; {question.Place}."))
+                {
+                    return new("the recording no longer accepts annotations", null);
+                }
+                try
+                {
+                    return await AndroidInteractionScan.UnderstandAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    marker($"Recorder model screen understanding {tag}: ended.");
+                }
+            });
             // While a screen is mapped, the model is asked whether its list keeps loading more (stage 3, step 3).
             exploration?.AskAboutListsWith(async (question, token) =>
             {
@@ -141,7 +170,7 @@ public partial class AndroidInteractionWindow : Window
                 if (!_isClosed)
                 {
                     var created = DateTimeOffset.Now;
-                    var composed = AndroidInteractionReportDocument.ComposeExploration(result, created);
+                    var composed = AndroidInteractionReportDocument.ComposeExploration(result, created, described);
                     Report.Document = AndroidInteractionReportDocument.Render(composed);
                     _saved = composed;
                     _savedTitle = AndroidInteractionReportDocument.ExplorationTitle;

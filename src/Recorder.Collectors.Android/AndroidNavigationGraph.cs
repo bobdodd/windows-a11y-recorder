@@ -244,15 +244,60 @@ public sealed class AndroidScreenNode
     /// <summary>For a screen with slide shows, what investigating each show's slides found, for the report.</summary>
     public IReadOnlyList<string> SlideShowNotes { get; internal set; } = [];
 
+    /// <summary>
+    /// The place's name in markers, progress and the report: its number, then the model's name for it once given, then for
+    /// an overlay with a name, the place it is over. Before the model names it, or with no name, the number alone, as
+    /// markers have always given it.
+    /// </summary>
     public string Name => Kind switch
     {
         _ when Relation == AndroidScreenRelation.Slide && Parent is { } parent => $"{parent.Name}, slide show {ShowNumber}, slide {SlideNumber}",
+        AndroidScreenKind.Dialog or AndroidScreenKind.OutsideApp => Given is null ? Numbered : $"{Numbered}, {Given}",
+        _ when Relation == AndroidScreenRelation.Overlay && SameAs is { } same && Parent is { } under =>
+            same.Given is null ? $"{same.Name} over {under.Name}" : $"{same.Numbered}, {same.Given}, over {under.Name}",
+        _ when Relation == AndroidScreenRelation.Overlay && Given is not null && Parent is { } under => $"{Numbered}, {Given}, over {under.Name}",
+        _ => Given is null ? Numbered : $"{Numbered}, {Given}"
+    };
+
+    /// <summary>The place's kind and number alone, such as "Screen 12" or "Overlay 4": the identifier other records refer to.</summary>
+    public string Numbered => Kind switch
+    {
         AndroidScreenKind.Dialog => $"Dialog {Number}",
         AndroidScreenKind.OutsideApp => $"Other app {Number}",
-        _ when Relation == AndroidScreenRelation.Overlay && SameAs is { } same && Parent is { } under => $"{same.Name} over {under.Name}",
         _ when Relation == AndroidScreenRelation.Overlay => $"Overlay {Number}",
         _ => $"Screen {Number}"
     };
+
+    /// <summary>
+    /// What the model judged the place to be, asked once on its first visit (stage 3b, change 2 of
+    /// docs/architecture/android-screen-understanding-plan.md); null when it was not asked or gave no usable answer.
+    /// Inference.
+    /// </summary>
+    public AndroidScreenUnderstanding? Understanding { get; internal set; }
+
+    /// <summary>The name the model gave the place, kept once given; null for none. Inference.</summary>
+    public string? Given { get; internal set; }
+
+    /// <summary>Why the place has no understanding, or no name, when the model was asked and gave none; null otherwise.</summary>
+    public string? UnderstandingProblem { get; internal set; }
+
+    /// <summary>Whether the model has been asked about the place, so it is never asked again.</summary>
+    public bool UnderstandingAsked { get; internal set; }
+
+    /// <summary>The model that gave the understanding, for the report.</summary>
+    public string? UnderstandingModel { get; internal set; }
+
+    /// <summary>The pictures the model was shown, in the question's order, for the report's crops.</summary>
+    public IReadOnlyList<AndroidLivePreviewFrame> UnderstandingPictures { get; internal set; } = [];
+
+    /// <summary>
+    /// The place the model gave the same name, when asking again did not give this place a name of its own; the number
+    /// tells them apart. Null otherwise.
+    /// </summary>
+    public AndroidScreenNode? NamedLike { get; internal set; }
+
+    /// <summary>Whether the name came from the question asked again because the first name given was another place's.</summary>
+    public bool RenamedOnce { get; internal set; }
 }
 
 /// <summary>

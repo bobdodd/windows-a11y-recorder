@@ -81,7 +81,8 @@ internal static class AndroidInteractionReportDocument
     /// The exploration report: a summary of each screen's targets that need manual review, the navigation the
     /// exploration found, then one section per screen with the same content as a screen investigation report.
     /// </summary>
-    public static InvestigationReport ComposeExploration(AndroidAppExplorationReport exploration, DateTimeOffset created)
+    public static InvestigationReport ComposeExploration(AndroidAppExplorationReport exploration, DateTimeOffset created,
+        ProjectDescription? description = null)
     {
         var blocks = new InvestigationReport();
         blocks.Heading(1, ExplorationTitle);
@@ -90,6 +91,11 @@ internal static class AndroidInteractionReportDocument
         blocks.Paragraph($"Created {created:yyyy-MM-dd HH:mm} (UTC{created:zzz})." +
             (model is null ? "" : $" Complex vision model: {model}.") +
             " The screen the app was on when the exploration started is taken as home.");
+        if (exploration.Screens.Any(visit => visit.Screen.UnderstandingAsked))
+        {
+            blocks.Paragraph(AndroidScreenUnderstandingReport.NamesNote);
+            blocks.Paragraph(DescriptionWords(description));
+        }
         blocks.Heading(2, "Summary");
         blocks.Paragraph($"Run status: {exploration.Status}");
         if (exploration.Restoration is { } restoration)
@@ -99,7 +105,7 @@ internal static class AndroidInteractionReportDocument
         var lines = new List<string>();
         foreach (var visit in exploration.Screens)
         {
-            var name = visit.Screen.Relation == AndroidScreenRelation.Slide ? visit.Screen.Name : $"{visit.Screen.Name}, {visit.Screen.Label}";
+            var name = AndroidScreenUnderstandingReport.SummaryName(visit.Screen);
             if (visit.Discovery.Detail is not AndroidModelDiscoveryReport || visit.Input is null)
             {
                 // The segments further down are listed too: they can be tested when the first segment was not.
@@ -157,6 +163,71 @@ internal static class AndroidInteractionReportDocument
         return blocks;
     }
 
+    /// <summary>The project's description as the model was given it, for the report; never the test account's password.</summary>
+    private static string DescriptionWords(ProjectDescription? description)
+    {
+        var parts = new[]
+        {
+            description?.Purpose is { } purpose ? $"Purpose: {purpose}" : null,
+            description?.ExampleContent is { } example ? $"Example content: {example}" : null,
+            description?.Instructions is { } instructions ? $"Instructions for the recorder: {instructions}" : null
+        }.Where(part => part is not null).ToArray();
+        return parts.Length == 0
+            ? "The project has no description, so the model named each place from its pictures, its tree and how it was reached alone."
+            : "The project's description, as the model was given it. " + string.Join(" ", parts.Select(part => part!.TrimEnd('.') + "."));
+    }
+
+    /// <summary>
+    /// What the model judged the place to be, under its heading: its name, kind and purpose, how that compares with the
+    /// recorder's judgement, its parts and changeable facts, and the controls it saw that the tree does not have, each
+    /// outlined on the picture it was seen on.
+    /// </summary>
+    private static void ComposeUnderstanding(InvestigationReport blocks, AndroidScreenNode screen, int level)
+    {
+        if (AndroidScreenUnderstandingReport.Opening(screen) is not { } opening)
+        {
+            return;
+        }
+        blocks.Heading(level, "What the model judged this place to be");
+        blocks.Paragraph(opening);
+        foreach (var note in AndroidScreenUnderstandingReport.Notes(screen))
+        {
+            blocks.Paragraph(note);
+        }
+        if (screen.Understanding is not { } understanding)
+        {
+            return;
+        }
+        if (AndroidScreenUnderstandingReport.Lines(understanding) is { Count: > 0 } lines)
+        {
+            blocks.List(lines);
+        }
+        if (understanding.NotInTree.Count == 0)
+        {
+            return;
+        }
+        blocks.Heading(level + 1, "Controls the model saw that the tree does not have");
+        blocks.Paragraph("Each is a model observation from the pictures, not checked against the phone: the model judged that no " +
+            "node of the Android tree stands for it, so TalkBack and the keyboard may not reach it. Inference.");
+        var pictures = screen.UnderstandingPictures;
+        foreach (var unexposed in understanding.NotInTree)
+        {
+            var on = AndroidScreenUnderstandingReport.PictureWords(unexposed.Picture, pictures.Count);
+            blocks.List([$"{unexposed.Description.TrimEnd('.')}, seen on {on}."]);
+            if (unexposed.Picture < 0 || unexposed.Picture >= pictures.Count || pictures[unexposed.Picture] is not { Width: > 0, Height: > 0 } frame ||
+                AndroidScreenUnderstandingReport.Pixels(unexposed.Box, frame.Width, frame.Height) is not { } box)
+            {
+                continue;
+            }
+            var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Rgb24, null, frame.Rgb.ToArray(), frame.Width * 3);
+            var pad = Math.Clamp(Math.Min(frame.Width, frame.Height) / 22, 8, 48);
+            var crop = new AndroidNodeBounds(Math.Max(0, box.Left - pad), Math.Max(0, box.Top - pad),
+                Math.Min(frame.Width, box.Right + pad), Math.Min(frame.Height, box.Bottom + pad));
+            blocks.Add(Picture($"{unexposed.Description.TrimEnd('.')}: where the model saw it on {on}, outlined from the model's box.",
+                "A control the model saw that the Android tree does not have, outlined.", bitmap, crop, box, null, maxHeight: 320));
+        }
+    }
+
     /// <summary>For the summary: how far the screen was mapped by scrolling, when it scrolled.</summary>
     private static string MapNote(AndroidScreenVisit visit) => visit.Map is { LayoutStep: not null } ?
         " Mapping stopped where a step changed the layout rather than scrolling." : visit.Map is { Scrolls: true } map ?
@@ -212,8 +283,9 @@ internal static class AndroidInteractionReportDocument
             }
             else
             {
-                blocks.Heading(level, $"{visit.Screen.Name}: {visit.Screen.Label}");
+                blocks.Heading(level, AndroidScreenUnderstandingReport.Heading(visit.Screen));
             }
+            ComposeUnderstanding(blocks, visit.Screen, level + 1);
             if (visit.Map is { } map)
             {
                 // Mapping came before the model read the screen, so its section comes first.

@@ -19,6 +19,7 @@ public partial class AndroidLivePreviewWindow : Window
     private readonly IPhoneDisplay? _display;
     private readonly AndroidInteractionExploration? _exploration;
     private readonly Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> _visionProfile;
+    private readonly Func<CancellationToken, Task<ProjectDescription?>> _description;
     private readonly Func<string, bool> _recordMarker;
     private readonly Action<Task> _trackExploration;
     private readonly DispatcherTimer _timer;
@@ -33,6 +34,7 @@ public partial class AndroidLivePreviewWindow : Window
     public AndroidLivePreviewWindow(AndroidLivePreview preview, AndroidLiveTree liveTree, IPhoneDisplay? display,
         AndroidInteractionExploration? exploration,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> visionProfile,
+        Func<CancellationToken, Task<ProjectDescription?>> description,
         Func<string, bool> recordMarker, Action<Task> trackExploration)
     {
         _preview = preview;
@@ -40,6 +42,7 @@ public partial class AndroidLivePreviewWindow : Window
         _display = display;
         _exploration = exploration;
         _visionProfile = visionProfile;
+        _description = description;
         _recordMarker = recordMarker;
         _trackExploration = trackExploration;
         InitializeComponent();
@@ -196,7 +199,7 @@ public partial class AndroidLivePreviewWindow : Window
         var picture = start is null ? _preview.Current.Frame : start.Frame;
         var tree = start?.Tree ?? _liveTree.Current;
         var window = new AndroidInteractionWindow(picture, tree, _display, _exploration, start,
-            _visionProfile, _recordMarker, _trackExploration, exploreApp) { Owner = this };
+            _visionProfile, _description, _recordMarker, _trackExploration, exploreApp) { Owner = this };
         PlaceTreeWindow(window);
         _interactionsWindow = window;
         window.Closed += (_, _) =>

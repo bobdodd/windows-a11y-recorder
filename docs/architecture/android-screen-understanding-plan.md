@@ -7251,6 +7251,69 @@ Phone runs resume only after these pass, and the owner chooses the run.
 4. The recovery planner and verified reset, proved by replay.
 5. Prevention.
 
+### As built: step 2, screen understanding with names (2026-12-16)
+
+Step 2 of the order of work. It changes no matching, routing or
+recovery; the name never decides which place is which.
+
+- **When it asks.** Once per place, on its first visit, right after
+  mapping and before mapping's early ends, so a place whose mapping
+  stopped is named too. Another app's window, a slide and an overlay
+  found again over another screen are not asked about: the slide is
+  named from its screen, and the overlay keeps the first one's name.
+  Nothing is asked once exploration is stopped.
+- **What the model is given.** The project's description (purpose,
+  example content and instructions, never the test account's
+  password); the screenshot; when mapping joined more than one
+  segment, each screen-long part of the stitched picture, in order;
+  every node Android reports visible, with class, view id, text,
+  content, state and hint words, flags and bounds; the place's own
+  titles; how it was reached; and the names already given. A password
+  field's text and hint are never given. The prompt carries the rules
+  agreed on 2026-12-16: a menu or panel over content is an overlay; a
+  full-screen view that can only go back is a full-screen overlay; a
+  place keeps its identity in every state; the same layout with other
+  content is one place; Android's status and navigation bars are not
+  the app's.
+- **What it answers.** A name, a kind (screen, overlay, full-screen
+  overlay, another app's window, loading, unclear), what an overlay is
+  over, a purpose, the parts with boxes and whether the tree has them,
+  the facts that can change without the place changing, the controls
+  that likely open overlays, and the controls it sees that the tree
+  does not have. The answer is held to a JSON schema and to limits the
+  model is told; an answer of any other form, or past a limit, is not
+  used and nothing is repaired.
+- **Names.** A place is "Screen 12, name"; an overlay with a name is
+  "Overlay 4, name, over" its screen. With no name, the number alone,
+  as before. A name already given to another place, compared without
+  case and spacing, is asked for once more with that place's
+  understanding. If the second name is still taken, the first is kept,
+  the number tells them apart, and the report says so.
+- **Failure.** Any failure leaves the place with its number and the
+  recorder's label, and the report gives the reason. The question has
+  no time limit of its own; Stop ends it.
+- **Recording.** Each answer is written in full as one line of JSON,
+  with the model, the hash of the request as sent and the problem, so
+  a replay can use it again. The project description given is
+  recorded once at the start, without the password. A marker records
+  each name given, said to be inference.
+- **Report.** Headings and summary lines use the names. A note says
+  the names are inference and the number is the identifier, followed
+  by the description as given. Each section opens with what the model
+  judged the place to be, a note where its kind differs from how the
+  recorder told the place apart, the parts, the changeable facts, and
+  the controls it saw that the tree does not have, each outlined on
+  the picture it was seen on and called a model observation.
+- **Tests.** The answer reader and its limits; the tree brief, with no
+  password text; the request, with the description, the pictures, the
+  limits and no password; the explorer with a scripted model, asking
+  once per place, the names in the graph and markers, the rename, the
+  failure fallback and no question without a model; the box scaling.
+  The report's layout is compile-checked only.
+- **Not checked:** on a phone. Whether the names are meaningful and
+  unique on a real app is for the owner to read in the first run's
+  report.
+
 ### Open points
 
 - **Not checked:** how often the resolver needs the model on a real

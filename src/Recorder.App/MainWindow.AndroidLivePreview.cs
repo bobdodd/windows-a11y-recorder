@@ -63,7 +63,7 @@ public partial class MainWindow
 
         var coordinator = _coordinator;
         var window = new AndroidLivePreviewWindow(preview, tree, _androidLiveDisplay, _androidInteractionExploration,
-            InvestigationVisionProfileAsync,
+            InvestigationVisionProfileAsync, InvestigationDescriptionAsync,
             coordinator.AddMarker, task =>
         {
             // If the preview was just reopened, keep waiting for any previous
@@ -109,6 +109,26 @@ public partial class MainWindow
             ex is Npgsql.NpgsqlException or System.IO.IOException or InvalidOperationException or TimeoutException)
         {
             return TimeSpan.FromSeconds(ProjectModels.DefaultLiveToastWaitCap);
+        }
+    }
+
+    /// <summary>
+    /// The project's description, which the model reads to understand and name each place an exploration finds (stage 3b);
+    /// null with no project, or when the project's settings cannot be read.
+    /// </summary>
+    private async Task<ProjectDescription?> InvestigationDescriptionAsync(CancellationToken cancellation)
+    {
+        var project = _androidInvestigationProject;
+        var catalog = AnalysisCatalogOrNull;
+        try
+        {
+            return project is { } id && catalog is not null
+                ? await catalog.ProjectDescriptionAsync(id, cancellation).ConfigureAwait(false) : null;
+        }
+        catch (Exception ex) when (!cancellation.IsCancellationRequested &&
+            ex is Npgsql.NpgsqlException or System.IO.IOException or InvalidOperationException or TimeoutException)
+        {
+            return null;
         }
     }
 

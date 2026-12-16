@@ -8,6 +8,27 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: each screen and overlay understood and named by the model
+
+- On its first visit, each new screen, overlay and dialog is now
+  shown to the complex vision model once, with the project's
+  description, its screenshot, its whole stitched picture when it
+  scrolls, and every visible node of its tree. The model says what the
+  place is and does and gives it a short meaningful name.
+- Places are now named by their number and the model's name, such as
+  "Screen 12, name", in the report, the markers and the navigation
+  graph. An overlay is named over its screen. With no name, the number
+  alone, as before.
+- A name already given to another place is asked for once more. If it
+  still repeats, the number tells the two apart and the report says so.
+- Each screen's section now opens with what the model judged it to be,
+  its parts, what can change on it, what opens overlays, and the
+  controls the model saw that the tree does not have, outlined on the
+  picture. All of it is marked as inference.
+- The test account's password is never sent to the model or written
+  to the recording.
+- Names do not yet change how screens are matched or returned to.
+
 ### Projects: the project's description
 
 - Project settings now starts with the project's description: the app's

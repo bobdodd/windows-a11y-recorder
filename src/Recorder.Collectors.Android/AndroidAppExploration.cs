@@ -468,6 +468,9 @@ public sealed partial class AndroidInteractionExploration
                 marker($"Recorder app exploration {tag}: mapped {screen.Name}, {map.Segments.Count} segments, {map.Steps.Count} inputs; " +
                     $"ended: {map.End}.");
             }
+            // Understood and named once, mapped, so the model sees its whole content; before mapping's early ends return, so a
+            // place whose mapping stopped is named too (stage 3b, changes 2 and 3).
+            await UnderstandAsync(graph, screen, premapped, map, marker, progress, tag, token).ConfigureAwait(false);
             if (map is { End: AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PanelOpened or AndroidMapEnd.PhysicalInput or
                 AndroidMapEnd.StoppedManually })
             {

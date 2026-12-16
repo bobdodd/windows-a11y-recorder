@@ -158,6 +158,75 @@ internal static class AndroidInteractionScan
         }
     }
 
+    /// <summary>
+    /// Asks the complex vision model to understand and name a new screen or overlay (stage 3b, changes 2 and 3), with the
+    /// project's description. Any failure is an answer with a problem, so the place keeps its number alone and exploration
+    /// goes on.
+    /// </summary>
+    public static async Task<AndroidUnderstandingAnswer> UnderstandAsync(AndroidUnderstandingQuestion question, ProjectDescription? description,
+        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
+        IProgress<string>? progress, CancellationToken token)
+    {
+        // No time limit of its own: the answer is long, and the model reads several pictures; Stop ends the question.
+        string? model = null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        try
+        {
+            var (profile, server, problem, _, answerCap) = await selection(timeout.Token).ConfigureAwait(false);
+            if (profile is null)
+            {
+                return new((problem ?? "No model is selected for complex vision-based checks.").TrimEnd('.'), null);
+            }
+            model = profile.Name;
+            progress?.Report($"Asking the complex vision model, {model}, to understand and name {question.Place}.");
+            return await Task.Run(async () =>
+            {
+                using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
+                using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                var endpoint = new HttpModelEndpoint(client, new CurrentUserApiKeyProtector());
+                await using var host = profile.Local is null ? null :
+                    new LocalServerHost(new AnalysisSettings([profile], server, 1), AnalysisLocation.Directory, client, waitForLease: false);
+                if (host is not null)
+                {
+                    await host.EnsureStartedAsync(timeout.Token).ConfigureAwait(false);
+                    await endpoint.LoadAsync(profile, timeout.Token).ConfigureAwait(false);
+                }
+                var limits = new AndroidScreenUnderstandingVision.Limits(AndroidScreenUnderstanding.NameLimit, AndroidScreenUnderstanding.OverLimit,
+                    AndroidScreenUnderstanding.PurposeLimit, AndroidScreenUnderstanding.PartLimit, AndroidScreenUnderstanding.PartWordsLimit,
+                    AndroidScreenUnderstanding.RoleLimit, AndroidScreenUnderstanding.StateLimit, AndroidScreenUnderstanding.FactLimit,
+                    AndroidScreenUnderstanding.ValueLimit, AndroidScreenUnderstanding.SeenLimit, AndroidScreenUnderstanding.OpensLimit,
+                    AndroidScreenUnderstanding.OpensWordsLimit, AndroidScreenUnderstanding.UnexposedLimit, AndroidScreenUnderstanding.UnexposedWordsLimit);
+                var repeated = question.Repeated is var (name, place, theirs) ? (name, place, theirs.ToJson()) : ((string, string, string)?)null;
+                var body = AndroidScreenUnderstandingVision.Build(profile, description, question.Place, question.Tree, AndroidScreenBrief.FlagKey,
+                    question.Titles, question.Reached, question.NamesUsed, [.. question.Pictures.Select(Encode)], AndroidScreenUnderstanding.Kinds,
+                    limits, repeated);
+                var sent = ChatRequest.Sha256(body);
+                var answer = await endpoint.CompleteAsync(profile, body,
+                    content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
+                    timeout.Token).ConfigureAwait(false);
+                timeout.Token.ThrowIfCancellationRequested();
+                if (!AndroidInteractionVision.Usable(answer, answerCap))
+                {
+                    return new AndroidUnderstandingAnswer("its answer was empty, cut off, refused, or longer than the project's answer cap", profile.Name)
+                        { Content = answer.Content, Request = sent };
+                }
+                var (understanding, why) = AndroidScreenUnderstanding.Parse(answer.Content!, question.Pictures.Count);
+                return new AndroidUnderstandingAnswer(why, profile.Name) { Understanding = understanding, Content = answer.Content, Request = sent };
+            }, timeout.Token).ConfigureAwait(false);
+        }
+        catch (ModelServerBusyException)
+        {
+            return new("the recorder's local model server was in use by analysis, and was not interrupted", model);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is (ModelEndpointException or
+            IOException or HttpRequestException or JsonException or InvalidOperationException or UnauthorizedAccessException or
+            System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException or Npgsql.NpgsqlException))
+        {
+            // Do not expose endpoint errors that may quote the image or credentials.
+            return new("the selected image model could not be used; check the project's vision model settings and availability", model);
+        }
+    }
+
     private static byte[] Encode(AndroidLivePreviewFrame source)
     {
         BitmapSource picture = BitmapSource.Create(source.Width, source.Height, 96, 96, PixelFormats.Rgb24, null,
