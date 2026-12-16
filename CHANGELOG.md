@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Replay: the explorer's decisions about where the phone was
+
+- The replay tool has a decisions mode, `ExploreReplay decisions
+  RECORDING_FILE OUTPUT_FILE`. It writes one line per decision the
+  explorer recorded about where the phone was, with the tree in front,
+  the app's window and screen key, and the nearest screenshot, and one
+  line per place with the name the model gave it. It is the first part
+  of step 3 of the screens, states and overlays plan, for checking
+  placement against past runs before any phone run. The recorder
+  itself is unchanged.
+
 ### Exploration: a screen coming back is not taken for a panel
 
 - Mapping no longer stops with "a step opened a panel" when a step

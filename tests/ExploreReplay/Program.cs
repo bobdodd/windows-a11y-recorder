@@ -4,14 +4,21 @@ using System.Text.Json;
 using Recorder.Collectors.Android;
 using Recorder.Contracts;
 using Recorder.Database.RecordingFiles;
+using Recorder.ExploreReplay;
 
 // Replays the accessibility trees of a recording through the same live tree and screen identity the explorer uses,
 // and writes one line of JSON per tree: the window the explorer would take as the app's, the screen signature it would
 // read from it, and what the tree shows, for checking matching and recovery against past runs. The recording and the
 // output stay outside the repository; nothing here knows any app.
+// With "decisions" first, it writes one line per decision the explorer recorded instead (see DecisionsReplay).
+if (args.Length > 0 && args[0] == "decisions")
+{
+    return DecisionsReplay.Run(args[1..]);
+}
 if (args.Length is < 2 or > 3)
 {
     Console.Error.WriteLine("Usage: ExploreReplay RECORDING_FILE OUTPUT_FILE [PACKAGE]");
+    Console.Error.WriteLine("       ExploreReplay decisions RECORDING_FILE OUTPUT_FILE");
     return 2;
 }
 

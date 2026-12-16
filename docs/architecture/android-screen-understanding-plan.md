@@ -7251,6 +7251,223 @@ Phone runs resume only after these pass, and the owner chooses the run.
 4. The recovery planner and verified reset, proved by replay.
 5. Prevention.
 
+### Step 3 build plan: screens, states, overlays and one placement resolver (agreed 2026-12-16)
+
+Step 3 gives the explorer one answer to "where is the phone": which
+screen, in which state, with which overlays open, and every caller
+uses that answer. A state of a known screen is no longer made into a
+new screen. Step 3 does not change how the explorer gets back when it
+is lost: the exits that ask the tester stay until step 4, the
+recovery planner, and become rarer because the phone is recognised
+where today it is not.
+
+#### Owner's decisions
+
+- **Tab panels are states of a screen.** Each panel's content is
+  still investigated, as a state visit of its screen, and the report
+  shows it under its screen, not as a screen of its own.
+- **The model does its work: accuracy over speed.** The model channel
+  is part of placement on every run. There is no setting to turn it
+  off, and no lower-confidence placement made without it when the
+  tree and the picture leave doubt. The margins that decide when the
+  tree and the picture alone are enough are settings.
+
+#### Today (checked in the source)
+
+Five places decide where the phone is, each with its own rule:
+
+1. **The graph's lookup** (`AndroidNavigationGraph.Find`): the first
+   screen that passes any of these, in order: the exact key, the shape
+   with moving areas left out, the shape around a mapped list, the
+   visible-only shape.
+2. **The "shape of" tests** used when placing (`MovedLike`,
+   `ScrolledLike`): frame comparisons that pick a screen to move
+   content back for.
+3. **The investigation's return check**
+   (`AndroidScreenInvestigation.ReturnMismatch`): same window, same
+   bounds, and for an in-window change the same shape outside the
+   moving areas. It never consults the graph.
+4. **The route follower and the slide checks:** "is `Find` the screen
+   I expected", with no notion of state.
+5. **Arrival after a dialog** (`ArriveAfterDialog`): its own window
+   rule.
+
+A screen has one reference, the tree from when it was first seen
+(`AndroidScreenNode.Signature`), and every later shape is computed
+from it, whatever state it was read in.
+
+#### Lessons from the latest run (checked by replaying its trees through the repository's own code)
+
+- **A reference read in a passing state poisons every rule.** A
+  screen's search state was first seen with Android's keyboard up.
+  That tree held a frame that was not visible and later left the
+  tree, and with the keyboard covering the bottom one list row's
+  separator was reported not visible. Once the keyboard closed, no
+  rule matched the screen again. Old in kind: the same failure is in
+  the corpus of earlier runs.
+- **The restore target and the identity check must be the same
+  reference.** The move back aimed at the tree from when testing
+  began; the identity check then compared with the first-seen tree.
+
+#### Design
+
+1. **Screen, overlay and state, kept apart.**
+   - A screen is a place in the app, with a number, a name, an
+     understanding (step 2) and a set of references.
+   - An overlay opens over a screen without replacing it: an
+     in-window panel, menu or sheet, a dialog window, Android's
+     keyboard, or a full-screen overlay. It belongs to the screen it
+     opened over, keeps its own number, name and understanding, is
+     investigated like a screen and is never counted as one.
+   - A state is a set of facts about how a screen looks now, each with
+     a type, a value and its evidence, of the types in the table
+     above.
+   - A placement is a screen, its state facts and its open overlays,
+     with the evidence and scores that chose it.
+2. **A screen's references.**
+   - Only a settled tree becomes a reference: no keyboard window in
+     front of the app, the tree and the picture still for the settle
+     wait (a setting), and the tree whole.
+   - A tree that is not settled is still placed but never made a
+     reference. With the keyboard up, the keyboard is an overlay and
+     the area it covers is left out of the comparison; a screen still
+     loading is placed once it settles.
+   - A screen gains a reference for each confirmed state: first
+     settled, testing start, after a confirmed move back or scroll
+     back, and each tab panel. Each records which facts differ from
+     the first.
+   - A move back aims at a named reference, and the identity check
+     after it compares with that same reference first.
+   - Nodes not visible to the user never decide identity on their
+     own, in any channel.
+3. **One placement resolver.** It scores every known screen and
+   overlay against all their references, instead of taking the first
+   match.
+   - Tree channel. Gate: the same window parts and package. Score:
+     the visible-only shape with state areas left out, and the overlap
+     of visible words with a mapped list's item text left out. State
+     areas are the understanding's state parts, the moving areas, the
+     mapped list and a sheet's container. Differences are explained
+     by fact: a new editable node or a clear control is the text-field
+     state, a changed selected tab the tab state, a moved container
+     the sheet or scroll state. An exact key is a full tree score, not
+     a shortcut past the other channels.
+   - Picture channel. The screenshot is cropped of Android's status
+     and navigation bars, by the bounds of their windows in Android's
+     window list, not fixed sizes. State areas are masked, and the
+     result is compared with each reference picture.
+   - Model channel. Asked whenever the tree and the picture do not
+     give one candidate with a clear margin. It gets the candidates'
+     understandings and reference pictures, the current picture and
+     the tree brief, and answers from a fixed list: one of the
+     candidates, a new place, still loading, or another app. The first
+     valid answer is kept, and each answer is recorded in full with
+     its request hash so a replay repeats it.
+   - Each placement writes one marker: the winner, its state facts and
+     overlays, each channel's top scores, the model's answer if asked,
+     and the reason. A disagreement between channels is recorded, and
+     so is content one channel shows that another lacks, as on screens
+     whose content is missing from the accessibility tree.
+4. **New places.** A new place is made only when no screen or overlay
+   explains the evidence in any reference, with or without its known
+   overlays. The step 2 understanding's kind decides screen or
+   overlay, with the tree's evidence, such as the screen beneath still
+   in the tree. A full-screen overlay later seen to lead somewhere
+   other than its screen becomes a screen, with the change and its
+   evidence recorded and its name kept unless the model renames it
+   with a reason.
+5. **Every caller uses the resolver:** the graph's lookup and arrival,
+   including after a dialog; placing after a scroll back or move back,
+   with the reference the move aimed at; the investigation's return
+   check, whose window checks stay as Android's own evidence while the
+   in-window shape test becomes a placement through the host; the
+   route follower's step check and the slide checks, as "is the
+   placement the expected screen, in any state"; and the prompt to the
+   tester, which names the placed screen and state instead of
+   comparing with Home.
+
+#### Proof by replay
+
+The replay's decisions mode reads a recording's trees, screenshots and
+markers and writes one line per recorded decision about where the
+phone was, with the tree in front, the app window, the screen key, the
+nearest screenshot and the place the explorer chose. Each later part
+replays the resolver at the same decisions. Ground truth, labels and
+stored model answers stay outside the repository. It passes when every
+decision is placed as the checked ground truth says, with each
+difference listed with its reason; the rebuilt graph collapses state
+duplicates (a search state, loading stages, tab panels made into
+screens) and keeps screens that really differ apart; and the model
+calls are counted and timed.
+
+#### Build order
+
+Each part ends with the full suite passing, a local commit and a
+replay report.
+
+1. The replay's decisions mode and ground-truth sheets. No recorder
+   change.
+2. Place model, references and the settle rule, with the tree channel.
+   The resolver runs in shadow: recorded and replayed, nothing acts on
+   it.
+3. Picture channel with cropping and masks.
+4. Model channel with stored answers.
+5. Switch every caller to the resolver: states replace new screens,
+   overlays include the keyboard and full-screen overlays, and the
+   report shows states under their screen.
+6. As built, CHANGELOG and wiki. Phone runs resume after step 4's
+   proof, unless the owner chooses a run after step 3.
+
+Where an existing test pins behaviour step 3 changes on purpose, such
+as a tab panel being its own screen, the commit lists it with the
+reason before changing it.
+
+### As built: step 3 part 1, the replay's decisions mode (2026-12-16)
+
+No recorder change. `ExploreReplay decisions RECORDING_FILE
+OUTPUT_FILE` reads the recording's trees, session markers and
+screenshot records in log time order, publishes each tree to the same
+live tree the explorer uses, and at each explorer or investigation
+marker that records where the phone was writes one JSON line: the
+decision's type, the place it claims, the place it came from or
+expected, the place under investigation, the tree index, the app's
+window, package and screen key, and that tree's screenshot: the first
+taken within 3 seconds after the tree, else the last one before. The
+screenshot follows the tree, not the marker, because some markers,
+such as a tap that led to a place found now, are written only after
+the explorer has gone back. It also writes one line
+per place with the name the model gave it, the decision that found it
+and its first tree.
+
+- **Reading markers:** `ExploreDecisions` knows only the recorder's own
+  marker wording and numbered places, and allows the model's name
+  after a place, as newer markers write it. Earlier patterns win, so a
+  placement made at the end of a move back or scroll back is told
+  apart from any other placement, and a failed tester return from a
+  confirmed one.
+- **Decision types:** started, investigating, going, found, arrived,
+  a route that went elsewhere or to an unreadable screen, a route
+  control not found again, home moved after a start dialog closed, a
+  failed tester return, placements after a move back (placed, by
+  shape, or not found before), the window of, the shape of, placed,
+  not found before, the investigation's return confirmed or not, the
+  tree matched again, a tap that left for a place Back cannot return
+  from, the tester asked, the tester's return confirmed, the launcher
+  entry, a window that appeared without input, and a dialog that
+  closed onto a screen.
+- **Checked (replay):** every place number in each of 14 past runs is
+  found, and every decision has a tree and a screenshot. Places found
+  but never visited have no name, as names are given on a place's
+  first visit.
+
+#### Tests
+
+`ExploreDecisionsTests`, on made-up markers with numbered places only:
+each decision type, the name after a place, markers with no decision
+and notes that are not the recorder's, the model's name, the places a
+marker names, a marker payload's note, and the screenshot chosen for a
+decision.
+
 ### As built: the screen as first seen, a reference for the panel check (2026-12-16)
 
 A fix to mapping's panel check (stage 3a), found in a phone run after
@@ -7355,7 +7572,8 @@ recovery; the name never decides which place is which.
 ### Open points
 
 - **Not checked:** how often the resolver needs the model on a real
-  app, and its cost. Settled by the resolver replay.
+  app, and its cost. Measured by the resolver replay; the owner has
+  chosen accuracy over speed, so the cost is reported, not capped.
 - **Not checked:** whether the model's answers repeat with a fixed
   seed. Settled by running the understanding twice on the same runs.
 - **Not checked:** how well picture comparison with masked state parts

@@ -20,6 +20,7 @@
     <ProjectReference Include="../../src/Recorder.Collectors.Windowing/Recorder.Collectors.Windowing.csproj" />
     <ProjectReference Include="../../src/Recorder.Analysis/Recorder.Analysis.csproj" />
     <ProjectReference Include="../../src/Recorder.Export/Recorder.Export.csproj" />
+    <ProjectReference Include="../ExploreReplay/ExploreReplay.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The extracted fixture recordings' files (android-fixtures.md, "Rule tests"). -->
