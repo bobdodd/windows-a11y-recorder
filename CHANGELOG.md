@@ -8,6 +8,23 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Replay: placement by the tree channel, in shadow
+
+- A new placement resolver (`AndroidPlacement.cs`) decides where the
+  phone is from the accessibility tree: a known screen or overlay, a
+  new place, another app, or undecided when the tree alone cannot
+  tell. Each place keeps references read only from settled trees, and
+  each tree carries state facts: the tab shown, a text field's state,
+  Android's keyboard and loading. The replay tool's new shadow mode,
+  `ExploreReplay shadow RECORDING_FILE OUTPUT_FILE`, runs it at every
+  recorded decision about where the phone was. It is the second part
+  of step 3 of the screens, states and overlays plan. Nothing acts on
+  it yet, and the explorer is unchanged.
+- The replay tool also has a nodes mode, `ExploreReplay nodes
+  RECORDING_FILE OUTPUT_FILE TREE...`, which writes a summary of each
+  tree and the nodes of the trees asked for, to study a run outside
+  the repository.
+
 ### Replay: a decision's screenshot shows the screen it was made on
 
 - The decisions mode takes the last screenshot taken while the

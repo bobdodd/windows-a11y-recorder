@@ -10,10 +10,58 @@ using Recorder.ExploreReplay;
 // and writes one line of JSON per tree: the window the explorer would take as the app's, the screen signature it would
 // read from it, and what the tree shows, for checking matching and recovery against past runs. The recording and the
 // output stay outside the repository; nothing here knows any app.
-// With "decisions" first, it writes one line per decision the explorer recorded instead (see DecisionsReplay).
+// With "decisions" first, it writes one line per decision the explorer recorded instead (see DecisionsReplay); with
+// "shadow" first, it runs the placement resolver in shadow at each decision (see ShadowReplay); with "nodes" first, it
+// writes every node of the app window at the given trees, for diagnosing identity rules.
 if (args.Length > 0 && args[0] == "decisions")
 {
     return DecisionsReplay.Run(args[1..]);
+}
+if (args.Length > 0 && args[0] == "shadow")
+{
+    return ShadowReplay.Run(args[1..]);
+}
+if (args.Length > 0 && args[0] == "nodes")
+{
+    // Every node of the app window at the given tree indices, with every flag, for diagnosing identity rules.
+    var wanted = args[3..].Select(long.Parse).ToHashSet();
+    var opts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    using var source = RecordingFileReader.Open(args[1]);
+    var tree0 = new AndroidLiveTree();
+    using var sink = new StreamWriter(args[2], false, new UTF8Encoding(false));
+    foreach (var message in source.ReadAll().Where(message => message.Channel.Topic == "accessibility.android.tree"))
+    {
+        using var document = JsonDocument.Parse(message.Data);
+        if (document.RootElement.GetProperty("event").GetProperty("payload").Deserialize<AndroidAccessibilityTree>(opts) is not { } read)
+        {
+            continue;
+        }
+        tree0.Publish(read);
+        var now = tree0.Current;
+        var front = AndroidTalkBackScope.ActiveApp(now);
+        var frontPackage = front?.Items?.Nodes.FirstOrDefault()?.PackageName;
+        var signature = front is null || frontPackage is null ? null : AndroidScreenSignature.Of(front, frontPackage, now.Windows);
+        var visible = front?.Items?.Nodes.Where(node => node.VisibleToUser) ?? [];
+        var content = string.Join("|", visible.Select(node => $"{AndroidScreenSignature.Part(node)} {node.Text} {node.ContentDescription} {node.Bounds.Left},{node.Bounds.Top},{node.Bounds.Right},{node.Bounds.Bottom}"));
+        sink.WriteLine("@@ " + JsonSerializer.Serialize(new
+        {
+            tree = read.Index, time = message.LogTime, window = front?.Window.Id, package = frontPackage,
+            kind = signature?.Kind.ToString(), type = front?.Window.TypeName, title = front?.Window.Title,
+            partial = signature?.Partial, key = signature?.Key, content = Short(content),
+            windows = now.Windows.Select(entry => new { id = entry.Window.Id, type = entry.Window.Type, typeName = entry.Window.TypeName,
+                layer = entry.Window.Layer, bounds = entry.Window.Bounds, package = entry.Items?.Nodes.FirstOrDefault()?.PackageName })
+        }, opts));
+        if (front is null || !(wanted.Contains(read.Index) || wanted.Contains(-1)))
+        {
+            continue;
+        }
+        sink.WriteLine($"== tree {read.Index}");
+        foreach (var node in front.Items?.Nodes ?? [])
+        {
+            sink.WriteLine(JsonSerializer.Serialize(node, opts));
+        }
+    }
+    return 0;
 }
 if (args.Length is < 2 or > 3)
 {

@@ -1,0 +1,685 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>What a place of the app stands for.</summary>
+public enum AndroidPlaceKind
+{
+    /// <summary>A screen of the app. Its tab panels, sheet positions, scroll positions and field states are its states.</summary>
+    Screen,
+
+    /// <summary>
+    /// Something that opened over a screen and belongs to it: an in-window panel or menu, a sheet, a dialog or a modal panel.
+    /// </summary>
+    Overlay,
+
+    /// <summary>Another app in front.</summary>
+    OtherApp
+}
+
+/// <summary>
+/// One fact about a place's state, read from the tree: its type (keyboard, text, tab or loading), its value, and the
+/// evidence it was read from, in words.
+/// </summary>
+public sealed record AndroidStateFact(string Type, string Value, string Evidence);
+
+/// <summary>
+/// What the tree channel reads from one tree to place it: the window parts the gate compares, the state facts, and the
+/// visible shape and words the score compares, each with the parts left out that are state rather than identity. A
+/// tab panel, an editable field's words, the area the keyboard covers and the nodes drawn on a surface are left out, and
+/// so are the words of a list's items, which are content. A part Android reports as not visible is kept apart, as hidden:
+/// it never adds to a score, but a part visible in one tree and hidden in the other is a state difference, such as a sheet
+/// pulled up over a map, not a difference of place.
+/// </summary>
+public sealed record AndroidPlaceEvidence
+{
+    private static readonly Regex Word = new(@"[\p{L}\p{Mn}]{2,}", RegexOptions.CultureInvariant);
+
+    /// <summary>The action Android offers to dismiss a panel (AccessibilityNodeInfo.ACTION_DISMISS).</summary>
+    private const int DismissAction = 0x00100000;
+
+    public required long? Tree { get; init; }
+    public required string? Package { get; init; }
+    public required AndroidScreenKind WindowKind { get; init; }
+    public required string WindowType { get; init; }
+    public required string? WindowTitle { get; init; }
+    public required int? WindowId { get; init; }
+    public required bool Partial { get; init; }
+    public required bool Keyboard { get; init; }
+
+    /// <summary>Whether the tree was still for the settle wait, with no keyboard and nothing missing (see <see cref="AndroidSettle"/>).</summary>
+    public bool Settled { get; init; }
+
+    public required IReadOnlyList<AndroidStateFact> Facts { get; init; }
+
+    /// <summary>The tab rows found, each as the sorted labels of its tabs, with the label of the chosen tab.</summary>
+    public required IReadOnlyList<(string Row, string Chosen)> Tabs { get; init; }
+
+    /// <summary>
+    /// Whether a part of the window is a modal panel: a node Android reports as dismissable, smaller than the window, beside
+    /// a wordless node that covers the window and takes a tap, as a panel's dimmed backdrop does.
+    /// </summary>
+    public required bool Modal { get; init; }
+
+    public required IReadOnlySet<string> Visible { get; init; }
+    public required IReadOnlySet<string> Hidden { get; init; }
+    public required IReadOnlySet<string> Words { get; init; }
+    public required IReadOnlySet<string> HiddenWords { get; init; }
+
+    /// <summary>The visible parts Android reports as important for accessibility, without the importance mark.</summary>
+    public required IReadOnlySet<string> Important { get; init; }
+
+    /// <summary>The visible parts Android reports as not important for accessibility, without the importance mark.</summary>
+    public required IReadOnlySet<string> NotImportant { get; init; }
+
+    /// <summary>The fact of a type, or null.</summary>
+    public string? Fact(string type) => Facts.FirstOrDefault(fact => fact.Type == type)?.Value;
+
+    /// <summary>The facts as one line, for markers and comparison.</summary>
+    public string FactLine => string.Join("; ", Facts.Select(fact => $"{fact.Type} {fact.Value}"));
+
+    /// <summary>The evidence for another app in front: only its package counts.</summary>
+    public static AndroidPlaceEvidence Outside(long? tree, string? package, int? window) => new()
+    {
+        Tree = tree, Package = package, WindowKind = AndroidScreenKind.OutsideApp, WindowType = "", WindowTitle = null,
+        WindowId = window, Partial = false, Keyboard = false, Facts = [], Tabs = [], Modal = false,
+        Visible = new HashSet<string>(), Hidden = new HashSet<string>(), Words = new HashSet<string>(),
+        HiddenWords = new HashSet<string>(), Important = new HashSet<string>(), NotImportant = new HashSet<string>()
+    };
+
+    /// <summary>Reads the evidence from the app window in front, with the other windows of the same tree.</summary>
+    public static AndroidPlaceEvidence Of(long? tree, AndroidLiveWindowSnapshot front, string package,
+        IReadOnlyList<AndroidLiveWindowSnapshot> windows, bool settled)
+    {
+        var signature = AndroidScreenSignature.Of(front, package, windows);
+        var nodes = (front.Items?.Nodes ?? []).GroupBy(node => node.Index).Select(group => group.First()).ToArray();
+        var byIndex = nodes.ToDictionary(node => node.Index);
+        var children = nodes.Where(node => node.Parent is { } up && byIndex.ContainsKey(up))
+            .GroupBy(node => node.Parent!.Value).ToDictionary(group => group.Key, group => group.OrderBy(node => node.Index).ToArray());
+        IEnumerable<AndroidTreeNode> Above(AndroidTreeNode node)
+        {
+            var seen = new HashSet<int> { node.Index };
+            for (int? at = node.Parent; at is { } here && seen.Add(here) && byIndex.TryGetValue(here, out var up); at = up.Parent)
+            {
+                yield return up;
+            }
+        }
+        AndroidTreeNode[] Below(int index) => children.TryGetValue(index, out var below) ? below : [];
+
+        var keyboards = windows.Where(entry => entry.Window.Type == AndroidKeyboard.WindowType).Select(entry => entry.Window.Bounds).ToArray();
+        var facts = new List<AndroidStateFact>();
+        if (keyboards.Length > 0)
+        {
+            facts.Add(new("keyboard", "shown", "Android lists an input method window (observation from the tree)."));
+        }
+        bool Drawn(AndroidTreeNode node) => Above(node).Any(AndroidScreenSignature.Surface);
+        bool Covered(AndroidTreeNode node)
+        {
+            var (x, y) = ((node.Bounds.Left + node.Bounds.Right) / 2, (node.Bounds.Top + node.Bounds.Bottom) / 2);
+            return keyboards.Any(area => x >= area.Left && x < area.Right && y >= area.Top && y < area.Bottom);
+        }
+
+        // Tab rows and the panels they show.
+        var tabs = new List<(string Row, string Chosen)>();
+        var panels = new HashSet<int>();
+        foreach (var row in nodes)
+        {
+            if (TabRow(row, Below(row.Index), Below) is not { } found)
+            {
+                continue;
+            }
+            tabs.Add((found.Row, found.Chosen));
+            if (PanelOf(row, Above(row), Below) is { } panel)
+            {
+                panels.Add(panel.Index);
+            }
+        }
+        if (tabs.Count > 0)
+        {
+            facts.Add(new("tab", string.Join(" / ", tabs.Select(tab => tab.Chosen)),
+                "A row of items of one class, each taking a tap or a check, with one alone checked or selected (observation from the tree)."));
+        }
+        var editable = nodes.Where(node => node.Editable && node.VisibleToUser).ToArray();
+        if (editable.Length > 0)
+        {
+            var value = editable.Any(node => node.Focused) ? "focused" :
+                editable.Any(node => !string.IsNullOrWhiteSpace(node.Text) && !node.ShowingHint) ? "filled" : "empty";
+            facts.Add(new("text", value, $"{editable.Length} editable field(s) Android reports as visible (observation from the tree)."));
+        }
+        if (nodes.Any(node => node.VisibleToUser && Role(node) == "ProgressBar"))
+        {
+            facts.Add(new("loading", "yes", "A progress bar Android reports as visible (observation from the tree)."));
+        }
+        var modal = HasModalPanel(nodes, Below, byIndex);
+
+        bool InPanel(AndroidTreeNode node) => panels.Contains(node.Index) || Above(node).Any(up => panels.Contains(up.Index));
+        bool InList(AndroidTreeNode node) => Above(node).Any(IsList);
+        var shown = new HashSet<int>();
+        foreach (var node in nodes.Where(node => node.VisibleToUser && !Drawn(node) && !Covered(node) && !InPanel(node)))
+        {
+            shown.Add(node.Index);
+            shown.UnionWith(Above(node).Select(up => up.Index));
+        }
+        var paths = new Dictionary<(int, bool), string>();
+        string PathOf(AndroidTreeNode node, bool marked)
+        {
+            if (paths.TryGetValue((node.Index, marked), out var known))
+            {
+                return known;
+            }
+            paths[(node.Index, marked)] = Part(node, marked);
+            var up = node.Parent is { } parent && byIndex.TryGetValue(parent, out var above) ? above : null;
+            var path = (up is null ? "" : PathOf(up, marked) + "/") + Part(node, marked);
+            paths[(node.Index, marked)] = path;
+            return path;
+        }
+        var (visible, hidden, words, hiddenWords, important, notImportant) =
+            (new HashSet<string>(), new HashSet<string>(), new HashSet<string>(), new HashSet<string>(), new HashSet<string>(), new HashSet<string>());
+        foreach (var node in nodes)
+        {
+            var said = !InList(node) && !node.Editable;
+            if (!shown.Contains(node.Index))
+            {
+                if (!Drawn(node) && !InPanel(node))
+                {
+                    hidden.Add(PathOf(node, true));
+                    if (said)
+                    {
+                        AddWords(hiddenWords, node);
+                    }
+                }
+                continue;
+            }
+            visible.Add(PathOf(node, true));
+            if (node.VisibleToUser)
+            {
+                (node.ImportantForAccessibility ? important : notImportant).Add(PathOf(node, false));
+            }
+            if (said)
+            {
+                AddWords(words, node);
+            }
+        }
+        hidden.ExceptWith(visible);
+        hiddenWords.ExceptWith(words);
+        return new()
+        {
+            Tree = tree, Package = package, WindowKind = signature.Kind, WindowType = signature.WindowType,
+            WindowTitle = signature.WindowTitle, WindowId = front.Window.Id, Partial = signature.Partial, Keyboard = keyboards.Length > 0,
+            Settled = settled, Facts = facts, Tabs = tabs, Modal = modal, Visible = visible, Hidden = hidden, Words = words,
+            HiddenWords = hiddenWords, Important = important, NotImportant = notImportant
+        };
+    }
+
+    /// <summary>
+    /// The tab row a node holds, if it is one: two or more children of one class, each taking a tap or a check or marked as
+    /// chosen, each with words of its own or below it, and one alone chosen. A child is chosen by the first of Android's
+    /// marks that singles one out: checked, then selected as a collection item, then selected, as apps mark every tab
+    /// selected while checking one, or mark only one selected.
+    /// </summary>
+    internal static (string Row, string Chosen)? TabRow(AndroidTreeNode row, IReadOnlyList<AndroidTreeNode> items,
+        Func<int, AndroidTreeNode[]> below)
+    {
+        if (items.Count < 2 || items.Select(Role).Distinct().Count() != 1 ||
+            !items.All(item => item.Clickable || item.Checkable || Checked(item) || ItemSelected(item) || item.Selected))
+        {
+            return null;
+        }
+        AndroidTreeNode[] chosen = [];
+        foreach (var mark in new Func<AndroidTreeNode, bool>[] { Checked, ItemSelected, item => item.Selected })
+        {
+            chosen = items.Where(mark).ToArray();
+            if (chosen.Length == 1)
+            {
+                break;
+            }
+        }
+        if (chosen.Length != 1)
+        {
+            return null;
+        }
+        var labels = items.Select(item => LabelOf(item, below)).ToArray();
+        if (labels.Any(label => label.Length == 0))
+        {
+            return null;
+        }
+        var name = LabelOf(chosen[0], below) + (chosen[0].VisibleToUser ? "" : " (row not visible)");
+        return (string.Join(" | ", labels.Order(StringComparer.Ordinal)), name);
+    }
+
+    /// <summary>
+    /// The panel a tab row shows: going up from the row, the first view beside the branch holding the row that does not
+    /// overlap it and is more than twice the row's size, the biggest if several are. Null when none is found.
+    /// </summary>
+    internal static AndroidTreeNode? PanelOf(AndroidTreeNode row, IEnumerable<AndroidTreeNode> above, Func<int, AndroidTreeNode[]> below)
+    {
+        var branch = row;
+        foreach (var up in above)
+        {
+            var beside = below(up.Index).Where(node => node.Index != branch.Index && !Overlap(node.Bounds, branch.Bounds) &&
+                Area(node.Bounds) > 2 * Area(row.Bounds)).ToArray();
+            if (beside.Length > 0)
+            {
+                return beside.MaxBy(node => Area(node.Bounds));
+            }
+            branch = up;
+        }
+        return null;
+    }
+
+    private static bool HasModalPanel(IReadOnlyList<AndroidTreeNode> nodes, Func<int, AndroidTreeNode[]> below, IReadOnlyDictionary<int, AndroidTreeNode> byIndex)
+    {
+        if (nodes.FirstOrDefault(node => node.Parent is null || !byIndex.ContainsKey(node.Parent.Value)) is not { } root)
+        {
+            return false;
+        }
+        var window = Area(root.Bounds);
+        return nodes.Any(node => node.VisibleToUser && (node.Dismissable || node.Actions.Any(action => action.Id == DismissAction)) &&
+            Area(node.Bounds) < window && node.Parent is { } parent && below(parent).Any(other => other.Index != node.Index &&
+                other.VisibleToUser && other.Clickable && Says(other) is null && Area(other.Bounds) >= window * 9 / 10));
+    }
+
+    private static string LabelOf(AndroidTreeNode node, Func<int, AndroidTreeNode[]> below)
+    {
+        var seen = new HashSet<int>();
+        string Of(AndroidTreeNode at)
+        {
+            if (!seen.Add(at.Index))
+            {
+                return "";
+            }
+            if (Says(at) is { } words)
+            {
+                return words;
+            }
+            return below(at.Index).Select(Of).FirstOrDefault(label => label.Length > 0) ?? "";
+        }
+        return Of(node);
+    }
+
+    private static string? Says(AndroidTreeNode node) =>
+        !string.IsNullOrWhiteSpace(node.Text) ? node.Text.Trim() :
+        !string.IsNullOrWhiteSpace(node.ContentDescription) ? node.ContentDescription.Trim() : null;
+
+    private static void AddWords(HashSet<string> words, AndroidTreeNode node)
+    {
+        foreach (var text in new[] { node.Text, node.ContentDescription })
+        {
+            if (!string.IsNullOrEmpty(text))
+            {
+                words.UnionWith(Word.Matches(text).Select(match => match.Value.ToLowerInvariant()));
+            }
+        }
+    }
+
+    private static bool Checked(AndroidTreeNode node) => node.Checked == "checked";
+
+    private static bool ItemSelected(AndroidTreeNode node) => node.CollectionItemInfo?.Selected == true;
+
+    private static bool IsList(AndroidTreeNode node) => node.Scrollable || node.CollectionInfo is not null;
+
+    private static string Role(AndroidTreeNode node) => node.ClassName?.Split('.').LastOrDefault() is { Length: > 0 } name ? name : "item";
+
+    // A node's part of a path: AndroidScreenSignature.Part, or the same without the not-important mark.
+    private static string Part(AndroidTreeNode node, bool marked) =>
+        marked ? AndroidScreenSignature.Part(node) : AndroidScreenSignature.Part(node with { ImportantForAccessibility = true });
+
+    private static long Area(AndroidNodeBounds bounds) =>
+        (long)Math.Max(0, bounds.Right - bounds.Left) * Math.Max(0, bounds.Bottom - bounds.Top);
+
+    private static bool Overlap(AndroidNodeBounds a, AndroidNodeBounds b) =>
+        a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
+}
+
+/// <summary>
+/// The settle rule: a tree can become a reference only when it was still. It is settled when no keyboard window is in front,
+/// nothing is missing from it, and every tree read within the settle wait after it shows the same content, with a tree, or
+/// the present moment, at or past the end of the wait. An unsettled tree is still placed, but never becomes a reference.
+/// </summary>
+public static class AndroidSettle
+{
+    /// <summary>One tree as the rule sees it: when it was read, a hash of what it showed, and whether a keyboard was up or anything was missing.</summary>
+    public readonly record struct Reading(long Time, string Content, bool Keyboard, bool Partial);
+
+    /// <summary>
+    /// Whether the tree at <paramref name="index"/> settled, from the trees read after it. Times are in ticks.
+    /// <paramref name="now"/> is the present for a live call; without it, a tree with no tree read at or past the end of
+    /// its wait did not settle.
+    /// </summary>
+    public static bool Settled(IReadOnlyList<Reading> readings, int index, TimeSpan wait, long? now = null)
+    {
+        var reading = readings[index];
+        if (reading.Keyboard || reading.Partial)
+        {
+            return false;
+        }
+        var end = reading.Time + wait.Ticks;
+        for (var next = index + 1; next < readings.Count; next++)
+        {
+            if (readings[next].Time >= end)
+            {
+                return true;
+            }
+            if (readings[next].Content != reading.Content)
+            {
+                return false;
+            }
+        }
+        return now is { } present && present >= end;
+    }
+
+    /// <summary>
+    /// A hash of what a window shows: each node Android reports as visible, by its part of the shape, its words and its
+    /// bounds, so a moving or changing node makes another content.
+    /// </summary>
+    public static string ContentOf(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var text = string.Join("|", nodes.Where(node => node.VisibleToUser).Select(node =>
+            $"{AndroidScreenSignature.Part(node)} {node.Text} {node.ContentDescription} {node.Bounds.Left},{node.Bounds.Top},{node.Bounds.Right},{node.Bounds.Bottom}"));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+    }
+}
+
+/// <summary>
+/// The tree channel: compares the evidence of a tree with a reference of a place. The gate needs the same package, window
+/// kind, window type and window title. The score is the mean of two weighted Dice overlaps, of the visible shape and of
+/// the visible words outside lists, or the shape alone when neither has words; parts and words visible in one and hidden
+/// in the other are left out of both, as a state difference. Each part and word is weighted by how few places hold it, so
+/// what every place of the app shares, such as a map frame round a sheet, says little about which place it is. An exact
+/// match scores 1, as any other score does: it is not a shortcut.
+/// </summary>
+public static class AndroidTreeChannel
+{
+    /// <summary>The weights of parts and words by how many places hold them: ln(1 + places / places holding it).</summary>
+    public sealed class Weights
+    {
+        private readonly Dictionary<string, double> shape = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, double> words = new(StringComparer.Ordinal);
+        private readonly double unknown;
+
+        public static readonly Weights Even = new([]);
+
+        public Weights(IReadOnlyList<AndroidPlace> places)
+        {
+            var held = places.Where(place => place.References.Count > 0).ToArray();
+            unknown = Math.Log(1 + held.Length);
+            foreach (var (field, weights) in new[] { (0, shape), (1, words) })
+            {
+                var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var place in held)
+                {
+                    var all = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var reference in place.References)
+                    {
+                        all.UnionWith(field == 0 ? reference.Evidence.Visible : reference.Evidence.Words);
+                    }
+                    foreach (var item in all)
+                    {
+                        counts[item] = counts.GetValueOrDefault(item) + 1;
+                    }
+                }
+                foreach (var (item, count) in counts)
+                {
+                    weights[item] = Math.Log(1 + (double)held.Length / count);
+                }
+            }
+        }
+
+        internal double Shape(string part) => shape.Count == 0 && unknown == 0 ? 1 : shape.GetValueOrDefault(part, unknown);
+
+        internal double Word(string word) => words.Count == 0 && unknown == 0 ? 1 : words.GetValueOrDefault(word, unknown);
+    }
+
+    /// <summary>Whether the window parts are the same.</summary>
+    public static bool Gate(AndroidPlaceEvidence tree, AndroidPlaceEvidence reference) =>
+        tree.Package == reference.Package && tree.WindowKind == reference.WindowKind &&
+        tree.WindowType == reference.WindowType && tree.WindowTitle == reference.WindowTitle;
+
+    /// <summary>The score of a tree against a reference, from 0 to 1, or 0 when the gate fails.</summary>
+    public static double Score(AndroidPlaceEvidence tree, AndroidPlaceEvidence reference, Weights weights)
+    {
+        if (!Gate(tree, reference))
+        {
+            return 0;
+        }
+        var shapeExcused = new HashSet<string>(tree.Visible.Intersect(reference.Hidden).Concat(reference.Visible.Intersect(tree.Hidden)));
+        var shape = Dice(tree.Visible.Except(shapeExcused).ToHashSet(), reference.Visible.Except(shapeExcused).ToHashSet(), weights.Shape);
+        var wordsExcused = new HashSet<string>(tree.Words.Intersect(reference.HiddenWords).Concat(reference.Words.Intersect(tree.HiddenWords)));
+        var (mine, theirs) = (tree.Words.Except(wordsExcused).ToHashSet(), reference.Words.Except(wordsExcused).ToHashSet());
+        return mine.Count + theirs.Count == 0 ? shape : (shape + Dice(mine, theirs, weights.Word)) / 2;
+    }
+
+    /// <summary>
+    /// The state facts that differ between a tree and a reference, as reasons: a tab when both have the same tab rows with
+    /// another tab chosen, and a text field, keyboard or loading fact when its value differs or one has it and the other not.
+    /// </summary>
+    public static IReadOnlyList<string> Explain(AndroidPlaceEvidence tree, AndroidPlaceEvidence reference)
+    {
+        var reasons = new List<string>();
+        if (tree.Tabs.Count > 0 && tree.Tabs.Select(tab => tab.Row).ToHashSet().SetEquals(reference.Tabs.Select(tab => tab.Row)) &&
+            tree.Fact("tab") != reference.Fact("tab"))
+        {
+            reasons.Add("tab");
+        }
+        foreach (var type in new[] { "text", "keyboard", "loading" })
+        {
+            if (tree.Fact(type) != reference.Fact(type))
+            {
+                reasons.Add(type);
+            }
+        }
+        if (tree.Visible.Overlaps(reference.Hidden) || reference.Visible.Overlaps(tree.Hidden))
+        {
+            reasons.Add("shown parts");
+        }
+        return reasons;
+    }
+
+    private static double Dice(IReadOnlySet<string> a, IReadOnlySet<string> b, Func<string, double> weight)
+    {
+        var both = a.Where(b.Contains).Sum(weight);
+        var total = a.Sum(weight) + b.Sum(weight);
+        return total == 0 ? 1 : 2 * both / total;
+    }
+}
+
+/// <summary>A reference of a place: the evidence of a settled tree, why it was taken, and its state facts.</summary>
+public sealed record AndroidPlaceReference(AndroidPlaceEvidence Evidence, string Reason, long Time)
+{
+    public bool Settled => Evidence.Settled;
+}
+
+/// <summary>A place the resolver knows: a screen, an overlay over a screen, or another app, with its references.</summary>
+public sealed class AndroidPlace
+{
+    private readonly List<AndroidPlaceReference> references = [];
+
+    public required int Number { get; init; }
+    public required AndroidPlaceKind Kind { get; init; }
+
+    /// <summary>For an overlay, the place it opened over.</summary>
+    public int? Over { get; init; }
+
+    /// <summary>For another app, its package.</summary>
+    public string? Package { get; init; }
+
+    /// <summary>Why it is this kind, in words.</summary>
+    public required string KindReason { get; init; }
+
+    /// <summary>The place's name, which a model gives; null until then.</summary>
+    public string? Name { get; set; }
+
+    public IReadOnlyList<AndroidPlaceReference> References => references;
+
+    public string Label => Kind == AndroidPlaceKind.OtherApp ? $"Place {Number} (another app)" : $"Place {Number}";
+
+    internal void Add(AndroidPlaceReference reference)
+    {
+        // A place made from an unsettled tree holds it only until a settled one comes.
+        if (reference.Settled && references.Count > 0 && references.All(held => !held.Settled))
+        {
+            references.Clear();
+        }
+        references.Add(reference);
+    }
+}
+
+/// <summary>
+/// The resolver's settings. A place is chosen when its score is at least <see cref="Accept"/> and ahead of the next by at
+/// least <see cref="Margin"/>; a new place is made when no place scores <see cref="Low"/>; between, the tree channel cannot
+/// decide alone and the picture and model are asked. A tree is settled after <see cref="SettleWait"/> without change.
+/// An in-window overlay is a new place whose tree holds at least <see cref="BehindShare"/> of the screen before it,
+/// marked not important, as an app marks the screen behind an open panel.
+/// </summary>
+public sealed record AndroidPlacementSettings
+{
+    public double Accept { get; init; } = 0.8;
+    public double Margin { get; init; } = 0.1;
+    public double Low { get; init; } = 0.5;
+    public double BehindShare { get; init; } = 0.6;
+    public TimeSpan SettleWait { get; init; } = TimeSpan.FromSeconds(1.5);
+}
+
+/// <summary>How the resolver placed a tree.</summary>
+public enum AndroidPlacementVerdict
+{
+    /// <summary>A known place explains the tree, by a clear score and margin.</summary>
+    Known,
+
+    /// <summary>No known place explains the tree: it is a new place.</summary>
+    New,
+
+    /// <summary>The tree channel cannot decide alone: the picture and model are needed.</summary>
+    Undecided,
+
+    /// <summary>Another app is in front.</summary>
+    OtherApp
+}
+
+/// <summary>One placement: the verdict, the place, the ranked scores, the margin, the state reasons and the reason in words.</summary>
+public sealed record AndroidPlacement(AndroidPlacementVerdict Verdict, AndroidPlace? Place,
+    IReadOnlyList<(AndroidPlace Place, double Score, IReadOnlyList<string> States)> Ranked, double Margin, string Reason)
+{
+    public double Top => Ranked.Count > 0 ? Ranked[0].Score : 0;
+}
+
+/// <summary>
+/// Places trees among the places it knows. It scores every place against every one of its references, ranks the places by
+/// their best reference, and chooses one only when the score and margin are clear; it makes a new place only when nothing
+/// explains the evidence, and leaves the rest undecided for the picture and the model. Learning is separate from placing:
+/// a placement takes effect only when <see cref="Learn"/> is called with the place chosen.
+/// </summary>
+public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacementSettings settings)
+{
+    private readonly List<AndroidPlace> places = [];
+    private AndroidPlace? lastScreen;
+
+    public AndroidPlacementSettings Settings => settings;
+    public IReadOnlyList<AndroidPlace> Places => places;
+
+    /// <summary>Places a tree, without learning from it.</summary>
+    public AndroidPlacement Place(AndroidPlaceEvidence tree)
+    {
+        if (tree.Package != appPackage)
+        {
+            var other = places.FirstOrDefault(place => place.Kind == AndroidPlaceKind.OtherApp && place.Package == tree.Package);
+            return new(AndroidPlacementVerdict.OtherApp, other, [], 0, $"another app is in front ({(tree.Package is null ? "no package" : "its package")}).");
+        }
+        var weights = new AndroidTreeChannel.Weights(places);
+        var ranked = places.Where(place => place.Kind != AndroidPlaceKind.OtherApp).Select(place =>
+        {
+            var best = place.References.Select(reference => (Score: AndroidTreeChannel.Score(tree, reference.Evidence, weights), reference))
+                .OrderByDescending(pair => pair.Score).FirstOrDefault();
+            var states = best.reference is null ? [] : AndroidTreeChannel.Explain(tree, best.reference.Evidence);
+            return (Place: place, best.Score, States: states);
+        }).OrderByDescending(entry => entry.Score).ThenBy(entry => entry.Place.Number).ToArray();
+        var top = ranked.Length > 0 ? ranked[0].Score : 0;
+        var margin = top - (ranked.Length > 1 ? ranked[1].Score : 0);
+        string Scores() => string.Join(", ", ranked.Take(3).Select(entry => $"{entry.Place.Label} {entry.Score:0.000}"));
+        if (ranked.Length > 0 && top >= settings.Accept && margin >= settings.Margin)
+        {
+            var states = ranked[0].States.Count > 0 ? $", differing in state ({string.Join(", ", ranked[0].States)})" : "";
+            return new(AndroidPlacementVerdict.Known, ranked[0].Place, ranked, margin,
+                $"the tree matches {ranked[0].Place.Label}{states}; scores {Scores()}; margin {margin:0.000} (measurement).");
+        }
+        if (ranked.Length == 0 || top < settings.Low)
+        {
+            return new(AndroidPlacementVerdict.New, null, ranked, margin, ranked.Length == 0 ? "no place is known yet." :
+                $"no known place explains the tree; best scores {Scores()} (measurement).");
+        }
+        return new(AndroidPlacementVerdict.Undecided, null, ranked, margin,
+            $"the tree channel cannot decide alone; scores {Scores()}; margin {margin:0.000}; the picture and model are needed (measurement).");
+    }
+
+    /// <summary>
+    /// The tree channel's own choice for an undecided placement, used only where nothing else decides, as in a shadow
+    /// replay: the best place when its score is at least halfway from <see cref="AndroidPlacementSettings.Low"/> to
+    /// <see cref="AndroidPlacementSettings.Accept"/>, else a new place (null).
+    /// </summary>
+    public AndroidPlace? TreeOnlyChoice(AndroidPlacement placement) =>
+        placement.Verdict == AndroidPlacementVerdict.Undecided && placement.Top >= (settings.Low + settings.Accept) / 2 ?
+            placement.Ranked[0].Place : placement.Place;
+
+    /// <summary>
+    /// Learns from a placed tree: with <paramref name="place"/> null, makes a new place for it, an overlay when the window
+    /// is a dialog, the tree has a modal panel, or the tree holds the screen before it marked not important; else, when the
+    /// tree settled and the placement was decided, adds a reference when its state facts are new for the place. Returns the
+    /// place.
+    /// </summary>
+    public AndroidPlace Learn(AndroidPlaceEvidence tree, AndroidPlace? place, bool decided, long time, string reason)
+    {
+        if (tree.Package != appPackage)
+        {
+            place ??= places.FirstOrDefault(known => known.Kind == AndroidPlaceKind.OtherApp && known.Package == tree.Package);
+            if (place is null)
+            {
+                place = new() { Number = places.Count + 1, Kind = AndroidPlaceKind.OtherApp, Package = tree.Package, KindReason = "another app's package is in front." };
+                places.Add(place);
+            }
+            return place;
+        }
+        if (place is null)
+        {
+            var (kind, over, why) = KindOf(tree);
+            place = new() { Number = places.Count + 1, Kind = kind, Over = over, KindReason = why };
+            places.Add(place);
+            place.Add(new(tree, reason, time));
+        }
+        else if (tree.Settled && decided &&
+            (place.References.All(held => !held.Settled) || place.References.Where(held => held.Settled).All(held => held.Evidence.FactLine != tree.FactLine)))
+        {
+            place.Add(new(tree, reason, time));
+        }
+        if (place.Kind == AndroidPlaceKind.Screen)
+        {
+            lastScreen = place;
+        }
+        return place;
+    }
+
+    private (AndroidPlaceKind, int?, string) KindOf(AndroidPlaceEvidence tree)
+    {
+        if (tree.WindowKind == AndroidScreenKind.Dialog)
+        {
+            return (AndroidPlaceKind.Overlay, lastScreen?.Number, "its window is over another window of the app, or narrower than the display (observation from the tree).");
+        }
+        if (tree.Modal)
+        {
+            return (AndroidPlaceKind.Overlay, lastScreen?.Number, "it has a dismissable panel over a wordless backdrop that covers the window (observation from the tree).");
+        }
+        if (lastScreen is not null)
+        {
+            var behind = lastScreen.References.Select(reference => reference.Evidence.Important.Count == 0 ? 0 :
+                (double)reference.Evidence.Important.Count(tree.NotImportant.Contains) / reference.Evidence.Important.Count).DefaultIfEmpty(0).Max();
+            if (behind >= settings.BehindShare)
+            {
+                return (AndroidPlaceKind.Overlay, lastScreen.Number,
+                    $"its tree holds {behind:P0} of {lastScreen.Label}'s parts, now marked not important, as behind an open panel (measurement).");
+            }
+        }
+        return (AndroidPlaceKind.Screen, null, "no screen is behind it in the tree (inference from the tree).");
+    }
+}

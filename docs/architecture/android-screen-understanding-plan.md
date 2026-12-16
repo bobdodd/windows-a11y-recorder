@@ -7422,6 +7422,130 @@ Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
 
+### As built: step 3 part 2, the place model, the settle rule and the tree channel, in shadow (2026-12-16)
+
+No recorder change: nothing in the explorer calls the resolver yet.
+`AndroidPlacement.cs` holds the place model, the settle rule and the
+tree channel. `ExploreReplay shadow RECORDING_FILE OUTPUT_FILE` runs
+the resolver at every decision the decisions mode reads, with its own
+set of places built from nothing, and writes one line per decision and
+one per place.
+
+- **Places.** A place is a screen, an overlay over a screen, or
+  another app. It keeps its references, its kind and why, and, for an
+  overlay, the place it opened over. A new place is an overlay when
+  its window is a dialog, when its tree has a modal panel (a node
+  Android reports as dismissable, smaller than the window, beside a
+  wordless node that covers the window and takes a tap), or when its
+  tree holds at least the behind share (a setting, 0.6) of the screen
+  before it, marked not important for accessibility, as apps mark the
+  screen behind an open panel. Otherwise it is a screen.
+- **State facts.** Each tree carries facts, each with its evidence:
+  the tab shown, a text field's state (focused, filled or empty),
+  Android's keyboard, and loading (a progress bar shown). A tab row is
+  two or more children of one class, each taking a tap or a check or
+  marked chosen, each with words, and one alone chosen. The chosen tab
+  is found by the first of Android's marks that singles one out:
+  checked, then selected as a collection item, then selected, because
+  apps mark every tab selected while checking one, or mark only one
+  selected. A row that is also a list still counts, because tab strips
+  report collection information.
+- **What the score leaves out.** The tab panel (from the row upward,
+  the biggest view beside the row's branch that does not overlap it
+  and is more than twice its size), an editable field's words, the
+  area the keyboard covers, nodes drawn on a surface such as a map,
+  and the words of a list's items. Parts Android reports as not
+  visible never add to a score.
+- **The settle rule.** Only a settled tree becomes a reference: no
+  keyboard window in front, nothing missing from the tree, and every
+  tree read within the settle wait (a setting, 1.5 seconds) showing
+  the same content, with a tree, or the present moment for a live
+  call, at or past the end of the wait. Content is a hash of each
+  visible node's part of the shape, words and bounds. A place first
+  seen in an unsettled tree keeps it as a provisional reference until
+  the first settled tree replaces it. A decided, settled tree adds a
+  reference when its state facts are new for the place.
+- **The tree channel.** The gate needs the same package, window kind,
+  window type and window title. The score is the mean of two weighted
+  overlaps (Dice), of the visible shape and of the visible words, or
+  the shape alone when neither tree has words. A part visible in one
+  tree and hidden in the other is left out of both, as a state
+  difference, such as a sheet pulled over a map. Each part and word
+  weighs ln(1 + places / places holding it), so a frame every screen
+  shares says little about which screen it is. A state fact that
+  differs is given as a reason but never lowers the bar.
+- **The verdict.** Every place is scored against every reference and
+  ranked by its best. Known when the top score is at least Accept
+  (0.8) and ahead of the next by at least Margin (0.1); new when no
+  place scores Low (0.5); another app when another package is in
+  front; otherwise undecided, for the picture and model channels of
+  parts 3 and 4. All four values are settings. The shadow replay
+  learns an undecided tree with the tree channel's own choice: the top
+  place when it scores at least halfway from Low to Accept, else a new
+  place.
+
+#### Proof by replay
+
+Measurement, on 14 past runs against the frozen labels (ground truth
+outside the repository, made without an owner check). Resolver places
+are mapped to labelled places by majority.
+
+| Runs | Right | Wrong | Undecided (tree-only choice right) | Places split |
+| --- | --- | --- | --- | --- |
+| 3 runs with picture labels | 673 | 0 | 32 (32) | 0 |
+| 11 older runs | 1784 | 0 | 37 (37) | 2 |
+| All 14 | 2457 | 0 | 69 (69) | 2 |
+
+- On the same rows the explorer's own placements were 491 right and
+  93 wrong with 23 split places on the 3 runs, and 1290 right and 200
+  wrong with 56 split places on the 11.
+- 122 rows labelled from a screenshot (observed) or checked by hand
+  are all right. The tab fact agreed with every tab label, but those
+  labels were read from the tree's chosen tab, so that agreement is
+  not independent.
+- The settings were tuned on the 3 runs and held for the 11, and the
+  result did not change for Accept 0.7 to 0.9, Margin 0.05 to 0.2 and
+  settle wait 0.5 to 3 seconds.
+- The C# resolver gives the same numbers as the prototype the rules
+  were found with, run by run.
+- Kinds on the 3 runs: 41 of 53 places right, with in-window menus
+  and search panels as overlays over their screen and a dialog drawn
+  as its own full-size window as an overlay, by the modal rule. The
+  12 others are full-screen overlays that came out as screens: "can
+  only go back" is not in the tree, so this is left to the model and
+  to navigation in step 5.
+- The 2 splits are one place in two older runs, made twice when its
+  tree held a focused text field. The label may be disputable; it was
+  not checked.
+
+#### Limits
+
+- The picture is not in the settle rule: in the replay, screenshots
+  are too sparse to tell stillness. It comes with part 3.
+- The words-only labels were made with a word measure close to the
+  tree channel's word overlap, so rows labelled from the picture are
+  the stronger test.
+- The live placement marker (design item 3) is not wired. No phone run
+  happens before step 4's proof, and the live settle rule needs the
+  picture channel, so the marker is written when the callers switch
+  in step 5.
+
+#### Tests
+
+`AndroidPlacementTests`, on synthetic trees: the chosen tab by the
+first mark that singles one out, and no tab row with none or several
+chosen; another tab panel as a state of the same screen; screens
+sharing a frame told apart by their sheet's header; a part visible in
+one tree and hidden in the other as a state; a list's item words and a
+field's words not deciding; the gate; shared parts weighing less; the
+keyboard's area left out and the keyboard as a state; the settle rule
+(a change within the wait, the keyboard, a partial tree, the end of
+the readings, the present moment); a provisional reference replaced by
+a settled one; a new state fact adding a reference; an in-window
+overlay by the screen behind marked not important; a modal panel; a
+dialog window; undecided when two places are too close; and another
+app.
+
 ### As built: step 3 part 1, the replay's decisions mode (2026-12-16)
 
 No recorder change. `ExploreReplay decisions RECORDING_FILE
