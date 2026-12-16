@@ -8,6 +8,12 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Replay: a decision's screenshot shows the screen it was made on
+
+- The decisions mode takes the last screenshot taken while the
+  decision's screen was in front, not the first one after its tree,
+  which could show the place the explorer had moved on to.
+
 ### Replay: the explorer's decisions about where the phone was
 
 - The replay tool has a decisions mode, `ExploreReplay decisions

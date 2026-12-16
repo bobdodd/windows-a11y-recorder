@@ -8,7 +8,7 @@ namespace Recorder.ExploreReplay;
 
 /// <summary>
 /// Writes one line of JSON per decision the explorer recorded about where the phone was (see
-/// <see cref="ExploreDecisions"/>), with the tree in front when it was made and the screenshot of that tree, and one
+/// <see cref="ExploreDecisions"/>), with the tree in front when it was made and a screenshot of that screen, and one
 /// line per place with the name the model gave it. A placement rule can then be replayed at each decision and its
 /// answer compared with ground truth kept outside the repository. Nothing here knows any app.
 /// </summary>
@@ -54,6 +54,8 @@ public static class DecisionsReplay
         string? under = null;
         long? tree = null;
         long? treeTime = null;
+        var seen = new List<(long Time, string? Key)>();
+        var at = new List<int>();
         (int? Window, string? Package, string? Key) app = (null, null, null);
         var id = 0;
         foreach (var message in messages.Where(message => message.Channel.Topic != Shots).OrderBy(message => message.LogTime))
@@ -72,6 +74,7 @@ public static class DecisionsReplay
                 treeTime = message.LogTime;
                 app = front is null || package is null ? (front?.Window.Id, null, null) :
                     (front.Window.Id, package, AndroidScreenSignature.Of(front, package, current.Windows).Key);
+                seen.Add((message.LogTime, app.Key ?? $"window {app.Window}"));
                 continue;
             }
             if (Payload(message) is not { } note || ExploreDecisions.NoteOf(note) is not { } text)
@@ -110,9 +113,17 @@ public static class DecisionsReplay
                 ["package"] = app.Package,
                 ["key"] = app.Key?[..Math.Min(12, app.Key.Length)],
                 ["treeTime"] = treeTime,
-                ["shot"] = ShotFor(shots, treeTime ?? message.LogTime),
+                ["shot"] = treeTime is null ? ShotFor(shots, message.LogTime) : null,
                 ["marker"] = ExploreDecisions.Body(text)
             });
+            at.Add(seen.Count - 1);
+        }
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (at[i] >= 0)
+            {
+                lines[i]["shot"] = ShotWhileShown(shots, seen, at[i]);
+            }
         }
         using var output = new StreamWriter(args[1], false, new UTF8Encoding(false));
         foreach (var place in places.Values)
@@ -140,6 +151,29 @@ public static class DecisionsReplay
             return after.Path;
         }
         return shots.LastOrDefault(shot => shot.Time < time).Path ?? after.Path;
+    }
+
+    /// <summary>
+    /// The screenshot of a tree: the last one taken while the screen it shows was in front, from the first tree with
+    /// its key in an unbroken run to the next tree with another key, as a screenshot taken after the explorer acted may
+    /// show the place it went to instead; else the one <see cref="ShotFor"/> finds.
+    /// </summary>
+    public static string? ShotWhileShown(IReadOnlyList<(long Time, string Path)> shots, IReadOnlyList<(long Time, string? Key)> trees, int tree)
+    {
+        var first = tree;
+        while (first > 0 && trees[first - 1].Key == trees[tree].Key)
+        {
+            first--;
+        }
+        var next = tree + 1;
+        while (next < trees.Count && trees[next].Key == trees[tree].Key)
+        {
+            next++;
+        }
+        var from = trees[first].Time;
+        var to = next < trees.Count ? trees[next].Time : long.MaxValue;
+        var during = shots.LastOrDefault(shot => shot.Time >= from && shot.Time < to);
+        return during.Path ?? ShotFor(shots, trees[tree].Time);
     }
 
     private static JsonElement? Payload(RecordingFileMessage message)

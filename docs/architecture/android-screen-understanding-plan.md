@@ -7431,11 +7431,16 @@ live tree the explorer uses, and at each explorer or investigation
 marker that records where the phone was writes one JSON line: the
 decision's type, the place it claims, the place it came from or
 expected, the place under investigation, the tree index, the app's
-window, package and screen key, and that tree's screenshot: the first
-taken within 3 seconds after the tree, else the last one before. The
-screenshot follows the tree, not the marker, because some markers,
-such as a tap that led to a place found now, are written only after
-the explorer has gone back. It also writes one line
+window, package and screen key, and a screenshot of that screen: the
+last one taken while its tree's screen key was in front, from the
+first tree of an unbroken run with that key to the next tree with
+another key; else the first taken within 3 seconds after the tree,
+else the last one before. The screenshot follows the tree, not the
+marker, because some markers, such as a tap that led to a place found
+now, are written only after the explorer has gone back. It is not the
+first screenshot after the tree, because when the explorer acts soon
+after a tree, that screenshot shows the place it went to (observed in
+replay: a search panel's screenshot showed the screen under it). It also writes one line
 per place with the name the model gave it, the decision that found it
 and its first tree.
 

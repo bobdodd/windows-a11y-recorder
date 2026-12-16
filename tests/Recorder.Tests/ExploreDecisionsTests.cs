@@ -112,4 +112,27 @@ public sealed class ExploreDecisionsTests
         Assert.Equal("a.png", DecisionsReplay.ShotFor(shots, 5 * second));
         Assert.Null(DecisionsReplay.ShotFor([], 5 * second));
     }
+
+    [Fact]
+    public void TakesTheLastScreenshotWhileTheTreesScreenWasInFront()
+    {
+        var second = TimeSpan.FromSeconds(1).Ticks * 100;
+        (long, string)[] shots = [(11 * second, "a.png"), (13 * second, "b.png"), (16 * second, "c.png")];
+        (long, string?)[] trees = [(10 * second, "k1"), (12 * second, "k2"), (14 * second, "k2"), (15 * second, "k1")];
+
+        Assert.Equal("b.png", DecisionsReplay.ShotWhileShown(shots, trees, 2));
+        Assert.Equal("a.png", DecisionsReplay.ShotWhileShown(shots, trees, 0));
+        Assert.Equal("c.png", DecisionsReplay.ShotWhileShown(shots, trees, 3));
+    }
+
+    [Fact]
+    public void FallsBackToTheScreenshotNearTheTreeWhenNoneWasTakenWhileItWasShown()
+    {
+        var second = TimeSpan.FromSeconds(1).Ticks * 100;
+        (long, string)[] shots = [(17 * second, "a.png")];
+        (long, string?)[] trees = [(10 * second, "k1"), (15 * second, "k2"), (16 * second, "k3")];
+
+        Assert.Equal("a.png", DecisionsReplay.ShotWhileShown(shots, trees, 2));
+        Assert.Equal("a.png", DecisionsReplay.ShotWhileShown(shots, trees, 0));
+    }
 }
