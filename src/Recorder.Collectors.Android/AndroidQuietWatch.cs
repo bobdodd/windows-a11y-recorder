@@ -36,6 +36,13 @@ public sealed record AndroidSelfChange(AndroidSelfChangeKind Kind, AndroidNodeBo
     public string AnnouncementEvent { get; init; } = "";
     /// <summary>Why the item is listed for review, or null.</summary>
     public string? Review { get; init; }
+
+    /// <summary>
+    /// Why the item is listed for review now: as moving content when it is listed and was followed as a slide show but is
+    /// not named one (<see cref="AndroidSlideShowReport.Named"/>), as the model's judgement can come after the watch;
+    /// otherwise <see cref="Review"/>.
+    /// </summary>
+    public string? ReviewFor => SlideShow is { Named: false } && Review is not null ? AndroidSlideShowReport.MovingReview : Review;
     /// <summary>A sentence on the item stopping after a tap, as timing, not proof of cause.</summary>
     public string? Stopped { get; init; }
     /// <summary>A sentence naming a proposed control that may pause the item, as inference.</summary>
@@ -923,6 +930,10 @@ internal sealed class AndroidQuietWatch
                     .Select(check => (check, NameOf(Items[check.Item]))).ToArray();
                 var show = AndroidSlideShow.Describe(item, state, StartPhone, endPhone, taps, checks,
                     FocusSpans(item, focus ?? [], talkBackOn, endPhone), controls, others);
+                if (show.Region is { } area && Start.App.Items?.Nodes is { } nodes)
+                {
+                    show = show with { Drawing = AndroidMovingContent.Drawing(area, nodes) };
+                }
                 change = change with
                 {
                     SlideShow = show,
@@ -1150,8 +1161,19 @@ public sealed partial class AndroidInteractionExploration
         {
             _preview.TrackSlides(watch.SlideItems(frame.Width, frame.Height,
                 current.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)),
-                () => InputMoves(watch, frame.Width, frame.Height));
+                () => InputMoves(watch, frame.Width, frame.Height), region => CoveredNow(watch, region));
         }
+    }
+
+    /// <summary>
+    /// Whether other content covers <paramref name="region"/> in the latest tree of the watched window, compared with the
+    /// tree the watch started on (see <see cref="AndroidMovingContent.Covered"/>). False with no tree of that window now.
+    /// </summary>
+    private bool CoveredNow(AndroidQuietWatch watch, AndroidNodeBounds region)
+    {
+        var start = watch.Start.App;
+        return start.Items?.Nodes is { } first && _tree.Current.Windows.FirstOrDefault(entry => entry.Window.Id == start.Window.Id)
+            ?.Items?.Nodes is { } now && AndroidMovingContent.Covered(region, start.Window.Bounds, first, now);
     }
 
     /// <summary>

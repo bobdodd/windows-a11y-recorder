@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: moving content that is not a slide show
+
+- Before a screen's slide shows have their slides investigated as child
+  screens, the model is asked what each area that changed by itself
+  is, from the screen when the area was first watched with the area
+  outlined, the pictures of the area kept, the tree, and the place's
+  and the project's descriptions. Only an area it judges a slide show
+  is named one. The answer is read strictly in its schema and recorded
+  as a marker, as an inference from the model.
+- A picture of a followed area that settles while other content covers
+  it by the tree, as a sheet that slid over a map does, is no longer
+  taken as a slide. Before, the layout covering a map could be counted
+  as a second slide and the map taken for a slide show.
+- An area that is a small part of one view with no child nodes, such
+  as content drawn on a map, is reported as a drawing inside one view.
+  With no usable answer from the model, it is not named a slide show.
+- An area not named a slide show is reported as moving content, with
+  the model's judgement or the tree's reason, its pictures kept for
+  review, and its review against WCAG 2.2.2 as moving content.
+
 ### Exploration: routes restore their state and ask the model
 
 - Before a route step's control is counted as not found, the screen is

@@ -30,6 +30,8 @@ internal sealed record AndroidSlideTrackState(int Item, AndroidNodeBounds Region
     public bool Lost { get; init; }
     /// <summary>Slide changes to a slide not kept, because 12 different slides were already kept.</summary>
     public int Unkept { get; init; }
+    /// <summary>Settled pictures not taken as slides because other content covered the area then, by the tree.</summary>
+    public int Covered { get; init; }
     /// <summary>The longest settle time used, in seconds.</summary>
     public double LongestSettle { get; init; }
     /// <summary>The capture at which a slide seen before was shown again, closing the cycle, or null.</summary>
@@ -108,6 +110,7 @@ internal sealed class AndroidSlideTracker
         public long LastSeen { get; set; } = registered;
         public long LongestSettle { get; set; }
         public int Unkept { get; set; }
+        public int Covered { get; set; }
         public int? ClosedAt { get; set; }
         /// <summary>True from a return to the screen until the first slide after it is taken.</summary>
         public bool Resumed { get; set; }
@@ -151,18 +154,22 @@ internal sealed class AndroidSlideTracker
     private readonly List<Track> _tracks = [];
     private readonly List<long> _inputs = [];
     private readonly Func<IReadOnlyList<(long Time, AndroidNodeBounds Area)>>? _moves;
+    private readonly Func<AndroidNodeBounds, bool>? _covered;
     private bool _lost;
     private bool _paused;
 
     /// <summary>
     /// Starts following <paramref name="items"/>, each by the motion tiles of its area, in pictures of
-    /// <paramref name="width"/> by <paramref name="height"/>, from <paramref name="frame"/> on.
+    /// <paramref name="width"/> by <paramref name="height"/>, from <paramref name="frame"/> on. <paramref name="covered"/>
+    /// says whether other content covers an area by the tree now, as a sheet that slid over it does; a picture settled then
+    /// is the layout covering the area, not a slide (see <see cref="AndroidMovingContent.Covered"/>).
     /// </summary>
     public AndroidSlideTracker(int width, int height, AndroidLivePreviewFrame frame,
         IEnumerable<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> items,
-        Func<IReadOnlyList<(long Time, AndroidNodeBounds Area)>>? moves = null)
+        Func<IReadOnlyList<(long Time, AndroidNodeBounds Area)>>? moves = null, Func<AndroidNodeBounds, bool>? covered = null)
     {
         _moves = moves;
+        _covered = covered;
         Width = width;
         Height = height;
         var now = frame.ShownPhoneNanoseconds ?? 0;
@@ -378,6 +385,7 @@ internal sealed class AndroidSlideTracker
         Continuous = track.Continuous,
         Lost = _lost,
         Unkept = track.Unkept,
+        Covered = track.Covered,
         LongestSettle = track.LongestSettle / 1e9,
         ClosedAt = track.ClosedAt,
         Paused = _paused,
@@ -419,6 +427,14 @@ internal sealed class AndroidSlideTracker
             if (track.Reference is { } reference && Same(reference, baseline, track.Comparable))
             {
                 // Back to the area as input left it after a small change: not a slide change.
+                continue;
+            }
+            if (!same && _covered?.Invoke(track.Region) == true)
+            {
+                // Other content covers the area by the tree, as a sheet that slid over it does: the picture is that content,
+                // not a slide. The next change is judged from here, so the area coming back to its slide is no slide change.
+                track.Covered++;
+                track.Reference = baseline.ToArray();
                 continue;
             }
             track.Reference = null;

@@ -143,7 +143,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             groups.Add(new(LookAlikeGroup, lookAlikes));
         }
         var watched = input?.QuietWatch?.Items ?? [];
-        var changes = watched.Where(item => item.Review is not null).Select(item => $"{item.Name}: {Trim(item.Review!)}.").ToList();
+        var changes = watched.Where(item => item.ReviewFor is not null).Select(item => $"{item.Name}: {Trim(item.ReviewFor!)}.").ToList();
         if (input?.Interruption is { } interruption)
         {
             changes.Add(interruption.Sentence + " It interrupted the first investigation, so the screen was investigated again from the start.");
@@ -240,9 +240,9 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             counts = [.. counts, $"{ChangesGroup}: the quiet watch found {Items(watch.Items.Count)} that changed by " +
                 $"{(watch.Items.Count == 1 ? "itself" : "themselves")} in {AndroidWindowAppearance.Seconds(watch.Seconds)}; " +
-                $"{watched.Count(item => item.Review is not null)} listed for review" +
+                $"{watched.Count(item => item.ReviewFor is not null)} listed for review" +
                 (input.Appeared is null && input.Interruption is null ? "." : ", and a window appeared without input.") +
-                string.Concat(watched.Where(item => item.SlideShow?.Count is not null).Select(item =>
+                string.Concat(watched.Where(item => item.SlideShow is { Count: not null, Named: true }).Select(item =>
                     $" {item.Name} was recognised as a slide show of {item.SlideShow!.Count} slides."))];
         }
         return new(headline.TrimEnd(), counts, groups, rows);

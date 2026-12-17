@@ -614,11 +614,19 @@ internal static class AndroidInteractionReportDocument
                 }
                 lines.AddRange(new[] { item.Declaration, item.Speech, item.AnnouncementEvent, item.PauseControl, item.Stopped }
                     .Where(line => !string.IsNullOrWhiteSpace(line))!);
-                if (item.SlideShow is { } show)
+                if (item.SlideShow is { Named: true } show)
                 {
-                    lines.AddRange(show.Lines);
+                    lines.AddRange(show.Judged is { } judged ? [judged, .. show.Lines] : show.Lines);
                 }
-                if (item.Review is { } review)
+                else if (item.SlideShow is { NotNamed: { } notNamed } moving)
+                {
+                    lines.Add(notNamed);
+                    if (moving.Slides.Count(slide => slide.Picture is not null) is var kept and > 0)
+                    {
+                        lines.Add($"Pictures of its area kept while it was followed: {kept} (observation from the picture).");
+                    }
+                }
+                if (item.ReviewFor is { } review)
                 {
                     lines.Add("For review: " + review);
                 }
@@ -640,7 +648,7 @@ internal static class AndroidInteractionReportDocument
                 {
                     if (slide.Picture is { Width: > 0, Height: > 0 } frame)
                     {
-                        blocks.Add(SlideCrop(item.Name, slide, frame));
+                        blocks.Add(SlideCrop(item.Name, slide, frame, item.SlideShow!.Named ? "Slide" : "Picture"));
                     }
                 }
             }
@@ -785,15 +793,15 @@ internal static class AndroidInteractionReportDocument
     }
 
     /// <summary>One slide of a slide show, as the phone showed it once its area had settled.</summary>
-    private static ReportPicture SlideCrop(string item, AndroidSlide slide, AndroidLivePreviewFrame frame)
+    private static ReportPicture SlideCrop(string item, AndroidSlide slide, AndroidLivePreviewFrame frame, string word = "Slide")
     {
         var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Rgb24, null, frame.Rgb.ToArray(), frame.Width * 3);
         var text = slide.TextUnavailable ? " Its text in the Android tree is unavailable: no tree read was taken while it was shown." :
             slide.Text is null ? "" : string.IsNullOrWhiteSpace(slide.Text) ? " Its text in the Android tree was empty." :
             $" Its text in the Android tree was \"{slide.Text}\".";
-        return Picture($"Slide {slide.Number} of {item}, taken {AndroidWindowAppearance.Seconds(slide.SinceArrival)} after the recorder " +
+        return Picture($"{word} {slide.Number} of {item}, taken {AndroidWindowAppearance.Seconds(slide.SinceArrival)} after the recorder " +
             $"arrived, from recording frame {frame.Sequence}.{text}",
-            $"Slide {slide.Number} of the moving content {item}, as the phone showed it.{text}",
+            $"{word} {slide.Number} of the moving content {item}, as the phone showed it.{text}",
             bitmap, new(0, 0, frame.Width, frame.Height), null, null, maxHeight: 200);
     }
 

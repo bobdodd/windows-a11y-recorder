@@ -98,7 +98,7 @@ public sealed partial class AndroidInteractionExploration
                 inherited.Held);
             _preview.TrackSlides(inherited.Watch.SlideItems(frame.Width, frame.Height,
                 start.App.Items?.Nodes.Where(node => node.VisibleToUser).Select(node => node.Bounds)),
-                () => InputMoves(inherited.Watch, frame.Width, frame.Height));
+                () => InputMoves(inherited.Watch, frame.Width, frame.Height), region => CoveredNow(inherited.Watch, region));
         }
     }
 
@@ -129,11 +129,12 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// The slide shows of a screen's investigation whose slides can be investigated as children: two or more different
-    /// slides were kept, it did not change all the time, and its area is known.
+    /// slides were kept, it did not change all the time, its area is known, and it is named a slide show
+    /// (<see cref="AndroidSlideShowReport.Named"/>).
     /// </summary>
     private static IReadOnlyList<(AndroidSelfChange Item, AndroidSlideShowReport Show, AndroidNodeBounds Region)> SlideShowsOf(
         AndroidInvestigationReport? report) =>
-        (report?.QuietWatch?.Items ?? []).Where(item => item.Moving && item.SlideShow is { Continuous: false, Region: not null } show &&
+        (report?.QuietWatch?.Items ?? []).Where(item => item.Moving && item.SlideShow is { Continuous: false, Region: not null, Named: true } show &&
                 show.Slides.Count(slide => slide.Picture is not null) >= 2 && show.Slides.All(slide => slide.Picture is not null))
             .Select(item => (item, item.SlideShow!, item.SlideShow!.Region!)).ToArray();
 
@@ -149,6 +150,7 @@ public sealed partial class AndroidInteractionExploration
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover, string package,
         Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
     {
+        await JudgeMovingAsync(parent, visit.Input, _lastWatch, marker, progress, tag, token).ConfigureAwait(false);
         var shows = SlideShowsOf(visit.Input);
         if (shows.Count == 0)
         {

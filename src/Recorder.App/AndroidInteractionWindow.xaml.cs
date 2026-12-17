@@ -176,6 +176,23 @@ public partial class AndroidInteractionWindow : Window
                     marker($"Recorder model route control question {tag}: ended.");
                 }
             });
+            // Before an area that changed by itself is named a slide show, the model is asked what it is.
+            exploration?.JudgeMovingWith(async (question, token) =>
+            {
+                var tag = Guid.NewGuid().ToString("N")[..8];
+                if (!marker($"Recorder model moving content question {tag}: started; {question.Place}."))
+                {
+                    return new("the recording no longer accepts annotations", null);
+                }
+                try
+                {
+                    return await AndroidInteractionScan.JudgeMovingAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    marker($"Recorder model moving content question {tag}: ended.");
+                }
+            });
             // While a screen is mapped, the model is asked whether its list keeps loading more (stage 3, step 3).
             exploration?.AskAboutListsWith(async (question, token) =>
             {

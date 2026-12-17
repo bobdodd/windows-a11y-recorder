@@ -208,12 +208,12 @@ public sealed class AndroidLivePreview
     /// the moves input may cause over an item, for telling them from its own changes (see <see cref="AndroidSlideTracker"/>).
     /// </summary>
     internal void TrackSlides(IReadOnlyList<(int Item, int[] Tiles, long LastChange, bool[]? Ignored)> items,
-        Func<IReadOnlyList<(long Time, AndroidNodeBounds Area)>>? moves = null)
+        Func<IReadOnlyList<(long Time, AndroidNodeBounds Area)>>? moves = null, Func<AndroidNodeBounds, bool>? covered = null)
     {
         lock (_gate)
         {
             _slides = Accepting && items.Count > 0 && _current.Frame is { PhoneNanoseconds: > 0 } frame ?
-                new(frame.Width, frame.Height, frame, items, moves) : null;
+                new(frame.Width, frame.Height, frame, items, moves, covered) : null;
         }
     }
 

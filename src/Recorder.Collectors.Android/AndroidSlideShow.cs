@@ -34,6 +34,35 @@ public sealed record AndroidSlideShowReport(IReadOnlyList<AndroidSlide> Slides, 
     public IReadOnlyList<AndroidNavigationControl> Steps { get; init; } = [];
     /// <summary>The show's own timing, from its motion with no input near it; null when it was not seen.</summary>
     public AndroidSlideRhythm? Rhythm { get; init; }
+
+    /// <summary>
+    /// A sentence when the area is a drawing inside one view with no child nodes, such as content drawn on a map (see
+    /// <see cref="AndroidMovingContent.Drawing"/>); null otherwise.
+    /// </summary>
+    public string? Drawing { get; init; }
+
+    /// <summary>What the model judged the moving area to be, when it was asked and its answer was usable; null otherwise.</summary>
+    public AndroidMovingAnswer? Judgement { get; internal set; }
+
+    /// <summary>
+    /// True when the area is named a slide show: the model judged it one, or, with no usable answer from the model, the
+    /// tree does not show it to be a drawing inside one view. Only a named slide show has its slides investigated as child
+    /// screens and is reported as a slide show; the rest is moving content.
+    /// </summary>
+    public bool Named => Judgement is { } judged ? judged.Kind == "slide_show" : Drawing is null;
+
+    /// <summary>The model's judgement in words, as inference, or null when it was not asked or gave no usable answer.</summary>
+    public string? Judged => Judgement is { } judged ?
+        $"The model judged it {AndroidMovingAnswer.Words(judged.Kind)} ({judged.Confidence} confidence): {judged.Evidence.TrimEnd('.')} " +
+        "(inference from the model)." : null;
+
+    /// <summary>Why the area is reported as moving content, not a slide show; null when it is named a slide show.</summary>
+    public string? NotNamed => Named ? null : Judged is { } judged ? judged + " So it is reported as moving content, not a slide show." :
+        Drawing + " The model gave no usable answer on what it is, so it is reported as moving content, not a slide show.";
+
+    /// <summary>The review for an area that is moving content, not a slide show.</summary>
+    public const string MovingReview = "it changed by itself in the picture; it is moving content, not a slide show, and whether it " +
+        "moves for more than 5 seconds with no way to pause, stop or hide it is for review against WCAG 2.2.2";
 }
 
 /// <summary>
@@ -170,6 +199,12 @@ internal static class AndroidSlideShow
         if (state.Lost)
         {
             lines.Add("Following its slides stopped when the phone video stream or picture size changed.");
+        }
+        if (state.Covered > 0)
+        {
+            lines.Add($"{Plural(state.Covered, "picture")} of its area settled while other content covered it by the Android tree, " +
+                $"as a sheet that slid over it does, so {(state.Covered == 1 ? "it was not taken as a slide" : "they were not taken as slides")} " +
+                "(observation from the tree).");
         }
 
         if (text && slides.Count > 0)

@@ -7453,6 +7453,108 @@ Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
 
+### As built: moving content that is not a slide show (2026-12-17)
+
+A real-app phone run reported a slide show on the first screen. The
+screen has a map and a tab panel, and no slide show. The recording
+shows this chain.
+
+1. The quiet watch found an area of the picture that changed by
+   itself, with no node's text changing there, and the slide tracker
+   followed it (observation from the markers). The same area was
+   listed as a picture region that changed by itself in three earlier
+   runs (observation from those reports, old). Taking it for a slide
+   show and investigating its slides as child screens was new in this
+   run.
+2. The first picture kept of the area lies inside one view with no
+   child nodes, which draws the map, and no node of the tree lies
+   inside the area (observation from the tree when the area was first
+   watched). What changed there was drawn on the map, which the tree
+   cannot tell apart.
+3. The second picture kept was taken once the sheet's list had slid up
+   over the area (observation from the trees and the picture). The
+   content that held the area when it was first watched had moved
+   away, and a row shown below it before then covered it. So the
+   "slide" was the layout covering the area, not a slide.
+4. Two different pictures were enough for the tracker to call it a
+   slide show, and nothing asked what the area was (checked in the
+   code).
+
+The rule: moving content is named a slide show only when it is one.
+The model judges what the area is, the tree's rules support it, and a
+picture taken while other content covers the area is not a slide.
+
+A. A picture settled under covering content is not a slide. While an
+   area is followed, each picture that settles is checked against the
+   tree of the watched window now, compared with the tree when the
+   area was first watched. The area is covered when a node that was
+   shown then, covering less than half of the area, now covers at
+   least half, and that node is not inside the deepest of the nodes
+   that covered at least half of the area then and still do. Nodes
+   that cover nine tenths or more of the window are left out, as they
+   hold everything. So a sheet sliding over a map that stays, or
+   content moving away with the map, covers the area; a carousel's
+   next card moves inside the carousel's own container, and a new
+   page was not shown before, so neither covers it. Such a picture is
+   counted, not taken as a slide, and the report says how many were
+   left out (observation from the tree). The next change is judged
+   from it, so the area coming back to its slide is no slide change.
+B. A drawing inside one view is not a slide show from the picture
+   alone. When a shown node with no child nodes, by Android's count
+   and in the tree read, holds nine tenths or more of the area and is
+   at least twice its size, and no shown node lies mostly inside the
+   area, the area's report says it is a drawing inside one view, such
+   as content drawn on a map (observation from the tree, with the
+   naming as inference).
+C. The model is asked before a slide show is named. Before a screen's
+   slide shows have their slides investigated as child screens, the
+   explorer asks the model about each area that was followed as a
+   slide show and kept two or more different pictures. The question
+   gives the project description, the place's name and description,
+   the app's part of the screen when the area was first watched with
+   the area outlined in magenta, the pictures of the area kept, in the
+   order first seen, the tree of the app's window when the area was
+   first watched, and what the recorder saw of the area, with the
+   drawing sentence when B holds. The model answers slide show, map
+   content, video, animation, loading, covered, other or unclear, with
+   confidence and evidence, in JSON held strictly to its schema and
+   never repaired. The instructions say a slide show may have no
+   control to stop it and still be one. The reply is recorded as a
+   marker, as an inference from the model.
+D. Naming. An area is named a slide show when the model judged it
+   one; with no usable answer from the model, when B does not hold.
+   Only a named slide show has its slides investigated as child
+   screens and is reported as a slide show. Otherwise the report gives
+   the model's judgement or the drawing sentence, calls it moving
+   content, not a slide show, keeps the pictures of its area for
+   review, and lists it for review against WCAG 2.2.2 as moving
+   content when it was listed for review.
+
+Honest limits. The model is asked only during exploration, for areas
+followed with two or more pictures kept; a screen investigation run on
+its own uses the tree's rules alone. The model is given the tree when
+the area was first watched, not the tree at each kept picture. The
+investigation's summary can be built before the model's answer, so a
+summary line may still call such an area a slide show while the report
+does not (inference from the order of the code, not seen on a phone).
+A fixed map with no sheet or list over it is named only by the model;
+with no model and no drawing by B, it can still be followed as a slide
+show. A phone run is needed to see the model's answer on the real
+screen.
+
+Tests: a sheet that slid over a map that stays covers the area by the
+tree, and so does content that moved away with the map; a card
+carousel whose next card was partly shown, a carousel's container that
+stays, a new page not shown before, and an area the tree held nothing
+over do not; a small area inside one view with no child nodes is a
+drawing, and a picture view the size of the area or a node inside the
+area is not; the model's judgement names a slide show and, without it,
+the tree decides; a picture settled while the area is covered is not a
+slide and the return to the slide is no slide change; the model's
+answer is read only in the form it is given; an exploration whose
+model judges the area map content has no slide child screens, and one
+whose model judges it a slide show has them.
+
 ### As built: routes that restore their state, model help for missing controls, overlays in new windows (2026-12-17)
 
 A real-app phone run ended early with every route through one control

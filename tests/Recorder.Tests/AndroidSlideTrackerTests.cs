@@ -729,4 +729,31 @@ public sealed class AndroidSlideTrackerTests
         Hold(tracker, 4 * Second, 2, Shades[1]);
         Assert.Single(Assert.Single(tracker.States()).Changes);
     }
+
+    /// <summary>
+    /// Content that slid over the area by the tree, as a sheet does, settles to a picture that is that content, not a
+    /// slide; when the area comes back to its slide, that is no slide change. Without the tree's word, the same pictures
+    /// would be two slide changes.
+    /// </summary>
+    [Fact]
+    public void APictureSettledWhileOtherContentCoversTheAreaIsNotASlide()
+    {
+        var covered = false;
+        var tracker = new AndroidSlideTracker(300, 500, Frame(0, Shades[0]), [(0, CardTiles(), -3 * Second, null)], covered: _ => covered);
+        covered = true;
+        var time = Hold(tracker, 4 * Second, 4, Shades[1]);
+        covered = false;
+        time = Hold(tracker, time, 4, Shades[0]);
+        var state = Assert.Single(tracker.States());
+        Assert.Equal([0], state.Captures.Select(capture => capture.Slide));
+        Assert.Equal(1, state.Covered);
+        var show = AndroidSlideShow.Describe(Item(0, ("Map", 0)), state, 0, time, [], [], []);
+        Assert.Contains("1 picture of its area settled while other content covered it by the Android tree, as a sheet that slid over it " +
+            "does, so it was not taken as a slide (observation from the tree).", show.Lines);
+
+        var plain = Tracker(0, Shades[0]);
+        time = Hold(plain, 4 * Second, 4, Shades[1]);
+        Hold(plain, time, 4, Shades[0]);
+        Assert.Equal([0, 1, 0], Assert.Single(plain.States()).Captures.Select(capture => capture.Slide));
+    }
 }
