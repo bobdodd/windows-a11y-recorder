@@ -181,22 +181,11 @@ public static class ShadowReplay
             }
             decided ??= resolver.Decide(placement, null);
             var verdict = decided.Verdict;
-            var byModel = decided.By == "model";
-            var isDecided = verdict is AndroidPlacementVerdict.Known or AndroidPlacementVerdict.New or AndroidPlacementVerdict.OtherApp;
-            // Undecided and loading, live, wait and ask again; in shadow the place learnt from is the tree channel's own
-            // choice, marked as undecided, so it adds no reference.
-            var chosen = verdict switch
-            {
-                AndroidPlacementVerdict.Known or AndroidPlacementVerdict.OtherApp => decided.Place,
-                AndroidPlacementVerdict.New => null,
-                _ => resolver.TreeOnlyChoice(placement)
-            };
-            var kindByModel = verdict == AndroidPlacementVerdict.New && byModel && decided.NewKind is { } newKind ?
-                (newKind, decided.Over, "the model found it to be " + (newKind == AndroidPlaceKind.Screen ? "a new screen" : "a new overlay") + " (inference).") :
-                ((AndroidPlaceKind, int?, string)?)null;
             var still = picture is null ? (bool?)null : PictureStill(shots, d.Time, windows, Frame, settings);
             var before = resolver.Places.Count;
-            var place = resolver.Learn(tree, chosen, isDecided, d.Time / 100, $"decision {d.Id} ({d.Decision.Type})", kindByModel, picture, still);
+            // Undecided and loading, live, wait and ask again; in shadow the place learnt from is the tree channel's own
+            // choice, and it adds no reference.
+            var (place, kept) = resolver.Learn(placement, decided, tree, d.Time / 100, $"decision {d.Id} ({d.Decision.Type})", picture, still);
             if (model is not null && whole is not null && d.Front is { } shown && resolver.Places.Count > before && place.Kind != AndroidPlaceKind.OtherApp)
             {
                 Understand(model, description, resolver, place, shown, whole);
@@ -234,6 +223,7 @@ public static class ShadowReplay
                 facts = tree.FactLine,
                 settled = tree.Settled,
                 pictureStill = still,
+                kept,
                 reason = decided.Reason
             }, options));
             output.Flush();

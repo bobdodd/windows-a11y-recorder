@@ -181,6 +181,77 @@ public sealed partial class AndroidPlacementTests
     }
 
     [Fact]
+    public void ATreeTheModelOverrulesIsNotLearntAsTheModelsPlace()
+    {
+        var resolver = Resolver();
+        var alpha = Learn(resolver, Evidence(Screen("alpha", "Alpha points")));
+        var beta = resolver.Learn(Evidence(Screen("beta", "Beta list", items: ["Other", "Rows"])), null, decided: true, 0, "test");
+        var tree = Evidence(Screen("alpha", "Alpha points", tabs: ["One", "Two"], chosen: 1));
+        var placement = resolver.Place(tree);
+        Assert.Equal(AndroidPlacementVerdict.Known, placement.Verdict);
+
+        // The model places a tree the tree channel placed on alpha on beta: beta is chosen, and learns nothing from it.
+        var differs = resolver.Decide(placement, Reply(Answer(place: beta.Number)));
+        Assert.True(AndroidPlacementResolver.Overrules(placement, differs));
+        var (place, kept) = resolver.Learn(placement, differs, tree, 1, "test", null, null);
+        Assert.Same(beta, place);
+        Assert.Single(beta.References);
+        Assert.Contains("overruled", kept, StringComparison.Ordinal);
+
+        // When both agree, the new state is learnt.
+        var agrees = resolver.Decide(placement, Reply(Answer(place: alpha.Number)));
+        Assert.False(AndroidPlacementResolver.Overrules(placement, agrees));
+        Assert.Equal(alpha, resolver.Learn(placement, agrees, tree, 2, "test", null, null).Place);
+        Assert.Equal(2, alpha.References.Count);
+    }
+
+    [Fact]
+    public void ANewPlaceTheModelMakesOverTheTreesVerdictHoldsItsTreeOnlyAsProvisional()
+    {
+        var resolver = Resolver();
+        var alpha = Learn(resolver, Evidence(Screen("alpha", "Alpha points")));
+        var tree = Evidence(Screen("alpha", "Alpha points"));
+        var placement = resolver.Place(tree);
+        var made = resolver.Decide(placement, Reply(Answer("new", 0, 0, "screen")));
+        Assert.True(AndroidPlacementResolver.Overrules(placement, made));
+        var (place, kept) = resolver.Learn(placement, made, tree, 1, "test", null, null);
+        Assert.NotSame(alpha, place);
+        Assert.False(Assert.Single(place.References).Settled);
+        Assert.Contains("provisional", kept, StringComparison.Ordinal);
+
+        // The provisional tree ties the two places, so the tree channel is undecided, and the first settled tree the
+        // channels do not disagree on replaces it.
+        var again = resolver.Place(tree);
+        Assert.Equal(AndroidPlacementVerdict.Undecided, again.Verdict);
+        var agreed = resolver.Decide(again, Reply(Answer(place: place.Number)));
+        Assert.False(AndroidPlacementResolver.Overrules(again, agreed));
+        resolver.Learn(again, agreed, tree, 2, "test", null, null);
+        Assert.True(Assert.Single(place.References).Settled);
+    }
+
+    [Fact]
+    public void AnUndecidedTreeTheModelPlacesIsLearntAndAnUnfinishedDecisionIsNot()
+    {
+        var resolver = Resolver();
+        // Two places alike, so the tree channel cannot tell them apart.
+        var alpha = Learn(resolver, Evidence(Screen("alpha", "Alpha points", tabs: ["One", "Two"], chosen: 0)));
+        resolver.Learn(Evidence(Screen("alpha", "Alpha points", tabs: ["One", "Two"], chosen: 0)), null, decided: true, 0, "test");
+        var tree = Evidence(Screen("alpha", "Alpha points", tabs: ["One", "Two"], chosen: 1));
+        var placement = resolver.Place(tree);
+        Assert.Equal(AndroidPlacementVerdict.Undecided, placement.Verdict);
+
+        var loading = resolver.Decide(placement, Reply(Answer("loading", 0)));
+        Assert.Contains("not final", resolver.Learn(placement, loading, tree, 1, "test", null, null).Kept, StringComparison.Ordinal);
+        Assert.Single(alpha.References);
+
+        var placed = resolver.Decide(placement, Reply(Answer(place: alpha.Number)));
+        Assert.Equal("tree undecided", placed.Agreement);
+        Assert.False(AndroidPlacementResolver.Overrules(placement, placed));
+        resolver.Learn(placement, placed, tree, 2, "test", null, null);
+        Assert.Equal(2, alpha.References.Count);
+    }
+
+    [Fact]
     public void ANewPlaceTakesTheModelsKindAndKeepsItsPictureAndAStillPictureJoinsAReference()
     {
         var resolver = Resolver();

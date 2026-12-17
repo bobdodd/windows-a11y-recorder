@@ -794,6 +794,70 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
         return place;
     }
 
+    /// <summary>
+    /// Whether a decision overrules the tree channel: the model decided, and the tree channel had decided otherwise on its
+    /// own, a known place or a new place. Such a tree is not learnt as a reference of the place the model chose, so each
+    /// channel's evidence stays its own and a wrong answer cannot make the tree channel tie two places later.
+    /// </summary>
+    public static bool Overrules(AndroidPlacement tree, AndroidPlacementDecision decision) =>
+        decision.By == "model" && decision.Agreement == "differs" &&
+        tree.Verdict is AndroidPlacementVerdict.Known or AndroidPlacementVerdict.New &&
+        decision.Verdict is AndroidPlacementVerdict.Known or AndroidPlacementVerdict.New;
+
+    /// <summary>
+    /// Learns from a decision, as every caller does: a known place or another app takes the tree, a new place is made of the
+    /// kind the model gave or else the tree's, and an undecided or loading decision, which a live caller asks about again
+    /// before it learns, takes the tree channel's own choice and adds no reference. When the decision overrules the tree
+    /// channel (<see cref="Overrules"/>), the tree adds no reference to the known place the model chose, and a new place the
+    /// model made holds it only as a provisional reference, which the first settled tree the channels do not disagree on
+    /// replaces. Returns the place and what was kept, in words.
+    /// </summary>
+    public (AndroidPlace Place, string Kept) Learn(AndroidPlacement tree, AndroidPlacementDecision decision, AndroidPlaceEvidence evidence,
+        long time, string reason, AndroidLivePreviewFrame? picture, bool? pictureStill)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        ArgumentNullException.ThrowIfNull(decision);
+        var verdict = decision.Verdict;
+        var decided = verdict is AndroidPlacementVerdict.Known or AndroidPlacementVerdict.New or AndroidPlacementVerdict.OtherApp;
+        var overrules = Overrules(tree, decision);
+        var chosen = verdict switch
+        {
+            AndroidPlacementVerdict.Known or AndroidPlacementVerdict.OtherApp => decision.Place,
+            AndroidPlacementVerdict.New => null,
+            _ => TreeOnlyChoice(tree)
+        };
+        var kindByModel = verdict == AndroidPlacementVerdict.New && decision.By == "model" && decision.NewKind is { } newKind ?
+            (newKind, decision.Over, "the model found it to be " + (newKind == AndroidPlaceKind.Screen ? "a new screen" : "a new overlay") + " (inference).") :
+            ((AndroidPlaceKind, int?, string)?)null;
+        var known = chosen?.References.Count;
+        var held = chosen?.References.Where(reference => reference.Picture is not null).Count();
+        AndroidPlace place;
+        if (overrules && chosen is not null)
+        {
+            // The model's place, without the tree that the tree channel placed elsewhere.
+            place = Learn(evidence, chosen, decided: false, time, reason, kindByModel, picture, pictureStill: false);
+            return (place, "no reference: the model overruled the tree channel's own verdict, so this tree is not learnt as the model's place.");
+        }
+        place = Learn(overrules ? evidence with { Settled = false } : evidence, chosen, decided, time, reason, kindByModel, picture, pictureStill);
+        if (place.Kind == AndroidPlaceKind.OtherApp)
+        {
+            return (place, "another app: no reference is kept.");
+        }
+        if (chosen is null)
+        {
+            return (place, overrules ?
+                "a new place, holding this tree only as a provisional reference, as the model overruled the tree channel's own verdict." :
+                evidence.Settled ? "a new place, with this tree as its first reference." : "a new place, holding this tree, not settled, until a settled one comes.");
+        }
+        if (!decided)
+        {
+            return (place, "no reference: the decision is not final.");
+        }
+        return (place, place.References.Count > known ? "a reference, for a state of the place not held before." :
+            place.References.Count(reference => reference.Picture is not null) > held ? "a still picture for a reference that had none." :
+            !evidence.Settled ? "no reference: the tree was not settled." : "no reference: the place already holds this state.");
+    }
+
     private (AndroidPlaceKind, int?, string) KindOf(AndroidPlaceEvidence tree)
     {
         if (tree.WindowKind == AndroidScreenKind.Dialog)

@@ -8,6 +8,20 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Placement: a tree the model overrules is not learnt as the model's place
+
+- When the model names a known or new place and the tree channel had
+  decided on a different one, the tree is not added to the model's
+  place as a reference. The two channels stay independent, and a
+  repeated disagreement stays visible. A new place the model makes
+  over the tree's verdict holds its tree only as a provisional
+  reference, which the first settled tree replaces. The replay now
+  records what each decision kept. The replay of three recordings
+  scores as before, as no decided tree was overruled in it.
+- The plan doc adds part 4's build plan: one placement host for each
+  run, used by every caller of the explorer, with tab panels as states
+  of their screen.
+
 ### Replay: the model places the phone at every decision, by the places' descriptions
 
 - The placement resolver now asks the model where the phone is at

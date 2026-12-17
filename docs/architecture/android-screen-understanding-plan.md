@@ -7453,6 +7453,155 @@ Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
 
+### As built: step 3 part 4a, a tree the model overrules is not learnt (2026-12-16)
+
+`AndroidPlacementResolver.Learn` is the one learn step for the replay
+now, and for the explorer from part 4b. It takes the place the
+decision chose (known or another app take the decision's place, new
+makes one, an undecided decision takes the tree channel's choice) and
+the model's kind for a new place.
+
+- `Overrules` is true when the model named a known or new place, the
+  tree channel had decided a known or new place, and the two differ.
+  Then the tree is not added to the model's place.
+- A new place the model makes over the tree's verdict is made with the
+  tree marked as not settled, so its reference is provisional and the
+  first settled tree replaces it.
+- The replay writes what each decision kept, in words.
+
+Replay of the three recordings: 697 right, 0 wrong, 8 loading, the same
+as before, with no new model calls. No decided tree was overruled in
+this run, as all 8 disagreements were loading answers. What was kept:
+no reference 572, a new place 50, the picture was not still 47, a
+reference 35, another app 9.
+
+### Step 3 part 4 build plan: every caller uses the resolver (2026-12-16)
+
+Part 4 makes the resolver the explorer's one answer to "where is the
+phone". Until now it ran only in the replay. Step 4, the recovery
+planner, is not part of it: the explorer is lost less often, but once
+lost it still asks the tester.
+
+#### Today (checked in the source)
+
+- `graph.Find`, the first screen that passes one of four shape rules,
+  answers "where is the phone" for `LocateAsync` (about ten callers),
+  the route follower's check before each step, the check after an
+  undone setup window, the start of a route and the three slide
+  checks.
+- `graph.Arrive`, `Find` or else a new node, is called for a window
+  that appeared without input, a return that went elsewhere, the tap
+  outside a panel, the launcher entry after Back left the app, the
+  change of home, the tester's return and each route step.
+  `ArriveAfterDialog` has its own window rule after a dialog closed.
+- `ScrolledLike` and `MovedLike` choose a screen to scroll or move
+  content back for, and the words said to the tester.
+- The investigation's return check (`ReturnMismatch`) compares the
+  window and, in the same window, the shape outside the moving areas.
+  It never consults the graph.
+- A tap that keeps the window is judged by `AndroidInWindowArrival`
+  as a panel over the screen (an overlay node), another tab (a tab
+  node) or neither (a new screen).
+
+#### Design
+
+1. **One placement host for each run.** It holds the resolver and a
+   node of the graph for each screen and overlay place, made together
+   so a node and its place always match, and other apps as today. It
+   reads the evidence from the snapshot the explorer already holds:
+   the app window in front, Android's window list and the live
+   picture.
+2. **One question, two uses.** `PlaceAsync(snapshot)` places the phone
+   and returns the decision, the node of a known place, the state facts
+   and the overlays the model saw. A caller that asked "is the phone
+   on this screen" (today `Find`) is answered yes when the decision is
+   a known place with that node, in any state. A caller that arrives
+   (today `Arrive`) also learns a new place, which makes its node.
+   `ArriveAfterDialog`'s window rule becomes evidence the host records
+   with the placement. It no longer decides alone.
+3. **The model at every decision, as in the replay.** The question is
+   the replay's. When the question's hash is the same as the last
+   question's (the same tree, picture and known places), the last
+   decision stands, as the same question has the same answer. This is
+   not a limit on asking: it is the same evidence.
+4. **Loading and unclear.** The host waits the settle wait, reads the
+   tree and picture again and asks again. It goes on while the tree or
+   the app's part of the picture changes between asks. When two asks in
+   a row see the same tree and picture and the answer is still loading
+   or unclear, there is no progress, and the tree channel's own verdict
+   decides, with that reason recorded. Any cap is a setting, with none
+   by default.
+5. **Settled and still, live.** A tree becomes a reference only when it
+   settled and the picture stayed still. When a decision would add a
+   reference (a new place, or a state its place does not hold), the
+   host reads trees and frames for the settle wait, then judges both
+   with `AndroidSettle` and `AndroidPictureArea.Still` before
+   learning. Other decisions do not wait.
+6. **The item 2 rule:** a tree the model overrules is not learnt as the
+   model's place (`AndroidPlacementResolver.Overrules`).
+7. **Kinds from the model.** A new overlay is an overlay node over the
+   node of the place the model gives, or the screen it was opened from.
+   The panel's bounds come from `AndroidInWindowArrival` where the
+   trees show one, so its investigation stays on the panel. A
+   full-screen overlay is an overlay node over its screen, with the
+   whole window as its area. A dialog window is an overlay. Android's
+   keyboard is an overlay fact of the placement, never a node. A
+   full-screen overlay later seen to lead somewhere other than its
+   screen becomes a screen, with the change and its evidence recorded.
+8. **Tab panels are states.** A tap that the host places on the same
+   screen in another tab state is recorded as a state visit of that
+   screen: its panel's content is investigated as a visit of the
+   screen's node, routes to it are the screen's route and then the
+   tab, and the report shows it under its screen. The tab node goes.
+9. **Every call site.**
+   - `LocateAsync`, the route follower's checks, the setup-window check
+     and the slide checks ask the host, "is the placement the expected
+     screen, in any state".
+   - Every arrival, including after a dialog, asks the host and learns.
+   - `ScrolledLike` and `MovedLike` remain only as reasons to try a
+     scroll or move back. After it, the host decides, and the move aims
+     at the reference it compares with first.
+   - `ReturnMismatch` keeps its window checks as Android's own
+     evidence. Its same-window shape test becomes a placement through
+     the host.
+   - The prompt to the tester names the placed screen and state.
+10. **Markers.** Each placement writes one line, as the replay's row:
+    the place, its node, state facts and overlays, the tree channel's
+    verdict and top scores, the model's answer, the agreement, what
+    was kept and the reason.
+
+#### Cost
+
+The replay asked the model at 713 decisions, about 4 seconds each, so
+a run of that size takes about 45 minutes more. This follows the
+owner's choice of accuracy over speed.
+
+#### Tests
+
+- Explorer tests run without a model, so the tree channel decides,
+  with "no model answer" recorded. New tests give the host a scripted
+  model.
+- Tests that pin behaviour part 4 changes on purpose, a tab panel as
+  its own screen and an in-window panel judged without the resolver,
+  are listed in the commit with the reason before they change.
+
+#### Build order
+
+Each sub-part ends with the full suite passing, a local commit and a
+replay report.
+
+1. The item 2 rule in the resolver, with the replay calling the same
+   learn step. Built.
+2. The placement host, and the replay calling the host instead of the
+   resolver, so the replay and the explorer share one code path. Proof:
+   the replay scores as before.
+3. The explorer's call sites switched to the host (design 9), the model
+   wired in the app, markers, and the tests changed or added.
+4. Tab panels as states, with state visits and the report showing
+   states under their screen.
+5. As built, CHANGELOG and wiki, and a phone test of at most 5 steps
+   with on-screen checks, when the owner chooses.
+
 ### As built: step 3 part 3, the model at every decision, matching by descriptions (2026-12-16)
 
 No recorder change: nothing in the explorer calls the resolver yet.
