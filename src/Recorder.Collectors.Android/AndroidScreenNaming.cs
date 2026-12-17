@@ -89,6 +89,7 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         screen.Given = name;
+        _places?.Named(screen);
         marker($"Recorder app exploration {tag}: {place} is named \"{name}\" by the model; this is inference.");
     }
 

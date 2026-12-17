@@ -152,7 +152,9 @@ public sealed partial class AndroidInteractionExplorationTests
         var app = new ArrivalApp(rig);
         app.Add("home", 11, Viewport, null, ("stay", "Fixture stay"), ("more", "Fixture more"));
         app.Add("ending", 31, new(30, 150, 270, 350), "home", ("continue", "Fixture continue"));
-        app.Add("next", 12, Viewport, null, ("stay", "Fixture stay"), ("more", "Fixture more"), ("join", "Fixture join"));
+        // Another screen, in a window of its own: with no model answer, a screen with the same controls as home and one more
+        // would be home in another state, so it differs as another screen of an app does.
+        app.Add("next", 12, Viewport, null, ("join", "Fixture join"), ("leave", "Fixture leave"));
         app.Opens("ending", "continue", "next");
         app.Show("home");
         var watches = 0;
@@ -188,7 +190,8 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(["Screen 1", "Dialog 2", "Screen 3"], graph.Screens.Select(screen => screen.Name));
         Assert.Contains("Dialog 2 closed onto Screen 3, not Screen 1, the screen it appeared over. Back was not sent there, because " +
             "a dialog cannot be brought back on request. Screen 3 was not matched to Screen 1: it was read from Android window 12, " +
-            "not Screen 1's window 11; nodes only in Screen 3: 1 Button#join!n.", graph.Describe());
+            "not Screen 1's window 11; nodes only in Screen 3: 1 Button#join!n, 1 Button#leave!n; nodes only in Screen 1: " +
+            "1 Button#more!n, 1 Button#stay!n.", graph.Describe());
         Assert.DoesNotContain(graph.Describe(), line => line.Contains("was last read from", StringComparison.Ordinal));
         Assert.Equal(0, modes.Backs);
         Assert.Equal(0, app.BackOnHome);

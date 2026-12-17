@@ -422,9 +422,10 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
-    public async Task AScreenWhoseContainerItemsAreNotTheKnownScreensIsNotMovedBackAndTheTesterIsAsked()
+    public async Task AScreenWhoseContainerItemsAreNotTheKnownScreensIsPlacedOnItAndNotMovedBack()
     {
-        // The panel's items are not those of the screen as first seen, so nothing says it is that screen moved.
+        // The panel's items are not those of the screen as first seen, so nothing says it is that screen moved, and it is not
+        // moved back. The placement host still places the phone on the screen, as a state of it, so the tester is not asked.
         var panel = new SlidingPanel();
 
         var (asked, markers) = await ExploreSlidAsync(panel, () =>
@@ -433,15 +434,19 @@ public sealed partial class AndroidInteractionExplorationTests
             panel.Slide(SlidingPanel.Closed);
         });
 
-        Assert.Single(asked);
+        Assert.Empty(asked);
         Assert.DoesNotContain(markers, marker => marker.Contains("moving it back as mapping does", StringComparison.Ordinal));
+        Assert.Contains(markers, marker => marker.StartsWith("Recorder placement: Place 1; known", StringComparison.Ordinal) &&
+            marker.Contains("node Screen 1", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task AScreenChangedOutsideItsContainerIsNotMovedBackAndTheTesterIsAsked()
+    public async Task AScreenChangedOutsideItsContainerIsPlacedOnItAndMovedBackOnce()
     {
-        // Something outside the panel changed too, so the screen does not have the known screen's shape but for its
-        // container, and moving the panel back would not bring that screen back.
+        // Something outside the panel changed too, as a banner that appears. The placement host's tree channel still chooses
+        // the screen, as a state of it, so the content testing moved is moved back once, and the tester is not asked; the
+        // banner keeps the screen's own shape rules from matching, so a later visit in the same state does not move it back
+        // again.
         var panel = new SlidingPanel();
 
         var (asked, markers) = await ExploreSlidAsync(panel, () =>
@@ -450,15 +455,17 @@ public sealed partial class AndroidInteractionExplorationTests
             panel.Slide(SlidingPanel.Closed);
         });
 
-        Assert.Single(asked);
-        Assert.DoesNotContain(markers, marker => marker.Contains("moving it back as mapping does", StringComparison.Ordinal));
+        Assert.Empty(asked);
+        Assert.Single(markers, marker => marker.Contains("putting it back as it was when investigated", StringComparison.Ordinal));
+        Assert.Single(markers, marker => marker.Contains("the move back ended after", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task TheTesterAskedToReturnHomeIsToldWhichContentMovedSinceHomeWasFirstSeenAndWhere()
+    public async Task ContentThatCannotBeMovedBackIsTriedOnceAndTheScreenIsTestedInItsState()
     {
-        // The panel is left closed and cannot be moved now, so the move back fails, and the request to the tester says what
-        // moved, from the trees, so the tester knows what to move back.
+        // The panel is left closed and cannot be moved now, so the move back fails. The placement host places the phone on
+        // the screen in that state, so the tester is not asked, and the move back is not tried again from the same state on
+        // the later visit, as it made no progress.
         var panel = new SlidingPanel();
 
         var (asked, markers) = await ExploreSlidAsync(panel, () =>
@@ -467,14 +474,10 @@ public sealed partial class AndroidInteractionExplorationTests
             panel.Locked = true;
         });
 
-        // One move back per placement: it failed, so the tester is asked rather than the move tried again.
+        Assert.Empty(asked);
         Assert.Single(markers, marker => marker.Contains("moving it back as mapping does", StringComparison.Ordinal));
-        var message = Assert.Single(asked);
-        Assert.Contains("a screen not found before", message);
-        Assert.Contains("Compared with Screen 1 as first seen, the content of the FrameLayout (view id panel) holding \"Nearby stops\" " +
-            "is 150 pixels further down: \"Nearby stops\" had its top at y 250 and now has it at y 400 (observation from the trees). " +
-            "Please move that content back to where it was, or go to", message);
-        Assert.DoesNotContain("\u2014", message);
+        Assert.Contains(markers, marker => marker.Contains("investigating Screen 1, remaining methods only.", StringComparison.Ordinal));
+        Assert.DoesNotContain(markers, marker => marker.Contains("\u2014", StringComparison.Ordinal));
     }
 
     [Fact]

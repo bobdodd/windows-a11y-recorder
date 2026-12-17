@@ -277,6 +277,7 @@ public sealed partial class AndroidInteractionExploration
     {
         _investigationDispatch = dispatch;
         _investigationModes = modes;
+        VirtualPlacementWait();
         _modeSettle = settleMode;
         _investigationSwipe = swipe;
         if (settleMotion is not null)
@@ -1606,11 +1607,17 @@ public sealed partial class AndroidInteractionExploration
         var opened = $"{tap} The recorder {reopened.Way}. {reopened.Detail}";
         string? mismatch = null;
         AndroidInteractionSnapshot? current = null;
+        // During exploration the placement host checks a return in the same window; the tree's shape is checked otherwise.
+        var placed = inWindow && host is { Places: true };
         for (var attempt = 0; attempt < 3; attempt++)
         {
             current = Capture();
-            mismatch = ReturnMismatch(viewport, current, reopened.ByBack, inWindow) ??
+            mismatch = ReturnMismatch(viewport, current, reopened.ByBack, inWindow && !placed) ??
                 (current!.HasScreenCoordinates ? null : "no phone picture from after the app window's last change was received");
+            if (mismatch is null && placed)
+            {
+                mismatch = await host!.ReturnedAsync(viewport.Start, current!, token).ConfigureAwait(false);
+            }
             if (mismatch is null)
             {
                 break;

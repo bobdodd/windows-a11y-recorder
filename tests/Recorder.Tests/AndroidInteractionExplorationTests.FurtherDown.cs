@@ -107,7 +107,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(missing >= 0, status);
         var lost = rig.Markers.FindIndex(missing + 1, marker => marker.EndsWith("was not found again (2 of 2).", StringComparison.Ordinal));
         Assert.True(lost > missing, status);
-        Assert.Contains(rig.Markers.Skip(lost + 1).Take(1), marker => marker.Contains("asked the tester", StringComparison.Ordinal));
+        // The next step after the placement's own lines is asking the tester.
+        Assert.Contains(rig.Markers.Skip(lost + 1).Where(marker => !marker.StartsWith("Recorder placement", StringComparison.Ordinal)).Take(1),
+            marker => marker.Contains("asked the tester", StringComparison.Ordinal));
         // The close button was tapped once, by the touch pass on the prompt's first visit.
         Assert.Equal(1, graph.Edges.Where(edge => edge.Action == "Fixture close").Sum(edge => edge.Times));
     }

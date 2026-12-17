@@ -227,6 +227,78 @@ internal static class AndroidInteractionScan
         }
     }
 
+    private static readonly AndroidPlacementVision.Limits PlacementLimits = new(AndroidPlacementModelAnswer.OverlayLimit,
+        AndroidPlacementModelAnswer.OverlayWordsLimit, AndroidPlacementModelAnswer.StateLimit, AndroidPlacementModelAnswer.FactLimit,
+        AndroidPlacementModelAnswer.ValueLimit, AndroidPlacementModelAnswer.DiffersLimit, AndroidPlacementModelAnswer.EvidenceLimit);
+
+    /// <summary>
+    /// Asks the complex vision model where the phone is (step 3 part 4c): the app's part of the screen now, its tree, the
+    /// windows and titles, and every known place with its name, description and reference picture, with the project's
+    /// description. Any failure is a reply with a problem, so the tree channel decides and exploration goes on.
+    /// </summary>
+    public static async Task<AndroidPlacementModelReply> PlaceAsync(AndroidPlacementQuestion question, ProjectDescription? description,
+        Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
+        IProgress<string>? progress, CancellationToken token)
+    {
+        // No time limit of its own: the model reads several pictures; Stop ends the question.
+        string? model = null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        try
+        {
+            var (profile, server, problem, _, answerCap) = await selection(timeout.Token).ConfigureAwait(false);
+            if (profile is null)
+            {
+                return new((problem ?? "No model is selected for complex vision-based checks.").TrimEnd('.'), null);
+            }
+            model = profile.Name;
+            progress?.Report($"Asking the complex vision model, {model}, where the phone is.");
+            return await Task.Run(async () =>
+            {
+                using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
+                using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                var endpoint = new HttpModelEndpoint(client, new CurrentUserApiKeyProtector());
+                await using var host = profile.Local is null ? null :
+                    new LocalServerHost(new AnalysisSettings([profile], server, 1), AnalysisLocation.Directory, client, waitForLease: false);
+                if (host is not null)
+                {
+                    await host.EnsureStartedAsync(timeout.Token).ConfigureAwait(false);
+                    await endpoint.LoadAsync(profile, timeout.Token).ConfigureAwait(false);
+                }
+                var request = AndroidPlacementVision.Request(description, Encode(question.Picture), question.Tree, AndroidScreenBrief.FlagKey,
+                    question.Windows, question.Titles,
+                    [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
+                        candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Encode(candidate.Picture), candidate.PictureFacts))],
+                    AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences, PlacementLimits);
+                var body = AndroidPlacementVision.Build(profile, request, AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds,
+                    AndroidPlacementModelAnswer.Confidences);
+                var sent = ChatRequest.Sha256(body);
+                var asked = AndroidPlacementVision.QuestionSha256(request);
+                var answer = await endpoint.CompleteAsync(profile, body,
+                    content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
+                    timeout.Token).ConfigureAwait(false);
+                timeout.Token.ThrowIfCancellationRequested();
+                if (!AndroidInteractionVision.Usable(answer, answerCap))
+                {
+                    return new AndroidPlacementModelReply("its answer was empty, cut off, refused, or longer than the project's answer cap", profile.Name)
+                        { Content = answer.Content, Request = sent, Question = asked };
+                }
+                var (placed, why) = AndroidPlacementModelAnswer.Parse(answer.Content!, question.Numbers);
+                return new AndroidPlacementModelReply(why, profile.Name) { Answer = placed, Content = answer.Content, Request = sent, Question = asked };
+            }, timeout.Token).ConfigureAwait(false);
+        }
+        catch (ModelServerBusyException)
+        {
+            return new("the recorder's local model server was in use by analysis, and was not interrupted", model);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is (ModelEndpointException or
+            IOException or HttpRequestException or JsonException or InvalidOperationException or UnauthorizedAccessException or
+            System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException or Npgsql.NpgsqlException))
+        {
+            // Do not expose endpoint errors that may quote the image or credentials.
+            return new("the selected image model could not be used; check the project's vision model settings and availability", model);
+        }
+    }
+
     private static byte[] Encode(AndroidLivePreviewFrame source)
     {
         BitmapSource picture = BitmapSource.Create(source.Width, source.Height, 96, 96, PixelFormats.Rgb24, null,

@@ -621,7 +621,15 @@ public sealed class AndroidNavigationGraph
             screen.Signature.SameWindow(signature) && signature.ShapeAround(screen.MovingAreas, target) == shape &&
             screen.NothingNewOver(signature, target));
 
-    private static AndroidScreenNode Seen(AndroidScreenNode screen, AndroidScreenSignature signature)
+    /// <summary>
+    /// Whether a screen with a mapped list shows none of the items mapping or testing saw whole there, as a list scrolled past
+    /// what was seen; false for a screen whose list was not noted from its map.
+    /// </summary>
+    internal static bool ScrolledPast(AndroidScreenNode screen, AndroidScreenSignature signature) =>
+        screen.ListTarget is { } target && !AndroidListWatch.Items(signature.Nodes, target).Any(item => !item.Cut && screen.ListItems.Contains(item.Key));
+
+    /// <summary>Notes the window a screen was last read in, for a placement that took this tree as that screen.</summary>
+    internal static AndroidScreenNode Seen(AndroidScreenNode screen, AndroidScreenSignature signature)
     {
         screen.LastWindow = signature.WindowId ?? screen.LastWindow;
         return screen;
@@ -653,6 +661,35 @@ public sealed class AndroidNavigationGraph
         }
         return (Add(signature, label), true);
     }
+
+    /// <summary>
+    /// Notes, for the report, that after <paramref name="dialog"/> closed the placement took this tree as
+    /// <paramref name="below"/>, the screen below it, though its signature differs from the one first read there, as
+    /// <see cref="ArriveAfterDialog"/> does when Android's window alone says so. Nothing is decided here.
+    /// </summary>
+    internal void HeldAfterDialog(AndroidScreenNode dialog, AndroidScreenNode below, AndroidScreenSignature signature)
+    {
+        if (signature.Key != below.Signature.Key && signature.WindowId is { } window)
+        {
+            _held.Add((dialog, below, window, Difference(below, signature, "the tree read when the dialog closed",
+                $"{below.Name} as first read", window: false)));
+        }
+    }
+
+    /// <summary>
+    /// Whether Android's window says the phone is on <paramref name="below"/> after <paramref name="dialog"/> closed: the
+    /// screen is listed in the window the screen below was last read from, with the same package, kind, type and title,
+    /// and the tree is whole (the window rule of <see cref="ArriveAfterDialog"/>, as evidence only).
+    /// </summary>
+    internal static bool WindowSaysBelow(AndroidScreenNode dialog, AndroidScreenNode? below, AndroidScreenSignature signature) =>
+        below is not null && below.Kind != AndroidScreenKind.OutsideApp && !ReferenceEquals(below, dialog) &&
+        signature.WindowId is { } window && below.LastWindow == window && below.Signature.SameWindow(signature) && !signature.Partial;
+
+    /// <summary>
+    /// A new node for a place the placement host found new: nothing known is matched, as the host has decided. The
+    /// signature is kept for the report and for the relations made from the trees.
+    /// </summary>
+    internal AndroidScreenNode Make(AndroidScreenSignature signature, string label) => Add(signature, label);
 
     /// <summary>
     /// Notes how a screen first found in the same window as <paramref name="from"/> relates to it: a panel over it or

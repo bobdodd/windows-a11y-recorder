@@ -233,7 +233,8 @@ public sealed partial class AndroidInteractionExploration
                     return (null, null, true);
                 }
                 var shown = await ShowSlideAsync(run, slide, token).ConfigureAwait(false);
-                if (shown is null || graph.Find(Sign(shown, package)) is not { } where || !ReferenceEquals(where, parent))
+                if (shown is null || await FindAsync(graph, shown, package, $"the check that {slide.Name} is shown on {parent.Name}", token)
+                    .ConfigureAwait(false) is not { } where || !ReferenceEquals(where, parent))
                 {
                     Unshown(graph, visits, order, slide, shown is null && run.NoFreshTree ?
                         "it was shown in the picture, but no Android tree read was taken while it was still in its area, so its " +
@@ -309,7 +310,8 @@ public sealed partial class AndroidInteractionExploration
                 }
                 await ConfirmStepsAsync(run, token).ConfigureAwait(false);
                 if (await SettledAsync(token).ConfigureAwait(false) is not { } after ||
-                    !ReferenceEquals(graph.Find(Sign(after, package)), parent))
+                    !ReferenceEquals(await FindAsync(graph, after, package, $"the check after the step controls of {parent.Name} were tapped", token)
+                        .ConfigureAwait(false), parent))
                 {
                     run.Notes.Add($"After the recorder tapped its step controls to check them, the phone was no longer on {parent.Name}.");
                     return (null, null, true);
@@ -348,7 +350,8 @@ public sealed partial class AndroidInteractionExploration
             throw new InvestigationStop(off + " The exploration needs TalkBack off to show each slide.");
         }
         var snapshot = await SettledAsync(token).ConfigureAwait(false);
-        return snapshot is not null && ReferenceEquals(graph.Find(Sign(snapshot, package)), parent);
+        return snapshot is not null &&
+            ReferenceEquals(await FindAsync(graph, snapshot, package, $"the check that the phone is on {parent.Name}", token).ConfigureAwait(false), parent);
     }
 
     /// <summary>

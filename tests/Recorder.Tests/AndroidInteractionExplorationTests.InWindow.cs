@@ -163,7 +163,7 @@ public sealed partial class AndroidInteractionExplorationTests
             app.Add($"s{step}", step == 1 ? null : $"s{step - 1}", Chain(app, step, count));
             if (step < count)
             {
-                app.Opens($"s{step}", "next", $"s{step + 1}");
+                app.Opens($"s{step}", $"next{step}", $"s{step + 1}");
             }
         }
         app.Show("s1");
@@ -190,7 +190,7 @@ public sealed partial class AndroidInteractionExplorationTests
             app.Add($"s{step}", step == 1 ? null : $"s{step - 1}", Chain(app, step, count));
             if (step < count)
             {
-                app.Opens($"s{step}", "next", $"s{step + 1}");
+                app.Opens($"s{step}", $"next{step}", $"s{step + 1}");
             }
         }
         app.Show("s1");
@@ -222,7 +222,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var app = new InWindowApp(rig);
         app.Add("s1", null, [.. Chain(app, 1, 2), app.Button(2, "other", "Fixture other", new(10, 80, 290, 130))]);
         app.Add("s2", null, Chain(app, 2, 2));
-        app.Opens("s1", "next", "s2");
+        app.Opens("s1", "next1", "s2");
         app.Show("s1");
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
@@ -240,10 +240,14 @@ public sealed partial class AndroidInteractionExplorationTests
     {
         AndroidTreeNode[] lines = [Node(20, new(10, 160, 290, 178)) with
         {
-            WindowId = 11, Text = $"Fixture line {step}", ViewId = $"fixture:id/line{step}", ClassName = "android.widget.TextView",
+            WindowId = 11, Text = $"{Own(step)} lines", ViewId = $"fixture:id/line{step}", ClassName = "android.widget.TextView",
             ImportantForAccessibility = true
         }];
-        return step < count ? [app.Button(1, "next", $"Fixture next {step}", new(10, 20, 290, 70)), .. lines] : [.. lines];
+        // Each screen of the chain has controls and words of its own, as different screens do: one layout with other words
+        // is one screen, and a few shared words with the same frame do not make two screens one.
+        static string Own(int step) => "part" + (char)('a' + step);
+        // Words are letters only, so a screen's own words differ in letters, not digits.
+        return step < count ? [app.Button(1, $"next{step}", $"{Own(step)} onward", new(10, 20, 290, 70)), .. lines] : [.. lines];
     }
 
     [Fact]
@@ -406,10 +410,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// When set, the recorder can scroll, and each scroll action or drag it sends is given the state shown then; nothing
         /// moves.
         /// </param>
+        /// <param name="configure">When set, configures the service before the run, as wiring a scripted model.</param>
         public Task<AndroidAppExplorationReport> ExploreAsync(ModeRig modes, Action asked, CancellationToken? token = null,
-            bool answer = true, Action<string>? scrolled = null)
+            bool answer = true, Action<string>? scrolled = null, Action<AndroidInteractionExploration>? configure = null)
         {
             var service = rig.Service(() => throw new InvalidOperationException());
+            configure?.Invoke(service);
             if (scrolled is not null)
             {
                 service.ConfigureScrolling((_, _, _, _) =>

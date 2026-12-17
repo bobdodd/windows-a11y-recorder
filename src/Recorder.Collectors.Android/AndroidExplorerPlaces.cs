@@ -1,0 +1,301 @@
+using System.Diagnostics;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>
+/// The explorer's one answer to where the phone is (step 3 part 4c of docs/architecture/android-screen-understanding-plan.md):
+/// the placement host for one run, with a node of the navigation graph for each place of the app, made together so a node
+/// and its place always match. Another app keeps a node for its package. A check (<see cref="FindAsync"/>) answers with the
+/// node of the known place the phone is on, in any state; an arrival (<see cref="ArriveAsync"/>) also learns, and a new place
+/// makes its node. Each placement is one marker line. Until part 4d makes tab panels states, a tab the trees show as another
+/// tab of a screen keeps a node of its own, bound to the screen's place and the tab selected.
+/// </summary>
+internal sealed class AndroidExplorerPlaces
+{
+    private readonly AndroidNavigationGraph graph;
+    private readonly string package;
+    private readonly Func<string, bool> marker;
+    private readonly string tag;
+    private readonly Func<AndroidInteractionSnapshot, AndroidPlacementObservation> observe;
+    private readonly Dictionary<AndroidPlace, (AndroidScreenNode Node, string? Tabs)> nodes = [];
+    private readonly Dictionary<(AndroidPlace Place, string Tabs), AndroidScreenNode> tabs = [];
+    private readonly Dictionary<AndroidScreenNode, AndroidPlace> places = [];
+    // Nodes made for new places, named once their arrival is recorded, before the next placement.
+    private readonly List<(AndroidScreenNode Node, AndroidInteractionSnapshot Shown)> unnamed = [];
+    private readonly Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name;
+
+    internal AndroidExplorerPlaces(AndroidNavigationGraph graph, string package, AndroidPlacementSettings settings, IAndroidPlacementSenses senses,
+        Func<AndroidInteractionSnapshot, AndroidPlacementObservation> observe, Func<string, bool> marker, string tag,
+        Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name)
+    {
+        this.graph = graph;
+        this.package = package;
+        this.marker = marker;
+        this.tag = tag;
+        this.observe = observe;
+        this.name = name;
+        Host = new(package, settings, senses);
+    }
+
+    public AndroidPlacementHost Host { get; }
+
+    /// <summary>The last placement, for the caller's words and the relation of a node just made.</summary>
+    public AndroidPlacementOutcome? Last { get; private set; }
+
+    /// <summary>The place a node is bound to, or null for another app, a slide or a node made before the host.</summary>
+    public AndroidPlace? PlaceOf(AndroidScreenNode node) => places.GetValueOrDefault(node);
+
+    /// <summary>Places the screen exploration started on and binds it to home.</summary>
+    public async Task BeginAsync(AndroidInteractionSnapshot home, CancellationToken token)
+    {
+        var outcome = await PlaceAsync(home, arrive: true, "the screen exploration started on", token).ConfigureAwait(false);
+        if (outcome.Place is { Kind: not AndroidPlaceKind.OtherApp } place && !nodes.ContainsKey(place))
+        {
+            Bind(place, graph.Home, Tabs(outcome.Seen.Evidence));
+            place.Name ??= graph.Home.Given;
+        }
+    }
+
+    /// <summary>
+    /// The node of the known place the phone is on, in any state, or null when the host does not place it on a known place;
+    /// nothing new is made. Another app is its package's node, when known.
+    /// </summary>
+    public async Task<AndroidScreenNode?> FindAsync(AndroidInteractionSnapshot snapshot, string reason, CancellationToken token)
+    {
+        var outcome = await PlaceAsync(snapshot, arrive: false, reason, token).ConfigureAwait(false);
+        var signature = AndroidInteractionExploration.Sign(snapshot, package);
+        if (snapshot.PackageName != package || outcome.Place?.Kind == AndroidPlaceKind.OtherApp)
+        {
+            return snapshot.PackageName == package ? null : graph.Find(signature);
+        }
+        // An undecided check answers with the tree channel's own choice, the place an undecided arrival learns from: a state
+        // the place was not seen in, as a slide turned or a list scrolled, scores between low and accept, and the phone is
+        // still on it. Below the halfway mark the choice is none, as for a new place.
+        var chosen = outcome.Decision.Verdict switch
+        {
+            AndroidPlacementVerdict.Known => outcome.Place,
+            AndroidPlacementVerdict.Undecided or AndroidPlacementVerdict.Loading => Host.Resolver.TreeOnlyChoice(outcome.Tree),
+            _ => null
+        };
+        return chosen is { } place && NodeOf(place, outcome) is { } node ? AndroidNavigationGraph.Seen(node, signature) : null;
+    }
+
+    /// <summary>
+    /// The node for where the phone arrived, learnt by the host: the known place's node, or a node made for a new place.
+    /// <paramref name="arrival"/> is what the trees before and after a tap in the same window as <paramref name="from"/> show:
+    /// another tab of that screen, which the host takes as that place in another state where the model gives no answer, and
+    /// which until part 4d makes a tab node when the known place has another tab selected than its node's; or a panel over
+    /// it, which the host takes as a new overlay where the model gives no answer. Found is true for a node made now.
+    /// </summary>
+    public async Task<(AndroidScreenNode Screen, bool Found)> ArriveAsync(AndroidInteractionSnapshot snapshot, string label, string reason,
+        CancellationToken token, AndroidInWindowArrival? arrival = null, AndroidScreenNode? from = null)
+    {
+        var tab = arrival?.Relation == AndroidScreenRelation.Tab;
+        var shownOn = arrival?.Relation is AndroidScreenRelation.Overlay or AndroidScreenRelation.Tab && from is not null ?
+            PlaceOf(AndroidNavigationGraph.Shown(from)) : null;
+        var trees = shownOn is null ? (AndroidPlacementTrees?)null : new(shownOn, tab, string.Join("; ", arrival!.Signals));
+        var outcome = await PlaceAsync(snapshot, arrive: true, reason, token, trees).ConfigureAwait(false);
+        var signature = AndroidInteractionExploration.Sign(snapshot, package);
+        if (snapshot.PackageName != package || outcome.Place is not { } place || place.Kind == AndroidPlaceKind.OtherApp)
+        {
+            return graph.Arrive(signature, label);
+        }
+        var selected = Tabs(outcome.Seen.Evidence);
+        if (nodes.TryGetValue(place, out var bound))
+        {
+            if (NodeOf(place, outcome) is { } known && (!tab || selected is null || !ReferenceEquals(known, bound.Node) || bound.Tabs == selected))
+            {
+                return (AndroidNavigationGraph.Seen(known, signature), false);
+            }
+            // Another tab of a known screen, which part 4d makes a state: a node of its own until then.
+            var made = graph.Make(signature, label);
+            tabs[(place, selected!)] = made;
+            places[made] = place;
+            marker($"Recorder app exploration {tag}: {made.Name} is another tab of {bound.Node.Name}, the same place ({place.Named}) with " +
+                $"\"{selected}\" selected; it is kept as a node of its own until tab panels are states.");
+            return (made, true);
+        }
+        var fresh = graph.Make(signature, label);
+        Bind(place, fresh, selected);
+        unnamed.Add((fresh, snapshot));
+        return (fresh, true);
+    }
+
+    /// <summary>
+    /// The relation of a node just made in the same window as the screen the tap was on: the model's kind when it answered
+    /// for this new place, with the panel from the trees where they show one and the whole window otherwise; else the trees'
+    /// relation, as before. Null for none.
+    /// </summary>
+    public AndroidInWindowArrival? Relation(AndroidInWindowArrival? arrival, AndroidInteractionSnapshot after)
+    {
+        if (Last is not { Decision: { By: "model", Verdict: AndroidPlacementVerdict.New, NewKind: { } kind } } || arrival?.Relation == AndroidScreenRelation.Tab)
+        {
+            return arrival;
+        }
+        if (kind == AndroidPlaceKind.Overlay)
+        {
+            if (arrival?.Relation == AndroidScreenRelation.Overlay)
+            {
+                return arrival;
+            }
+            return new(AndroidScreenRelation.Overlay, [.. arrival?.Signals ?? [],
+                "the model judged it an overlay over the screen it opened from, and the trees showed no panel, so its area is the whole " +
+                "window (inference from the model)"]) { Panel = after.App.Window.Bounds };
+        }
+        if (arrival?.Relation == AndroidScreenRelation.Overlay)
+        {
+            marker($"Recorder app exploration {tag}: the trees showed a panel over the screen, but the model judged a screen of its own; " +
+                "it is taken as a screen (inference from the model).");
+            return null;
+        }
+        return arrival;
+    }
+
+    /// <summary>Null when the two trees show the same tabs selected, else the tabs selected in <paramref name="now"/>, in words.</summary>
+    public string? SameTabs(AndroidInteractionSnapshot start, AndroidInteractionSnapshot now)
+    {
+        var then = Tabs(observe(start).Evidence);
+        var selected = Tabs(observe(now).Evidence);
+        return then == selected ? null : selected is null ? "no tab" : $"\"{selected}\"";
+    }
+
+    /// <summary>Keeps a node's name and understanding on its place, once the model gave them.</summary>
+    public void Named(AndroidScreenNode node)
+    {
+        if (places.TryGetValue(node, out var place) && node.Understanding is { } understanding)
+        {
+            place.Understanding = understanding;
+            place.Name = node.Given ?? understanding.Name;
+        }
+    }
+
+    private async Task<AndroidPlacementOutcome> PlaceAsync(AndroidInteractionSnapshot snapshot, bool arrive, string reason, CancellationToken token,
+        AndroidPlacementTrees? trees = null)
+    {
+        await NameAsync(token).ConfigureAwait(false);
+        var outcome = await Host.PlaceAsync(observe(snapshot), arrive, reason, token, trees).ConfigureAwait(false);
+        Last = outcome;
+        var node = outcome.Place is { } place && NodeOf(place, outcome) is { } bound ? $"; node {bound.Name}" : "";
+        marker($"{outcome.Line}{node}; {(arrive ? "arrival" : "check")}: {reason}.");
+        if (outcome.Reply is { } reply)
+        {
+            marker($"Recorder placement answer: {reply.ToJson()}");
+        }
+        return outcome;
+    }
+
+    /// <summary>Names the nodes made for new places, so the next question already has their names and descriptions.</summary>
+    private async Task NameAsync(CancellationToken token)
+    {
+        if (name is null)
+        {
+            unnamed.Clear();
+            return;
+        }
+        while (unnamed.Count > 0)
+        {
+            var (node, shown) = unnamed[0];
+            unnamed.RemoveAt(0);
+            await name(node, shown, token).ConfigureAwait(false);
+            Named(node);
+            if (node.Understanding is null)
+            {
+                // Asked again on its first visit, with its mapped pictures.
+                node.UnderstandingAsked = false;
+                node.UnderstandingProblem = null;
+            }
+        }
+    }
+
+    private AndroidScreenNode? NodeOf(AndroidPlace place, AndroidPlacementOutcome outcome) =>
+        Tabs(outcome.Seen.Evidence) is { } selected && tabs.TryGetValue((place, selected), out var tab) ? tab :
+            nodes.TryGetValue(place, out var bound) ? bound.Node : null;
+
+    private void Bind(AndroidPlace place, AndroidScreenNode node, string? selected)
+    {
+        nodes[place] = (node, selected);
+        places[node] = place;
+    }
+
+    /// <summary>The tabs selected, in words, or null when the tree shows no tab row.</summary>
+    private static string? Tabs(AndroidPlaceEvidence evidence) =>
+        evidence.Tabs.Count == 0 ? null : string.Join("; ", evidence.Tabs.Select(tab => tab.Chosen));
+}
+
+/// <summary>
+/// The placement host's senses on the phone: the model through the app, and the tree and picture read through the settle
+/// wait. Times are in ticks of a clock that a test can drive.
+/// </summary>
+internal sealed class AndroidLivePlacementSenses(Func<AndroidPlacementQuestion, CancellationToken, Task<AndroidPlacementModelReply>>? ask,
+    Func<AndroidPlacementObservation?> read, Func<TimeSpan, CancellationToken, Task> wait, Func<long> now, AndroidPlacementSettings settings)
+    : IAndroidPlacementSenses
+{
+    public async Task<AndroidPlacementModelReply?> AskAsync(AndroidPlacementQuestion question, AndroidPlacementObservation seen, CancellationToken token)
+    {
+        if (ask is null)
+        {
+            return null;
+        }
+        try
+        {
+            return await ask(question, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+        {
+            return new("the model question failed", null);
+        }
+    }
+
+    /// <summary>
+    /// Reads the tree and picture every <see cref="AndroidPlacementSettings.ReadEvery"/> through the settle wait, then
+    /// judges the tree with <see cref="AndroidSettle.Settled"/> and the picture with <see cref="AndroidPictureArea.Still"/>.
+    /// </summary>
+    public async Task<(bool Settled, bool? Still)> SettleAsync(AndroidPlacementObservation seen, CancellationToken token)
+    {
+        var readings = new List<AndroidSettle.Reading> { Reading(seen) };
+        var pictures = new List<(long Time, AndroidLivePreviewFrame Picture)>();
+        if (seen.Picture is { } first)
+        {
+            pictures.Add((seen.Time, first));
+        }
+        var last = seen.Whole;
+        var waited = TimeSpan.Zero;
+        while (waited < settings.SettleWait)
+        {
+            var step = settings.ReadEvery < settings.SettleWait - waited ? settings.ReadEvery : settings.SettleWait - waited;
+            await wait(step, token).ConfigureAwait(false);
+            waited += step;
+            if (read() is not { } next)
+            {
+                // No app tree to read: what was seen did not settle.
+                return (false, seen.Picture is null ? null : false);
+            }
+            readings.Add(Reading(next));
+            if (next.Picture is { } picture && !ReferenceEquals(next.Whole, last))
+            {
+                pictures.Add((next.Time, picture));
+                last = next.Whole;
+            }
+        }
+        var settled = AndroidSettle.Settled(readings, 0, settings.SettleWait, now());
+        bool? still = seen.Picture is null ? null :
+            AndroidPictureArea.Still(pictures, seen.Time, settings.SettleWait, settings.PictureShare, settings.PictureTolerance);
+        return (settled, still);
+    }
+
+    public async Task<AndroidPlacementObservation?> AgainAsync(AndroidPlacementObservation seen, CancellationToken token)
+    {
+        await wait(settings.SettleWait, token).ConfigureAwait(false);
+        return read();
+    }
+
+    /// <summary>The explorer names a new place's node once its arrival is recorded (see <see cref="AndroidExplorerPlaces"/>).</summary>
+    public Task UnderstandAsync(AndroidPlace place, AndroidPlacementObservation seen, IReadOnlyList<AndroidPlace> places, CancellationToken token) =>
+        Task.CompletedTask;
+
+    private static AndroidSettle.Reading Reading(AndroidPlacementObservation seen) =>
+        new(seen.Time, seen.Content, seen.Evidence.Keyboard, seen.Evidence.Partial);
+
+    /// <summary>The host's clock in ticks, from the Stopwatch.</summary>
+    internal static long Ticks(long stopwatch) => (long)(stopwatch * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency));
+}

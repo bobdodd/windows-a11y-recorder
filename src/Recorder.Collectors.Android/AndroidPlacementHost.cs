@@ -151,7 +151,13 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
     /// <summary>Questions the same as the last one, which had its answer.</summary>
     public int Reused { get; private set; }
 
-    public async Task<AndroidPlacementOutcome> PlaceAsync(AndroidPlacementObservation seen, bool arrive, string reason, CancellationToken token)
+    /// <summary>
+    /// Places what was read. <paramref name="trees"/> is what the trees before and after a tap in the same window show, a
+    /// panel over a place or another tab of it; it decides only where the model gives no answer
+    /// (<see cref="AndroidPlacementResolver.WithTrees"/>).
+    /// </summary>
+    public async Task<AndroidPlacementOutcome> PlaceAsync(AndroidPlacementObservation seen, bool arrive, string reason, CancellationToken token,
+        AndroidPlacementTrees? trees = null)
     {
         ArgumentNullException.ThrowIfNull(seen);
         var asks = 0;
@@ -184,6 +190,7 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
                     continue;
                 }
             }
+            decision = resolver.WithTrees(placement, decision, trees);
             return await FinishAsync(seen, placement, decision, reply, arrive, reason, asks, again, token).ConfigureAwait(false);
         }
     }

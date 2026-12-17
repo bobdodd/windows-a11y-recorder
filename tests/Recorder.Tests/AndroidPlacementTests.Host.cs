@@ -164,6 +164,78 @@ public sealed partial class AndroidPlacementTests
         Assert.NotNull(place.References[0].Picture);
     }
 
+    [Fact]
+    public async Task WithNoModelAnswerThePanelTheTreesShowIsANewOverlayOverTheirPlace()
+    {
+        var phone = new ScriptedPhone { NoModel = true };
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+        var screen = (await host.PlaceAsync(Seen(Screen("alpha", "Alpha points"), 10), arrive: true, "first", CancellationToken.None)).Place!;
+
+        // A panel with one control over the screen, its content left important: the tree channel alone puts it on the screen.
+        var panel = Seen(Screen("alpha", "Alpha points", extra: "Close panel"), 11);
+        Assert.True(host.Resolver.TreeOnlyChoice(host.Resolver.Place(panel.Evidence)) == screen ||
+            host.Resolver.Place(panel.Evidence).Place == screen);
+        var outcome = await host.PlaceAsync(panel, arrive: true, "tap", CancellationToken.None,
+            new AndroidPlacementTrees(screen, Tab: false, "a panel opened"));
+        Assert.Equal(AndroidPlacementVerdict.New, outcome.Decision.Verdict);
+        Assert.Equal(("trees", "panel"), (outcome.Decision.By, outcome.Decision.Agreement));
+        Assert.Equal(AndroidPlaceKind.Overlay, outcome.Place!.Kind);
+        Assert.Equal(screen.Number, outcome.Place.Over);
+        Assert.Contains("observation from the trees", outcome.Place.KindReason, StringComparison.Ordinal);
+
+        // Read again without the trees' evidence, the same tree is the overlay, not the screen.
+        var again = await host.PlaceAsync(Seen(Screen("alpha", "Alpha points", extra: "Close panel"), 12), arrive: false, "check",
+            CancellationToken.None);
+        Assert.True(again.On(outcome.Place));
+    }
+
+    [Fact]
+    public async Task WithNoModelAnswerTheTabTheTreesShowIsTheirPlaceInAnotherStateAndIsLearnt()
+    {
+        var phone = new ScriptedPhone { NoModel = true };
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+        string[] tabs = ["First", "Second", "Third"];
+        var screen = (await host.PlaceAsync(Seen(Screen("alpha", "Alpha points", tabs, chosen: 0, panelWords: "Upcoming entries"), 10),
+            arrive: true, "first", CancellationToken.None)).Place!;
+
+        var second = Seen(Screen("alpha", "Alpha points", tabs, chosen: 1, panel: "other", panelWords: "Saved entries",
+            items: ["First entry", "Second entry"]), 11);
+        var outcome = await host.PlaceAsync(second, arrive: true, "tap", CancellationToken.None,
+            new AndroidPlacementTrees(screen, Tab: true, "another tab was selected"));
+        Assert.True(outcome.On(screen));
+        Assert.Equal(("trees", "tab"), (outcome.Decision.By, outcome.Decision.Agreement));
+        Assert.Equal(2, screen.References.Count);
+        Assert.Single(host.Places);
+    }
+
+    [Fact]
+    public async Task TheTreesEvidenceNeitherOverridesAModelAnswerNorAnotherPlaceTheTreeChannelChose()
+    {
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]"), Answer("new", 0, 0, "screen", state: "[]"),
+            Answer("new", 0, 0, "screen", state: "[]"));
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+        var alpha = (await host.PlaceAsync(Seen(Screen("alpha", "Alpha points"), 10), arrive: true, "first", CancellationToken.None)).Place!;
+        var modelSays = await host.PlaceAsync(Seen(Screen("alpha", "Alpha points", extra: "Close panel"), 11), arrive: true, "tap",
+            CancellationToken.None, new AndroidPlacementTrees(alpha, Tab: false, "a panel opened"));
+        Assert.Equal("model", modelSays.Decision.By);
+        Assert.Equal(AndroidPlaceKind.Screen, modelSays.Place!.Kind);
+
+        var quiet = new AndroidPlacementHost(PackageName, new(), new ScriptedPhone { NoModel = true });
+        var first = (await quiet.PlaceAsync(Seen(Screen("alpha", "Alpha points"), 10), arrive: true, "first", CancellationToken.None)).Place!;
+        // Another screen of the app, with nothing of the first one's layout or words.
+        var settings = Window(1, "Fixture app", [Node(0, null, "android.widget.LinearLayout", Display),
+            Node(1, 0, "android.widget.TextView", new(40, 100, 1040, 200)) with { Text = "Preferences", ViewId = PackageName + ":id/heading" },
+            Node(2, 0, "android.widget.Switch", new(40, 300, 1040, 400)) with { Text = "Dark theme", Checkable = true, Clickable = true,
+                ViewId = PackageName + ":id/theme" }]);
+        var other = (await quiet.PlaceAsync(Seen(settings, 11), arrive: true, "second", CancellationToken.None)).Place!;
+        Assert.NotSame(first, other);
+        // The tree is the first place again; the trees say a panel opened over the other: the tree channel's choice stands.
+        var stays = await quiet.PlaceAsync(Seen(Screen("alpha", "Alpha points"), 12), arrive: true, "tap", CancellationToken.None,
+            new AndroidPlacementTrees(other, Tab: false, "a panel opened"));
+        Assert.True(stays.On(first));
+        Assert.Equal("tree", stays.Decision.By);
+    }
+
     private static AndroidPlacementObservation Seen(AndroidLiveWindowSnapshot window, byte shade, long time = 0) => new()
     {
         Evidence = AndroidPlaceEvidence.Of(1, window, PackageName, [window], settled: false),

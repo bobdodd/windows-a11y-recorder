@@ -8,6 +8,27 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Placement: the explorer asks the host where the phone is
+
+- Every check and arrival in app exploration now asks the placement
+  host, so the explorer and the replay share one way of deciding where
+  the phone is. The app asks the complex vision model at each decision,
+  with the project description and every known place; with no model
+  answer, the tree channel decides.
+- A check the host leaves undecided answers with the tree channel's own
+  choice, as a slide turned or a list scrolled scores between low and
+  accept.
+- Where the model gives no answer, what the trees before and after a
+  tap show decides: a panel that opened over a screen is an overlay
+  over it, and another tab selected is that screen in another state. A
+  model answer always decides, and a new place the model calls a screen
+  stays a screen where the trees showed a panel.
+- A screen the host places the phone on, but in a state other than the
+  one it was investigated in (its list scrolled past, or content a
+  container moved), is put back before going on. A put back that
+  changed nothing is not tried again from that content, and the same
+  state with the screen's testing no further on is not put back again.
+
 ### Placement: one host for the replay and, next, the explorer
 
 - A placement host places the phone, asks the model, decides and

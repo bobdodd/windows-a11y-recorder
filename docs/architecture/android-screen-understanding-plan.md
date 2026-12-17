@@ -7453,6 +7453,193 @@ Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
 
+### As built: step 3 part 4c, the explorer asks the host (2026-12-16)
+
+Built as the design below says, with the rules the first test run
+showed were missing. The first run of the suite after the switch had 30
+failures; they came from five shared causes in the switch itself, not
+from earlier parts, and each was fixed by a rule for all apps or, where
+a test fixture broke an agreed rule, in the fixture.
+
+- **The model in the app.** `AndroidInteractionScan.PlaceAsync` asks
+  the complex vision model, chosen as for understanding, with the app's
+  part of the picture, the tree brief, the windows and titles, every
+  known place with its name, description and reference picture, and the
+  project description. Any failure is a reply with a problem, so the
+  tree channel decides and the run goes on. The app sets it with
+  `PlaceScreensWith`, with a started and an ended marker for each
+  question.
+- **An undecided check.** A check the host leaves undecided, or still
+  loading, answers with the tree channel's own choice: the best place
+  when its score is at least halfway from low to accept, else none. A
+  slide turned or a list scrolled scores there, and the phone is still
+  on that place. An arrival learns from the same choice.
+- **The trees' evidence where the model gives no answer.** The explorer
+  reads the trees before and after a tap in the same window, and passes
+  what they show to the host as `AndroidPlacementTrees`. It decides only
+  when the model gave no usable answer and the tree channel would put
+  the tree on that place or on none.
+  - A panel that opened over the place is a new overlay over it, as an
+    app need not mark the content behind a panel. Its kind reason says
+    it is an observation from the trees.
+  - Another tab selected is the place in that state, learnt as a
+    reference, as a tab panel is a state of its screen.
+  - A model answer always decides, and another place the tree channel
+    chose stays its decision.
+- **The model's kind stands.** When the model judges a new place a
+  screen, the node is a screen even where the trees showed a panel; the
+  relation from the host is used as it is, none included, and is not
+  replaced by the trees' relation.
+- **Putting a screen back in its investigated state.** The host places
+  the phone on a screen in any state, but testing and routes rely on the
+  state it was investigated in. When the screen's own shape rules no
+  longer match the tree, and its list was scrolled past the items seen
+  there, or a container moved its content since it was first seen, or
+  content moved while it was tested, the screen is put back with the
+  same scroll back and move back as for a screen not found, before going
+  on. The marker says this input is setup, not test evidence. Two
+  no-progress guards: a put back that left the content as it was is not
+  tried again from that content, and the same state read again with the
+  screen's testing no further on is not put back again. So content that
+  cannot be moved is tried once and the screen is tested in its state,
+  and a screen whose content moves each time it is tested is put back
+  once for each step its testing makes.
+
+#### Proof
+
+- The full suite passes but for the 10 tests that need Windows
+  (measurement).
+- The replay over the three recordings gives the same output, byte for
+  byte, as at part 4b: 697 right, 0 wrong, 8 loading, 53 places with
+  none merged or split (measurement). The trees' evidence is not read by
+  the replay, so this is as expected.
+
+#### Tests changed, with the reason for each
+
+- A screen whose container items are not the known screen's, and a
+  screen changed outside its container: the host places the phone on
+  the screen, so the tester is not asked. The banner outside the
+  container is a state of the screen, and the moved panel is moved back
+  once.
+- Content that cannot be moved back: tried once, then the screen is
+  tested in its state. The tester's message about which content moved
+  is kept for screens the host does not place, and its wording is no
+  longer asserted here.
+- A list left scrolled past, which cannot scroll: the scroll back is
+  tried once, the phone is placed on the screen, the tester is not
+  asked, and the remaining methods run.
+- The chain fixture's screens now have controls and words of their
+  own. They had one layout with other numbers, which under the agreed
+  rule is one screen; the tree channel's words are letters only.
+- A dialog that closes onto another window: the next screen's fixture
+  differs from the first as another screen does, and the difference the
+  report gives follows from that.
+- A route's way off a screen not found again: counting the times the
+  tester was asked skips placement markers.
+
+#### Tests added
+
+- The host, with no model answer: the trees' panel makes a new overlay
+  over their place, found again as that overlay; the trees' tab is the
+  place in another state and is learnt; and neither overrides a model
+  answer or another place the tree channel chose.
+- The explorer, with a scripted model: a new place the model calls an
+  overlay is an overlay over the screen it opened from, where the trees
+  show no panel; one it calls a screen is a screen where the trees show
+  a panel; and with no model, the trees' panel is an overlay.
+
+### Step 3 part 4c design: the explorer asks the host (2026-12-16)
+
+Written before the code, from a read of every call site and a replay
+measurement.
+
+#### Measurement first
+
+The replay scored the resolver's tree channel alone, with no model,
+against the ground truth of the three recordings: 673 right, 0 wrong,
+32 undecided, and for all 32 the tree channel's own best choice was
+right. It found all 53 true places, none merged and none split
+(measurement). The explorer's own claims in the same recordings, from
+the graph's shape rules, had 28 to 37 wrong in each run, with 5 or 6
+places split and 14 to 19 merged (measurement; a rough comparison, as
+a route's claim names where it was going). So with no model the tree
+channel is the fallback, and the graph's shape rules stop deciding
+where the phone is.
+
+#### The parts
+
+1. **`AndroidExplorerPlaces`, one for each run.** It holds the host,
+   the graph, and a node for each place: home is bound to the first
+   place at the start, and each new screen or overlay place makes its
+   node then, so a node and its place always match. Another app keeps
+   today's node for each package.
+   - `FindAsync(snapshot)` is a check: the node of the known place,
+     or null. It replaces `graph.Find`.
+   - `ArriveAsync(snapshot)` learns: the node of the known place, or a
+     new node for a new place. It replaces `graph.Arrive`.
+   - Each placement writes its `Line` as one marker, and the model's
+     reply in full as JSON, as understanding answers are written.
+2. **The live senses.**
+   - The model: `PlaceScreensWith(ask)`, set by the app as
+     `UnderstandScreensWith` is, building the request with
+     `AndroidPlacementVision`. Not set (as in tests), the tree channel
+     decides.
+   - Settle: reads the tree and picture through the settle wait, then
+     judges them with `AndroidSettle.Settled` and
+     `AndroidPictureArea.Still`.
+   - Again: waits the settle wait and reads again.
+   - Understand: the explorer's own naming (stage 3b) is asked for the
+     new node as soon as it is made and recorded, so the next question
+     already has its name and description. The name and description are
+     kept on the node and the place alike. A place the model could not
+     name at once is asked about again on its first visit, as before.
+3. **Every call site.**
+   - `LocateAsync`, the route follower's check before each step, the
+     check after an undone setup window and the three slide checks call
+     `FindAsync`.
+   - Every arrival calls `ArriveAsync`: a window that appeared without
+     input, a return, the tap outside a panel, the launcher entry, the
+     change of home, the tester's return and each route step.
+   - After a dialog closed, the host decides. `ArriveAfterDialog`'s
+     window rule is kept only as evidence: when the host places the
+     tree on the screen below, the report says how it differed, as
+     before; when Android's window says it is the screen below and the
+     host says otherwise, the marker says so.
+   - `ScrolledLike` and `MovedLike` stay as reasons to scroll or move
+     content back; the host then decides.
+   - The investigation's return check keeps Android's window checks.
+     During exploration, its same-window shape test becomes a placement:
+     the return is confirmed when the host places the phone on the
+     screen's place with the same tabs selected as at the start. With no
+     exploration, as for one screen's investigation, the shape test
+     stays.
+4. **Relations from the model's kind.** A new place the model calls an
+   overlay is an overlay node over the screen it was opened from, with
+   the panel from `AndroidInWindowArrival` when the trees show one, and
+   the whole window otherwise. A new place the model calls a screen is a
+   screen even when the trees looked like a panel; the marker gives
+   both. With no model answer, `AndroidInWindowArrival` decides as
+   today.
+5. **Tabs until part 4d.** The tree channel holds the selected tab as a
+   state fact, so another tab is the same place, and a tab tap would no
+   longer open a tab node to investigate. Until part 4d makes tab panels
+   states with their own visits, a tab node is kept: when a tap
+   `AndroidInWindowArrival` judges as another tab is placed on the
+   screen's place, a tab node is made for that selected tab, bound to the
+   place and the selected tab, and a later placement on that place with
+   that tab selected is that node. This keeps tab panels investigated
+   while 4c lands; 4d replaces the tab nodes.
+6. **Async.** Every caller already runs in async code; the calls become
+   awaited.
+
+#### Known limits of 4c
+
+- A replay of a 4c recording does not yet read the model's placement
+  answers back from its markers; the stored answers stay outside the
+  repo as now.
+- Naming at creation sees the screen as first shown, not its stitched
+  mapped picture, for places the model names at once.
+
 ### As built: step 3 part 4b, the placement host (2026-12-16)
 
 `AndroidPlacementHost.cs` holds the host. Nothing in the explorer calls
@@ -7648,7 +7835,7 @@ replay report.
    resolver, so the replay and the explorer share one code path. Proof:
    the replay scores as before. Built.
 3. The explorer's call sites switched to the host (design 9), the model
-   wired in the app, markers, and the tests changed or added.
+   wired in the app, markers, and the tests changed or added. Built.
 4. Tab panels as states, with state visits and the report showing
    states under their screen.
 5. As built, CHANGELOG and wiki, and a phone test of at most 5 steps

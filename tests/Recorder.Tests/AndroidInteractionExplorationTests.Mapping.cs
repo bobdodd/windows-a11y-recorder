@@ -3255,7 +3255,7 @@ public sealed partial class AndroidInteractionExplorationTests
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, false)]
-    public async Task AScreenLeftWithItsListScrolledPastWhatWasSeenIsScrolledBackBeforeTheTesterIsAsked(bool movesOn, bool scrolls)
+    public async Task AScreenLeftWithItsListScrolledPastWhatWasSeenIsScrolledBackOnce(bool movesOn, bool scrolls)
     {
         var token = TestContext.Current.CancellationToken;
         var list = new ScrollingList(items: 12)
@@ -3351,14 +3351,13 @@ public sealed partial class AndroidInteractionExplorationTests
             Assert.Contains(list.Rig.Markers, marker => marker.Contains("investigating Screen 1, remaining methods only.", StringComparison.Ordinal));
             return;
         }
-        // A list that still cannot be scrolled: the tester is asked once, and told what the recorder saw.
-        Assert.Contains(list.Rig.Markers, marker => marker.Contains("the scroll back ended. The app is on a screen with the shape of Screen 1",
-            StringComparison.Ordinal));
-        var message = Assert.Single(asked);
-        Assert.Contains("which has the shape of Screen 1, \"", message);
-        Assert.Contains("with its list scrolled to items the recorder has not seen, so it is not confirmed as that screen.", message);
-        Assert.Contains("Please scroll its list back to the start, so that it shows items seen before, or go to \"Products\" (Screen 1) in the app.", message);
-        Assert.DoesNotContain("a screen not found before", message);
+        // A list that still cannot be scrolled: the scroll back is tried once, and the placement host places the phone on
+        // Screen 1 with its list where it was left, as a state of it, so the tester is not asked and the remaining methods
+        // run there.
+        Assert.Single(list.Rig.Markers, marker => marker.Contains("putting it back as it was when investigated", StringComparison.Ordinal));
+        Assert.Contains(list.Rig.Markers, marker => marker.Contains("the scroll back ended. The app is on Screen 1.", StringComparison.Ordinal));
+        Assert.Empty(asked);
+        Assert.Contains(list.Rig.Markers, marker => marker.Contains("investigating Screen 1, remaining methods only.", StringComparison.Ordinal));
     }
 
     [Fact]

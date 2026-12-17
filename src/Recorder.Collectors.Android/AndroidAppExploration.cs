@@ -28,6 +28,15 @@ internal interface IAndroidNavigationHost
 
     /// <summary>The investigation confirmed the screen under test after the return.</summary>
     void Confirmed();
+
+    /// <summary>Whether the placement host checks a return in the same window, instead of the tree's shape.</summary>
+    bool Places { get; }
+
+    /// <summary>
+    /// After a return in the same window: null when the placement host places the phone on the screen under test with the
+    /// same tabs selected as at <paramref name="start"/>, else what it found, in words.
+    /// </summary>
+    Task<string?> ReturnedAsync(AndroidInteractionSnapshot start, AndroidInteractionSnapshot current, CancellationToken token);
 }
 
 /// <summary>
@@ -158,6 +167,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 throw new InvestigationStop("Input controls were unavailable. No input was sent.");
             }
+            await BeginPlacesAsync(graph, home, marker, progress, tag, token).ConfigureAwait(false);
             var current = home;
             var screen = graph.Home;
             while (true)
@@ -192,8 +202,9 @@ public sealed partial class AndroidInteractionExploration
                     visits[screen] = segmentVisit;
                     if (segmentAppeared is { } appeared && navigator.Unconfirmed is null)
                     {
-                        var (there, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
-                        var window = there is null ? null : graph.Arrive(Sign(there, package), Label(there, package)).Screen;
+                        var there = await SettledAsync(token).ConfigureAwait(false);
+                        var window = there is null ? null :
+                            (await ArriveAsync(graph, there, package, "a window appeared without input", token).ConfigureAwait(false)).Screen;
                         if (window is not null && !ReferenceEquals(window, screen))
                         {
                             graph.AppearedOver(screen, window, appeared);
@@ -245,8 +256,9 @@ public sealed partial class AndroidInteractionExploration
                     // A window that appeared without input is a node of its own, investigated next when it is the app's.
                     if ((visit.Input?.Appeared ?? segmentAppeared ?? slideAppeared) is { } appeared && navigator.Unconfirmed is null)
                     {
-                        var (there, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
-                        var window = there is null ? null : graph.Arrive(Sign(there, package), Label(there, package)).Screen;
+                        var there = await SettledAsync(token).ConfigureAwait(false);
+                        var window = there is null ? null :
+                            (await ArriveAsync(graph, there, package, "a window appeared without input", token).ConfigureAwait(false)).Screen;
                         if (window is not null && !ReferenceEquals(window, screen))
                         {
                             graph.AppearedOver(screen, window, appeared);
@@ -269,7 +281,7 @@ public sealed partial class AndroidInteractionExploration
                 if (navigator.Unconfirmed is { } unconfirmed && here is not null)
                 {
                     // A return that went elsewhere is an edge of its own, even to a screen not seen before.
-                    at = graph.Arrive(Sign(here, package), Label(here, package)).Screen;
+                    at = (await ArriveAsync(graph, here, package, $"the return from {unconfirmed.From.Name}", token).ConfigureAwait(false)).Screen;
                     graph.Record(unconfirmed.From, unconfirmed.Action, unconfirmed.Method, at, expected: screen,
                         control: unconfirmed.Control);
                     if (at.Kind == AndroidScreenKind.OutsideApp && unconfirmed.Method == AndroidNavigationMethod.Back)
@@ -353,6 +365,7 @@ public sealed partial class AndroidInteractionExploration
             }
             finally
             {
+                _places = null;
                 Volatile.Write(ref _exploring, 0);
             }
         }
@@ -693,7 +706,8 @@ public sealed partial class AndroidInteractionExploration
         }
         await _settle(token).ConfigureAwait(false);
         var after = await SettledAsync(token).ConfigureAwait(false);
-        var arrived = after is null ? null : graph.Arrive(Sign(after, package), Label(after, package)).Screen;
+        var arrived = after is null ? null :
+            (await ArriveAsync(graph, after, package, $"the tap outside the panel on {screen.Name}", token).ConfigureAwait(false)).Screen;
         const string action = "Tap outside the panel";
         if (arrived is not null)
         {
@@ -819,7 +833,8 @@ public sealed partial class AndroidInteractionExploration
         {
             return Fail($"{how}, but the panel was still open afterwards (observation from the tree)");
         }
-        if (after is null || graph.Find(Sign(after, package)) is not { } at || !ReferenceEquals(at, screen))
+        if (after is null || await FindAsync(graph, after, package, $"the check after a window mapping opened on {screen.Name} was closed",
+            token).ConfigureAwait(false) is not { } at || !ReferenceEquals(at, screen))
         {
             return Fail($"{how}, but the phone was not back on {screen.Name} afterwards (observation from the tree)");
         }
@@ -1056,7 +1071,7 @@ public sealed partial class AndroidInteractionExploration
         string package, CancellationToken token)
     {
         var snapshot = await SettledAsync(token).ConfigureAwait(false);
-        return (snapshot, snapshot is null ? null : graph.Find(Sign(snapshot, package)));
+        return (snapshot, snapshot is null ? null : await FindAsync(graph, snapshot, package, "where the phone settled", token).ConfigureAwait(false));
     }
 
     /// <summary>
@@ -1075,6 +1090,32 @@ public sealed partial class AndroidInteractionExploration
         Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token, bool listTried = false,
         (AndroidScreenNode Screen, AndroidLayoutMove Move)? stopped = null, bool layoutTried = false)
     {
+        var content = here is null ? null : AndroidSettle.ContentOf(here.App.Items?.Nodes ?? []);
+        if (_puttingBack is { } tried)
+        {
+            // The placing after a put back: when the content is as it was before, the put back changed nothing.
+            _puttingBack = null;
+            if (content == tried.Content)
+            {
+                _putBackFailed.Add(tried);
+            }
+        }
+        if (_places is not null && here is not null && at is not null && here.PackageName == package &&
+            Away(graph, here, at, package, listTried, stopped, layoutTried) is { } away &&
+            !_putBackFailed.Contains((at, content!)) && _putBack.Add((at, content!, at.Progress, at.PendingPasses)))
+        {
+            _puttingBack = (at, content!);
+            // The host places the phone on a screen in any state, but testing and routes rely on the state the screen was
+            // investigated in: its list showing items seen there, its moving content where mapping left it. When the
+            // screen's own shape rules no longer match it, and its list was scrolled past or a container moved its content,
+            // it is put back, as for a screen not found, before going on from it. Two no-progress guards: a put back that
+            // left the content as it was is not tried again from that content, and the same state read again with the
+            // screen's testing no further on is not put back again. So a screen whose content moves each time it is tested
+            // is put back once for each step its testing makes, and content that cannot be moved is tried once.
+            marker($"Recorder app exploration {tag}: the placement took the phone to be on {at.Name}, with {away}; putting it back " +
+                "as it was when investigated before going on; this input is setup, not test evidence.");
+            at = null;
+        }
         if (here is not null && at is not null && stack.IndexOf(at) is var index and >= 0)
         {
             stack.RemoveRange(index + 1, stack.Count - index - 1);
@@ -1089,7 +1130,7 @@ public sealed partial class AndroidInteractionExploration
                 $"{path[^2].Name}; investigating it here.");
             return here;
         }
-        if (TryRehome(graph, stack, here, at, package, marker, tag))
+        if (await TryRehomeAsync(graph, stack, here, at, package, marker, tag, token).ConfigureAwait(false))
         {
             return here!;
         }
@@ -1182,6 +1223,35 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
+    /// Why a screen the host placed the phone on is not in the state it was investigated in, in words, or null: its shape
+    /// rules do not match the tree, and one of the ways back applies to that same screen, each at most once in one placing:
+    /// its list scrolled so that no item seen there whole is in view, content a container moved since it was first seen, or
+    /// content that moved while it was tested and is still away from where it was when testing began.
+    /// </summary>
+    private static string? Away(AndroidNavigationGraph graph, AndroidInteractionSnapshot here, AndroidScreenNode at, string package,
+        bool listTried, (AndroidScreenNode Screen, AndroidLayoutMove Move)? stopped, bool layoutTried)
+    {
+        var signature = Sign(here, package);
+        if (at.Kind == AndroidScreenKind.OutsideApp || graph.Find(signature) is not null)
+        {
+            return null;
+        }
+        if (!listTried && ReferenceEquals(graph.ScrolledLike(signature), at) && AndroidNavigationGraph.ScrolledPast(at, signature))
+        {
+            return "its list scrolled to items not seen there";
+        }
+        if (!layoutTried && here.App.Items is { } items && graph.MovedLike(signature, items.Nodes) is { LayoutTarget: not null } moved &&
+            ReferenceEquals(moved, at))
+        {
+            return "content a container moved since it was first seen";
+        }
+        return here.App.Items is { } now && stopped is ({ } tested, { } layout) && ReferenceEquals(tested, at) &&
+            tested.Signature.SameWindow(signature) && AndroidScrollContainers.Locate(now.Nodes, layout.Move.Target, exactBounds: false) is not null &&
+            AndroidScrollMovement.Moving(layout.Start, now.Nodes) is not null ?
+            "content that moved while it was tested" : null;
+    }
+
+    /// <summary>
     /// The setup steps sent, in words, with where each drag began and ended, after the line that says how they ended, so
     /// the recording shows what each input was; empty when none was sent.
     /// </summary>
@@ -1212,7 +1282,7 @@ public sealed partial class AndroidInteractionExploration
         {
             return (null, null);
         }
-        var arrived = graph.Arrive(Sign(snapshot, package), Label(snapshot, package)).Screen;
+        var arrived = (await ArriveAsync(graph, snapshot, package, "the launcher entry after Back left the app", token).ConfigureAwait(false)).Screen;
         graph.Record(outside, "Launcher entry", AndroidNavigationMethod.Launcher, arrived);
         graph.ReopenedAfterBack(from, arrived);
         marker($"Recorder app exploration {tag}: the launcher entry opened {arrived.Name}.");
@@ -1323,8 +1393,8 @@ public sealed partial class AndroidInteractionExploration
     /// When the exploration started on a dialog that is no longer in front and the phone is on a screen of the
     /// app, that screen becomes home: a dialog cannot be brought back on request, by Back or by the tester.
     /// </summary>
-    private static bool TryRehome(AndroidNavigationGraph graph, List<AndroidScreenNode> stack, AndroidInteractionSnapshot? here,
-        AndroidScreenNode? at, string package, Func<string, bool> marker, string tag)
+    private async Task<bool> TryRehomeAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack, AndroidInteractionSnapshot? here,
+        AndroidScreenNode? at, string package, Func<string, bool> marker, string tag, CancellationToken token)
     {
         if (graph.Rehomed || graph.Home.Kind != AndroidScreenKind.Dialog || here is null || here.PackageName != package ||
             ReferenceEquals(at, graph.Home))
@@ -1336,7 +1406,8 @@ public sealed partial class AndroidInteractionExploration
         {
             return false;
         }
-        var screen = at ?? graph.Arrive(signature, Label(here, package)).Screen;
+        var screen = at ?? (await ArriveAsync(graph, here, package, "a screen of the app after the dialog exploration started on closed", token)
+            .ConfigureAwait(false)).Screen;
         if (!graph.Rehome(screen))
         {
             return false;
@@ -1393,7 +1464,7 @@ public sealed partial class AndroidInteractionExploration
                 throw new InvestigationStop("The tester stopped the exploration.");
             }
             (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
-            if (dialog && TryRehome(graph, stack, snapshot, screen, package, marker, tag))
+            if (dialog && await TryRehomeAsync(graph, stack, snapshot, screen, package, marker, tag, token).ConfigureAwait(false))
             {
                 if (from is not null && !ReferenceEquals(from, graph.Home))
                 {
@@ -1453,7 +1524,8 @@ public sealed partial class AndroidInteractionExploration
         foreach (var step in route.Steps)
         {
             var top = stack[^1];
-            if (snapshot is null || graph.Find(Sign(snapshot, package)) is not { } where || !ReferenceEquals(where, AndroidNavigationGraph.Shown(top)))
+            if (snapshot is null || await FindAsync(graph, snapshot, package, $"the check before a step of the route to {route.Target.Name}", token)
+                .ConfigureAwait(false) is not { } where || !ReferenceEquals(where, AndroidNavigationGraph.Shown(top)))
             {
                 return (false, await AskForHomeAsync(graph, stack, null, package, askTester, marker, progress, tag, token).ConfigureAwait(false));
             }
@@ -1526,8 +1598,9 @@ public sealed partial class AndroidInteractionExploration
             var arrived = snapshot is null ? null :
                 step.Method == AndroidNavigationMethod.Back && top.Kind == AndroidScreenKind.Dialog &&
                 !snapshot.Tree.Windows.Any(entry => entry.Window.Id == top.LastWindow) ?
-                    graph.ArriveAfterDialog(top, step.Expected, Sign(snapshot, package), Label(snapshot, package)).Screen :
-                    graph.Arrive(Sign(snapshot, package), Label(snapshot, package)).Screen;
+                    (await ArriveAfterDialogAsync(graph, top, step.Expected, snapshot, package, marker, tag, token).ConfigureAwait(false)).Screen :
+                    (await ArriveAsync(graph, snapshot, package, $"{step.Method} on {top.Name}, a step of the route to {route.Target.Name}", token)
+                        .ConfigureAwait(false)).Screen;
             if (arrived is not null && !ReferenceEquals(arrived, step.Expected) &&
                 ReferenceEquals(arrived, AndroidNavigationGraph.Shown(step.Expected)))
             {
@@ -1793,22 +1866,26 @@ public sealed partial class AndroidInteractionExploration
             }
             var dialogGone = screen.Kind == AndroidScreenKind.Dialog &&
                 !after.Tree.Windows.Any(entry => entry.Window.Id == before.App.Window.Id);
-            var (to, found) = dialogGone ? graph.ArriveAfterDialog(screen, Below(stack, screen), Sign(after, package),
-                Label(after, package)) : graph.Arrive(Sign(after, package), Label(after, package));
-            if (ReferenceEquals(to, AndroidNavigationGraph.Shown(screen)))
-            {
-                // On a slide, the screen it is shown on is the slide still.
-                to = screen;
-            }
             // The same window with other content: a panel over the screen, another tab beside it, or a screen of its own.
             var inWindow = after.PackageName == package && after.App.Window.Id == before.App.Window.Id &&
                 after.App.Window.DisplayId == before.App.Window.DisplayId;
             // The events since the tap say whether the app reported a window state change in its own window.
             var arrival = inWindow ? AndroidInWindow.Classify(before, after, control,
                 AndroidInWindow.StateChange(before, owner._signals.After(before.Cursor).Events.OfType<AndroidAccessibilityEvent>())) : null;
-            if (found && arrival is not null)
+            var reason = $"a tap on {screen.Name}";
+            var (to, found) = dialogGone ? await owner.ArriveAfterDialogAsync(graph, screen, Below(stack, screen), after, package, marker, tag, token)
+                .ConfigureAwait(false) : await owner.ArriveAsync(graph, after, package, reason, token,
+                arrival, screen).ConfigureAwait(false);
+            if (ReferenceEquals(to, AndroidNavigationGraph.Shown(screen)))
             {
-                graph.InWindow(to, screen, arrival);
+                // On a slide, the screen it is shown on is the slide still.
+                to = screen;
+            }
+            // With the host, its relation stands, none included: the model's judgement of a screen of its own is not undone
+            // by falling back to the trees' panel.
+            if (found && inWindow && (owner._places is { } places ? places.Relation(arrival, after) : arrival) is { } related)
+            {
+                graph.InWindow(to, screen, related);
             }
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
             marker($"Recorder app exploration {tag}: a tap on {screen.Name} led to {to.Name}" + (found ? ", found now." : "."));
@@ -1902,6 +1979,21 @@ public sealed partial class AndroidInteractionExploration
                 Then = "Back was then sent on the screen the tap opened",
                 ByBack = true
             };
+        }
+
+        public bool Places => owner._places?.PlaceOf(AndroidNavigationGraph.Shown(screen)) is not null;
+
+        public async Task<string?> ReturnedAsync(AndroidInteractionSnapshot start, AndroidInteractionSnapshot current, CancellationToken token)
+        {
+            var shown = AndroidNavigationGraph.Shown(screen);
+            var at = await owner.FindAsync(graph, current, package, $"the check that the return reached {shown.Name}", token).ConfigureAwait(false);
+            if (!ReferenceEquals(at, shown))
+            {
+                return $"the placement took the phone to be on {at?.Name ?? "no known screen"}, not {shown.Name}: " +
+                    (owner._places?.Last?.Decision.Reason ?? "no placement was made");
+            }
+            return owner._places!.SameTabs(start, current) is { } other ?
+                $"the phone was on {shown.Name}, but with {other} selected, not the tab selected when testing began" : null;
         }
 
         /// <summary>Takes on a return sent while a slide of this screen was investigated, for the exploration to check.</summary>

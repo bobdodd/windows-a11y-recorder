@@ -570,6 +570,9 @@ public sealed record AndroidPlacementSettings
     /// cap: asking again then stops only when it makes no progress.
     /// </summary>
     public int? AskAgainCap { get; init; }
+
+    /// <summary>How often the live explorer reads the tree and picture through the settle wait.</summary>
+    public TimeSpan ReadEvery { get; init; } = TimeSpan.FromMilliseconds(250);
 }
 
 /// <summary>How the resolver placed a tree.</summary>
@@ -596,6 +599,12 @@ public enum AndroidPlacementVerdict
 /// place or, for a new place, its kind and the place it opened over; which channel decided; whether the tree channel's
 /// own verdict agreed; and the reason in words.
 /// </summary>
+/// <summary>
+/// What the trees before and after a tap in the same window as <paramref name="Place"/> show, with why in words: another tab
+/// of it selected when <paramref name="Tab"/> is true, else a panel opened over it.
+/// </summary>
+public readonly record struct AndroidPlacementTrees(AndroidPlace Place, bool Tab, string Why);
+
 public sealed record AndroidPlacementDecision(AndroidPlacementVerdict Verdict, AndroidPlace? Place, AndroidPlaceKind? NewKind, int? Over,
     string By, string Agreement, string Reason);
 
@@ -740,6 +749,37 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
     }
 
     /// <summary>
+    /// A decision with the trees' own judgement of a tap in the same window as a place, as the explorer reads it from the trees
+    /// before and after: a panel that opened over the place, or another tab of it selected. It decides only where the model
+    /// gave no answer and the tree channel would put the tree on that place or on none: a panel is then a new overlay over the
+    /// place, as an app need not mark the content behind a panel; another tab is the place, as a tab panel is a state of its
+    /// screen, so the tree is learnt as a reference in that state. A known overlay, or another place the tree channel chose,
+    /// stays the tree channel's decision; a model answer always decides.
+    /// </summary>
+    public AndroidPlacementDecision WithTrees(AndroidPlacement tree, AndroidPlacementDecision decision, AndroidPlacementTrees? trees)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        ArgumentNullException.ThrowIfNull(decision);
+        if (trees is not { } shown || decision.By != "tree" || tree.Verdict == AndroidPlacementVerdict.OtherApp)
+        {
+            return decision;
+        }
+        var chosen = decision.Verdict == AndroidPlacementVerdict.Known ? decision.Place :
+            decision.Verdict == AndroidPlacementVerdict.New ? null : TreeOnlyChoice(tree);
+        if (chosen is not null && !ReferenceEquals(chosen, shown.Place))
+        {
+            return decision;
+        }
+        return shown.Tab ?
+            new(AndroidPlacementVerdict.Known, shown.Place, null, null, "trees", "tab",
+                $"the trees show another tab of {shown.Place.Label} selected ({shown.Why}), and the model gave no answer, so it is " +
+                $"{shown.Place.Label} in that state; {decision.Reason}") :
+            new(AndroidPlacementVerdict.New, null, AndroidPlaceKind.Overlay, shown.Place.Number, "trees", "panel",
+                $"the trees show a panel that opened over {shown.Place.Label} ({shown.Why}), and the model gave no answer, so it is " +
+                $"a new overlay over {shown.Place.Label}; {decision.Reason}");
+    }
+
+    /// <summary>
     /// The tree channel's own choice for an undecided placement, used only where nothing else decides, as in a shadow
     /// replay: the best place when its score is at least halfway from <see cref="AndroidPlacementSettings.Low"/> to
     /// <see cref="AndroidPlacementSettings.Accept"/>, else a new place (null).
@@ -832,8 +872,9 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
             AndroidPlacementVerdict.New => null,
             _ => TreeOnlyChoice(tree)
         };
-        var kindByModel = verdict == AndroidPlacementVerdict.New && decision.By == "model" && decision.NewKind is { } newKind ?
-            (newKind, decision.Over, "the model found it to be " + (newKind == AndroidPlaceKind.Screen ? "a new screen" : "a new overlay") + " (inference).") :
+        var kindByModel = verdict == AndroidPlacementVerdict.New && decision.By is "model" or "trees" && decision.NewKind is { } newKind ?
+            (newKind, decision.Over, decision.By == "trees" ? "the trees show a panel that opened over the place below (observation from the trees)." :
+                "the model found it to be " + (newKind == AndroidPlaceKind.Screen ? "a new screen" : "a new overlay") + " (inference).") :
             ((AndroidPlaceKind, int?, string)?)null;
         var known = chosen?.References.Count;
         var held = chosen?.References.Where(reference => reference.Picture is not null).Count();

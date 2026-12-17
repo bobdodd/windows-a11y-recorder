@@ -142,6 +142,23 @@ public partial class AndroidInteractionWindow : Window
                     marker($"Recorder model screen understanding {tag}: ended.");
                 }
             });
+            // At every placement decision in the app, the model is asked where the phone is (step 3 part 4c).
+            exploration?.PlaceScreensWith(async (question, token) =>
+            {
+                var tag = Guid.NewGuid().ToString("N")[..8];
+                if (!marker($"Recorder model placement question {tag}: started; {question.Candidates.Count} known places."))
+                {
+                    return new("the recording no longer accepts annotations", null);
+                }
+                try
+                {
+                    return await AndroidInteractionScan.PlaceAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    marker($"Recorder model placement question {tag}: ended.");
+                }
+            });
             // While a screen is mapped, the model is asked whether its list keeps loading more (stage 3, step 3).
             exploration?.AskAboutListsWith(async (question, token) =>
             {
