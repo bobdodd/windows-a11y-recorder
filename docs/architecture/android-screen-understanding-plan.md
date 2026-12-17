@@ -7594,6 +7594,47 @@ reused where a question was unchanged.
   with a server error (HTTP 502), wrote no answer and were asked again.
 - Kinds are unchanged: 39 of 53.
 
+#### Rerun with the screenshot taken before the next tree read (2026-12-16)
+
+At the owner's direction the nearest screenshot is now chosen only
+from those taken before the next tree read, so a picture can no
+longer show the place the explorer reached after the decision. The
+rest is as in the previous rerun. Stored answers were reused where a
+question was unchanged.
+
+| Pairing | Right | Wrong | Loading or undecided |
+| --- | --- | --- | --- |
+| Last screenshot while the screen key stayed the same | 687 | 9 | 9 |
+| Screenshot nearest the decision's tree | 695 | 1 | 9 |
+| Nearest, taken before the next tree read | 697 | 0 | 8 |
+
+- 4 of 713 decisions got a different picture: in each the old one
+  came after the next tree read (measurement). All 713 still have a
+  picture.
+- The wrong row of the previous rerun is now right: given the
+  screenshot of the full-screen search, 2.4 seconds before its tree,
+  the model found a new place with high confidence and the tree
+  channel agreed.
+- The gap: median about 0.46 seconds, 9 in 10 within 0.51 seconds, 6
+  of 713 over 1 second and 2 over 3 seconds, the longest 8.4 seconds
+  (measurement). The longer gaps are where the explorer moved on
+  within a second of the tree, so the only earlier picture is older.
+- The 8 Loading answers are 8 of the previous 9, with the same
+  pictures: the menu drawer or a list still sliding 0.4 to 0.5
+  seconds before the tree, or a page still loading. The ninth was
+  asked again with the same picture, because the place numbers in its
+  question changed after the search became its own place, and the
+  model answered the known place this time (measurement): an answer
+  near the line between loading and settled can change when asked
+  again.
+- The model and the tree channel differ on 8 rows, all of them the
+  Loading answers. In every row where the tree had decided, the model
+  either agreed or said loading.
+- 164 new calls, all in the run where the search became its own
+  place, as its later questions changed; about 14 minutes, with no
+  failed calls.
+- Kinds are unchanged: 39 of 53.
+
 #### Limits
 
 - The screenshots are JPEG copies at a third of the size, not live

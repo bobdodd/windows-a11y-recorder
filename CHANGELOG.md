@@ -33,8 +33,8 @@ Changes on `main` since 1.1.0, not yet released.
   the options, the shadow mode is unchanged.
 - With pictures, the shadow mode gives the model the screenshot taken
   nearest the moment the decision's tree was read, before or after
-  it, and records the gap, as the live explorer takes its picture at
-  the decision.
+  it but before the next tree read, and records the gap, as the live
+  explorer takes its picture at the decision.
 - This is the third part of step 3 of the screens, states and
   overlays plan, which now holds the model channel that was its
   fourth part. Nothing acts on the resolver yet, and the explorer is

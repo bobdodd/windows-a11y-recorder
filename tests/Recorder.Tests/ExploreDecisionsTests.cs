@@ -128,6 +128,19 @@ public sealed class ExploreDecisionsTests
     }
 
     [Fact]
+    public void TakesTheNearestScreenshotOnlyFromThoseTakenBeforeTheNextTreeRead()
+    {
+        var second = TimeSpan.FromSeconds(1).Ticks * 100;
+        (long, string)[] shots = [(10 * second, "a.png"), (20 * second, "b.png"), (30 * second, "c.png")];
+
+        // b is nearest to 19 but taken after the next tree read at 19.5, so a is taken.
+        Assert.Equal("a.png", DecisionsReplay.NearestShot(shots, 19 * second, 19 * second + second / 2));
+        Assert.Equal("b.png", DecisionsReplay.NearestShot(shots, 19 * second, 21 * second));
+        Assert.Equal("a.png", DecisionsReplay.NearestShot(shots, 19 * second, 20 * second));
+        Assert.Null(DecisionsReplay.NearestShot(shots, 5 * second, 8 * second));
+    }
+
+    [Fact]
     public void TakesTheLastScreenshotWhileTheTreesScreenWasInFront()
     {
         var second = TimeSpan.FromSeconds(1).Ticks * 100;
