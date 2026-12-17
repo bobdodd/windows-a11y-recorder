@@ -1226,6 +1226,10 @@ public sealed partial class AndroidInteractionExploration
         return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
     }
 
+    /// <summary>Whether two nodes are one screen: the same node, or a screen and a tab state of it, or two states of one screen.</summary>
+    internal static bool SameScreen(AndroidScreenNode one, AndroidScreenNode other) =>
+        ReferenceEquals(one.StateOf ?? one, other.StateOf ?? other);
+
     /// <summary>
     /// Why a screen the host placed the phone on is not in the state it was investigated in, in words, or null: its shape
     /// rules do not match the tree, and one of the ways back applies to that same screen, each at most once in one placing:
@@ -1249,7 +1253,9 @@ public sealed partial class AndroidInteractionExploration
         {
             return "content a container moved since it was first seen";
         }
-        return here.App.Items is { } now && stopped is ({ } tested, { } layout) && ReferenceEquals(tested, at) &&
+        // A tab state shares its screen's window and content, so content that moved while a state of a screen was tested
+        // is away on that screen and each of its states alike.
+        return here.App.Items is { } now && stopped is ({ } tested, { } layout) && SameScreen(tested, at) &&
             tested.Signature.SameWindow(signature) && AndroidScrollContainers.Locate(now.Nodes, layout.Move.Target, exactBounds: false) is not null &&
             AndroidScrollMovement.Moving(layout.Start, now.Nodes) is not null ?
             "content that moved while it was tested" : null;

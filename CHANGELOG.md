@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: tab states with a covered tab row
+
+- A tab state is now found by its tab's label alone. Before, when
+  content slid over the tab row or scrolled it off, the tab's words
+  carried a "row not visible" note, so the phone was taken to be on
+  the screen in its first tab's state. Routes then looked for controls
+  that were covered, and every destination could be dropped.
+- Content that moved while a tab state was tested is now moved back
+  when the phone is placed on that state's screen or on any of its
+  states, as it already was for the screen itself.
+
 ### Exploration: tab panels are states of their screen
 
 - A tap that the placement host puts on a known screen with another tab

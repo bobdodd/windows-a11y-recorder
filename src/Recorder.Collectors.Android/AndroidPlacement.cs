@@ -55,8 +55,12 @@ public sealed record AndroidPlaceEvidence
 
     public required IReadOnlyList<AndroidStateFact> Facts { get; init; }
 
-    /// <summary>The tab rows found, each as the sorted labels of its tabs, with the label of the chosen tab.</summary>
-    public required IReadOnlyList<(string Row, string Chosen)> Tabs { get; init; }
+    /// <summary>
+    /// The tab rows found, each as the sorted labels of its tabs, with the label of the chosen tab and whether Android
+    /// reports that tab visible to the user. The label alone names the tab: a row scrolled off the screen, as by content
+    /// that slides over it, still has the same tab chosen.
+    /// </summary>
+    public required IReadOnlyList<(string Row, string Chosen, bool Shown)> Tabs { get; init; }
 
     /// <summary>
     /// Whether a part of the window is a modal panel: a node Android reports as dismissable, smaller than the window, beside
@@ -123,7 +127,7 @@ public sealed record AndroidPlaceEvidence
         }
 
         // Tab rows and the panels they show.
-        var tabs = new List<(string Row, string Chosen)>();
+        var tabs = new List<(string Row, string Chosen, bool Shown)>();
         var panels = new HashSet<int>();
         foreach (var row in nodes)
         {
@@ -131,7 +135,7 @@ public sealed record AndroidPlaceEvidence
             {
                 continue;
             }
-            tabs.Add((found.Row, found.Chosen));
+            tabs.Add(found);
             if (PanelOf(row, Above(row), Below) is { } panel)
             {
                 panels.Add(panel.Index);
@@ -139,7 +143,7 @@ public sealed record AndroidPlaceEvidence
         }
         if (tabs.Count > 0)
         {
-            facts.Add(new("tab", string.Join(" / ", tabs.Select(tab => tab.Chosen)),
+            facts.Add(new("tab", string.Join(" / ", tabs.Select(tab => tab.Chosen + (tab.Shown ? "" : " (row not visible)"))),
                 "A row of items of one class, each taking a tap or a check, with one alone checked or selected (observation from the tree)."));
         }
         var editable = nodes.Where(node => node.Editable && node.VisibleToUser).ToArray();
@@ -220,7 +224,7 @@ public sealed record AndroidPlaceEvidence
     /// marks that singles one out: checked, then selected as a collection item, then selected, as apps mark every tab
     /// selected while checking one, or mark only one selected.
     /// </summary>
-    internal static (string Row, string Chosen)? TabRow(AndroidTreeNode row, IReadOnlyList<AndroidTreeNode> items,
+    internal static (string Row, string Chosen, bool Shown)? TabRow(AndroidTreeNode row, IReadOnlyList<AndroidTreeNode> items,
         Func<int, AndroidTreeNode[]> below)
     {
         if (items.Count < 2 || items.Select(Role).Distinct().Count() != 1 ||
@@ -246,8 +250,7 @@ public sealed record AndroidPlaceEvidence
         {
             return null;
         }
-        var name = LabelOf(chosen[0], below) + (chosen[0].VisibleToUser ? "" : " (row not visible)");
-        return (string.Join(" | ", labels.Order(StringComparer.Ordinal)), name);
+        return (string.Join(" | ", labels.Order(StringComparer.Ordinal)), LabelOf(chosen[0], below), chosen[0].VisibleToUser);
     }
 
     /// <summary>

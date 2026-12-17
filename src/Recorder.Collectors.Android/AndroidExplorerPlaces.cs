@@ -218,7 +218,10 @@ internal sealed class AndroidExplorerPlaces
         places[node] = place;
     }
 
-    /// <summary>The tabs selected, in words, or null when the tree shows no tab row.</summary>
+    /// <summary>
+    /// The tabs selected, in words, or null when the tree shows no tab row. Each is the chosen tab's label alone: a row
+    /// that content slid over or scrolled off the screen still has that tab chosen, so the phone is still in that state.
+    /// </summary>
     private static string? Tabs(AndroidPlaceEvidence evidence) =>
         evidence.Tabs.Count == 0 ? null : string.Join("; ", evidence.Tabs.Select(tab => tab.Chosen));
 }

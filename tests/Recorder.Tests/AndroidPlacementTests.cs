@@ -18,6 +18,19 @@ public sealed partial class AndroidPlacementTests
     }
 
     [Fact]
+    public void ATabRowScrolledOffTheScreenStillNamesItsChosenTabAndSaysTheRowIsNotVisible()
+    {
+        // Content that slides over the row, or scrolls it off the top, leaves the same tab chosen: the label alone names
+        // the tab, and the fact says the row is not visible.
+        var shown = Evidence(Screen("alpha", "Alpha", tabs: ["One", "Two"], chosen: 1));
+        var hidden = Evidence(Screen("alpha", "Alpha", tabs: ["One", "Two"], chosen: 1, rowShown: false));
+        Assert.Equal("Two", shown.Fact("tab"));
+        Assert.Equal("Two (row not visible)", hidden.Fact("tab"));
+        Assert.Equal(("One | Two", "Two", true), Assert.Single(shown.Tabs));
+        Assert.Equal(("One | Two", "Two", false), Assert.Single(hidden.Tabs));
+    }
+
+    [Fact]
     public void ARowWithNoneOrSeveralChosenIsNotATabRow()
     {
         var tree = Evidence(Screen("alpha", "Alpha", tabs: ["One", "Two"], chosen: -1));
@@ -241,7 +254,7 @@ public sealed partial class AndroidPlacementTests
     /// </summary>
     private static AndroidLiveWindowSnapshot Screen(string header, string title, string[]? tabs = null, int chosen = 0,
         bool everySelected = false, string panel = "panel", string panelWords = "Panel words", string[]? items = null,
-        string? field = null, bool frameShown = true, bool behindPanel = false, string? extra = null)
+        string? field = null, bool frameShown = true, bool behindPanel = false, string? extra = null, bool rowShown = true)
     {
         var nodes = new List<AndroidTreeNode>
         {
@@ -263,7 +276,7 @@ public sealed partial class AndroidPlacementTests
                 nodes.Add(Node(next++, row, "android.widget.RadioButton", new(at * 300, 1100, at * 300 + 290, 1200)) with
                 {
                     Text = tabs[at], Clickable = true, Checkable = true, Checked = at == chosen ? "checked" : "unchecked",
-                    Selected = everySelected
+                    Selected = everySelected, VisibleToUser = rowShown
                 });
             }
             var page = next++;

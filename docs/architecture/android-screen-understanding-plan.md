@@ -7453,6 +7453,85 @@ Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
 
+### As built: a covered tab row and moved content on a tab state (2026-12-17)
+
+A real-app phone run on part 4d ended early with every destination
+dropped. The recording shows this chain.
+
+1. While a tab state was tested, TalkBack moved its focus to a view
+   not wholly on screen and asked the app to scroll it on screen. The
+   app slid its sheet up over the map and the tab row, with no scroll
+   event, and testing stopped there (observation from the trees, the
+   events and TalkBack's log). The same stop on the screen itself,
+   earlier in the run, was put back by the drag back and the run went
+   on (observation from the markers). Old behaviour.
+2. The placement host placed the phone on the right place, and the
+   model's state facts said the sheet was fully expanded and the tab
+   row not visible. The tab fact read "<tab> (row not visible)"
+   (observation from the markers).
+3. The explorer looked tab states up by that text, which included the
+   note, so it found no state and took the phone to be on the screen
+   in the state of the tab first seen (checked in the code). New with
+   part 4d, which made the lookup.
+4. The drag back for content moved while tested applied only when the
+   node placed on was the node tested, so with the screen placed and
+   its state tested, nothing was moved back (checked in the code).
+5. Routes then started from the screen as first seen. With the sheet
+   over the map and the tabs, no route's first control was on screen;
+   each destination was not found twice and dropped, and all were gone
+   in under a minute with no input sent (observation from the markers).
+   The gap, that a control not found on a placed screen counts against
+   the destination before the screen's state is restored, is old and
+   is left to the recovery planner.
+
+Two changes, both general rules:
+
+1. **A tab is named by its label alone.** `AndroidPlaceEvidence.Tabs`
+   holds each row's chosen label and, apart, whether Android reports
+   the chosen tab visible. The tab fact's text is unchanged, so the
+   tree channel, the model's question and the replay see the same
+   words. `AndroidExplorerPlaces` keys states, and compares the tab a
+   screen was bound with, by the label alone, so a row that content
+   slid over or scrolled off still places the phone on that tab's
+   state, and a tab tap with the row covered makes no second state for
+   the same tab.
+2. **A screen and its tab states are one screen for the drag back.**
+   `AndroidInteractionExploration.SameScreen` is true for a node and
+   itself, a screen and a state of it, or two states of one screen.
+   Content that moved while one of them was tested is away on any of
+   them, since they share a window and its content, so it is moved back
+   whichever the host places the phone on. The no-progress guards are
+   unchanged.
+
+#### Tests
+
+- New: `ATabRowScrolledOffTheScreenStillNamesItsChosenTabAndSaysTheRowIsNotVisible`
+  (placement): the fact text with and without the note, and the label
+  and visibility held apart.
+- New: `ATabStateWhoseTabRowIsCoveredIsStillPlacedOnThatStateNotOnItsScreen`
+  (exploration): a control on the second tab covers the tab row; every
+  placement with the row covered names the state, and no other node is
+  made. With the old lookup put back for a check, it failed: the
+  placement named the screen.
+- New: `AScreenAndItsTabStatesAreOneScreenForPuttingBackContentMovedWhileTested`
+  (graph): `SameScreen` for a screen, its states, and another screen
+  and its state.
+- The drag back itself is covered by the existing layout and sheet
+  tests on a screen. The rig that moves content has no tab row, so the
+  drag back on a state is covered by the rule's test, not by an
+  exploration test.
+
+#### Results
+
+- Full suite: 4000 passed, 1 skipped, 10 failed, all in
+  `BrowserEvidenceReceiverTests` and `ChromiumLauncherTests`, the same
+  ten that fail on Linux in every earlier full run (old; checked
+  against the earlier logs).
+- Replay: the three recordings' output is byte-identical to the 4d
+  replay's, scoring 697 right, 0 wrong and 8 undecided or loading, with
+  53 places, none merged or split (measurement). The tab fact's text
+  is unchanged, so the host saw the same words.
+
 ### As built: step 3 part 4d, tab panels are states (2026-12-17)
 
 Built as the design below says, with these specifics.

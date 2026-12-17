@@ -300,6 +300,49 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ATabStateWhoseTabRowIsCoveredIsStillPlacedOnThatStateNotOnItsScreen()
+    {
+        // On the second tab, a control slides content over the tab row, as a sheet that expands over a map and its tabs
+        // does: Android then reports the row's tabs not visible to the user, and the same tab is still chosen. The phone is
+        // still in that tab's state, not on the screen in the state of the tab first seen.
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var bar = Node(1, new(0, 0, 300, 60)) with { WindowId = 11, ClassName = "android.widget.LinearLayout" };
+        AndroidTreeNode Tab(int index, string id, string label, int left, bool selected, bool shown = true) =>
+            app.Button(index, id, label, new(left, 0, left + 150, 60)) with
+            {
+                Parent = 1, Selected = selected, ClassName = "android.app.ActionBar$Tab", VisibleToUser = shown
+            };
+        app.Add("summary", null, bar, Tab(2, "summary", "Summary", 0, true), Tab(3, "details", "Details", 150, false),
+            app.Button(4, "count", "Fixture count visits", new(10, 100, 290, 150)));
+        app.Add("details", null, bar, Tab(2, "summary", "Summary", 0, false), Tab(3, "details", "Details", 150, true),
+            app.Button(4, "tip", "Fixture show tip", new(10, 100, 290, 150)),
+            app.Button(5, "second", "Fixture show second tip", new(10, 160, 290, 210)));
+        app.Add("covered", null, bar, Tab(2, "summary", "Summary", 0, false, shown: false),
+            Tab(3, "details", "Details", 150, true, shown: false),
+            app.Button(4, "tip", "Fixture show tip", new(10, 100, 290, 150)),
+            app.Button(5, "second", "Fixture show second tip", new(10, 160, 290, 210)));
+        app.Opens("summary", "details", "details");
+        app.Opens("details", "summary", "summary");
+        app.Opens("details", "tip", "covered");
+        app.Opens("covered", "tip", "details");
+        app.Show("summary");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var asked = 0;
+        var report = await app.ExploreAsync(modes, () => asked++);
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe());
+        var placements = rig.Markers.Where(marker => marker.StartsWith("Recorder placement:", StringComparison.Ordinal) &&
+            marker.Contains("state tab Details (row not visible)", StringComparison.Ordinal)).ToArray();
+        Assert.True(placements.Length > 0, string.Join("\n", rig.Markers));
+        // Each placement with the row covered names the state, never the screen as first seen.
+        Assert.All(placements, marker => Assert.Contains("node Screen 1, tab \"Details\"", marker, StringComparison.Ordinal));
+        Assert.Equal(["Screen 1", "Screen 1, tab \"Details\""], graph.Screens.Select(screen => screen.Name));
+        Assert.True(asked == 0, status);
+    }
+
+    [Fact]
     public async Task ATapFromOneKnownTabToAnotherReturnsByTappingTheTabSelectedBeforeNotByBack()
     {
         // Three tabs, none below another: from the second tab, the third is a tab found before, from the first, and the

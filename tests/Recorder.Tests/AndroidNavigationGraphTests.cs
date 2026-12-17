@@ -504,6 +504,27 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void AScreenAndItsTabStatesAreOneScreenForPuttingBackContentMovedWhileTested()
+    {
+        // Content that moved while a tab state was tested is in the window and content its screen shares with each of its
+        // states, so it is away on any of them; another screen, even one reached from it, is not the same screen.
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var first = graph.State(home, Sig("first"), "First", "First");
+        var second = graph.State(home, Sig("second"), "Second", "Second");
+        var (other, _) = graph.Arrive(Sig("other"), "Other screen");
+        var third = graph.State(other, Sig("third"), "Third", "Third");
+
+        Assert.True(AndroidInteractionExploration.SameScreen(home, home));
+        Assert.True(AndroidInteractionExploration.SameScreen(first, home));
+        Assert.True(AndroidInteractionExploration.SameScreen(home, first));
+        Assert.True(AndroidInteractionExploration.SameScreen(first, second));
+        Assert.False(AndroidInteractionExploration.SameScreen(home, other));
+        Assert.False(AndroidInteractionExploration.SameScreen(first, third));
+        Assert.False(AndroidInteractionExploration.SameScreen(first, other));
+    }
+
+    [Fact]
     public void ATabStateHasItsScreensNumberIsNotCountedAndIsRoutedToByItsTabAndLeftByTheTabSelectedBefore()
     {
         var graph = new AndroidNavigationGraph(Sig("home"), "Start");
