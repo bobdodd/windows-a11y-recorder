@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Placement: one host for the replay and, next, the explorer
+
+- A placement host places the phone, asks the model, decides and
+  learns, with what it needs from the phone (the model, settling, a
+  read again, a new place's understanding) passed in. The replay uses
+  it, so the replay and the explorer will share one code path; its
+  decisions and score are unchanged. The same question as the last
+  has the last answer. When the model answers still loading or
+  unclear, the host reads again and asks again, until the model
+  repeats itself while the tree channel's verdict is unchanged; a cap
+  is a setting, with none by default. Settling is judged only when a
+  decision could keep something that depends on it.
+- A still picture is added to a reference only once the decision is
+  final.
+
 ### Placement: a tree the model overrules is not learnt as the model's place
 
 - When the model names a known or new place and the tree channel had

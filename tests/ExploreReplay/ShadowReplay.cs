@@ -9,8 +9,9 @@ using Recorder.Database.RecordingFiles;
 namespace Recorder.ExploreReplay;
 
 /// <summary>
-/// Runs the placement resolver in shadow over a recording: at each decision the explorer recorded about where the phone
-/// was (see <see cref="ExploreDecisions"/>), it places the tree in front with its own set of places, learns from it, and
+/// Runs the placement host (<see cref="AndroidPlacementHost"/>), the explorer's own code, in shadow over a recording: at
+/// each decision the explorer recorded about where the phone was (see <see cref="ExploreDecisions"/>), it places the tree
+/// in front with its own set of places, learns from it, and
 /// writes one line of JSON with the verdict, the place, the ranked scores, the margin, the state facts and the reason,
 /// then one line per place. Nothing acts on it. A tree's settling is read from the trees after it, as a live wait would
 /// see them.
@@ -71,9 +72,9 @@ public static class ShadowReplay
         var readings = new List<AndroidSettle.Reading>();
         var seen = new List<(long Time, string? Key)>();
         var decisions = new List<Point>();
-        AndroidPlaceEvidence? current = null;
         AndroidLiveTreeSnapshot? snapshot = null;
-        AndroidLiveWindowSnapshot? currentFront = null;
+        long? treeIndex = null;
+        string? currentPackage = null;
         string? appPackage = null;
         ProjectDescription? description = null;
         var id = 0;
@@ -94,10 +95,9 @@ public static class ShadowReplay
                 var partial = front is null || package is null || front.Items is null || front.Items.Truncated || front.Items.MissingChildren > 0;
                 // Times in ticks, as the settle rule takes them; log times are in nanoseconds.
                 readings.Add(new(message.LogTime / 100, AndroidSettle.ContentOf(nodes), keyboard, partial));
-                current = front is null || package is null ? AndroidPlaceEvidence.Outside(read.Index, package, front?.Window.Id) :
-                    AndroidPlaceEvidence.Of(read.Index, front, package, tree.Windows, settled: false);
+                treeIndex = read.Index;
+                currentPackage = front is null ? null : package;
                 snapshot = tree;
-                currentFront = front;
                 seen.Add((message.LogTime, front is null || package is null ? $"window {front?.Window.Id}" :
                     AndroidScreenSignature.Of(front, package, tree.Windows).Key));
                 continue;
@@ -115,8 +115,8 @@ public static class ShadowReplay
                 continue;
             }
             id++;
-            appPackage ??= current?.Package;
-            decisions.Add(new(id, message.LogTime, decision, readings.Count - 1, current, snapshot, currentFront, seen.Count - 1));
+            appPackage ??= currentPackage;
+            decisions.Add(new(id, message.LogTime, decision, readings.Count - 1, treeIndex, snapshot, seen.Count - 1));
         }
         if (description is null && descriptionFile is not null)
         {
@@ -139,58 +139,32 @@ public static class ShadowReplay
             return frame;
         }
 
-        var resolver = new AndroidPlacementResolver(appPackage ?? "", settings);
+        var senses = new Senses(model, description, readings, shots, Frame, settings);
+        var host = new AndroidPlacementHost(appPackage ?? "", settings, senses);
+        var resolver = host.Resolver;
         using var output = new StreamWriter(positional[1], false, new UTF8Encoding(false));
         var counts = new Dictionary<AndroidPlacementVerdict, int>();
-        var asked = 0;
-        var understood = 0;
         foreach (var d in decisions)
         {
-            if (d.Evidence is null || d.Reading < 0)
+            if (d.Snapshot is null || d.Reading < 0)
             {
                 output.WriteLine(JsonSerializer.Serialize(new { line = "shadow", id = d.Id, type = d.Decision.Type, claim = d.Decision.Claim, verdict = "no tree" }, options));
                 continue;
             }
-            var tree = d.Evidence with { Settled = AndroidSettle.Settled(readings, d.Reading, settings.SettleWait) };
-            var placement = resolver.Place(tree);
             // The screenshot nearest the moment the decision's tree was read, among those taken before the next tree
             // read, as the live explorer takes its picture at the decision; a marker can be written after the explorer
             // has moved on, and a picture after the next read can show what the explorer did next.
             var treeTime = d.Seen >= 0 ? seen[d.Seen].Time : (long?)null;
             var nextRead = d.Seen >= 0 && d.Seen + 1 < seen.Count ? seen[d.Seen + 1].Time : long.MaxValue;
             var shotFile = treeTime is { } readAt ? DecisionsReplay.NearestShot(shots, readAt, nextRead) : null;
-            var whole = Frame(shotFile);
-            var windows = d.Snapshot?.Windows ?? [];
-            AndroidLivePreviewFrame? picture = whole is null ? null : AndroidPictureArea.AppPart(whole, windows.Select(entry => entry.Window).ToArray());
-            AndroidPlacementModelReply? reply = null;
-            AndroidPlacementDecision? decided = null;
-            if (model is not null && picture is not null && d.Front is { } front && tree.Package == appPackage)
-            {
-                var brief = AndroidScreenBrief.Tree(front);
-                var titles = AndroidScreenBrief.Titles(front);
-                var question = resolver.Question(tree, placement, picture, brief, AndroidPlacementQuestion.WindowsText(windows), titles);
-                var request = AndroidPlacementVision.Request(description, Png(picture), brief, AndroidScreenBrief.FlagKey, question.Windows, titles,
-                    [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
-                        candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Png(candidate.Picture), candidate.PictureFacts))],
-                    AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences, Limits);
-                var (hash, content) = model.Get(request, $"where is the phone, decision {d.Id}");
-                asked++;
-                var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers);
-                reply = new(problem, "stored") { Answer = answer, Content = content, Question = hash };
-                decided = resolver.Decide(placement, reply);
-            }
-            decided ??= resolver.Decide(placement, null);
+            var observation = AndroidPlacementObservation.Of(d.TreeIndex, d.Snapshot, Frame(shotFile), d.Time / 100);
+            senses.Now = d;
+            // The recording holds no tree read again after a wait the explorer did not make, so a decision still loading or
+            // unclear stays open, and the place learnt from is the tree channel's own choice, with no reference.
+            var outcome = host.PlaceAsync(observation, arrive: true, $"decision {d.Id} ({d.Decision.Type})", CancellationToken.None).GetAwaiter().GetResult();
+            var (placement, decided, place, reply) = (outcome.Tree, outcome.Decision, outcome.Place!, outcome.Reply);
+            var tree = observation.Evidence;
             var verdict = decided.Verdict;
-            var still = picture is null ? (bool?)null : PictureStill(shots, d.Time, windows, Frame, settings);
-            var before = resolver.Places.Count;
-            // Undecided and loading, live, wait and ask again; in shadow the place learnt from is the tree channel's own
-            // choice, and it adds no reference.
-            var (place, kept) = resolver.Learn(placement, decided, tree, d.Time / 100, $"decision {d.Id} ({d.Decision.Type})", picture, still);
-            if (model is not null && whole is not null && d.Front is { } shown && resolver.Places.Count > before && place.Kind != AndroidPlaceKind.OtherApp)
-            {
-                Understand(model, description, resolver, place, shown, whole);
-                understood++;
-            }
             counts[verdict] = counts.GetValueOrDefault(verdict) + 1;
             output.WriteLine(JsonSerializer.Serialize(new
             {
@@ -221,10 +195,11 @@ public static class ShadowReplay
                 margin = Math.Round(placement.Margin, 3),
                 ranked = placement.Ranked.Take(3).Select(entry => new { place = entry.Place.Label, score = Math.Round(entry.Score, 3), states = entry.States }),
                 facts = tree.FactLine,
-                settled = tree.Settled,
-                pictureStill = still,
-                kept,
-                reason = decided.Reason
+                settled = outcome.Settled,
+                pictureStill = outcome.Still,
+                kept = outcome.Kept,
+                reason = decided.Reason,
+                marker = outcome.Line
             }, options));
             output.Flush();
         }
@@ -242,12 +217,56 @@ public static class ShadowReplay
         }
         Console.WriteLine($"DECISIONS={decisions.Count} PLACES={resolver.Places.Count} " +
             string.Join(" ", counts.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key}={pair.Value}")) +
-            (model is null ? "" : $" ASKED={asked} UNDERSTOOD={understood} REUSED={model.Reused} WAITED={model.Waited}"));
+            (model is null ? "" : $" ASKED={host.Asked} SAME={host.Reused} UNDERSTOOD={senses.Understood} REUSED={model.Reused} WAITED={model.Waited}"));
         return 0;
     }
 
-    private sealed record Point(int Id, long Time, ExploreDecision Decision, int Reading, AndroidPlaceEvidence? Evidence,
-        AndroidLiveTreeSnapshot? Snapshot, AndroidLiveWindowSnapshot? Front, int Seen);
+    private sealed record Point(int Id, long Time, ExploreDecision Decision, int Reading, long? TreeIndex, AndroidLiveTreeSnapshot? Snapshot, int Seen);
+
+    /// <summary>
+    /// What the host needs, read from the recording and stored answers: the model's answer by the question's hash, whether
+    /// the decision's tree settled from the trees after it, whether the screenshots after it stayed still, no tree read
+    /// again, and step 2's understanding of each new place.
+    /// </summary>
+    private sealed class Senses(StoredAnswers? model, ProjectDescription? description, IReadOnlyList<AndroidSettle.Reading> readings,
+        IReadOnlyList<(long Time, string Path)> shots, Func<string?, AndroidLivePreviewFrame?> frame, AndroidPlacementSettings settings) : IAndroidPlacementSenses
+    {
+        public Point? Now { get; set; }
+        public int Understood { get; private set; }
+
+        public Task<AndroidPlacementModelReply?> AskAsync(AndroidPlacementQuestion question, AndroidPlacementObservation seen, CancellationToken token)
+        {
+            if (model is null)
+            {
+                return Task.FromResult<AndroidPlacementModelReply?>(null);
+            }
+            var request = AndroidPlacementVision.Request(description, Png(question.Picture), question.Tree, AndroidScreenBrief.FlagKey, question.Windows,
+                question.Titles,
+                [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
+                    candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Png(candidate.Picture), candidate.PictureFacts))],
+                AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences, Limits);
+            var (hash, content) = model.Get(request, $"where is the phone, decision {Now!.Id}");
+            var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers);
+            return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "stored") { Answer = answer, Content = content, Question = hash });
+        }
+
+        public Task<(bool Settled, bool? Still)> SettleAsync(AndroidPlacementObservation seen, CancellationToken token) =>
+            Task.FromResult((AndroidSettle.Settled(readings, Now!.Reading, settings.SettleWait),
+                seen.Picture is null ? (bool?)null : PictureStill(shots, Now.Time, seen.Windows, frame, settings)));
+
+        public Task<AndroidPlacementObservation?> AgainAsync(AndroidPlacementObservation seen, CancellationToken token) =>
+            Task.FromResult<AndroidPlacementObservation?>(null);
+
+        public Task UnderstandAsync(AndroidPlace place, AndroidPlacementObservation seen, IReadOnlyList<AndroidPlace> places, CancellationToken token)
+        {
+            if (model is not null && seen.Whole is { } whole && seen.Front is { } shown)
+            {
+                Understand(model, description, places, place, shown, whole);
+                Understood++;
+            }
+            return Task.CompletedTask;
+        }
+    }
 
     private static readonly AndroidPlacementVision.Limits Limits = new(AndroidPlacementModelAnswer.OverlayLimit,
         AndroidPlacementModelAnswer.OverlayWordsLimit, AndroidPlacementModelAnswer.StateLimit, AndroidPlacementModelAnswer.FactLimit,
@@ -264,10 +283,10 @@ public static class ShadowReplay
     /// Step 2's question for a new place, asked as the live explorer asks it with the whole screenshot, except that how
     /// it was reached is not in the replay and a name another place has is not asked again.
     /// </summary>
-    private static void Understand(StoredAnswers model, ProjectDescription? description, AndroidPlacementResolver resolver, AndroidPlace place,
+    private static void Understand(StoredAnswers model, ProjectDescription? description, IReadOnlyList<AndroidPlace> places, AndroidPlace place,
         AndroidLiveWindowSnapshot shown, AndroidLivePreviewFrame whole)
     {
-        var names = resolver.Places.Where(other => other != place && other.Name is not null).Select(other => other.Name!).ToArray();
+        var names = places.Where(other => other != place && other.Name is not null).Select(other => other.Name!).ToArray();
         var request = AndroidScreenUnderstandingVision.Request(description, place.Label, AndroidScreenBrief.Tree(shown), AndroidScreenBrief.FlagKey,
             AndroidScreenBrief.Titles(shown), "How it was reached was not recorded.", names, [Png(whole)], AndroidScreenUnderstanding.Kinds,
             UnderstandingLimits);

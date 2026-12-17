@@ -564,6 +564,12 @@ public sealed record AndroidPlacementSettings
     public double PictureShare { get; init; } = 0.002;
     public int PictureTolerance { get; init; } = 24;
     public int ModelPictures { get; init; } = 4;
+
+    /// <summary>
+    /// The most times the host asks the model about one decision when it answers still loading or unclear, or null for no
+    /// cap: asking again then stops only when it makes no progress.
+    /// </summary>
+    public int? AskAgainCap { get; init; }
 }
 
 /// <summary>How the resolver placed a tree.</summary>
@@ -782,9 +788,9 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
         {
             place.Add(new(tree, reason, time) { Picture = still });
         }
-        else if (still is not null && place.References.FirstOrDefault(held => held.Settled && held.Picture is null && held.Evidence.FactLine == tree.FactLine) is { } bare)
+        else if (decided && still is not null && place.References.FirstOrDefault(held => held.Settled && held.Picture is null && held.Evidence.FactLine == tree.FactLine) is { } bare)
         {
-            // A reference read without a still picture takes the first still one of the same state.
+            // A reference read without a still picture takes the first still one of the same state, once the decision is final.
             place.Replace(bare, bare with { Picture = still });
         }
         if (place.Kind == AndroidPlaceKind.Screen)
@@ -855,7 +861,61 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
         }
         return (place, place.References.Count > known ? "a reference, for a state of the place not held before." :
             place.References.Count(reference => reference.Picture is not null) > held ? "a still picture for a reference that had none." :
-            !evidence.Settled ? "no reference: the tree was not settled." : "no reference: the place already holds this state.");
+            Holds(place, evidence) ? "no reference: the place already holds this state." : "no reference: the tree was not settled.");
+    }
+
+    /// <summary>Whether a place holds a settled reference in the tree's state.</summary>
+    private static bool Holds(AndroidPlace place, AndroidPlaceEvidence tree) =>
+        place.References.Any(held => held.Settled && held.Evidence.FactLine == tree.FactLine);
+
+    /// <summary>
+    /// Whether learning from a decision could keep anything that depends on the tree having settled and the picture having
+    /// stayed still: a new place, which holds the tree as its first reference; a state the chosen place does not hold
+    /// settled; or, with a picture, a still picture for a settled reference in the tree's state that has none. Another app,
+    /// a known place the decision overrules the tree channel for, and an undecided decision for a known place keep nothing
+    /// that does. A live caller waits the settle wait only when this is true.
+    /// </summary>
+    public bool Keeps(AndroidPlacement tree, AndroidPlacementDecision decision, AndroidPlaceEvidence evidence, bool picture)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        ArgumentNullException.ThrowIfNull(decision);
+        ArgumentNullException.ThrowIfNull(evidence);
+        if (evidence.Package != appPackage)
+        {
+            return false;
+        }
+        var decided = decision.Verdict is AndroidPlacementVerdict.Known or AndroidPlacementVerdict.New;
+        var chosen = decision.Verdict switch
+        {
+            AndroidPlacementVerdict.Known or AndroidPlacementVerdict.OtherApp => decision.Place,
+            AndroidPlacementVerdict.New => null,
+            _ => TreeOnlyChoice(tree)
+        };
+        if (chosen is null)
+        {
+            return true;
+        }
+        if (!decided || Overrules(tree, decision) || chosen.Kind == AndroidPlaceKind.OtherApp)
+        {
+            return false;
+        }
+        return chosen.References.All(held => !held.Settled) || !Holds(chosen, evidence) ||
+            picture && chosen.References.Any(held => held.Settled && held.Picture is null && held.Evidence.FactLine == evidence.FactLine);
+    }
+
+    /// <summary>
+    /// The decision when asking again made no progress: the model answered still loading or unclear, and the tree and
+    /// picture read again after the settle wait were unchanged, so the same question would have the same answer. The tree
+    /// channel's own verdict decides, with the model's last answer in the reason.
+    /// </summary>
+    public static AndroidPlacementDecision NoProgress(AndroidPlacement tree, AndroidPlacementDecision last)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        ArgumentNullException.ThrowIfNull(last);
+        var said = last.Verdict == AndroidPlacementVerdict.Loading ? "still loading" : "unclear";
+        return new(tree.Verdict, tree.Place, null, null, "tree", "no progress",
+            $"the model answered {said} and the tree and picture read again after the settle wait were unchanged (observation), " +
+            $"so the tree channel decides: {tree.Reason}");
     }
 
     private (AndroidPlaceKind, int?, string) KindOf(AndroidPlaceEvidence tree)

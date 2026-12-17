@@ -7453,6 +7453,55 @@ Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
 
+### As built: step 3 part 4b, the placement host (2026-12-16)
+
+`AndroidPlacementHost.cs` holds the host. Nothing in the explorer calls
+it yet; part 4c switches the callers.
+
+- `AndroidPlacementObservation` is what is read at one decision: the
+  tree channel's evidence, read as not settled, the tree's content as
+  the settle rule compares it, the app window in front, Android's
+  windows, the whole picture, the app's part of it and the time.
+  `Of` reads it from a tree snapshot as TalkBack's scope finds the app
+  window.
+- `IAndroidPlacementSenses` is what the host needs from outside: the
+  model's answer, whether the tree settled and the picture stayed
+  still, the tree and picture read again after the settle wait, and
+  step 2's understanding of a new place. The live explorer will wait
+  and read; the replay reads them from the recording and stored
+  answers. With no model wired, the tree channel decides.
+- `PlaceAsync(observation, arrive, reason)` places, asks, decides and
+  learns. A check (not an arrival) learns only from a known place and
+  makes no new one. `AndroidPlacementOutcome.On(place)` answers "is the
+  phone on this place, in any state", and `Line` is the placement in
+  words for one marker.
+- The same question as the last one (the same tree brief, windows,
+  titles, picture and places, by a hash) has the last answer.
+- Still loading or unclear: read again and ask again, until no
+  progress as design 4 now says, or the cap when one is set. Then
+  `AndroidPlacementResolver.NoProgress` lets the tree channel decide.
+- Settling and stillness are judged only when
+  `AndroidPlacementResolver.Keeps` says the decision could keep
+  something that depends on them: a new place, a state its place does
+  not hold settled, or a still picture for a settled reference with
+  none.
+- The learn step now adds a still picture to a reference only once the
+  decision is final, as it already did for references. This had not
+  happened in the replays.
+- What was kept now says "the place already holds this state" before
+  "the tree was not settled" when both are true, as the first is why
+  nothing was kept.
+
+The replay calls the host. Over the three recordings every decision,
+place, reference and question hash is the same as before, and the score
+is the same: 697 right, 0 wrong, 8 loading (measurement). No new model
+calls were needed; 234 decisions asked the same question as the one
+before. Only the words of what was kept changed, on 9 decisions, for
+the reason above. The recording holds no tree read again after a wait
+the explorer did not make, so in the replay a decision still loading
+stays open as before. Asking again is proven by tests with a scripted
+phone and model, including a spinner the host stops asking about.
+
 ### As built: step 3 part 4a, a tree the model overrules is not learnt (2026-12-16)
 
 `AndroidPlacementResolver.Learn` is the one learn step for the replay
@@ -7525,12 +7574,15 @@ lost it still asks the tester.
    decision stands, as the same question has the same answer. This is
    not a limit on asking: it is the same evidence.
 4. **Loading and unclear.** The host waits the settle wait, reads the
-   tree and picture again and asks again. It goes on while the tree or
-   the app's part of the picture changes between asks. When two asks in
-   a row see the same tree and picture and the answer is still loading
-   or unclear, there is no progress, and the tree channel's own verdict
-   decides, with that reason recorded. Any cap is a setting, with none
-   by default.
+   tree and picture again and asks again. Asking again makes no
+   progress when the model repeats an answer while the tree channel's
+   verdict and place are the same as at an earlier ask for the same
+   decision. Then the tree channel's own verdict decides, with that
+   reason recorded. A changed picture alone is not progress, as a
+   spinner changes it for ever. As the answers, verdicts and places are
+   few, asking again always ends. Any cap is a setting
+   (`AskAgainCap`), with none by default. (Revised in part 4b from "while
+   the tree or picture changes", which a spinner would never end.)
 5. **Settled and still, live.** A tree becomes a reference only when it
    settled and the picture stayed still. When a decision would add a
    reference (a new place, or a state its place does not hold), the
@@ -7594,7 +7646,7 @@ replay report.
    learn step. Built.
 2. The placement host, and the replay calling the host instead of the
    resolver, so the replay and the explorer share one code path. Proof:
-   the replay scores as before.
+   the replay scores as before. Built.
 3. The explorer's call sites switched to the host (design 9), the model
    wired in the app, markers, and the tests changed or added.
 4. Tab panels as states, with state visits and the report showing
