@@ -3,7 +3,7 @@ using Recorder.Contracts;
 
 namespace Recorder.Tests;
 
-public sealed class AndroidPlacementTests
+public sealed partial class AndroidPlacementTests
 {
     private const string PackageName = "org.example.synthetic";
     private static readonly AndroidNodeBounds Display = new(0, 0, 1080, 2400);
@@ -200,7 +200,7 @@ public sealed class AndroidPlacementTests
         var placement = resolver.Place(Evidence(Screen("alpha", "Alpha points")));
         Assert.Equal(AndroidPlacementVerdict.Undecided, placement.Verdict);
         Assert.Null(placement.Place);
-        Assert.Contains("picture and model", placement.Reason);
+        Assert.Contains("cannot decide alone", placement.Reason);
         Assert.NotNull(resolver.TreeOnlyChoice(placement));
     }
 

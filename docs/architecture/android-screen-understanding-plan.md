@@ -7352,17 +7352,44 @@ from it, whatever state it was read in.
      state, a changed selected tab the tab state, a moved container
      the sheet or scroll state. An exact key is a full tree score, not
      a shortcut past the other channels.
-   - Picture channel. The screenshot is cropped of Android's status
-     and navigation bars, by the bounds of their windows in Android's
-     window list, not fixed sizes. State areas are masked, and the
-     result is compared with each reference picture.
-   - Model channel. Asked whenever the tree and the picture do not
-     give one candidate with a clear margin. It gets the candidates'
-     understandings and reference pictures, the current picture and
-     the tree brief, and answers from a fixed list: one of the
-     candidates, a new place, still loading, or another app. The first
-     valid answer is kept, and each answer is recorded in full with
-     its request hash so a replay repeats it.
+   - Picture: the app's part only. The screenshot is cropped of
+     Android's status and navigation bars, by the bounds of their
+     windows in Android's window list, not fixed sizes. Its pixels are
+     used for one thing, stillness: a tree becomes a reference only when
+     the app's part of the picture also stayed the same for the settle
+     wait. Pixels do not decide which place it is. (Changed 2026-12-16
+     at the owner's direction, after a pixel comparison prototype:
+     strict enough to make no wrong choice, it doubted 172 right tree
+     answers; looser, it chose wrongly where the true place was new.
+     Its causes were frames caught mid-transition, transparent
+     containers, sheet positions, small scrolls and TalkBack's focus
+     ring, which a description of the place is not upset by.)
+   - Model channel: asked at every decision, matching by the places'
+     descriptions. Its question gives the project description, every
+     known place numbered as the resolver numbers it, each with how the
+     recorder holds it (a screen, or an overlay over a screen), its
+     name and its step 2 description, and for the places the tree
+     channel ranks highest (a setting, 4) a reference picture of the
+     app's part, in the tree's own state where one was kept; then the
+     app's part of the picture now, Android's window list, the place's
+     titles and the tree brief. The tree channel's scores are not
+     given, so the model's answer is its own. It answers from a fixed
+     list: a known place, with the screen beneath when it is an
+     overlay; a new screen, overlay or full-screen overlay, with the
+     screen beneath; another app; still loading; or unclear, with the
+     overlays it sees open, the state facts it reads, how the screen
+     differs from the place's reference and why that is state, the
+     runner-up, its confidence and its evidence. The first valid answer
+     is kept, nothing in it is repaired, and each answer is recorded in
+     full with the request's hash and a hash of the question that does
+     not depend on the model's provider, so a replay repeats it.
+   - The decision. The model's usable answer decides. Android's
+     evidence of another app's package in front decides over it, and an
+     answer of another app while the app's own package is in front is
+     left undecided, as the channels disagree. With no usable answer,
+     the tree channel's verdict stands, and the reason says the model
+     gave none and why. Every decision records whether the tree
+     channel agreed, differed or could not decide.
    - Each placement writes one marker: the winner, its state facts and
      overlays, each channel's top scores, the model's answer if asked,
      and the reason. A disagreement between channels is recorded, and
@@ -7370,8 +7397,8 @@ from it, whatever state it was read in.
      whose content is missing from the accessibility tree.
 4. **New places.** A new place is made only when no screen or overlay
    explains the evidence in any reference, with or without its known
-   overlays. The step 2 understanding's kind decides screen or
-   overlay, with the tree's evidence, such as the screen beneath still
+   overlays. The model's answer at the decision decides screen or
+   overlay, and the step 2 understanding then describes and names it, with the tree's evidence, such as the screen beneath still
    in the tree. A full-screen overlay later seen to lead somewhere
    other than its screen becomes a screen, with the change and its
    evidence recorded and its name kept unless the model renames it
@@ -7410,17 +7437,153 @@ replay report.
 2. Place model, references and the settle rule, with the tree channel.
    The resolver runs in shadow: recorded and replayed, nothing acts on
    it.
-3. Picture channel with cropping and masks.
-4. Model channel with stored answers.
-5. Switch every caller to the resolver: states replace new screens,
+3. Model channel asked at every decision, matching by the places'
+   descriptions, with stored answers for the replay, and the picture's
+   app part for stillness. (Rewritten 2026-12-16 at the owner's
+   direction: the picture channel with cropping and masks became
+   stillness only, and the model channel, part 4 before, joined this
+   part.)
+4. Switch every caller to the resolver: states replace new screens,
    overlays include the keyboard and full-screen overlays, and the
    report shows states under their screen.
-6. As built, CHANGELOG and wiki. Phone runs resume after step 4's
-   proof, unless the owner chooses a run after step 3.
+5. As built, CHANGELOG and wiki. Phone runs resume after part 3's
+   proof, unless the owner chooses otherwise.
 
 Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
+
+### As built: step 3 part 3, the model at every decision, matching by descriptions (2026-12-16)
+
+No recorder change: nothing in the explorer calls the resolver yet.
+`AndroidPlacementModel.cs` holds the question, the answer and the
+picture's app part, `AndroidPlacementVision.cs` builds the model
+request, and the replay's shadow mode asks the model at every
+decision.
+
+- **The question.** The project description; every known place with
+  its number, how the recorder holds it (a screen, or an overlay over
+  a place), its model-given name and its step 2 description, without
+  boxes or picture numbers; reference pictures of the places the tree
+  channel ranks highest (a setting, 4), each with the state the
+  recorder read in it; the app's part of the picture now; Android's
+  windows, front first; and the app window's tree. The rules are the
+  owner's: an overlay that opens over content is never a screen, a
+  full-screen view that can only go back is a full-screen overlay, a
+  place keeps its identity in every state, and a different state is
+  never a new place. Template `live-placement`, version 1.
+- **The answer.** Known with the place's number and the screen
+  beneath, new with its kind (screen, overlay or full-screen overlay)
+  and the screen beneath, another app, loading, or unclear, with the
+  overlays open, the state as named facts, how the screen differs
+  from the reference and why that is state, the runner-up, a
+  confidence and the cues. Each text has a limit. An answer that does
+  not parse or breaks a limit is unusable; nothing is repaired. A
+  known answer that names no known place counts as unclear.
+- **The decision.** The model's usable answer decides. Android's
+  evidence of another app's package in front decides over any answer;
+  an answer of another app while the app's own package is in front is
+  left undecided, as the channels disagree. With no usable answer the
+  tree channel's own verdict stands, with the model's problem as the
+  reason. Each decision records which channel decided and whether the
+  tree channel agreed, differed or was undecided. A new place takes
+  the kind the model gave it.
+- **The picture.** The app's part of the screen, cut free of Android's
+  status and navigation bars by the bounds of their windows. Its
+  pixels never choose a place. It is still when no picture taken
+  within the settle wait after it differs in more than a share of its
+  pixels (a setting, 0.2 percent) by more than a tolerance (a setting,
+  24 in any colour). A reference keeps its picture only when the tree
+  settled and the picture was still. A pixel prototype that chose
+  places by masked comparison was set aside: at a strict accept (0.7)
+  it was never wrong but sent 204 of about 700 decisions to the model,
+  172 of them doubts on right tree answers, and at a looser accept
+  (0.5) it made 2 wrong choices, both where the true place was new
+  (measurement). Mid-transition frames, transparent containers, sheet
+  positions, scrolls of a few pixels and TalkBack's focus ring caused
+  them.
+- **Stored answers.** The replay stores each answer under a hash of
+  its question that does not depend on the model's provider, writes
+  out each question it has no answer for with its pictures, and waits
+  for the answer. Each new place is also understood and named by step
+  2's question. A later replay reuses the stored answers and repeats
+  its results.
+
+#### Proof by replay
+
+Measurement, on the 3 runs with screenshots, against the frozen
+labels (made without an owner check, partly from the tree). The model
+was called directly, one fresh call per question, with no agent in
+between.
+
+| Channel | Right | Wrong | Loading or undecided |
+| --- | --- | --- | --- |
+| Tree only (part 2) | 673 | 0 | 32 |
+| Model at every decision (part 3) | 687 | 9 | 9 |
+
+- 508 model calls (458 placement, 50 understanding), all of them
+  finished normally and all usable, at 4 to 8 seconds each, about 39
+  minutes of model time over 3 runs. Identical questions within a run
+  were asked once: 704 placements took 458 calls.
+- A second replay from the stored answers wrote the same output, byte
+  for byte, with no model call.
+- The tree channel was undecided on 117 rows that the model placed
+  right, and differed on 11 rows.
+- The 9 wrong rows are one fault, in every run. The replay paired a
+  decision with the last screenshot taken while the tree's screen key
+  stayed the same. An opening drawer did not change the key until the
+  tree was read again, so the picture was taken 16 seconds after the
+  decision, with the drawer half open (measurement). The model saw a
+  half-open drawer over a tree without one and placed the phone on
+  the drawer (inference). The replay's pictures came more than 3
+  seconds after their decision on 226 of 713 rows, up to 2 minutes;
+  most were still right because the screen had not changed. This is
+  old pairing code with a new effect: the decisions mode was not built
+  to feed the model. Live, the picture is taken at the decision.
+- At 6 of the 9 Loading answers, the model saw the same mismatch from
+  a late picture and answered loading, with medium confidence
+  (inference from its stated cues). The other 3 were a page still
+  loading and a screen sliding away.
+- One wrong answer spread. Its decision was learnt as a reference of
+  the drawer, so the tree channel tied the main screen and the drawer
+  on 33 to 37 later rows per run. The model placed all of them right,
+  but the tree channel lost its independent check for the rest of the
+  run.
+- Kinds: 39 of 53 places right, against 41 in part 2. A sign-in prompt
+  that came out as a screen in part 2 is now a full-screen overlay. 9
+  full-screen overlays are still screens, 3 per run: pages reached
+  from a menu with no close control of their own, which the model
+  called screens, saying they might be full-screen views. 5 places
+  labelled screens are now overlays: a search with only a Back
+  control, which the owner's rule calls a full-screen overlay, and a
+  details view in an inset sheet over its list. Those labels may be
+  wrong (inference, not checked).
+
+#### Limits
+
+- The screenshots are JPEG copies at a third of the size, not live
+  pictures, and only 3 runs have them.
+- Stillness is weak in the replay, which keeps screenshots, not the
+  phone's frame stream.
+- The replay does not record how a place was reached, which the "can
+  only go back" rule needs, and a repeated name is not asked again.
+- In the replay only, another app in front is not asked about, since
+  Android's package decides.
+- The live wiring is part 4.
+
+#### Tests
+
+`AndroidPlacementTests` (model part), on synthetic trees and answers:
+parsing without repair, a limit broken, the decision rule for each
+answer, Android's other-app evidence over the model, the tree deciding
+with no usable answer, the kind of a new place from the model, the
+question's reference chosen in the tree's own state first, every place
+in words and only the best ranked in pictures, the project's protected
+password never in the request, the picture's app part cut by the
+system windows, stillness, a reference's picture only when still, an
+understanding's description without its boxes, the windows front
+first, and the question's hash staying the same for the same question
+and changing with any picture.
 
 ### As built: step 3 part 2, the place model, the settle rule and the tree channel, in shadow (2026-12-16)
 

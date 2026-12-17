@@ -8,6 +8,34 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Replay: the model places the phone at every decision, by the places' descriptions
+
+- The placement resolver now asks the model where the phone is at
+  every decision in the app. The question gives the project
+  description, every known screen and overlay with its name and its
+  step 2 description, reference pictures of the places the tree ranks
+  highest, and the app's part of the screen now, cut free of Android's
+  status and navigation bars by the bounds of their windows. The
+  model answers with a known place, a new screen, overlay or
+  full-screen overlay, another app, still loading or unclear, and its
+  usable answer decides. Android's evidence of another app in front
+  decides over it, and with no usable answer the tree decides, with
+  the reason recorded. Nothing in an answer is repaired.
+- The picture's pixels no longer choose a place. They only say
+  whether the screen stayed still, so that a tree read while the
+  screen moved does not become a reference.
+- The replay tool's shadow mode takes `--shots PNG_FOLDER --model
+  ANSWER_FOLDER [--description JSON_FILE]`. It stores each answer
+  under a hash of its question that does not depend on the model's
+  provider, writes out each question it has no answer for, and waits
+  for the answer, so a later replay repeats the same answers. Each new
+  place is also understood and named, as step 2 does live. Without
+  the options, the shadow mode is unchanged.
+- This is the third part of step 3 of the screens, states and
+  overlays plan, which now holds the model channel that was its
+  fourth part. Nothing acts on the resolver yet, and the explorer is
+  unchanged.
+
 ### Replay: placement by the tree channel, in shadow
 
 - A new placement resolver (`AndroidPlacement.cs`) decides where the

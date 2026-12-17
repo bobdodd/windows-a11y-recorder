@@ -1,0 +1,319 @@
+using System.Text;
+using System.Text.Json;
+using Recorder.Contracts;
+
+namespace Recorder.Collectors.Android;
+
+/// <summary>
+/// The model channel's answer to "where is the phone" (step 3 part 3 of docs/architecture/android-screen-understanding-plan.md):
+/// a known place, a new place, another app, a screen still loading, or unclear; for an overlay, the screen beneath; the
+/// overlays it sees open; the state it reads; how the screen differs from the place's reference; the runner-up; its
+/// confidence; and its evidence. All of it is model inference. Place numbers are the resolver's.
+/// </summary>
+public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int? Over, string? NewKind, IReadOnlyList<string> Overlays,
+    IReadOnlyList<AndroidPlacementModelAnswer.StateFact> States, string Differs, int? RunnerUp, string Confidence, string Evidence)
+{
+    /// <summary>A fact about the place's state, as the model read it.</summary>
+    public sealed record StateFact(string Fact, string Value);
+
+    /// <summary>The answers the model chooses from.</summary>
+    public static readonly IReadOnlyList<string> Answers = ["known", "new", "other_app", "loading", "unclear"];
+
+    /// <summary>What a new place is, or none when the answer is not new.</summary>
+    public static readonly IReadOnlyList<string> NewKinds = ["screen", "overlay", "full_screen_overlay", "none"];
+
+    public static readonly IReadOnlyList<string> Confidences = ["high", "medium", "low"];
+
+    /// <summary>The limits an answer is held to, which the model is told. An answer past any of them is not used.</summary>
+    public const int OverlayLimit = 10;
+    public const int OverlayWordsLimit = 120;
+    public const int StateLimit = 20;
+    public const int FactLimit = 80;
+    public const int ValueLimit = 120;
+    public const int DiffersLimit = 400;
+    public const int EvidenceLimit = 600;
+
+    /// <summary>
+    /// Reads the model's JSON answer, held to the schema the model is given, for a question about the places numbered in
+    /// <paramref name="places"/>. An answer of any other form, past a limit, or naming a place the question did not give, is
+    /// not used: the problem names what was wrong, and nothing in it is repaired.
+    /// </summary>
+    public static (AndroidPlacementModelAnswer? Answer, string? Problem) Parse(string content, IReadOnlySet<int> places)
+    {
+        ArgumentNullException.ThrowIfNull(places);
+        JsonElement root;
+        try
+        {
+            using var json = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 5 });
+            root = json.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return (null, "its answer was not JSON");
+        }
+        string[] fields = ["answer", "place", "over", "new_kind", "overlays_open", "state", "differs", "runner_up", "confidence", "evidence"];
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != fields.Length ||
+            fields.Any(field => !root.TryGetProperty(field, out _)))
+        {
+            return (null, $"its answer did not have exactly the fields {string.Join(", ", fields)}");
+        }
+        if (Choice(root.GetProperty("answer"), Answers) is not { } answer)
+        {
+            return (null, "its answer was not one of " + string.Join(", ", Answers));
+        }
+        if (Number(root.GetProperty("place"), places) is not { } place)
+        {
+            return (null, "its place was not 0 or the number of a place it was given");
+        }
+        if ((answer == "known") != (place != 0))
+        {
+            return (null, "its place was not a place number for a known place, or not 0 for any other answer");
+        }
+        if (Number(root.GetProperty("over"), places) is not { } over)
+        {
+            return (null, "the screen beneath was not 0 or the number of a place it was given");
+        }
+        if (Choice(root.GetProperty("new_kind"), NewKinds) is not { } newKind || (answer == "new") == (newKind == "none"))
+        {
+            return (null, "its new_kind was not screen, overlay or full_screen_overlay for a new place, or none for any other answer");
+        }
+        if (root.GetProperty("overlays_open") is not { ValueKind: JsonValueKind.Array } overlayList || overlayList.GetArrayLength() > OverlayLimit ||
+            overlayList.EnumerateArray().Any(entry => Words(entry, OverlayWordsLimit, empty: false) is null))
+        {
+            return (null, $"the overlays open were not a list of at most {OverlayLimit} entries of up to {OverlayWordsLimit} characters");
+        }
+        var overlays = overlayList.EnumerateArray().Select(entry => Words(entry, OverlayWordsLimit, empty: false)!).ToArray();
+        var states = new List<StateFact>();
+        if (root.GetProperty("state") is not { ValueKind: JsonValueKind.Array } stateList || stateList.GetArrayLength() > StateLimit ||
+            !stateList.EnumerateArray().All(entry =>
+            {
+                if (entry.ValueKind != JsonValueKind.Object || entry.EnumerateObject().Count() != 2 ||
+                    !entry.TryGetProperty("fact", out var factValue) || !entry.TryGetProperty("value", out var valueValue) ||
+                    Words(factValue, FactLimit, empty: false) is not { } fact || Words(valueValue, ValueLimit, empty: true) is not { } value)
+                {
+                    return false;
+                }
+                states.Add(new(fact, value));
+                return true;
+            }))
+        {
+            return (null, $"its state was not a list of at most {StateLimit} facts, each with a fact of up to {FactLimit} characters and a value of up to {ValueLimit}");
+        }
+        if (Words(root.GetProperty("differs"), DiffersLimit, empty: true) is not { } differs)
+        {
+            return (null, $"how it differs was not on one line, or longer than {DiffersLimit} characters");
+        }
+        if (Number(root.GetProperty("runner_up"), places) is not { } runnerUp)
+        {
+            return (null, "its runner-up was not 0 or the number of a place it was given");
+        }
+        if (Choice(root.GetProperty("confidence"), Confidences) is not { } confidence)
+        {
+            return (null, "its confidence was not one of " + string.Join(", ", Confidences));
+        }
+        if (Words(root.GetProperty("evidence"), EvidenceLimit, empty: false) is not { } evidence)
+        {
+            return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters");
+        }
+        return (new(answer, place == 0 ? null : place, over == 0 ? null : over, newKind == "none" ? null : newKind, overlays, states,
+            differs, runnerUp == 0 ? null : runnerUp, confidence, evidence), null);
+    }
+
+    private static string? Choice(JsonElement value, IReadOnlyList<string> choices) =>
+        value.ValueKind == JsonValueKind.String && value.GetString() is { } text && choices.Contains(text) ? text : null;
+
+    private static int? Number(JsonElement value, IReadOnlySet<int> places) =>
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && (number == 0 || places.Contains(number)) ? number : null;
+
+    // Text on one line within the limit, trimmed; empty only where allowed. Null when it is not.
+    private static string? Words(JsonElement value, int limit, bool empty)
+    {
+        if (value.ValueKind != JsonValueKind.String || value.GetString() is not { } text)
+        {
+            return null;
+        }
+        text = text.Trim();
+        return text.Length > limit || text.Any(char.IsControl) || !empty && !text.Any(char.IsLetterOrDigit) ? null : text;
+    }
+
+    /// <summary>The answer in one line of words, for markers and the replay.</summary>
+    public string Summary => Answer switch
+    {
+        "known" => $"Place {Place}" + (Over is { } beneath ? $", over Place {beneath}" : ""),
+        "new" => $"a new {NewKind?.Replace('_', ' ')}" + (Over is { } under ? $" over Place {under}" : ""),
+        "other_app" => "another app",
+        "loading" => "still loading",
+        _ => "unclear"
+    } + $" ({Confidence} confidence)";
+}
+
+/// <summary>
+/// The question the model channel is asked at every decision about where the phone is: the app's part of the screenshot,
+/// the tree brief, the windows in front, the place's own titles, and every place the resolver knows, each with its
+/// understanding (step 2) and, for the candidates the tree channel ranks highest, a reference picture. Each place is
+/// numbered as the resolver numbers it.
+/// </summary>
+public sealed record AndroidPlacementQuestion(AndroidLivePreviewFrame Picture, string Tree, string Windows, IReadOnlyList<string> Titles,
+    IReadOnlyList<AndroidPlacementQuestion.Candidate> Candidates)
+{
+    /// <summary>
+    /// A known place: its number, the recorder's label and kind, the place it opened over, its name and understanding from
+    /// the model where it has them, and a reference picture with the state facts the tree read from it, or none.
+    /// </summary>
+    public sealed record Candidate(int Number, string Label, string Kind, int? Over, string? Name, AndroidScreenUnderstanding? Understanding,
+        AndroidLivePreviewFrame? Picture, string? PictureFacts)
+    {
+        /// <summary>How the recorder holds the place, in words for the question.</summary>
+        public string Held => Kind == "overlay" ?
+            (Over is { } over ? $"an overlay over place {over.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : "an overlay") : "a screen";
+    }
+
+    /// <summary>The place numbers the question gives, which the answer may name.</summary>
+    public IReadOnlySet<int> Numbers => Candidates.Select(candidate => candidate.Number).ToHashSet();
+
+    /// <summary>
+    /// The windows on the screen in words for the question, front first: each one's type, layer, bounds in phone pixels,
+    /// whether it is active, its title, and the package of its first node. Package names are evidence of which app is in
+    /// front; nothing here knows any app.
+    /// </summary>
+    public static string WindowsText(IReadOnlyList<AndroidLiveWindowSnapshot> windows)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+        return windows.Count == 0 ? "none" : string.Join("; ", windows.OrderByDescending(entry => entry.Window.Layer).Select(entry =>
+        {
+            var window = entry.Window;
+            var b = window.Bounds;
+            var package = entry.Items?.Nodes.FirstOrDefault()?.PackageName;
+            return $"{window.TypeName}, layer {window.Layer}, [{b.Left},{b.Top},{b.Right},{b.Bottom}]{(window.Active ? ", active" : "")}" +
+                $"{(window.Title is { Length: > 0 } title ? $", title \"{title}\"" : "")}{(package is null ? "" : $", package {package}")}";
+        }));
+    }
+}
+
+/// <summary>
+/// The model channel's answer to a placement question, or why there is none: the answer as the model gave it, the model,
+/// the hash of the request as sent, and the hash of the question in a form that does not depend on the model's provider,
+/// so a replay can find the answer again.
+/// </summary>
+/// <param name="Problem">Why the model gave no usable answer, or null when it did.</param>
+public sealed record AndroidPlacementModelReply(string? Problem, string? Model)
+{
+    public AndroidPlacementModelAnswer? Answer { get; init; }
+    public string? Content { get; init; }
+    public string? Request { get; init; }
+    public string? Question { get; init; }
+
+    /// <summary>The reply for the recording, as one line of JSON. A replay can read the answer back from it.</summary>
+    public string ToJson()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("model", Model);
+            writer.WriteString("request_sha256", Request);
+            writer.WriteString("question_sha256", Question);
+            writer.WriteString("problem", Problem);
+            writer.WriteString("answer", Content);
+            writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+}
+
+/// <summary>
+/// The parts of a phone picture that belong to the app, and whether a picture is still. Android's status bar and
+/// navigation bar are system windows the width of the display at its top and bottom edges; they are cut off by their
+/// bounds in Android's window list, not by fixed sizes, so a phone with other bars, or with none, is cut correctly.
+/// </summary>
+public static class AndroidPictureArea
+{
+    /// <summary>Android's window type for system windows such as the status and navigation bars (TYPE_SYSTEM).</summary>
+    public const int SystemWindowType = 3;
+
+    /// <summary>
+    /// The rows of the display, in phone pixels, between the system windows the width of the display that touch its top and
+    /// bottom edges, and the display's size, from the windows that start at its top-left corner. Null when the windows do
+    /// not give the display's size.
+    /// </summary>
+    public static (int Top, int Bottom, int Width, int Height)? AppRows(IReadOnlyList<AndroidAccessibilityWindow> windows)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+        var width = windows.Where(window => window.Bounds.Left == 0).Select(window => window.Bounds.Right).DefaultIfEmpty(0).Max();
+        var height = windows.Where(window => window.Bounds.Top == 0).Select(window => window.Bounds.Bottom).DefaultIfEmpty(0).Max();
+        if (width <= 0 || height <= 0)
+        {
+            return null;
+        }
+        var bars = windows.Where(window => window.Type == SystemWindowType && window.Bounds.Left <= 0 && window.Bounds.Right >= width).ToArray();
+        var top = bars.Where(bar => bar.Bounds.Top <= 0 && bar.Bounds.Bottom < height).Select(bar => bar.Bounds.Bottom).DefaultIfEmpty(0).Max();
+        var bottom = bars.Where(bar => bar.Bounds.Bottom >= height && bar.Bounds.Top > top).Select(bar => bar.Bounds.Top).DefaultIfEmpty(height).Min();
+        return bottom > top ? (top, bottom, width, height) : null;
+    }
+
+    /// <summary>
+    /// The picture cut to the app's rows, scaled from phone pixels to the picture's own size, or the picture whole when the
+    /// windows do not give the rows.
+    /// </summary>
+    public static AndroidLivePreviewFrame AppPart(AndroidLivePreviewFrame picture, IReadOnlyList<AndroidAccessibilityWindow> windows)
+    {
+        ArgumentNullException.ThrowIfNull(picture);
+        if (AppRows(windows) is not var (top, bottom, _, height))
+        {
+            return picture;
+        }
+        var scale = (double)picture.Height / height;
+        var first = Math.Clamp((int)Math.Ceiling(top * scale), 0, picture.Height - 1);
+        var last = Math.Clamp((int)Math.Floor(bottom * scale), first + 1, picture.Height);
+        var row = picture.Width * 3;
+        return picture with { Height = last - first, Rgb = picture.Rgb.Slice(first * row, (last - first) * row) };
+    }
+
+    /// <summary>
+    /// Whether two pictures of the same size show the same: at most <paramref name="share"/> of their pixels differ by more
+    /// than <paramref name="tolerance"/> in any colour.
+    /// </summary>
+    public static bool Same(AndroidLivePreviewFrame first, AndroidLivePreviewFrame second, double share, int tolerance)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        if (first.Width != second.Width || first.Height != second.Height)
+        {
+            return false;
+        }
+        var a = first.Rgb.Span;
+        var b = second.Rgb.Span;
+        var differ = 0L;
+        for (var i = 0; i + 2 < a.Length; i += 3)
+        {
+            if (Math.Abs(a[i] - b[i]) > tolerance || Math.Abs(a[i + 1] - b[i + 1]) > tolerance || Math.Abs(a[i + 2] - b[i + 2]) > tolerance)
+            {
+                differ++;
+            }
+        }
+        return differ <= share * (a.Length / 3);
+    }
+
+    /// <summary>
+    /// Whether the picture was still from <paramref name="from"/> for the settle wait: every picture taken after it within
+    /// the wait shows the same app part as the picture shown at <paramref name="from"/>, the last taken at or before it, or
+    /// else the first after it. Pictures are the app part, in time order, with times in ticks. The phone sends a picture
+    /// only when the screen changes, so with no picture after it in the wait, the pictures say nothing against it.
+    /// </summary>
+    public static bool Still(IReadOnlyList<(long Time, AndroidLivePreviewFrame Picture)> pictures, long from, TimeSpan wait, double share, int tolerance)
+    {
+        ArgumentNullException.ThrowIfNull(pictures);
+        var shown = pictures.LastOrDefault(entry => entry.Time <= from);
+        var after = pictures.Where(entry => entry.Time > from && entry.Time <= from + wait.Ticks).ToArray();
+        if (shown.Picture is null)
+        {
+            if (after.Length == 0)
+            {
+                return true;
+            }
+            shown = after[0];
+            after = after[1..];
+        }
+        return after.All(entry => Same(shown.Picture, entry.Picture, share, tolerance));
+    }
+}

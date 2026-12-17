@@ -205,6 +205,57 @@ public sealed record AndroidScreenUnderstanding(string Name, string Kind, string
         list.EnumerateArray().All(entry => entry.ValueKind == JsonValueKind.Object && entry.EnumerateObject().Count() == fields.Length &&
             fields.All(field => entry.TryGetProperty(field, out _)) && read(entry));
 
+    /// <summary>
+    /// The understanding as JSON for a question about another picture, such as where the phone is: its name, kind, what
+    /// it opens over, purpose, parts with their roles, state facts with their values, the controls that open overlays, and
+    /// what the tree lacks, without the boxes and picture numbers, which refer to the pictures it was first asked with.
+    /// </summary>
+    public string DescriptionJson()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("name", Name);
+            writer.WriteString("kind", Kind);
+            writer.WriteString("over", Over ?? "");
+            writer.WriteString("purpose", Purpose);
+            writer.WriteStartArray("parts");
+            foreach (var part in Parts)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("name", part.Name);
+                writer.WriteString("role", part.Role);
+                writer.WriteBoolean("in_tree", part.InTree);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteStartArray("states");
+            foreach (var state in States)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("fact", state.Fact);
+                writer.WriteString("value", state.Value);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteStartArray("opens_overlays");
+            foreach (var control in OpensOverlays)
+            {
+                writer.WriteStringValue(control);
+            }
+            writer.WriteEndArray();
+            writer.WriteStartArray("not_in_tree");
+            foreach (var control in NotInTree)
+            {
+                writer.WriteStringValue(control.Description);
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
     /// <summary>The understanding as JSON in the answer's own form, for a question that names another place.</summary>
     public string ToJson()
     {

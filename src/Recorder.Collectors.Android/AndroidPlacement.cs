@@ -486,10 +486,15 @@ public static class AndroidTreeChannel
     }
 }
 
-/// <summary>A reference of a place: the evidence of a settled tree, why it was taken, and its state facts.</summary>
+/// <summary>
+/// A reference of a place: the evidence of a settled tree, why it was taken, and its state facts, with the app's part of
+/// the picture taken while it was shown, when the picture stayed still for the settle wait.
+/// </summary>
 public sealed record AndroidPlaceReference(AndroidPlaceEvidence Evidence, string Reason, long Time)
 {
     public bool Settled => Evidence.Settled;
+
+    public AndroidLivePreviewFrame? Picture { get; init; }
 }
 
 /// <summary>A place the resolver knows: a screen, an overlay over a screen, or another app, with its references.</summary>
@@ -512,9 +517,18 @@ public sealed class AndroidPlace
     /// <summary>The place's name, which a model gives; null until then.</summary>
     public string? Name { get; set; }
 
+    /// <summary>What the model judged the place to be (step 2), or null until it is asked or when it gave no usable answer.</summary>
+    public AndroidScreenUnderstanding? Understanding { get; set; }
+
+    /// <summary>The app's part of the picture the place was first seen in, still or not, or null with none.</summary>
+    public AndroidLivePreviewFrame? Picture { get; set; }
+
     public IReadOnlyList<AndroidPlaceReference> References => references;
 
     public string Label => Kind == AndroidPlaceKind.OtherApp ? $"Place {Number} (another app)" : $"Place {Number}";
+
+    /// <summary>The label with the model's name, where it has one.</summary>
+    public string Named => Name is null ? Label : $"{Label}, {Name}";
 
     internal void Add(AndroidPlaceReference reference)
     {
@@ -525,14 +539,20 @@ public sealed class AndroidPlace
         }
         references.Add(reference);
     }
+
+    internal void Replace(AndroidPlaceReference held, AndroidPlaceReference with) => references[references.IndexOf(held)] = with;
 }
 
 /// <summary>
-/// The resolver's settings. A place is chosen when its score is at least <see cref="Accept"/> and ahead of the next by at
-/// least <see cref="Margin"/>; a new place is made when no place scores <see cref="Low"/>; between, the tree channel cannot
-/// decide alone and the picture and model are asked. A tree is settled after <see cref="SettleWait"/> without change.
-/// An in-window overlay is a new place whose tree holds at least <see cref="BehindShare"/> of the screen before it,
-/// marked not important, as an app marks the screen behind an open panel.
+/// The resolver's settings. The tree channel's own verdict is Known when a place's score is at least <see cref="Accept"/>
+/// and ahead of the next by at least <see cref="Margin"/>, New when no place scores <see cref="Low"/>, and Undecided
+/// between; the model is asked at every decision, and the tree's verdict decides only when the model gives no usable
+/// answer. A tree is settled after <see cref="SettleWait"/> without change, and a picture is still when no picture taken
+/// within the wait after it differs in more than <see cref="PictureShare"/> of its pixels by more than
+/// <see cref="PictureTolerance"/> in any colour. The model is shown the reference pictures of the
+/// <see cref="ModelPictures"/> places the tree channel ranks highest; every place is described to it in words. An
+/// in-window overlay is a new place whose tree holds at least <see cref="BehindShare"/> of the screen before it, marked
+/// not important, as an app marks the screen behind an open panel.
 /// </summary>
 public sealed record AndroidPlacementSettings
 {
@@ -541,6 +561,9 @@ public sealed record AndroidPlacementSettings
     public double Low { get; init; } = 0.5;
     public double BehindShare { get; init; } = 0.6;
     public TimeSpan SettleWait { get; init; } = TimeSpan.FromSeconds(1.5);
+    public double PictureShare { get; init; } = 0.002;
+    public int PictureTolerance { get; init; } = 24;
+    public int ModelPictures { get; init; } = 4;
 }
 
 /// <summary>How the resolver placed a tree.</summary>
@@ -552,12 +575,23 @@ public enum AndroidPlacementVerdict
     /// <summary>No known place explains the tree: it is a new place.</summary>
     New,
 
-    /// <summary>The tree channel cannot decide alone: the picture and model are needed.</summary>
+    /// <summary>The tree channel cannot decide alone, or the model found it unclear.</summary>
     Undecided,
 
     /// <summary>Another app is in front.</summary>
-    OtherApp
+    OtherApp,
+
+    /// <summary>The model saw the screen still loading: it is placed once it has loaded.</summary>
+    Loading
 }
+
+/// <summary>
+/// A decision about where the phone is, from the model's answer and the tree channel's placement: the verdict, the known
+/// place or, for a new place, its kind and the place it opened over; which channel decided; whether the tree channel's
+/// own verdict agreed; and the reason in words.
+/// </summary>
+public sealed record AndroidPlacementDecision(AndroidPlacementVerdict Verdict, AndroidPlace? Place, AndroidPlaceKind? NewKind, int? Over,
+    string By, string Agreement, string Reason);
 
 /// <summary>One placement: the verdict, the place, the ranked scores, the margin, the state reasons and the reason in words.</summary>
 public sealed record AndroidPlacement(AndroidPlacementVerdict Verdict, AndroidPlace? Place,
@@ -611,7 +645,92 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
                 $"no known place explains the tree; best scores {Scores()} (measurement).");
         }
         return new(AndroidPlacementVerdict.Undecided, null, ranked, margin,
-            $"the tree channel cannot decide alone; scores {Scores()}; margin {margin:0.000}; the picture and model are needed (measurement).");
+            $"the tree channel cannot decide alone; scores {Scores()}; margin {margin:0.000} (measurement).");
+    }
+
+    /// <summary>
+    /// The question for the model at a decision: every place known, numbered, with its understanding, and for the
+    /// <see cref="AndroidPlacementSettings.ModelPictures"/> places the tree channel ranks highest, the picture of the
+    /// reference in the tree's own state, else the one closest to the tree, else the picture the place was first seen in.
+    /// Another app's places are left out, as the model answers another app in its own words.
+    /// </summary>
+    public AndroidPlacementQuestion Question(AndroidPlaceEvidence tree, AndroidPlacement placement, AndroidLivePreviewFrame picture,
+        string brief, string windows, IReadOnlyList<string> titles)
+    {
+        var weights = new AndroidTreeChannel.Weights(places);
+        var pictured = placement.Ranked.Where(entry => entry.Score > 0 && (entry.Place.Picture is not null ||
+                entry.Place.References.Any(reference => reference.Picture is not null)))
+            .Take(settings.ModelPictures).Select(entry => entry.Place).ToHashSet();
+        var candidates = places.Where(place => place.Kind != AndroidPlaceKind.OtherApp).OrderBy(place => place.Number).Select(place =>
+        {
+            AndroidLivePreviewFrame? shown = null;
+            string? facts = null;
+            if (pictured.Contains(place))
+            {
+                var closest = place.References.Where(reference => reference.Picture is not null)
+                    .OrderByDescending(reference => reference.Evidence.FactLine == tree.FactLine)
+                    .ThenByDescending(reference => AndroidTreeChannel.Score(tree, reference.Evidence, weights)).FirstOrDefault();
+                (shown, facts) = closest is not null ? (closest.Picture, closest.Evidence.FactLine) : (place.Picture, null);
+            }
+            return new AndroidPlacementQuestion.Candidate(place.Number, place.Label,
+                place.Kind == AndroidPlaceKind.Overlay ? "overlay" : "screen", place.Over, place.Name, place.Understanding, shown, facts);
+        }).ToArray();
+        return new(picture, brief, windows, titles, candidates);
+    }
+
+    /// <summary>
+    /// The decision from the model's answer and the tree channel's placement. The model's usable answer decides: a known
+    /// place, a new place of the kind it says, still loading, or unclear. Android's evidence of another app's package in
+    /// front decides over any answer, and an answer of another app while the app's own package is in front is left
+    /// undecided, as the channels disagree. With no usable answer, the tree channel's own verdict stands.
+    /// </summary>
+    public AndroidPlacementDecision Decide(AndroidPlacement tree, AndroidPlacementModelReply? reply)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        var treeSays = tree.Verdict switch
+        {
+            AndroidPlacementVerdict.Known => tree.Place!.Label,
+            AndroidPlacementVerdict.New => "a new place",
+            AndroidPlacementVerdict.OtherApp => "another app",
+            _ => "undecided"
+        };
+        if (reply?.Answer is not { } answer)
+        {
+            var why = reply?.Problem ?? "the model was not asked";
+            return new(tree.Verdict, tree.Place, null, null, "tree", "no model answer",
+                $"the model gave no usable answer ({why}), so the tree channel decides: {tree.Reason}");
+        }
+        AndroidPlace? Known(int? number) => number is { } n ? places.FirstOrDefault(place => place.Number == n) : null;
+        if (tree.Verdict == AndroidPlacementVerdict.OtherApp)
+        {
+            var agreement = answer.Answer == "other_app" ? "agrees" : "differs";
+            return new(AndroidPlacementVerdict.OtherApp, tree.Place, null, null, "tree", agreement,
+                $"another app's package is in front (observation); the model answered {answer.Summary}.");
+        }
+        switch (answer.Answer)
+        {
+            case "known" when Known(answer.Place) is { } place:
+                var agreement = tree.Verdict == AndroidPlacementVerdict.Known ? (ReferenceEquals(tree.Place, place) ? "agrees" : "differs") :
+                    tree.Verdict == AndroidPlacementVerdict.New ? "differs" : "tree undecided";
+                return new(AndroidPlacementVerdict.Known, place, null, answer.Over, "model", agreement,
+                    $"the model placed it on {place.Label} (inference); the tree channel says {treeSays}.");
+            case "new":
+                var kind = answer.NewKind == "screen" ? AndroidPlaceKind.Screen : AndroidPlaceKind.Overlay;
+                var over = kind == AndroidPlaceKind.Overlay ? answer.Over ?? lastScreen?.Number : null;
+                return new(AndroidPlacementVerdict.New, null, kind, over, "model",
+                    tree.Verdict == AndroidPlacementVerdict.New ? "agrees" : tree.Verdict == AndroidPlacementVerdict.Known ? "differs" : "tree undecided",
+                    $"the model found {answer.Summary} (inference); the tree channel says {treeSays}.");
+            case "other_app":
+                return new(AndroidPlacementVerdict.Undecided, null, null, null, "model", "differs",
+                    $"the model answered another app, but the app's own package is in front (observation); the tree channel says {treeSays}.");
+            case "loading":
+                return new(AndroidPlacementVerdict.Loading, null, null, null, "model",
+                    tree.Verdict == AndroidPlacementVerdict.Undecided ? "tree undecided" : "differs",
+                    $"the model saw the screen still loading (inference); the tree channel says {treeSays}.");
+            default:
+                return new(AndroidPlacementVerdict.Undecided, null, null, null, "model", "tree " + (tree.Verdict == AndroidPlacementVerdict.Undecided ? "undecided" : "decided"),
+                    $"the model found it unclear (inference); the tree channel says {treeSays}.");
+        }
     }
 
     /// <summary>
@@ -629,7 +748,16 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
     /// tree settled and the placement was decided, adds a reference when its state facts are new for the place. Returns the
     /// place.
     /// </summary>
-    public AndroidPlace Learn(AndroidPlaceEvidence tree, AndroidPlace? place, bool decided, long time, string reason)
+    public AndroidPlace Learn(AndroidPlaceEvidence tree, AndroidPlace? place, bool decided, long time, string reason) =>
+        Learn(tree, place, decided, time, reason, null, null, null);
+
+    /// <summary>
+    /// Learns as <see cref="Learn(AndroidPlaceEvidence, AndroidPlace?, bool, long, string)"/> does, with the kind the model
+    /// gave a new place and the place it opened over, and the app's part of the picture: a new place keeps it as the picture
+    /// it was first seen in, and a reference holds it when <paramref name="pictureStill"/>.
+    /// </summary>
+    public AndroidPlace Learn(AndroidPlaceEvidence tree, AndroidPlace? place, bool decided, long time, string reason,
+        (AndroidPlaceKind Kind, int? Over, string Why)? kindByModel, AndroidLivePreviewFrame? picture, bool? pictureStill)
     {
         if (tree.Package != appPackage)
         {
@@ -641,17 +769,23 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
             }
             return place;
         }
+        var still = tree.Settled && pictureStill == true ? picture : null;
         if (place is null)
         {
-            var (kind, over, why) = KindOf(tree);
-            place = new() { Number = places.Count + 1, Kind = kind, Over = over, KindReason = why };
+            var (kind, over, why) = kindByModel ?? KindOf(tree);
+            place = new() { Number = places.Count + 1, Kind = kind, Over = over, KindReason = why, Picture = picture };
             places.Add(place);
-            place.Add(new(tree, reason, time));
+            place.Add(new(tree, reason, time) { Picture = still });
         }
         else if (tree.Settled && decided &&
             (place.References.All(held => !held.Settled) || place.References.Where(held => held.Settled).All(held => held.Evidence.FactLine != tree.FactLine)))
         {
-            place.Add(new(tree, reason, time));
+            place.Add(new(tree, reason, time) { Picture = still });
+        }
+        else if (still is not null && place.References.FirstOrDefault(held => held.Settled && held.Picture is null && held.Evidence.FactLine == tree.FactLine) is { } bare)
+        {
+            // A reference read without a still picture takes the first still one of the same state.
+            place.Replace(bare, bare with { Picture = still });
         }
         if (place.Kind == AndroidPlaceKind.Screen)
         {

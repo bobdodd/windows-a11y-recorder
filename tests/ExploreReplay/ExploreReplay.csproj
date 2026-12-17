@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Recorder.Collectors.Android/Recorder.Collectors.Android.csproj" />
     <ProjectReference Include="../../src/Recorder.Database/Recorder.Database.csproj" />
+    <ProjectReference Include="../../src/Recorder.Analysis/Recorder.Analysis.csproj" />
   </ItemGroup>
 </Project>

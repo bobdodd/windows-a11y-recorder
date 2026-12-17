@@ -37,6 +37,46 @@ public static class AndroidScreenUnderstandingVision
         IReadOnlyList<string> kinds, Limits limits, (string Name, string Place, string Understanding)? repeated = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        var request = Request(description, place, tree, flagKey, titles, reached, namesUsed, pictures, kinds, limits, repeated);
+        var body = JsonNode.Parse(ChatRequest.Build(profile, request))!.AsObject();
+        // Kept simple across providers; the explorer's reader holds the answer to every limit and range.
+        var box = """{"type":"array","items":{"type":"integer"}}""";
+        var schema = JsonNode.Parse("""
+            {"type":"object","additionalProperties":false,
+             "required":["name","kind","over","purpose","parts","states","opens_overlays","not_in_tree"],
+             "properties":{
+                "name":{"type":"string"},
+                "kind":{"type":"string","enum":[KINDS]},
+                "over":{"type":"string"},
+                "purpose":{"type":"string"},
+                "parts":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","role","picture","box","in_tree"],
+                    "properties":{"name":{"type":"string"},"role":{"type":"string"},"picture":{"type":"integer"},"box":BOX,"in_tree":{"type":"boolean"}}}},
+                "states":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["fact","value","seen"],
+                    "properties":{"fact":{"type":"string"},"value":{"type":"string"},"seen":{"type":"string"}}}},
+                "opens_overlays":{"type":"array","items":{"type":"string"}},
+                "not_in_tree":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["description","picture","box"],
+                    "properties":{"description":{"type":"string"},"picture":{"type":"integer"},"box":BOX}}}}}
+            """.Replace("KINDS", string.Join(",", kinds.Select(kind => $"\"{kind}\"")), StringComparison.Ordinal)
+            .Replace("BOX", box, StringComparison.Ordinal));
+        if (profile.SendsToAnthropic)
+        {
+            body["output_config"]!["format"]!["schema"] = schema;
+        }
+        else
+        {
+            body["response_format"]!["schema"] = schema;
+        }
+        return body.ToJsonString();
+    }
+
+    /// <summary>
+    /// The request in a form that does not depend on the model's provider, as <see cref="Build"/> sends it; a replay
+    /// hashes it with <see cref="AndroidPlacementVision.QuestionSha256"/> to find a stored answer.
+    /// </summary>
+    public static ModelRequest Request(ProjectDescription? description, string place, string tree, string flagKey,
+        IReadOnlyList<string> titles, string reached, IReadOnlyList<string> namesUsed, IReadOnlyList<byte[]> pictures,
+        IReadOnlyList<string> kinds, Limits limits, (string Name, string Place, string Understanding)? repeated = null)
+    {
         if (pictures.Count == 0)
         {
             throw new ArgumentException("The question needs at least the screenshot.", nameof(pictures));
@@ -103,34 +143,6 @@ public static class AndroidScreenUnderstandingVision
         var request = new ModelRequest("live-screen-understanding", 1, instructions, input.ToString(),
             [.. pictures.Select((png, index) => new ModelImage(index.ToString(System.Globalization.CultureInfo.InvariantCulture), "image/png", png))],
             [], new HashSet<string>()) { Use = AndroidInteractionVision.ModelUse };
-        var body = JsonNode.Parse(ChatRequest.Build(profile, request))!.AsObject();
-        // Kept simple across providers; the explorer's reader holds the answer to every limit and range.
-        var box = """{"type":"array","items":{"type":"integer"}}""";
-        var schema = JsonNode.Parse("""
-            {"type":"object","additionalProperties":false,
-             "required":["name","kind","over","purpose","parts","states","opens_overlays","not_in_tree"],
-             "properties":{
-                "name":{"type":"string"},
-                "kind":{"type":"string","enum":[KINDS]},
-                "over":{"type":"string"},
-                "purpose":{"type":"string"},
-                "parts":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","role","picture","box","in_tree"],
-                    "properties":{"name":{"type":"string"},"role":{"type":"string"},"picture":{"type":"integer"},"box":BOX,"in_tree":{"type":"boolean"}}}},
-                "states":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["fact","value","seen"],
-                    "properties":{"fact":{"type":"string"},"value":{"type":"string"},"seen":{"type":"string"}}}},
-                "opens_overlays":{"type":"array","items":{"type":"string"}},
-                "not_in_tree":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["description","picture","box"],
-                    "properties":{"description":{"type":"string"},"picture":{"type":"integer"},"box":BOX}}}}}
-            """.Replace("KINDS", string.Join(",", kinds.Select(kind => $"\"{kind}\"")), StringComparison.Ordinal)
-            .Replace("BOX", box, StringComparison.Ordinal));
-        if (profile.SendsToAnthropic)
-        {
-            body["output_config"]!["format"]!["schema"] = schema;
-        }
-        else
-        {
-            body["response_format"]!["schema"] = schema;
-        }
-        return body.ToJsonString();
+        return request;
     }
 }
