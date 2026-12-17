@@ -153,7 +153,10 @@ public static class ShadowReplay
             }
             var tree = d.Evidence with { Settled = AndroidSettle.Settled(readings, d.Reading, settings.SettleWait) };
             var placement = resolver.Place(tree);
-            var shotFile = d.Seen >= 0 ? DecisionsReplay.ShotWhileShown(shots, seen, d.Seen) : null;
+            // The screenshot nearest the moment the decision's tree was read, as the live explorer takes its picture at
+            // the decision; a marker can be written after the explorer has moved on.
+            var treeTime = d.Seen >= 0 ? seen[d.Seen].Time : (long?)null;
+            var shotFile = treeTime is { } readAt ? DecisionsReplay.NearestShot(shots, readAt) : null;
             var whole = Frame(shotFile);
             var windows = d.Snapshot?.Windows ?? [];
             AndroidLivePreviewFrame? picture = whole is null ? null : AndroidPictureArea.AppPart(whole, windows.Select(entry => entry.Window).ToArray());
@@ -213,6 +216,7 @@ public static class ShadowReplay
                 kind = place.Kind.ToString(),
                 over = place.Over,
                 shot = shotFile is null ? null : Path.GetFileNameWithoutExtension(shotFile),
+                shotGapMilliseconds = shotFile is null || treeTime is null ? (long?)null : (shots.First(shot => shot.Path == shotFile).Time - treeTime.Value) / 1_000_000,
                 model = reply?.Answer is { } said ? new
                 {
                     said.Answer, said.Place, said.Over, said.NewKind, overlays = said.Overlays, states = said.States.Select(state => $"{state.Fact}: {state.Value}"),

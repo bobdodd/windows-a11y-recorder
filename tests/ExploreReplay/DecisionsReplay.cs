@@ -154,6 +154,27 @@ public static class DecisionsReplay
     }
 
     /// <summary>
+    /// The screenshot taken nearest a moment, before or after it, the earlier one when two are as near; null when there
+    /// is none. The shadow replay gives the model the screenshot nearest the moment its decision's tree was read, as the
+    /// live explorer takes its picture at the decision.
+    /// </summary>
+    public static string? NearestShot(IReadOnlyList<(long Time, string Path)> shots, long time)
+    {
+        string? nearest = null;
+        var best = long.MaxValue;
+        foreach (var (shotTime, path) in shots)
+        {
+            var gap = Math.Abs(shotTime - time);
+            if (gap < best)
+            {
+                best = gap;
+                nearest = path;
+            }
+        }
+        return nearest;
+    }
+
+    /// <summary>
     /// The screenshot of a tree: the last one taken while the screen it shows was in front, from the first tree with
     /// its key in an unbroken run to the next tree with another key, as a screenshot taken after the explorer acted may
     /// show the place it went to instead; else the one <see cref="ShotFor"/> finds.

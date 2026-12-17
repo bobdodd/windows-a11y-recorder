@@ -7559,6 +7559,41 @@ between.
   details view in an inset sheet over its list. Those labels may be
   wrong (inference, not checked).
 
+#### Rerun with the screenshot nearest each decision (2026-12-16)
+
+At the owner's direction the shadow mode now gives the model the
+screenshot taken nearest the moment the decision's tree was read,
+before or after it, the earlier when two are as near. The tree's read
+time is used, not the marker's, as some markers are written after the
+explorer has moved on. Each row records the gap. Stored answers were
+reused where a question was unchanged.
+
+| Pairing | Right | Wrong | Loading or undecided |
+| --- | --- | --- | --- |
+| Last screenshot while the screen key stayed the same | 687 | 9 | 9 |
+| Screenshot nearest the decision's tree | 695 | 1 | 9 |
+
+- The gap between tree and picture: median about 0.46 seconds, 9 in
+  10 within 0.52 seconds, 3 of 713 over 1 second and 2 over 3 seconds,
+  the longest 8.4 seconds (measurement).
+- The tree channel was undecided on 14 rows, against 117: no wrong
+  answer was learnt as a reference, so it kept its own check.
+- The one wrong row: a full-screen search was open when its tree was
+  read, the explorer pressed Back within a second, and the nearest
+  screenshot, 1.3 seconds after the tree, came after the next tree
+  read and shows the screen beneath. The model placed it on that
+  screen with high confidence (inference from its cues); the tree
+  channel said a new place. The tree was not learnt as a reference.
+  Nearest in time can cross the next tree read.
+- The 9 Loading answers: at 7, the nearest picture was taken 0.4 to
+  0.5 seconds before the tree, while the menu drawer (4) or a list (3)
+  was still sliding, and the model said so; at 2, a page was still
+  loading. None is wrong.
+- 478 new calls (456 placement, 22 understanding), all finished
+  normally and usable, about 32 minutes of model time. Two calls failed
+  with a server error (HTTP 502), wrote no answer and were asked again.
+- Kinds are unchanged: 39 of 53.
+
 #### Limits
 
 - The screenshots are JPEG copies at a third of the size, not live

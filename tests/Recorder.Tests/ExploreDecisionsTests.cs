@@ -114,6 +114,20 @@ public sealed class ExploreDecisionsTests
     }
 
     [Fact]
+    public void TakesTheScreenshotNearestAMomentBeforeOrAfterItAndTheEarlierWhenAsNear()
+    {
+        var second = TimeSpan.FromSeconds(1).Ticks * 100;
+        (long, string)[] shots = [(10 * second, "a.png"), (20 * second, "b.png"), (30 * second, "c.png")];
+
+        Assert.Equal("b.png", DecisionsReplay.NearestShot(shots, 18 * second));
+        Assert.Equal("a.png", DecisionsReplay.NearestShot(shots, 14 * second));
+        Assert.Equal("a.png", DecisionsReplay.NearestShot(shots, 15 * second));
+        Assert.Equal("c.png", DecisionsReplay.NearestShot(shots, 90 * second));
+        Assert.Equal("a.png", DecisionsReplay.NearestShot(shots, 1 * second));
+        Assert.Null(DecisionsReplay.NearestShot([], 5 * second));
+    }
+
+    [Fact]
     public void TakesTheLastScreenshotWhileTheTreesScreenWasInFront()
     {
         var second = TimeSpan.FromSeconds(1).Ticks * 100;
