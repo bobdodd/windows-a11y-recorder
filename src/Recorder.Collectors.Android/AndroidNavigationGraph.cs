@@ -188,6 +188,9 @@ public sealed class AndroidScreenNode
     /// <summary>For an overlay, the panel's area on the screen, in phone pixels.</summary>
     public AndroidNodeBounds? Panel { get; internal set; }
 
+    /// <summary>For an overlay, whether it is a window of its own, not a panel inside the window of the screen it is over.</summary>
+    public bool OwnWindow { get; internal set; }
+
     /// <summary>For an overlay, the node the panel was recognised by; mapping scrolls only containers in its part of the tree.</summary>
     internal AndroidScrollTarget? PanelNode { get; set; }
 
@@ -1186,6 +1189,11 @@ public sealed class AndroidNavigationGraph
                 line += $" It looks like a panel drawn inside {host.Name}'s window, over it: {string.Join("; ", screen.RelationSignals)}. " +
                     "This is inferred.";
             }
+            else if (screen.Relation == AndroidScreenRelation.Overlay && screen.OwnWindow && screen.Parent is { } opener)
+            {
+                line += $" It is an overlay over {opener.Name} in a window of its own, not a screen: " +
+                    $"{string.Join("; ", screen.RelationSignals)}. This is inferred.";
+            }
             else if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } under)
             {
                 line += $" It looks like a panel drawn inside {under.Name}'s window, over it, not a screen of its own: " +
@@ -1360,6 +1368,10 @@ public sealed class AndroidNavigationGraph
             else if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } host && screen.SameAs is { } same)
             {
                 relation = $"the same panel as {same.Name}, over {host.Name}, in its window";
+            }
+            else if (screen.Relation == AndroidScreenRelation.Overlay && screen.OwnWindow && screen.Parent is { } opener)
+            {
+                relation = $"an overlay over {opener.Name}, in a window of its own";
             }
             else if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } under)
             {

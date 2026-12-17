@@ -8,6 +8,25 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: routes restore their state and ask the model
+
+- Before a route step's control is counted as not found, the screen is
+  brought back to the state it was first read in: content of a
+  container that moved is moved back, or a list that scrolled away is
+  scrolled back to its start. Each input is marked as setup. Before,
+  this happened only when testing had moved the content or the tree no
+  longer matched the screen, so a control under a sheet that had slid
+  up could be missed twice and every route through it dropped.
+- When the tree still does not hold the control and a model is wired,
+  the model is asked where it is, from the screen now with its tree and
+  the place's reference picture with the control outlined. A control it
+  locates is tapped there; moved content or a scrolled list it reports
+  is brought back. The answer is read strictly in its schema and
+  recorded as a marker, as an inference from the model.
+- A tap that opens a window of the app's own, which the model judged
+  an overlay, now makes an overlay over the screen beneath in a window
+  of its own, named and reported as such, not a screen.
+
 ### Exploration: tab states with a covered tab row
 
 - A tab state is now found by its tab's label alone. Before, when

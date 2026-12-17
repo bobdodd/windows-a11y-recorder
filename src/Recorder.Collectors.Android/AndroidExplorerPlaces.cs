@@ -151,6 +151,26 @@ internal sealed class AndroidExplorerPlaces
         return arrival;
     }
 
+    /// <summary>
+    /// The relation of a node just made in a new window of the app, not the window the tap was on: an overlay when the model
+    /// answered for this new place that it is an overlay or a full-screen overlay, over the known screen it named beneath,
+    /// or else over the screen the tap was on. Such a window has no panel of its own inside another window, so none is
+    /// given. Null when the model did not judge it an overlay.
+    /// </summary>
+    public (AndroidInWindowArrival Arrival, AndroidScreenNode Over)? NewWindow(AndroidScreenNode from)
+    {
+        if (Last is not { Decision: { By: "model", Verdict: AndroidPlacementVerdict.New, NewKind: AndroidPlaceKind.Overlay } decision })
+        {
+            return null;
+        }
+        var named = decision.Over is { } number ? places.Where(entry => entry.Value.Number == number).Select(entry => entry.Key)
+            .OrderBy(node => node.StateOf is null ? 0 : 1).FirstOrDefault() : null;
+        var over = named is { Kind: AndroidScreenKind.Screen } ? named.StateOf ?? named : from;
+        return (new(AndroidScreenRelation.Overlay, [
+            $"it opened in a window of its own, and the model judged it an overlay over {over.Name}, which can only go back to it " +
+            "(inference from the model)"]), over);
+    }
+
     /// <summary>Null when the two trees show the same tabs selected, else the tabs selected in <paramref name="now"/>, in words.</summary>
     public string? SameTabs(AndroidInteractionSnapshot start, AndroidInteractionSnapshot now)
     {

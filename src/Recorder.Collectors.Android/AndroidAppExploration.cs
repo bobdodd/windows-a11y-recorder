@@ -1570,7 +1570,25 @@ public sealed partial class AndroidInteractionExploration
             }
             else
             {
-                if (step.Control is not { } control || Locate(snapshot, control) is not { } box || !TryPoint(snapshot, box, out var point))
+                var box = step.Control is { } control ? Locate(snapshot, control) : null;
+                var byModel = false;
+                if (step.Control is { } sought && (box is null || !TryPoint(snapshot, box, out _)))
+                {
+                    // The control was seen on the screen in the state it was first read in. That state is brought back, and the
+                    // model asked where the tree still does not hold it, before the control is counted as not found.
+                    var again = await ControlAgainAsync(graph, top, sought, step.Action, snapshot, package, marker, progress, tag, token)
+                        .ConfigureAwait(false);
+                    if (again.Left || again.Snapshot is null)
+                    {
+                        // Bringing the content back left the screen, so the phone is placed again from where it is; nothing is counted.
+                        var (here, at) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                        return (false, await PlaceAsync(graph, stack, here, at, package, askTester, marker, progress, tag, token)
+                            .ConfigureAwait(false));
+                    }
+                    snapshot = again.Snapshot;
+                    (box, byModel) = (again.Box, again.ByModel);
+                }
+                if (step.Control is null || box is null || !TryPoint(snapshot, box, out var point))
                 {
                     if (step.Control is not { } missing)
                     {
@@ -1596,7 +1614,7 @@ public sealed partial class AndroidInteractionExploration
                     }
                     return (false, snapshot);
                 }
-                _lastAction = $"the route tap on {top.Name}";
+                _lastAction = byModel ? $"the route tap on {top.Name} where the model located the control" : $"the route tap on {top.Name}";
                 var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
                 if (reply.Status != "dispatched" || reply.Started <= 0)
                 {
@@ -1896,6 +1914,21 @@ public sealed partial class AndroidInteractionExploration
             if (found && inWindow && (owner._places is { } places ? places.Relation(arrival, after) : arrival) is { } related)
             {
                 graph.InWindow(to, screen, related);
+            }
+            else if (found && !inWindow && !dialogGone && after.PackageName == package && to.Kind == AndroidScreenKind.Screen &&
+                owner._places?.NewWindow(screen) is var (overlay, over))
+            {
+                // A window of the app's own that the model judged an overlay, as a full-screen sign-in prompt that can only
+                // go back, is an overlay over the screen it opened over, not a screen of its own.
+                graph.InWindow(to, over, overlay);
+                to.OwnWindow = to.Relation == AndroidScreenRelation.Overlay;
+            }
+            else if (found && dialogGone && after.PackageName == package && to.Kind == AndroidScreenKind.Screen &&
+                owner._places?.NewWindow(Below(stack, screen) ?? screen) is var (overDialog, beneath))
+            {
+                // The same for a window that came as a dialog's item closed the dialog.
+                graph.InWindow(to, beneath, overDialog);
+                to.OwnWindow = to.Relation == AndroidScreenRelation.Overlay;
             }
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
             marker($"Recorder app exploration {tag}: a tap on {screen.Name} led to {to.Name}" + (found ? ", found now." : "."));

@@ -159,6 +159,23 @@ public partial class AndroidInteractionWindow : Window
                     marker($"Recorder model placement question {tag}: ended.");
                 }
             });
+            // When a route's control is not in the tree after its screen was brought back, the model is asked where it is.
+            exploration?.FindControlsWith(async (question, token) =>
+            {
+                var tag = Guid.NewGuid().ToString("N")[..8];
+                if (!marker($"Recorder model route control question {tag}: started; {question.Place}."))
+                {
+                    return new("the recording no longer accepts annotations", null);
+                }
+                try
+                {
+                    return await AndroidInteractionScan.FindControlAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    marker($"Recorder model route control question {tag}: ended.");
+                }
+            });
             // While a screen is mapped, the model is asked whether its list keeps loading more (stage 3, step 3).
             exploration?.AskAboutListsWith(async (question, token) =>
             {

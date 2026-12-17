@@ -7453,6 +7453,91 @@ Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
 
+### As built: routes that restore their state, model help for missing controls, overlays in new windows (2026-12-17)
+
+A real-app phone run ended early with every route through one control
+of its first screen dropped. The recording shows this chain.
+
+1. The phone was back on the first screen, which the placement host
+   and the model both placed correctly, with a sheet fully expanded
+   over a map (observation from the markers and the model's state
+   facts). Cause of the expansion: unknown.
+2. Each route's first step taps a control on the map, under the sheet.
+   The tree did not hold it, so it was "not found again", twice, a
+   few seconds apart, with no input between, and every route through it
+   was dropped (observation from the markers). Old behaviour: content
+   was moved back only when testing had moved it, or when the tree no
+   longer matched the screen, and here the tree still matched.
+3. An offline check of the recording's trees against the screen as
+   first read finds the content of the screen's main scroll view
+   moved up by most of the screen's height at that moment, with the
+   route's control gone from the tree; the same
+   container had been moved back three times earlier in the run
+   (check). Whether the move back would have succeeded at that moment
+   on the phone is an inference.
+
+The rule: a route step's control was seen on its screen in the state
+the screen was first read in. Before a control is counted as not
+found, that state is brought back, and the model is asked where the
+tree still does not hold it.
+
+A. Routes start from a state. When the tree does not hold a step's
+   control at a point that can be tapped, the tree now is compared
+   with the screen as first read. When the content of a container
+   moved, it is moved back as mapping does; otherwise, when the
+   screen's list shows none of the items seen there, it is scrolled
+   back to its start. The tree is then read again and the phone placed
+   again; when it is still on the screen, the control is looked for
+   again. Each input is marked as setup, not test evidence, with its
+   steps. When bringing the content back leaves the screen, the phone
+   is placed again from where it is and nothing is counted.
+B. The model is asked when the tree lacks the control. With a model
+   wired, a new question gives the project description, the place's
+   name and description, the place's reference picture with the
+   control outlined in magenta, the app's part of the screen now with
+   its tree, and the control as recorded with its box in phone pixels.
+   The answer is JSON held strictly to its schema, never repaired:
+   shown with a box in phone pixels inside the app's window, hidden
+   with what hides it (moved content, scrolled away, another tab, an
+   overlay, other), gone, or unclear, with confidence and evidence. A
+   shown control is tapped at its box's centre, and the arrival is
+   checked as for any route step; the marker says the model located
+   it, an inference. Hidden by moved content moves back the container
+   the screen's mapping found to change its layout, and scrolled away
+   scrolls the list back, each only when that way was not tried in
+   step A. Anything else is counted as not found, as before. The reply
+   is recorded as a marker. With no model wired, nothing is asked and
+   the trees decide alone.
+C. The model's overlay call is used for new windows. A tap that opens
+   a window of the app's own, not the window it was on, which the
+   model judged a new overlay or full-screen overlay, is now an
+   overlay over the known screen the model named beneath, or else over
+   the screen it opened from, in a window of its own. It is named
+   "Overlay N, name, over Screen X", and the report says it is an
+   overlay in a window of its own. It has no panel inside another
+   window, so no tap outside a panel is tried. Before, the model's
+   kind was used only for content in the same window, so such windows
+   were screens.
+
+Honest limits. The count of two misses before routes through a
+control are dropped stays; each miss now follows its own put back and
+model question, so two empty retries a few seconds apart no longer
+drop them. C fixes the kind, the name and what the overlay is over; it does
+not shorten the route back to an overlay that a tap closed, which
+still has to reopen it from its screen.
+
+Tests: a control under content that moved is found again after the
+move back, with no model question; a control the tree does not hold
+is tapped where the model located it, left not found when the model
+says gone, and not asked about with no model wired; a model that says
+scrolled away has the list scrolled back once; a route taps a control
+where the model located it when the tree no longer holds it, and
+nothing is given up; a new window the model judges an overlay is an
+overlay over the screen it opened from, and a screen without that
+judgement; the answer is read only in the form the model is given;
+the control is outlined on the reference picture at its phone-pixel
+box.
+
 ### As built: a covered tab row and moved content on a tab state (2026-12-17)
 
 A real-app phone run on part 4d ended early with every destination
