@@ -7453,6 +7453,189 @@ Where an existing test pins behaviour step 3 changes on purpose, such
 as a tab panel being its own screen, the commit lists it with the
 reason before changing it.
 
+### As built: step 3 part 4d, tab panels are states (2026-12-17)
+
+Built as the design below says, with these specifics.
+
+1. `AndroidScreenNode.StateOf` and `StateTab` mark a state of a screen.
+   `Name` and `Numbered` give the screen's then the tab, as
+   `Screen 1, tab "Details"`.
+2. `AndroidNavigationGraph.State` adds a state with its screen's number.
+   Numbering for new nodes skips states and overlays found again.
+   `States` lists the states. `AndroidNavigationGraph.Under` gives the
+   screen whose report section holds a slide's or a state's section;
+   the App's report uses it for both.
+3. `AndroidExplorerPlaces.ArriveAsync` makes a state where 4c made a tab
+   node, with the marker "... is a state of Screen N, the same place
+   (...) with "..." selected; its panel is investigated as a state visit
+   of that screen." `Named` never moves a state's understanding to the
+   place.
+4. `Describe` counts screens without states, adds a sentence for the
+   states found and a progress sentence for them, and a state's line
+   says it is a state of its screen (inference from the placement)
+   before the tap's signals and the way back. `Hierarchy` says "a state
+   of Screen N, with "..." selected, in its window".
+5. `ToUnderstand` is false for a state. `AndroidScreenUnderstandingReport`
+   opens a state's understanding with a line that the screen's section
+   has it, and calls it "a tab state of a screen".
+6. The end marker reads "N app screens and dialogs found, M tab states,
+   K investigated" when there are states, and as before when there are
+   none. The status when no route is left counts unfinished states
+   apart.
+7. The App's navigation paragraph says a newly selected tab that the
+   placement takes as the same place is a tab state of that screen,
+   with the screen's number and its section under the screen's.
+
+Routes were not changed: a state's route is the observed tab taps from
+its screen, and leaving it is the tap on the tab selected before, as
+the graph already did for tabs.
+
+#### Tests
+
+- Renamed and changed:
+  `ATabThatChangesTheSameWindowIsAStateOfTheScreenAndIsTestedWithoutAskingTheTester`
+  (was `...IsATabBesideTheFirst...`). It now checks the names
+  `Screen 1` and `Screen 1, tab "Details"`, `StateOf`, `States`, the
+  shared number, both investigated, the counts and the state sentence
+  in `Describe`, the hierarchy line, the return by the tab, and the end
+  marker "1 app screens and dialogs found, 1 tab state, 2 investigated".
+- Changed: `ATapFromOneKnownTabToAnotherReturnsByTappingTheTabSelectedBeforeNotByBack`
+  checks the names `Screen 1, tab "Second"` and `Screen 1, tab "Third"`
+  and that both are states of home. Its walk and its "no Back" checks
+  are unchanged and pass.
+- New: `ATabStateHasItsScreensNumberIsNotCountedAndIsRoutedToByItsTabAndLeftByTheTabSelectedBefore`
+  (graph): the shared number, the next screen's number, `States`,
+  `Under`, `ToUnderstand`, the counts, the hierarchy line, the route to
+  the state by its tab and the way out by the tab selected before.
+- The App's report composition is not in the test project, which does
+  not build the App; it uses `Under`, which the graph test covers.
+
+#### Results
+
+- Full suite: 3995 passed, 1 skipped, 9 failed, all in
+  `BrowserEvidenceReceiverTests` and `ChromiumLauncherTests`, which
+  fail on Linux before and after this part (old).
+- Replay: the three recordings' output is byte-identical to the 4c
+  replay's, scoring 697 right, 0 wrong and 8 undecided or loading, with
+  53 places, none merged or split (measurement). The replay calls the
+  host, not the graph, so this part could not change it.
+
+### Step 3 part 4d design: tab panels are states (2026-12-17)
+
+Part 4c kept a tab node of its own for a tap the host placed on a known
+screen with another tab selected. This part makes that node a state of
+its screen, as design 8 and the owner's decision say: each panel's
+content is still investigated, as a state visit of its screen, and the
+report shows it under its screen, not as a screen of its own.
+
+#### What a state is
+
+1. **A state of a screen is the screen with another tab selected.** It
+   is made only where the host places a tap's arrival on a known
+   screen's place while the tree shows other tabs selected than when
+   the screen was first seen (the tab fact the tree channel already
+   holds). A tap whose arrival the host places on a new place stays a
+   screen of its own, whatever the trees said: a bottom bar whose tabs
+   open different screens opens screens, and the model and the trees
+   decide which, as in 4c.
+2. **It keeps a record of its own, held by its screen.** Investigating a
+   panel needs its own proposals, progress, pending passes and visits,
+   and a route target, which the graph already keeps per node. So a
+   state is a node in the graph's list with `StateOf` set to its screen
+   and `StateTab` set to the selected tab in words. Every route,
+   progress, give-up and no-progress guard works on it unchanged. It is
+   not a screen: it takes its screen's number, is not counted with the
+   screens, is not matched by signature, and is not named by the model,
+   because the model names places and the state is its screen's place.
+3. **Its name is its screen's name and its tab.** For example
+   `Screen 3, tab "Second"`, or with the model's name for the screen,
+   `Screen 3, Departures, tab "Second"`. Markers, progress, the summary
+   list and the report use that name.
+4. **Its route is the screen's route and then the tab taps that reached
+   it, as observed.** A state found from the screen is the screen's
+   route and one tab tap. A state found from another state keeps the
+   tap from that state, so its route goes through that state's tab tap
+   too. No step is added that was not observed: a tap on the third tab
+   from the first is not assumed to show the third panel until it has
+   been seen to. Leaving a state is a tap on the tab that was selected
+   before, never Back, as for tabs today. This refines design 8, which
+   said "the screen's route and then the tab": with one tab tap from the
+   screen it is exactly that.
+5. **Its visits are state visits.** The investigation of a state is
+   recorded as a visit of the state's record, which belongs to its
+   screen. The report composes each state's section under its screen's
+   section, one heading level down, as slides are, and the summary list
+   names it under its screen's name. A state whose screen is missing
+   from the report is listed on its own, as slides are.
+6. **A tab reached by a tap that is a screen of its own keeps the tab
+   relation for its way back,** tapping the tab selected before, and
+   stays a screen, described as "a tab beside" the screen it was tapped
+   from, as today.
+
+#### What changes
+
+1. `AndroidScreenNode` gains `StateOf` and `StateTab`; `Name` and
+   `Numbered` give the screen's name and the tab for a state.
+2. `AndroidNavigationGraph.State(screen, signature, label, selected)`
+   adds a state with the screen's number. Numbering counts neither
+   overlays found again nor states. `States` lists them.
+3. `AndroidExplorerPlaces.ArriveAsync` makes a state where 4c made a
+   tab node; its marker says the node is a state of the screen, the same
+   place, with the tab selected, and that its panel is investigated as a
+   state visit. The 4c "until tab panels are states" words go.
+4. `Describe` counts states apart from screens: "Found 2 screens and
+   0 dialogs in the app ... with 1 tab state". A state's line says it is
+   a state of its screen with the tab selected, then how it was first
+   reached and how the recorder returns from it. `Hierarchy` says
+   "a state of Screen 1, with "Second" selected, in its window".
+5. The model is not asked to understand a state
+   (`AndroidScreenNaming.ToUnderstand`), and its report has no "What the
+   model judged" section of its own; its screen's applies.
+   `AndroidScreenUnderstandingReport` calls it "a tab state of a
+   screen".
+6. The exploration's end marker and its status when no route is left
+   count states apart: "2 app screens and dialogs found, 1 tab state, 3
+   investigated"; the words for no states are unchanged.
+7. The App report's navigation paragraph says that a newly selected tab
+   on the same screen is a state of that screen, reported under it.
+
+#### No-progress guards
+
+A state is a node for every guard: a control not found again
+(`LostAfter`), a give-up, and the put-back guards keyed by node and
+content. A state found again with the same tab selected is the same
+state, so no state is made twice.
+
+#### Tests
+
+- `ATabThatChangesTheSameWindowIsATabBesideTheFirstAndIsTestedWithoutAskingTheTester`
+  is renamed for a state: the graph's nodes are `Screen 1` and
+  `Screen 1, tab "Details"`, the state's `StateOf` is home, it is
+  investigated, the return is by the tab, and the hierarchy line names
+  the state.
+- `ATapFromOneKnownTabToAnotherReturnsByTappingTheTabSelectedBeforeNotByBack`
+  keeps its walk and its "no Back" check; its names become states.
+- Graph tests of `InWindow` with a tab relation do not use the host and
+  keep a screen beside a screen, which is still right for a tab that
+  opens a screen of its own (rule 6); they are unchanged.
+- New: a state is not counted with the screens, takes its screen's
+  number, and the next screen found takes the next number; a state is
+  not asked to the model to understand; the report composes a state's
+  section under its screen.
+
+#### Replay
+
+The replay calls the host, not the graph, so it does not make nodes;
+its output must be byte-identical to the 4c replay.
+
+#### Known limits of 4d
+
+- A state's investigation tests every control it shows, including the
+  screen's own controls outside the panel, such as the tab row and the
+  header, which its screen's visit tested already. This was so for tab
+  nodes too (old); testing only the panel's content needs the panel's
+  part of the tree, which is a later part.
+
 ### As built: step 3 part 4c, the explorer asks the host (2026-12-16)
 
 Built as the design below says, with the rules the first test run
@@ -7837,7 +8020,7 @@ replay report.
 3. The explorer's call sites switched to the host (design 9), the model
    wired in the app, markers, and the tests changed or added. Built.
 4. Tab panels as states, with state visits and the report showing
-   states under their screen.
+   states under their screen. Built.
 5. As built, CHANGELOG and wiki, and a phone test of at most 5 steps
    with on-screen checks, when the owner chooses.
 

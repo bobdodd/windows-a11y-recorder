@@ -138,7 +138,9 @@ internal static class AndroidInteractionReportDocument
                 "screen Back was sent from, because Back is open to every user. A tap that keeps the app in the same Android " +
                 "window but changes its tree's shape reaches another screen there, as in single-activity apps: a new panel " +
                 "over the screen is an overlay, and a newly selected tab is a tab beside the one selected before, which is " +
-                "tapped to return, since Back would leave the screen the tabs are on. Tabs whose content has the same shape " +
+                "tapped to return, since Back would leave the screen the tabs are on. Where the placement takes a newly selected " +
+                "tab to be the same place, its panel is a tab state of that screen: it is investigated as a state visit of the " +
+                "screen, has the screen's number, and its section sits under the screen's. Tabs whose content has the same shape " +
                 "stay one screen. This is inference, and each screen's line gives its reasons.");
             blocks.List(graph.Describe());
             blocks.Heading(3, "Screen hierarchy");
@@ -146,19 +148,20 @@ internal static class AndroidInteractionReportDocument
                 "from the actions that reached it.");
             blocks.List(graph.Hierarchy());
         }
-        // Each slide's section sits under the section of the screen it is shown on.
-        var slideVisits = exploration.Screens.Where(visit => visit.Screen.Relation == AndroidScreenRelation.Slide).ToArray();
-        foreach (var visit in exploration.Screens.Where(visit => visit.Screen.Relation != AndroidScreenRelation.Slide))
+        // Each slide's section, and each tab state's, sits under the section of the screen it is shown on.
+        static AndroidScreenNode? Under(AndroidScreenNode screen) => AndroidNavigationGraph.Under(screen);
+        var childVisits = exploration.Screens.Where(visit => Under(visit.Screen) is not null).ToArray();
+        foreach (var visit in exploration.Screens.Where(visit => Under(visit.Screen) is null))
         {
             ComposeVisit(blocks, visit, 2);
-            foreach (var slide in slideVisits.Where(entry => ReferenceEquals(entry.Screen.Parent, visit.Screen)))
+            foreach (var child in childVisits.Where(entry => ReferenceEquals(Under(entry.Screen), visit.Screen)))
             {
-                ComposeVisit(blocks, slide, 3);
+                ComposeVisit(blocks, child, 3);
             }
         }
-        foreach (var slide in slideVisits.Where(entry => exploration.Screens.All(visit => !ReferenceEquals(visit.Screen, entry.Screen.Parent))))
+        foreach (var child in childVisits.Where(entry => exploration.Screens.All(visit => !ReferenceEquals(visit.Screen, Under(entry.Screen)))))
         {
-            ComposeVisit(blocks, slide, 2);
+            ComposeVisit(blocks, child, 2);
         }
         return blocks;
     }

@@ -229,6 +229,16 @@ public sealed class AndroidScreenNode
     /// </summary>
     public AndroidScreenNode? SameAs { get; internal set; }
 
+    /// <summary>
+    /// For a state of a screen, that screen: the same place with another tab selected (step 3 part 4d of
+    /// docs/architecture/android-screen-understanding-plan.md). Its panel is investigated as a state visit of the screen, and
+    /// the report shows it under the screen; it takes the screen's number and is not counted, matched or named as a place.
+    /// </summary>
+    public AndroidScreenNode? StateOf { get; internal set; }
+
+    /// <summary>For a state of a screen, the tabs selected in it, in words.</summary>
+    public string? StateTab { get; internal set; }
+
     /// <summary>For a slide, the slide show's area on its parent screen, in phone pixels.</summary>
     public AndroidNodeBounds? SlideArea { get; internal set; }
 
@@ -252,6 +262,7 @@ public sealed class AndroidScreenNode
     public string Name => Kind switch
     {
         _ when Relation == AndroidScreenRelation.Slide && Parent is { } parent => $"{parent.Name}, slide show {ShowNumber}, slide {SlideNumber}",
+        _ when StateOf is { } screen => $"{screen.Name}, tab \"{StateTab}\"",
         AndroidScreenKind.Dialog or AndroidScreenKind.OutsideApp => Given is null ? Numbered : $"{Numbered}, {Given}",
         _ when Relation == AndroidScreenRelation.Overlay && SameAs is { } same && Parent is { } under =>
             same.Given is null ? $"{same.Name} over {under.Name}" : $"{same.Numbered}, {same.Given}, over {under.Name}",
@@ -262,6 +273,7 @@ public sealed class AndroidScreenNode
     /// <summary>The place's kind and number alone, such as "Screen 12" or "Overlay 4": the identifier other records refer to.</summary>
     public string Numbered => Kind switch
     {
+        _ when StateOf is { } screen => $"{screen.Numbered}, tab \"{StateTab}\"",
         AndroidScreenKind.Dialog => $"Dialog {Number}",
         AndroidScreenKind.OutsideApp => $"Other app {Number}",
         _ when Relation == AndroidScreenRelation.Overlay => $"Overlay {Number}",
@@ -506,6 +518,13 @@ public sealed class AndroidNavigationGraph
         return slide;
     }
 
+    /// <summary>
+    /// The screen whose report section holds <paramref name="screen"/>'s, one level down: a slide's parent, a tab state's
+    /// screen; null for a screen, overlay, dialog or other app, which has a section of its own.
+    /// </summary>
+    public static AndroidScreenNode? Under(AndroidScreenNode screen) =>
+        screen.Relation == AndroidScreenRelation.Slide ? screen.Parent : screen.StateOf;
+
     /// <summary>The node whose screen the phone shows when it is on <paramref name="screen"/>: a slide's parent, else the screen itself.</summary>
     public static AndroidScreenNode Shown(AndroidScreenNode screen) =>
         screen.Relation == AndroidScreenRelation.Slide && screen.Parent is { } parent ? parent : screen;
@@ -690,6 +709,25 @@ public sealed class AndroidNavigationGraph
     /// signature is kept for the report and for the relations made from the trees.
     /// </summary>
     internal AndroidScreenNode Make(AndroidScreenSignature signature, string label) => Add(signature, label);
+
+    /// <summary>
+    /// Adds a state of <paramref name="screen"/>: the same place with <paramref name="selected"/> the tabs selected. It is a
+    /// route target with its own progress and visits, takes the screen's number and is not counted with the screens.
+    /// </summary>
+    internal AndroidScreenNode State(AndroidScreenNode screen, AndroidScreenSignature signature, string label, string selected)
+    {
+        var state = new AndroidScreenNode(screen.Number, signature, label)
+        {
+            LastWindow = signature.WindowId,
+            StateOf = screen,
+            StateTab = selected
+        };
+        _screens.Add(state);
+        return state;
+    }
+
+    /// <summary>Every state of every screen, in the order found.</summary>
+    public IReadOnlyList<AndroidScreenNode> States => _screens.Where(screen => screen.StateOf is not null).ToArray();
 
     /// <summary>
     /// Notes how a screen first found in the same window as <paramref name="from"/> relates to it: a panel over it or
@@ -1096,21 +1134,28 @@ public sealed class AndroidNavigationGraph
     public IReadOnlyList<string> Describe()
     {
         var lines = new List<string>();
-        var inApp = _screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp && screen.SameAs is null).ToArray();
+        var states = _screens.Where(screen => screen.StateOf is not null).ToArray();
+        var inApp = _screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp && screen.SameAs is null && screen.StateOf is null).ToArray();
         var again = _screens.Count(screen => screen.SameAs is not null);
         var dialogs = inApp.Count(screen => screen.Kind == AndroidScreenKind.Dialog);
-        var outside = _screens.Count - inApp.Length;
+        var outside = _screens.Count(screen => screen.Kind == AndroidScreenKind.OutsideApp);
         lines.Add($"Found {Count(inApp.Length - dialogs, "screen")} and {Count(dialogs, "dialog")} in the app, starting from " +
             (Rehomed ? $"{Start.Name}, {Start.Label}, a dialog that was open when exploration started. It closed onto " +
                 $"{Home.Name}, {Home.Label}, which was taken as home, because a dialog cannot be brought back on request" :
                 $"{Home.Name}, {Home.Label}, taken as home") +
             (outside > 0 ? $", and {Count(outside, "other app")} opened from the app." : ".") +
             (again > 0 ? $" {(again == 1 ? "One overlay was" : $"{again} overlays were")} also found again over other screens, " +
-                "with the same panel, and not counted again." : ""));
+                "with the same panel, and not counted again." : "") +
+            (states.Length > 0 ? $" {(states.Length == 1 ? "One tab state was" : $"{states.Length} tab states were")} found: a screen " +
+                "with another tab selected, whose panel is investigated as a state of that screen and not counted as a screen." : ""));
         lines.Add($"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.Investigated)} investigated, " +
             $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.PartlyInvestigated)} partly investigated, " +
             $"{inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotInvestigated)} not yet investigated" +
-            (inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotExplored) is var skipped and > 0 ? $", {skipped} not explored." : "."));
+            (inApp.Count(screen => screen.Progress == AndroidScreenProgress.NotExplored) is var skipped and > 0 ? $", {skipped} not explored." : ".") +
+            (states.Length > 0 ? $" Of the tab states, {states.Count(state => state.Progress == AndroidScreenProgress.Investigated)} " +
+                $"investigated, {states.Count(state => state.Progress == AndroidScreenProgress.PartlyInvestigated)} partly investigated, " +
+                $"{states.Count(state => state.Progress == AndroidScreenProgress.NotInvestigated)} not yet investigated" +
+                (states.Count(state => state.Progress == AndroidScreenProgress.NotExplored) is var left and > 0 ? $", {left} not explored." : ".") : ""));
         foreach (var screen in _screens)
         {
             var back = _edges.FirstOrDefault(edge => ReferenceEquals(edge.To, screen) && !edge.StaysOnScreen &&
@@ -1168,7 +1213,10 @@ public sealed class AndroidNavigationGraph
             }
             else if (screen.Relation == AndroidScreenRelation.Tab && screen.Parent is { } beside)
             {
-                line += $" It looks like another tab beside {beside.Name}, shown in the same window: " +
+                line += (screen.StateOf is { } of ? $" It is a state of {of.Name}: the placement took it to be the same place with " +
+                    $"\"{screen.StateTab}\" selected, so its panel is investigated as a state of that screen (inference from the placement). " +
+                    "The tap that showed it was on " + $"{beside.Name}, in the same window: " :
+                    $" It looks like another tab beside {beside.Name}, shown in the same window: ") +
                     $"{string.Join("; ", screen.RelationSignals)}. This is inferred." +
                     (screen.ReturnControl is not { } tab ? "" :
                         _edges.Any(edge => ReferenceEquals(edge.From, screen) && ReferenceEquals(edge.To, beside) &&
@@ -1317,6 +1365,10 @@ public sealed class AndroidNavigationGraph
             {
                 relation = $"a panel over {under.Name}, in its window";
             }
+            else if (screen.StateOf is { } of)
+            {
+                relation = $"a state of {of.Name}, with \"{screen.StateTab}\" selected, in its window";
+            }
             else if (screen.Relation == AndroidScreenRelation.Tab && screen.Parent is { } beside)
             {
                 relation = $"a tab beside {beside.Name}, in its window";
@@ -1368,8 +1420,9 @@ public sealed class AndroidNavigationGraph
 
     private AndroidScreenNode Add(AndroidScreenSignature signature, string label)
     {
-        // A panel found again over another screen takes the number of the overlay it is, so it is not counted.
-        var screen = new AndroidScreenNode(_screens.Count(known => known.SameAs is null) + 1, signature, label) { LastWindow = signature.WindowId };
+        // A panel found again over another screen takes the number of the overlay it is, and a state its screen's, so neither
+        // is counted.
+        var screen = new AndroidScreenNode(_screens.Count(known => known.SameAs is null && known.StateOf is null) + 1, signature, label) { LastWindow = signature.WindowId };
         _screens.Add(screen);
         _byKey[signature.Key] = screen;
         return screen;

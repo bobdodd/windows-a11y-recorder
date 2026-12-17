@@ -251,7 +251,7 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
-    public async Task ATabThatChangesTheSameWindowIsATabBesideTheFirstAndIsTestedWithoutAskingTheTester()
+    public async Task ATabThatChangesTheSameWindowIsAStateOfTheScreenAndIsTestedWithoutAskingTheTester()
     {
         var rig = new Rig();
         var app = new InWindowApp(rig);
@@ -277,15 +277,26 @@ public sealed partial class AndroidInteractionExplorationTests
         var status = string.Join(" | ", graph.Describe());
         Assert.True(asked == 0, status);
         Assert.True(app.BackOnHome == 0, status);
-        Assert.Equal(["Screen 1", "Screen 2"], graph.Screens.Select(screen => screen.Name));
+        // The other tab is a state of the screen, not a screen of its own: it has the screen's number, is not counted, and is
+        // still investigated, as a state visit of the screen.
+        Assert.Equal(["Screen 1", "Screen 1, tab \"Details\""], graph.Screens.Select(screen => screen.Name));
         var details = graph.Screens[1];
+        Assert.Same(graph.Home, details.StateOf);
+        Assert.Equal([details], graph.States);
+        Assert.Equal(1, details.Number);
         Assert.Equal(AndroidScreenRelation.Tab, details.Relation);
         Assert.Same(graph.Home, details.Parent);
         Assert.True(details.Progress == AndroidScreenProgress.Investigated, status);
         Assert.True(graph.Home.Progress == AndroidScreenProgress.Investigated, status);
+        Assert.StartsWith("Found 1 screen and 0 dialogs in the app", status, StringComparison.Ordinal);
+        Assert.Contains("One tab state was found", status, StringComparison.Ordinal);
+        Assert.Contains("It is a state of Screen 1", status, StringComparison.Ordinal);
         Assert.Contains("Tapping \"Summary\", the tab selected before, showed Screen 1 again (observation from the trees)", status,
             StringComparison.Ordinal);
-        Assert.Contains(graph.Hierarchy(), line => line.StartsWith("Screen 1 > Screen 2: a tab beside Screen 1", StringComparison.Ordinal));
+        Assert.Contains(graph.Hierarchy(), line => line.StartsWith("Screen 1 > Screen 1, tab \"Details\": a state of Screen 1, with " +
+            "\"Details\" selected", StringComparison.Ordinal));
+        Assert.Contains(rig.Markers, marker => marker.Contains("ended. 1 app screens and dialogs found, 1 tab state, 2 investigated.",
+            StringComparison.Ordinal));
     }
 
     [Fact]
@@ -328,9 +339,11 @@ public sealed partial class AndroidInteractionExplorationTests
         var status = string.Join(" | ", graph.Describe());
         Assert.True(asked == 0, status);
         Assert.True(app.BackOnHome == 0, status);
-        Assert.Equal(["Screen 1", "Screen 2", "Screen 3"], graph.Screens.Select(screen => screen.Name));
+        // The other two tabs are states of the screen the walk started on, each investigated.
+        Assert.Equal(["Screen 1", "Screen 1, tab \"Second\"", "Screen 1, tab \"Third\""], graph.Screens.Select(screen => screen.Name));
         Assert.All(graph.Screens, screen => Assert.True(screen.Progress == AndroidScreenProgress.Investigated, status));
         Assert.All(graph.Screens.Skip(1), screen => Assert.Equal(AndroidScreenRelation.Tab, screen.Relation));
+        Assert.All(graph.Screens.Skip(1), screen => Assert.Same(graph.Home, screen.StateOf));
         // From the second tab: to the third, a tab found before, and to the first, the start, each followed by a tap on
         // the second again, not by Back, which shows nothing here.
         var walk = string.Join(" ", shown);

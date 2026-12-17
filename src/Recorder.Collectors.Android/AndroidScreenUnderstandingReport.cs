@@ -31,7 +31,8 @@ public static class AndroidScreenUnderstandingReport
 
     /// <summary>
     /// The paragraph that opens the place's understanding: the model's name, kind and purpose, or why there is none. Null
-    /// when the model was never asked about it, as for another app, a slide, or an overlay found again.
+    /// when the model was never asked about it, as for another app, a slide, or an overlay found again; for a tab state, that its
+    /// screen's section has it.
     /// </summary>
     public static string? Opening(AndroidScreenNode screen)
     {
@@ -39,6 +40,11 @@ public static class AndroidScreenUnderstandingReport
         {
             return same.Given is null ? null :
                 $"The same overlay as {same.Numbered}, found again over another screen, so it keeps that overlay's name and understanding.";
+        }
+        if (screen.StateOf is { } of)
+        {
+            return $"A state of {of.Numbered}, with \"{screen.StateTab}\" selected: the model names and describes the place, which is " +
+                "that screen, so its understanding is in that screen's section.";
         }
         if (!screen.UnderstandingAsked)
         {
@@ -135,6 +141,7 @@ public static class AndroidScreenUnderstandingReport
         AndroidScreenKind.Dialog => "a dialog",
         AndroidScreenKind.OutsideApp => "another app's window",
         _ when screen.Relation == AndroidScreenRelation.Overlay => "an overlay",
+        _ when screen.StateOf is not null => "a tab state of a screen",
         _ when screen.Relation == AndroidScreenRelation.Tab => "a tab beside another screen",
         _ => "a screen"
     };

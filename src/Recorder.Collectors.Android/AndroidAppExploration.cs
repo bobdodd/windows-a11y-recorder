@@ -312,10 +312,12 @@ public sealed partial class AndroidInteractionExploration
                 }
                 if (route is null)
                 {
-                    var unfinished = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp &&
+                    var unfinished = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp && node.StateOf is null &&
                         node.Progress != AndroidScreenProgress.Investigated);
-                    status = unfinished == 0 ? status : $"Exploration finished with no screen left to route to; {unfinished} of the app's " +
-                        "screens and dialogs were partly investigated or not explored. The navigation section says why.";
+                    var states = graph.States.Count(node => node.Progress != AndroidScreenProgress.Investigated);
+                    status = unfinished + states == 0 ? status : $"Exploration finished with no screen left to route to; {unfinished} of the app's " +
+                        "screens and dialogs" + (states == 0 ? "" : $" and {states} of their tab states") +
+                        " were partly investigated or not explored. The navigation section says why.";
                     break;
                 }
                 screen = route.Target;
@@ -358,9 +360,11 @@ public sealed partial class AndroidInteractionExploration
                     progress?.Report("Verifying restoration of the original TalkBack setting.");
                     restoration = await modes.RestoreAsync().ConfigureAwait(false);
                 }
-                var counts = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp);
+                var counts = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp && node.StateOf is null);
+                var states = graph.States.Count;
                 marker($"Recorder app exploration {tag}: ended" + (cancellation.IsCancellationRequested ? ", stopped manually" : "") +
-                    $". {counts} app screens and dialogs found, {order.Count(node => node.Relation != AndroidScreenRelation.Slide)} investigated." +
+                    $". {counts} app screens and dialogs found, " + (states == 0 ? "" : states == 1 ? "1 tab state, " : $"{states} tab states, ") +
+                    $"{order.Count(node => node.Relation != AndroidScreenRelation.Slide)} investigated." +
                     (restoration is null ? "" : " " + restoration));
             }
             finally

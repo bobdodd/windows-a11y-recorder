@@ -7,8 +7,8 @@ namespace Recorder.Collectors.Android;
 /// the placement host for one run, with a node of the navigation graph for each place of the app, made together so a node
 /// and its place always match. Another app keeps a node for its package. A check (<see cref="FindAsync"/>) answers with the
 /// node of the known place the phone is on, in any state; an arrival (<see cref="ArriveAsync"/>) also learns, and a new place
-/// makes its node. Each placement is one marker line. Until part 4d makes tab panels states, a tab the trees show as another
-/// tab of a screen keeps a node of its own, bound to the screen's place and the tab selected.
+/// makes its node. Each placement is one marker line. A tab the trees show as another tab of a known screen, which the host
+/// places on that screen's place, is a state of the screen (step 3 part 4d), bound to the place and the tab selected.
 /// </summary>
 internal sealed class AndroidExplorerPlaces
 {
@@ -84,7 +84,7 @@ internal sealed class AndroidExplorerPlaces
     /// The node for where the phone arrived, learnt by the host: the known place's node, or a node made for a new place.
     /// <paramref name="arrival"/> is what the trees before and after a tap in the same window as <paramref name="from"/> show:
     /// another tab of that screen, which the host takes as that place in another state where the model gives no answer, and
-    /// which until part 4d makes a tab node when the known place has another tab selected than its node's; or a panel over
+    /// which makes a state of the screen when the known place has another tab selected than its node's; or a panel over
     /// it, which the host takes as a new overlay where the model gives no answer. Found is true for a node made now.
     /// </summary>
     public async Task<(AndroidScreenNode Screen, bool Found)> ArriveAsync(AndroidInteractionSnapshot snapshot, string label, string reason,
@@ -107,12 +107,12 @@ internal sealed class AndroidExplorerPlaces
             {
                 return (AndroidNavigationGraph.Seen(known, signature), false);
             }
-            // Another tab of a known screen, which part 4d makes a state: a node of its own until then.
-            var made = graph.Make(signature, label);
+            // Another tab of a known screen: a state of that screen, whose panel is investigated as a state visit of it.
+            var made = graph.State(bound.Node, signature, label, selected!);
             tabs[(place, selected!)] = made;
             places[made] = place;
-            marker($"Recorder app exploration {tag}: {made.Name} is another tab of {bound.Node.Name}, the same place ({place.Named}) with " +
-                $"\"{selected}\" selected; it is kept as a node of its own until tab panels are states.");
+            marker($"Recorder app exploration {tag}: {made.Name} is a state of {bound.Node.Name}, the same place ({place.Named}) with " +
+                $"\"{selected}\" selected; its panel is investigated as a state visit of that screen.");
             return (made, true);
         }
         var fresh = graph.Make(signature, label);
@@ -162,7 +162,8 @@ internal sealed class AndroidExplorerPlaces
     /// <summary>Keeps a node's name and understanding on its place, once the model gave them.</summary>
     public void Named(AndroidScreenNode node)
     {
-        if (places.TryGetValue(node, out var place) && node.Understanding is { } understanding)
+        // A state is its screen's place: the screen's understanding names the place, not the state's.
+        if (node.StateOf is null && places.TryGetValue(node, out var place) && node.Understanding is { } understanding)
         {
             place.Understanding = understanding;
             place.Name = node.Given ?? understanding.Name;

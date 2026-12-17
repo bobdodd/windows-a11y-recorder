@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: tab panels are states of their screen
+
+- A tap that the placement host puts on a known screen with another tab
+  selected now shows a tab state of that screen, not a screen of its
+  own. The state takes the screen's number and is named by it and its
+  tab, such as `Screen 3, tab "Second"`. Its panel is still
+  investigated, as a state visit of the screen, and the report puts its
+  section under the screen's. States are counted apart from screens in
+  the navigation section and the exploration's end marker, and the model
+  is not asked to name a state, because the place is its screen.
+- A state is reached by its screen's route and the tab taps seen to
+  reach it, and left by tapping the tab selected before, never by Back.
+  A tab tap that the host places on a new place still opens a screen of
+  its own.
+
 ### Placement: the explorer asks the host where the phone is
 
 - Every check and arrival in app exploration now asks the placement

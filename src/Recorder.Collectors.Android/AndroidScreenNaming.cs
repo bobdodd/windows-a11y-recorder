@@ -21,12 +21,12 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// Whether the place is one the model is asked about: a screen, overlay or dialog of the app, not yet asked about. Another
-    /// app keeps its own name, a slide is named from its screen, and an overlay found again over another screen keeps the
-    /// first one's understanding.
+    /// app keeps its own name, a slide and a tab state are named from their screen, and an overlay found again over another
+    /// screen keeps the first one's understanding.
     /// </summary>
     internal static bool ToUnderstand(AndroidScreenNode screen) =>
         !screen.UnderstandingAsked && screen.Kind != AndroidScreenKind.OutsideApp && screen.Relation != AndroidScreenRelation.Slide &&
-        screen.SameAs is null;
+        screen.SameAs is null && screen.StateOf is null;
 
     /// <summary>
     /// Asks the model about <paramref name="screen"/>, shown as <paramref name="shown"/> before mapping and, when mapping

@@ -504,6 +504,55 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void ATabStateHasItsScreensNumberIsNotCountedAndIsRoutedToByItsTabAndLeftByTheTabSelectedBefore()
+    {
+        var graph = new AndroidNavigationGraph(Sig("home"), "Start");
+        var home = graph.Home;
+        var (tabs, _) = graph.Arrive(Sig("tabs"), "Summary");
+        graph.Record(home, "Open tabs", AndroidNavigationMethod.Touch, tabs);
+        var state = graph.State(tabs, Sig("details"), "Details", "Details");
+        var details = new AndroidNavigationControl("Details", new(100, 0, 200, 100));
+        graph.Record(tabs, "Details", AndroidNavigationMethod.Touch, state, control: details);
+        var summary = new AndroidNavigationControl("Summary", new(0, 0, 100, 100));
+        graph.InWindow(state, tabs, new(AndroidScreenRelation.Tab, ["a tab became selected (observation from the trees)"])
+        {
+            ReturnControl = summary
+        });
+        var (other, _) = graph.Arrive(Sig("other"), "Other screen");
+        graph.Record(tabs, "Open other", AndroidNavigationMethod.Touch, other);
+
+        // The state takes its screen's number, and the next screen found the next number after the screens alone.
+        Assert.Equal("Screen 2, tab \"Details\"", state.Name);
+        Assert.Equal(2, state.Number);
+        Assert.Equal("Screen 3", other.Name);
+        Assert.Equal([state], graph.States);
+        Assert.Same(tabs, AndroidNavigationGraph.Under(state));
+        Assert.Null(AndroidNavigationGraph.Under(tabs));
+        // The model names places, and the state is its screen's place.
+        Assert.False(AndroidInteractionExploration.ToUnderstand(state));
+        Assert.True(AndroidInteractionExploration.ToUnderstand(other));
+        var described = graph.Describe();
+        Assert.StartsWith("Found 3 screens and 0 dialogs in the app", described[0], StringComparison.Ordinal);
+        Assert.Contains("One tab state was found", described[0], StringComparison.Ordinal);
+        Assert.Contains("Of the tab states, 0 investigated, 0 partly investigated, 1 not yet investigated.", described[1], StringComparison.Ordinal);
+        Assert.Contains(graph.Hierarchy(), line => line.StartsWith("Screen 1 > Screen 2 > Screen 2, tab \"Details\": a state of Screen 2",
+            StringComparison.Ordinal));
+
+        // Its route is its screen's route, then its tab; leaving it is a tap on the tab selected before, not Back.
+        graph.Finish(home);
+        graph.Finish(tabs);
+        var to = graph.NextRoute([home, tabs])!;
+        Assert.Same(state, to.Target);
+        Assert.Equal(["Details"], to.Steps.Select(step => step.Action));
+        Assert.Same(details, to.Steps[0].Control);
+        graph.Finish(state);
+        var away = graph.NextRoute([home, tabs, state])!;
+        Assert.Same(other, away.Target);
+        Assert.Equal(["Summary", "Open other"], away.Steps.Select(step => step.Action));
+        Assert.Same(summary, away.Steps[0].Control);
+    }
+
+    [Fact]
     public void ATabWhoseBackWentElsewhereIsLeftByTheTabSelectedBeforeNotByATapFurtherDown()
     {
         var graph = new AndroidNavigationGraph(Sig("home"), "Start");
