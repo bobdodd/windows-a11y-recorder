@@ -135,6 +135,11 @@ internal static class AndroidInteractionReportDocument
         {
             blocks.Paragraph(focus);
         }
+        // Focus behind open overlays, on hidden content, and content the swipes never reached (WCAG 2.4.3, 2.4.11, 1.3.2, 1.3.1).
+        if (AndroidFocusOrderReport.ReachSummary(exploration.Screens.Select(visit => visit.Input?.FocusOrders ?? [])) is { } reachSummary)
+        {
+            blocks.Paragraph(reachSummary);
+        }
         if (exploration.Graph is { } graph)
         {
             blocks.Heading(2, "App navigation");
@@ -404,6 +409,47 @@ internal static class AndroidInteractionReportDocument
             {
                 blocks.Heading(level + 2, "Failures of WCAG 2.4.3 Focus Order");
                 blocks.List([.. order.Departures.Select(departure => AndroidFocusOrderReport.Finding(order, departure))]);
+            }
+            if (order.Ended is { } ended)
+            {
+                blocks.Paragraph($"The pass did not run to its end: {ended}.");
+            }
+            var hidden = AndroidFocusOrderReport.HiddenFindings(order);
+            if (hidden.Any(finding => finding.List == AndroidFocusFinding.Outside))
+            {
+                blocks.Heading(level + 2, "Focus outside the open overlay");
+                blocks.List([.. hidden.Where(finding => finding.List == AndroidFocusFinding.Outside).Select(finding => finding.Text)]);
+            }
+            if (hidden.Any(finding => finding.List == AndroidFocusFinding.Hidden))
+            {
+                blocks.Heading(level + 2, "Focus on hidden content");
+                blocks.List([.. hidden.Where(finding => finding.List == AndroidFocusFinding.Hidden).Select(finding => finding.Text)]);
+            }
+            if (AndroidFocusOrderReport.ReachLine(order) is { } reach)
+            {
+                var unreached = AndroidFocusOrderReport.UnreachedFindings(order);
+                string[] Of(string kind) => [.. unreached.Where(finding => finding.Kind == kind).Select(finding => finding.Text)];
+                blocks.Heading(level + 2, "Content the swipes never reached");
+                blocks.Paragraph(reach);
+                if (Of(AndroidUnreachedFinding.Skipped) is { Length: > 0 } skipped)
+                {
+                    blocks.List(skipped);
+                }
+                if (Of(AndroidUnreachedFinding.ForReview) is { Length: > 0 } review)
+                {
+                    blocks.Paragraph("For review, with no judgement from the model on whether an open modal overlay hides them:");
+                    blocks.List(review);
+                }
+                if (Of(AndroidUnreachedFinding.BehindOverlay) is { Length: > 0 } behind)
+                {
+                    blocks.Paragraph("Behind an open modal overlay, not failures:");
+                    blocks.List(behind);
+                }
+                if (Of(AndroidUnreachedFinding.HiddenFromServices) is { Length: > 0 } notImportant)
+                {
+                    blocks.Heading(level + 2, "Text hidden from accessibility services");
+                    blocks.List(notImportant);
+                }
             }
             blocks.Heading(level + 2, "The order focus took");
             blocks.List(AndroidFocusOrderReport.Stops(order));

@@ -5961,6 +5961,87 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 13, focus behind an open overlay, and content the swipes never reached (2026-12-18)
+
+Slice 12's judgements showed two gaps: focus that went to a control
+behind an open drawer was judged only as an order departure, and text on
+the screen that a swipe pass never reached was not reported at all. Two
+checks close them. The success criteria they report against are named in
+one place, so a change of mapping is one edit.
+
+1. **Check A, stops that may be hidden.** For each stop in a pass, the
+   tree as testing began is measured for content drawn after it. A node
+   is drawn over the stop when it is neither the stop's ancestor nor
+   under it, and where their branches part its branch comes later in
+   Android's drawing order (the order Android reports when the two
+   differ, and otherwise the order in the tree). Only nodes with
+   something to show count: text, a description, or a node that responds
+   to a tap or a long press. Empty containers are often see-through
+   hosts that span the whole window, so they do not count. A stop is
+   asked about when content drawn over it covers at least half its box,
+   or when a panel is open and the stop lies outside it (measurement
+   from the tree).
+2. **Check A, the model's answer.** The tree cannot recover an open
+   panel's extent in every case, so for each stop asked about the model
+   answers whether it is visible, partly hidden or entirely hidden, by
+   what, and whether an open overlay is modal, not modal, absent or
+   unclear, with a confidence and its evidence (inference from the
+   model). Focus outside an overlay judged modal is a failure of WCAG
+   2.4.3 Focus Order. A Tab stop judged entirely hidden is a failure of
+   WCAG 2.4.11 Focus Not Obscured (Minimum). A swipe stop judged entirely
+   hidden is listed without a success criterion, since 2.4.11 is about
+   keyboard focus. A stop judged partly hidden is listed for review, and
+   a stop with no usable judgement is listed for review with its
+   measurement.
+3. **Check B, text the swipes never reached.** Only a swipe pass that
+   ran to its end is checked, and only when TalkBack's speech for the
+   whole pass was kept or not collected at all. The text that should be
+   reached is each shown node with words, at least half inside the app's
+   window, not mostly under content drawn after it, not content that
+   changes by itself and, with a panel open, inside it. A text is reached
+   when a stop read its node (the stop itself and, when it has no
+   description of its own, the nodes under it with words down to the
+   next stop), or when TalkBack spoke its words during the pass, so a
+   label TalkBack gives another control counts as reached.
+4. **Check B, the findings.** Each text the complete pass never reached
+   is one finding. The model answers whether it lies behind an open
+   overlay that is modal, and whether it carries information found
+   nowhere else on the screen (inference from the model). Text behind a
+   modal overlay is not a failure, since the swipes should not reach it
+   while the overlay is open; Android rightly hides content beside an
+   open modal drawer from accessibility services. Otherwise, text in the
+   tree is a failure of WCAG 1.3.2 Meaningful Sequence, and text Android
+   reports as not important for accessibility, which hides it from
+   accessibility services, is a failure of WCAG 1.3.1 Info and
+   Relationships. The information judgement never removes a failure.
+   With no usable judgement on the overlay, the text is listed for
+   review, since the tree alone cannot tell text a modal overlay rightly
+   hides from text the app leaves out.
+5. **One question.** Both checks join slice 12's question for the
+   visit: the picture numbers the stops asked about and, on a separate
+   mark, each unreached text, and the answer holds `departures`,
+   `hidden` and `unreached`. It is parsed strictly as before.
+6. **The report.** Each pass in the Focus order section gains "The pass
+   did not run to its end", "Focus outside the open overlay", "Focus on
+   hidden content", "Content the swipes never reached", with the texts
+   behind an open modal overlay and those for review listed apart, and
+   "Text hidden from accessibility services". The run summary adds a
+   paragraph counting check B's results.
+7. **Checking without the phone.** The replay tool's `focus` command
+   measures the cover of each stop from the live tree it matches and
+   TalkBack's speech from its log. A recording does not say whether a
+   swipe pass ran to its end, so check B is "not checked" by default;
+   `--assume-complete` treats every pass as complete, to exercise the
+   model, and then overcounts, since many passes were really cut short.
+   Over four past recordings, an open drawer's Tab pass gave exactly one
+   failure of 2.4.3 for focus outside the drawer and one of 2.4.11 for a
+   stop the drawer hid entirely, and the text beside the open drawer was
+   judged behind a modal overlay. The model's departure judgements
+   varied between runs with the larger question (inference from the
+   model), which leaves every failure unchanged.
+8. **Not in this slice.** A TalkBack scroll that moves a bottom sheet
+   still ends the investigation; that guard is unchanged.
+
 ### As built: slice 12, whether a focus order failure harms meaning, and the report (2026-12-18)
 
 Slice 11 measures each pass's focus order and makes every departure a

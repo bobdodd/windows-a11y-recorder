@@ -9,10 +9,12 @@ namespace Recorder.Collectors.Android;
 /// stops above a scrolled list (0), in its content (1) and below it (2) in that order; it is 0 for every stop of a
 /// screen whose list did not scroll. <paramref name="Recovered"/> is true for a stop reached after the recorder put the
 /// focus back where it was lost. <paramref name="Shown"/> is where it lay on the screen as testing began, for numbering it
-/// on that picture, or null for a stop read after the list had scrolled it to another place.
+/// on that picture, or null for a stop read after the list had scrolled it to another place. <paramref name="Cover"/> is
+/// the content the tree says was drawn over the stop when focus reached it, and <paramref name="Outside"/> is true for a
+/// stop outside the open panel the screen was investigated as (measurement from the tree, see <see cref="AndroidFocusReach"/>).
 /// </summary>
 public sealed record AndroidFocusStop(int Number, string Label, AndroidNodeBounds? Frame, int Region, string? NotCompared,
-    bool Recovered = false, AndroidNodeBounds? Shown = null);
+    bool Recovered = false, AndroidNodeBounds? Shown = null, AndroidFocusCover? Cover = null, bool Outside = false);
 
 /// <summary>
 /// A stop out of visual order: its number in focus order, its place in visual order, and the stops it lies between
@@ -43,6 +45,40 @@ public sealed record AndroidFocusOrderResult(string Method, IReadOnlyList<Androi
     /// <summary>The model's judgement on <paramref name="departure"/>, or null with none.</summary>
     public AndroidFocusVerdict? VerdictOf(AndroidFocusDeparture departure) =>
         Judging?.Verdicts.FirstOrDefault(verdict => verdict.Stop == departure.Stop.Number);
+
+    /// <summary>
+    /// Why the pass did not run to its end, or null when it did: the swipes reached a stop past which a swipe moved the
+    /// focus nowhere in each direction, or went round; the keys went round to a stop already reached. Unknown passes, as
+    /// a replay's, say so here.
+    /// </summary>
+    public string? Ended { get; init; }
+
+    /// <summary>The number of the stop the pass began on: for swipes, the focus as testing began, after the stops left swipes reached.</summary>
+    public int Began { get; init; } = 1;
+
+    /// <summary>For a swipe pass, check B: the visible text it never reached, or why that was not checked; null for Tab.</summary>
+    public AndroidFocusReachResult? Reach { get; init; }
+
+    /// <summary>
+    /// The stops asked about as possibly hidden (check A): those under content drawn after them and those outside the open
+    /// panel, each shown on the screen. A stop Android reported as not visible is listed elsewhere.
+    /// </summary>
+    public IReadOnlyList<AndroidFocusStop> Hidden =>
+        [.. Order.Where(stop => (stop.Cover is not null || stop.Outside) && stop.NotCompared != NotVisible)];
+
+    /// <summary>The reason a stop on content Android reported as not visible is not compared.</summary>
+    internal const string NotVisible = "on content Android reported as not visible on screen";
+
+    /// <summary>True when the model has something to be asked about on this pass.</summary>
+    public bool Askable => Departures.Count > 0 || Hidden.Count > 0 || Reach?.Unreached.Count > 0;
+
+    /// <summary>The model's judgement on <paramref name="stop"/> as possibly hidden, or null with none.</summary>
+    public AndroidFocusHiddenVerdict? HiddenVerdictOf(AndroidFocusStop stop) =>
+        Judging?.Hidden.FirstOrDefault(verdict => verdict.Stop == stop.Number);
+
+    /// <summary>The model's judgement on <paramref name="text"/>, a text the swipes never reached, or null with none.</summary>
+    public AndroidFocusTextVerdict? TextVerdictOf(AndroidUnreachedText text) =>
+        Judging?.Unreached.FirstOrDefault(verdict => verdict.Item == text.Item);
 
     /// <summary>The reading direction in words.</summary>
     public string Direction => RightToLeft ? "top to bottom, right to left" : "top to bottom, left to right";
@@ -176,9 +212,9 @@ public static class AndroidFocusOrder
             }
             // Content outside the list stays where it was as the list scrolls; the list's content moves.
             var shown = !capture.Scrolled || !capture.InList ? capture.Bounds : (AndroidNodeBounds?)null;
-            stops.Add(new(number, capture.Label, why is null ? frame : null, region, why, capture.Recovered, shown));
+            stops.Add(new(number, capture.Label, why is null ? frame : null, region, why, capture.Recovered, shown, capture.Cover, capture.Outside));
         }
-        return Measure(method, stops, rightToLeft);
+        return Measure(method, stops, rightToLeft) with { Began = captures.Count(stop => !stop.Forward) + 1 };
     }
 
     /// <summary>The stops in visual order: by region, then row, then reading direction.</summary>

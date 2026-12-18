@@ -677,8 +677,16 @@ public sealed partial class AndroidInteractionExploration
                         _pass = SwipePass;
                         Doing(AndroidExplorerRecords.TestingBySwipe);
                         begun |= AndroidInvestigationPasses.Swipe;
+                        // What TalkBack spoke during the pass, for check B: utterances after the latest one before it.
+                        var spokenBefore = _speech?.Invoke() is { Count: > 0 } earlier ? earlier[^1] : null;
                         phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
                             summary => swipe = summary, () => swipeCompleted = true, hidden, progress, token).ConfigureAwait(false);
+                        if (_speech?.Invoke() is { } spokenAfter)
+                        {
+                            var from = spokenBefore is null ? 0 : spokenAfter.ToList().FindLastIndex(fragment => fragment == spokenBefore) + 1;
+                            viewport.SwipeSpeechCut = spokenBefore is not null && from == 0 && spokenAfter.Count > 0;
+                            viewport.SwipeSpeech = [.. spokenAfter.Skip(from).Select(fragment => fragment.Text)];
+                        }
                         if (swipeCompleted && modelProposalsOnly)
                         {
                             string? again;
@@ -836,6 +844,7 @@ public sealed partial class AndroidInteractionExploration
                         {
                             keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} {HiddenRunLimit} successive keys " +
                                 "went to content not shown on screen, so the pass ended there.";
+                            viewport.TabIncomplete = $"{HiddenRunLimit} successive keys went to content not shown on screen, so the pass ended there";
                             tabCompleted = true;
                             break;
                         }
@@ -854,6 +863,8 @@ public sealed partial class AndroidInteractionExploration
                             keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} Tab {step} moved input focus " +
                                 $"to {AndroidTalkBackExploration.ItemLabel(gone.Node)} again, which was not shown, with no new stop " +
                                 "since the last time, so the pass ended there.";
+                            viewport.TabIncomplete = "a key moved input focus again to content that was not shown, with no new stop since, so " +
+                                "the pass ended there";
                             tabCompleted = true;
                             break;
                         }
@@ -921,6 +932,7 @@ public sealed partial class AndroidInteractionExploration
                                     $"{scroll.Event} and trees {before.App.Items.SnapshotIndex} and {stops[0].Tree}). The keys had gone round " +
                                     "the Tab order to a stop already reached, as Tab does from the order's end to its start, so the pass " +
                                     "ended there (inference). A previous stop was revisited.";
+                                viewport.TabIncomplete = null;
                                 tabCompleted = true;
                                 break;
                             }
@@ -945,6 +957,7 @@ public sealed partial class AndroidInteractionExploration
                                 continue;
                             }
                             keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} A previous stop was revisited.";
+                            viewport.TabIncomplete = null;
                             tabCompleted = true;
                             break;
                         }
@@ -966,6 +979,8 @@ public sealed partial class AndroidInteractionExploration
                                     "as the list goes on, so the pass ended there, and anything after the list in the Tab order was not reached by these keys (inference " +
                                     "from the map).");
                             viewport.TabEndedInList = true;
+                            viewport.TabIncomplete = "the keys ended in a list that keeps loading items of the kinds already mapped, so " +
+                                "anything after the list in the Tab order was not reached by the pass";
                             tabCompleted = true;
                             break;
                         }
@@ -974,6 +989,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         keyboard = $"{sent} Tab keys sent; {seen.Count} items verified.{HiddenTabs()} Two successive keys did not " +
                             "establish a new input-focus or list-selection stop.";
+                        viewport.TabIncomplete = "two successive keys did not reach a new stop, so the pass ended there";
                         tabCompleted = true;
                         break;
                     }
@@ -2085,16 +2101,33 @@ public sealed partial class AndroidInteractionExploration
         var results = new[] { (Pass: AndroidInvestigationPasses.Swipe, Name: "Swipe"), (Pass: AndroidInvestigationPasses.Tab, Name: "Tab") }
             .Select(pass => (pass.Name, Stops: viewport.FocusStops.Where(stop => stop.Method == pass.Pass).ToArray()))
             .Where(pass => pass.Stops.Length > 0)
-            .Select(pass => AndroidFocusOrder.FromCaptures(pass.Name, pass.Stops, viewAt, axis, rightToLeft)).ToArray();
-        // The screen as testing began, kept for the model's question when a pass departs from the visual order.
-        if (viewport.Start is { Frame: { } frame } start && results.Any(result => result.Departures.Count > 0))
+            .Select(pass => AndroidFocusOrder.FromCaptures(pass.Name, pass.Stops, viewAt, axis, rightToLeft) with
+            {
+                Ended = pass.Name == "Tab" ? viewport.TabIncomplete : viewport.SwipeIncomplete,
+                Reach = pass.Name == "Tab" ? null : SwipeReach(viewport, nodes, pass.Stops)
+            }).ToArray();
+        // The screen as testing began, kept for the model's question when a pass has something to ask about.
+        if (viewport.Start is { Frame: { } frame } start && results.Any(result => result.Askable))
         {
             var windows = start.Tree.Windows.Select(entry => entry.Window).ToArray();
             var picture = new AndroidFocusPicture(AndroidPictureArea.AppPart(frame, windows),
                 AndroidPictureArea.AppRows(windows) ?? (0, frame.Height, frame.Width, frame.Height), AndroidScreenBrief.Tree(start.App));
-            results = [.. results.Select(result => result.Departures.Count > 0 ? result with { Picture = picture } : result)];
+            results = [.. results.Select(result => result.Askable ? result with { Picture = picture } : result)];
         }
         return results;
+    }
+
+    /// <summary>
+    /// Check B for the swipe pass: the visible text on the screen as testing began that the pass never reached, when it
+    /// ran to its end (see <see cref="AndroidFocusReach.Check"/>). A stop reached a text when it read the text's node, by
+    /// the stop keys that tell nodes apart from tree to tree.
+    /// </summary>
+    private static AndroidFocusReachResult SwipeReach(InvestigationViewport viewport, IReadOnlyList<AndroidTreeNode> nodes,
+        IReadOnlyList<AndroidFocusCapture> stops)
+    {
+        var read = stops.SelectMany(stop => stop.Reads).ToHashSet();
+        return AndroidFocusReach.Check(viewport.SwipeIncomplete, nodes, viewport.Start.App.Window.Bounds, viewport.Panel, viewport.MostlyMoving,
+            node => read.Contains(viewport.StopKey(node, nodes)), viewport.SwipeSpeech, viewport.SwipeSpeechCut);
     }
 
     internal static string ListStillNote(IReadOnlyList<long> still) =>
@@ -3861,12 +3894,33 @@ public sealed partial class AndroidInteractionExploration
             var window = Start.App.Window.Bounds;
             var onScreen = AndroidInteractionInventory.Intersection(node.Bounds, window) is { } seen ? Area(seen) : 0;
             var why = notCompared ??
-                (!shown ? "on content Android reported as not visible on screen" :
+                (!shown ? AndroidFocusOrderResult.NotVisible :
                  onScreen * 2 < Area(node.Bounds) ? "lying mostly outside the app's window" :
                  MostlyMoving(node.Bounds) ? "on content that changes by itself" : null);
+            // For the focus checks: content drawn over the stop, whether it lies outside the open panel, and what it reads.
             _focusStops.Add(new(method, AndroidTalkBackExploration.StopLabel(node, tree), node.Bounds, forward, recovered, why, inList,
-                container, Scrolled, view));
+                container, Scrolled, view)
+            {
+                Cover = AndroidFocusReach.Cover(node, tree),
+                Outside = AndroidFocusReach.OutsidePanel(node.Bounds, Panel),
+                Reads = [.. AndroidFocusReach.Reads(node, tree).Select(read => StopKey(read, tree))]
+            });
         }
+
+        /// <summary>
+        /// Why the swipe pass did not run to its end, or null when it did (see <see cref="AndroidFocusOrderResult.Ended"/>).
+        /// It starts as not run to its end and is cleared only when the pass finishes with the whole screen covered.
+        /// </summary>
+        public string? SwipeIncomplete { get; set; } = "the swipes stopped before the pass ran to its end";
+
+        /// <summary>Why the Tab pass did not run to its end, or null when the keys went round to a stop already reached.</summary>
+        public string? TabIncomplete { get; set; } = "the keys stopped before the pass ran to its end";
+
+        /// <summary>What TalkBack spoke during the swipe pass, oldest first; null when its speech is not collected.</summary>
+        public IReadOnlyList<string>? SwipeSpeech { get; set; }
+
+        /// <summary>True when some of TalkBack's speech during the swipe pass was not kept, as the recent speech holds a limited number.</summary>
+        public bool SwipeSpeechCut { get; set; }
 
         private static long Area(AndroidNodeBounds box) => (long)Math.Max(0, box.Right - box.Left) * Math.Max(0, box.Bottom - box.Top);
 

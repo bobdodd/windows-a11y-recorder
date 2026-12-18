@@ -456,7 +456,7 @@ internal static class AndroidInteractionScan
                 return new((problem ?? "No model is selected for complex vision-based checks.").TrimEnd('.'), null);
             }
             model = profile.Name;
-            progress?.Report($"Asking the complex vision model, {model}, whether a focus order out of the visual order harms meaning.");
+            progress?.Report($"Asking the complex vision model, {model}, whether the focus order harms meaning, whether focus reached hidden content, and what the swipes never reached.");
             return await Task.Run(async () =>
             {
                 using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
@@ -469,11 +469,13 @@ internal static class AndroidInteractionScan
                     await host.EnsureStartedAsync(timeout.Token).ConfigureAwait(false);
                     await endpoint.LoadAsync(profile, timeout.Token).ConfigureAwait(false);
                 }
-                var passes = question.Pictures.Select(picture => picture.Pass).ToArray();
+                var passes = question.PassNames;
                 var request = AndroidFocusVision.Request(description, [.. question.Pictures.Select(picture => Encode(picture.Picture))], question.Tree,
                     AndroidScreenBrief.FlagKey, question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place, question.Description,
-                    question.Passes, passes, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Confidences, AndroidFocusAnswer.EvidenceLimit);
-                var body = AndroidFocusVision.Build(profile, request, passes, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Confidences);
+                    question.Passes, passes, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Visibilities, AndroidFocusAnswer.Overlays,
+                    AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences, AndroidFocusAnswer.EvidenceLimit, AndroidFocusAnswer.HiddenByLimit);
+                var body = AndroidFocusVision.Build(profile, request, passes, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Visibilities,
+                    AndroidFocusAnswer.Overlays, AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences);
                 var sent = ChatRequest.Sha256(body);
                 var asked = AndroidPlacementVision.QuestionSha256(request);
                 var answer = await endpoint.CompleteAsync(profile, body,
@@ -485,7 +487,7 @@ internal static class AndroidInteractionScan
                     return new AndroidFocusReply("its answer was empty, cut off, refused, or longer than the project's answer cap", profile.Name)
                         { Content = answer.Content, Request = sent, Question = asked };
                 }
-                var (judged, why) = AndroidFocusAnswer.Parse(answer.Content!, question.Asked);
+                var (judged, why) = AndroidFocusAnswer.Parse(answer.Content!, question.Asked, question.AskedHidden, question.AskedUnreached);
                 return new AndroidFocusReply(why, profile.Name) { Answer = judged, Content = answer.Content, Request = sent, Question = asked };
             }, timeout.Token).ConfigureAwait(false);
         }

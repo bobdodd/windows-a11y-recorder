@@ -59,6 +59,8 @@ public sealed partial class AndroidInteractionExploration
         var startReached = false;
         // True when the right swipes ended past the mapped part of a list, not for want of a stop.
         var endedInList = false;
+        // Why the pass, though it ran to its end, did not cover the whole screen, for check B and the model's question.
+        string? incomplete = null;
         var returning = false;
         // The first new stop the left swipes reached from the starting focus, and its label as read then: when the right
         // swipes do not come back to the starting focus, the check after the pass swipes right once from it.
@@ -200,6 +202,8 @@ public sealed partial class AndroidInteractionExploration
                             "goes on, so they ended there, and anything after the list in TalkBack's order was not reached by these swipes (inference from the map).");
                     viewport.SwipesEndedInList = true;
                     endedInList = true;
+                    incomplete = "the right swipes ended in a list that keeps loading items of the kinds already mapped, so anything " +
+                        "after the list in TalkBack's order was not reached by the pass";
                 }
                 if (moved && undoneFrom is { } from && undoneNote is { } noteAt)
                 {
@@ -230,6 +234,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     Say($"{step} swipes completed; {observed} focus stops observed; {matched} matched to reported items.{Hidden()} " +
                         $"{HiddenRunLimit} successive swipes went to content not shown on screen, so the pass ended there.");
+                    incomplete = $"{HiddenRunLimit} successive swipes went to content not shown on screen, so the pass ended there";
                     return await FinishAsync(after).ConfigureAwait(false);
                 }
             }
@@ -443,6 +448,7 @@ public sealed partial class AndroidInteractionExploration
         {
             if (blocked.Count == 0)
             {
+                viewport.SwipeIncomplete = incomplete;
                 completed();
                 return current;
             }
@@ -471,6 +477,7 @@ public sealed partial class AndroidInteractionExploration
                 notes.Add("Targets the swipes did not reach are listed as not tested by swipe, not as not reached.");
             }
             summary(said + string.Concat(notes.Select(note => " " + note)));
+            viewport.SwipeIncomplete = !covered ? SwipeGapReason : incomplete;
             completed();
             return current;
         }

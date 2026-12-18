@@ -80,7 +80,7 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             questions.Add(question);
             var content = $$"""{"departures":[{"pass":"Swipe","stop":{{swipeStop}},"judgement":"meaning_kept","confidence":"high","evidence":"The fixture's columns."},""" +
-                $$"""{"pass":"Tab","stop":{{tabStop}},"judgement":"harms_meaning","confidence":"medium","evidence":"The fixture's cue."}]}""";
+                $$"""{"pass":"Tab","stop":{{tabStop}},"judgement":"harms_meaning","confidence":"medium","evidence":"The fixture's cue."}],"hidden":[],"unreached":[]}""";
             return Task.FromResult(new AndroidFocusReply(null, "fixture")
                 { Answer = AndroidFocusAnswer.Parse(content, question.Asked).Answer, Content = content });
         });
@@ -92,8 +92,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal("meaning_kept", swipe.VerdictOf(swipe.Departures[0])?.Judgement);
         Assert.Equal("harms_meaning", tab.VerdictOf(tab.Departures[0])?.Judgement);
         Assert.Single(swipe.Departures);
-        Assert.Contains(rig.Markers, marker => marker.Contains("harm meaning: Swipe stop", StringComparison.Ordinal) &&
-            marker.Contains("(inference from the model). Every departure stays a failure of WCAG 2.4.3. Reply: {", StringComparison.Ordinal));
+        Assert.Contains(rig.Markers, marker => marker.Contains(": asked the model about the focus on ", StringComparison.Ordinal) &&
+            marker.Contains("Swipe stop", StringComparison.Ordinal) &&
+            marker.Contains("(inference from the model). Every departure stays a failure of WCAG 2.4.3 Focus Order. Reply: {", StringComparison.Ordinal));
         var kept = AndroidFocusOrderReport.Finding(swipe, swipe.Departures[0]);
         Assert.StartsWith("Failure of WCAG 2.4.3 Focus Order: Swipe stop", kept, StringComparison.Ordinal);
         Assert.Contains("(measurement from the trees). The model judged that meaning is kept for someone who sees the whole screen (high " +
@@ -142,20 +143,22 @@ public sealed partial class AndroidInteractionExplorationTests
         IReadOnlyList<(string, int)> asked = [("Swipe", 2), ("Tab", 4)];
         const string swipe = """{"pass":"Swipe","stop":2,"judgement":"unclear","confidence":"low","evidence":"x"}""";
         const string tab = """{"pass":"Tab","stop":4,"judgement":"harms_meaning","confidence":"high","evidence":"y"}""";
-        var (answer, problem) = AndroidFocusAnswer.Parse($$"""{"departures":[{{swipe}},{{tab}}]}""", asked);
+        const string rest = ""","hidden":[],"unreached":[]}""";
+        var (answer, problem) = AndroidFocusAnswer.Parse($$"""{"departures":[{{swipe}},{{tab}}]{{rest}}""", asked);
         Assert.Null(problem);
         Assert.Equal(["unclear", "harms_meaning"], answer!.Verdicts.Select(verdict => verdict.Judgement));
         string[] wrong =
         [
             "not json",
-            $$"""{"departures":[{{swipe}}]}""",
-            $$"""{"departures":[{{swipe}},{{tab}},{{swipe}}]}""",
-            $$"""{"departures":[{{swipe}},{{tab}}],"extra":1}""",
-            $$"""{"departures":[{{swipe}},{{tab.Replace("\"Tab\"", "\"Explore\"", StringComparison.Ordinal)}}]}""",
-            $$"""{"departures":[{{swipe}},{{tab.Replace("4", "5", StringComparison.Ordinal)}}]}""",
-            $$"""{"departures":[{{swipe}},{{tab.Replace("harms_meaning", "fine", StringComparison.Ordinal)}}]}""",
-            $$"""{"departures":[{{swipe}},{{tab.Replace("\"y\"", "\"\"", StringComparison.Ordinal)}}]}""",
-            $$"""{"departures":[{{swipe}},{{tab.Replace("}", ",\"more\":1}", StringComparison.Ordinal)}}]}""",
+            $$"""{"departures":[{{swipe}},{{tab}}]}""",
+            $$"""{"departures":[{{swipe}}]{{rest}}""",
+            $$"""{"departures":[{{swipe}},{{tab}},{{swipe}}]{{rest}}""",
+            $$"""{"departures":[{{swipe}},{{tab}}],"extra":1{{rest}}""",
+            $$"""{"departures":[{{swipe}},{{tab.Replace("\"Tab\"", "\"Explore\"", StringComparison.Ordinal)}}]{{rest}}""",
+            $$"""{"departures":[{{swipe}},{{tab.Replace("4", "5", StringComparison.Ordinal)}}]{{rest}}""",
+            $$"""{"departures":[{{swipe}},{{tab.Replace("harms_meaning", "fine", StringComparison.Ordinal)}}]{{rest}}""",
+            $$"""{"departures":[{{swipe}},{{tab.Replace("\"y\"", "\"\"", StringComparison.Ordinal)}}]{{rest}}""",
+            $$"""{"departures":[{{swipe}},{{tab.Replace("}", ",\"more\":1}", StringComparison.Ordinal)}}]{{rest}}""",
         ];
         Assert.All(wrong, content => Assert.NotNull(AndroidFocusAnswer.Parse(content, asked).Problem));
     }

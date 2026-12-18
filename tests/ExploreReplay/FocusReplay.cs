@@ -46,12 +46,19 @@ public static class FocusReplay
         public List<AndroidFocusStop> Stops { get; } = [];
         public HashSet<string> Seen { get; } = [];
         public List<AndroidFocusStop> Before { get; } = [];
+
+        /// <summary>The nodes the pass's stops read, by bounds and words, for check B.</summary>
+        public HashSet<string> Reads { get; } = [];
+
+        /// <summary>The phone time of the pass's first stop, in nanoseconds, from which TalkBack's speech counts.</summary>
+        public long? From { get; set; }
     }
 
     public static int Run(string[] args)
     {
         var positional = new List<string>();
         string? shotsFolder = null, modelFolder = null, descriptionFile = null;
+        var assumeComplete = false;
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -59,12 +66,13 @@ public static class FocusReplay
                 case "--shots" when i + 1 < args.Length: shotsFolder = args[++i]; break;
                 case "--model" when i + 1 < args.Length: modelFolder = args[++i]; break;
                 case "--description" when i + 1 < args.Length: descriptionFile = args[++i]; break;
+                case "--assume-complete": assumeComplete = true; break;
                 default: positional.Add(args[i]); break;
             }
         }
         if (positional.Count != 2 || (shotsFolder is null) != (modelFolder is null))
         {
-            Console.Error.WriteLine("Usage: ExploreReplay focus RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE]]");
+            Console.Error.WriteLine("Usage: ExploreReplay focus RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE]] [--assume-complete]");
             return 2;
         }
         args = [.. positional];
@@ -82,6 +90,7 @@ public static class FocusReplay
         // TalkBack's log lines reach the recorder later than the events, so swipes are matched on the phone's clock: each
         // recognized swipe, with whether it went to the next item, and each touch on the screen.
         var gestures = new List<(long Phone, bool Next)>();
+        var spoken = new List<(long Phone, string Text)>();
         var touches = new List<long>();
         foreach (var message in messages)
         {
@@ -95,6 +104,12 @@ public static class FocusReplay
                 (line.EndsWith("action: [NEXT]", StringComparison.Ordinal) || line.EndsWith("action: [PREVIOUS]", StringComparison.Ordinal)))
             {
                 gestures.Add((phone * 1000, line.EndsWith("[NEXT]", StringComparison.Ordinal)));
+            }
+            else if (message.Channel.Topic == TalkBackLog && item.TryGetProperty("message", out var said) && said.GetString() is { } speech &&
+                item.TryGetProperty("phoneMicroseconds", out var saidAt) && saidAt.TryGetInt64(out var saidPhone) &&
+                SpokenText(speech) is { } words)
+            {
+                spoken.Add((saidPhone * 1000, words));
             }
             else if (message.Channel.Topic == Events && item.TryGetProperty("eventType", out var kind) && kind.TryGetInt32(out var touched) &&
                 touched == TouchStarted && PhoneTime(item) is { } at)
@@ -136,6 +151,7 @@ public static class FocusReplay
         long startTime = 0;
         var asked = 0;
         var judged = new Dictionary<string, int>();
+        long endPhone = 0;
         using var output = new StreamWriter(args[1], false, new UTF8Encoding(false));
         string? investigation = null;
         int? window = null;
@@ -164,6 +180,19 @@ public static class FocusReplay
             return new(AndroidPictureArea.AppPart(frame, bars), AndroidPictureArea.AppRows(bars) ?? (0, frame.Height, frame.Width, frame.Height),
                 AndroidScreenBrief.Tree(front));
         }
+        // Check B as a replay estimate: whether the swipe pass ran to its end is not recorded, so it is not checked unless
+        // --assume-complete says to treat it as complete; the texts are those on the window's tree as the investigation began.
+        AndroidFocusReachResult? Reach(Pass pass)
+        {
+            if (startTree?.Windows.FirstOrDefault(entry => entry.Window.Id == window) is not { Items: { } items } start)
+            {
+                return new("the tree as testing began was not recorded (replay estimate)", 0, [], "");
+            }
+            var heard = pass.From is { } from ? spoken.Where(said => said.Phone >= from && said.Phone <= endPhone).Select(said => said.Text).ToArray() : [];
+            var nodes = items.Nodes;
+            return AndroidFocusReach.Check(assumeComplete ? null : "replay estimate: whether the swipe pass ran to its end is not recorded",
+                nodes, start.Window.Bounds, null, _ => false, node => pass.Reads.Contains(Key(node)), heard, speechCut: false);
+        }
         void Finish()
         {
             if (investigation is null)
@@ -178,26 +207,46 @@ public static class FocusReplay
                     .Select((stop, index) => stop with { Number = index + 1 }).ToArray();
                 if (order.Length > 0)
                 {
-                    results.Add(AndroidFocusOrder.Measure(pass.Method, order, rightToLeft));
+                    var result = AndroidFocusOrder.Measure(pass.Method, order, rightToLeft) with { Began = pass.Before.Count + 1 };
+                    if (pass.Method == "Swipe")
+                    {
+                        result = result with { Reach = Reach(pass) };
+                    }
+                    results.Add(result);
                 }
             }
-            if (model is not null && results.Any(result => result.Departures.Count > 0) && Picture() is { } picture)
+            if (model is not null && results.Any(result => result.Askable) && Picture() is { } picture)
             {
+                results = [.. results.Select(result => result.Askable ? result with { Picture = picture } : result)];
                 var question = AndroidInteractionExploration.FocusQuestion($"window {window} (investigation {investigation})", null,
-                    [.. results.Where(result => result.Departures.Count > 0).Select(result => result with { Picture = picture })])!;
+                    [.. results.Where(result => result.Askable)])!;
                 var request = AndroidFocusVision.Request(description, [.. question.Pictures.Select(shown => Png(shown.Picture))], question.Tree,
                     AndroidScreenBrief.FlagKey, question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place, question.Description,
-                    question.Passes, [.. question.Pictures.Select(shown => shown.Pass)], AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Confidences,
-                    AndroidFocusAnswer.EvidenceLimit);
-                var (_, content) = model.Get(request, $"focus order departures on window {window}");
+                    question.Passes, question.PassNames, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Visibilities, AndroidFocusAnswer.Overlays,
+                    AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences, AndroidFocusAnswer.EvidenceLimit, AndroidFocusAnswer.HiddenByLimit);
+                var (_, content) = model.Get(request, $"focus on window {window}");
                 asked++;
-                var (answer, problem) = AndroidFocusAnswer.Parse(content, question.Asked);
-                foreach (var result in results.Where(result => result.Departures.Count > 0))
+                var (answer, problem) = AndroidFocusAnswer.Parse(content, question.Asked, question.AskedHidden, question.AskedUnreached);
+                foreach (var result in results.Where(result => result.Askable))
                 {
-                    result.Judging = new(problem, "stored", answer is null ? [] : [.. answer.Verdicts.Where(verdict => verdict.Pass == result.Method)]);
+                    result.Judging = new(problem, "stored", answer is null ? [] : [.. answer.Verdicts.Where(verdict => verdict.Pass == result.Method)])
+                    {
+                        Hidden = answer is null ? [] : [.. answer.Hidden.Where(verdict => verdict.Pass == result.Method)],
+                        Unreached = answer is null || result.Reach is null ? [] : answer.Unreached
+                    };
                     foreach (var departure in result.Departures)
                     {
                         var key = result.VerdictOf(departure)?.Judgement ?? "no usable answer";
+                        judged[key] = judged.GetValueOrDefault(key) + 1;
+                    }
+                    foreach (var stop in result.Hidden)
+                    {
+                        var key = result.HiddenVerdictOf(stop) is { } verdict ? $"{verdict.Visibility}/{verdict.Overlay}" : "hidden: no usable answer";
+                        judged[key] = judged.GetValueOrDefault(key) + 1;
+                    }
+                    foreach (var text in result.Reach?.Unreached ?? [])
+                    {
+                        var key = "text " + (result.TextVerdictOf(text) is { } said ? $"{said.Overlay}/{said.Information}" : "no usable answer");
                         judged[key] = judged.GetValueOrDefault(key) + 1;
                     }
                 }
@@ -212,7 +261,10 @@ public static class FocusReplay
                     departures = result.Departures.Count, summary = result.Summary,
                     words = result.Departures.Select(departure => departure.Words),
                     findings = result.Judging is null ? null : result.Departures.Select(departure => AndroidFocusOrderReport.Finding(result, departure)),
-                    order = order.Select(stop => new { stop.Number, stop.Label, stop.Frame, stop.NotCompared })
+                    hidden = AndroidFocusOrderReport.HiddenFindings(result).Select(finding => new { finding.List, finding.Text }),
+                    reach = AndroidFocusOrderReport.ReachLine(result),
+                    unreached = AndroidFocusOrderReport.UnreachedFindings(result).Select(finding => new { finding.Kind, finding.Text }),
+                    order = order.Select(stop => new { stop.Number, stop.Label, stop.Frame, stop.NotCompared, stop.Cover })
                 }, options));
             }
             investigation = null;
@@ -229,10 +281,22 @@ public static class FocusReplay
                 return;
             }
             var outside = windowBounds is { } app && 2 * Area(Overlap(node.Bounds, app)) < Area(node.Bounds);
+            // The stop in the latest tree of its window, for what is drawn over it and what it reads.
+            var tree = live.Current.Windows.FirstOrDefault(entry => entry.Window.Id == window)?.Items?.Nodes ?? [];
+            var found = tree.FirstOrDefault(item => item.Bounds == node.Bounds && item.ClassName == node.ClassName &&
+                item.Text == node.Text && item.ContentDescription == node.ContentDescription);
+            if (found is not null)
+            {
+                foreach (var read in AndroidFocusReach.Reads(found, tree))
+                {
+                    into.Reads.Add(Key(read));
+                }
+            }
             var stop = new AndroidFocusStop(0, label, scrolled ? null : node.Bounds, 0,
                 scrolled ? "read after Android reported the screen scrolling (replay estimate)" :
                 !node.VisibleToUser ? "on content Android reported as not visible on screen" :
-                outside ? "lying mostly outside the app's window" : null, Shown: scrolled ? null : node.Bounds);
+                outside ? "lying mostly outside the app's window" : null, Shown: scrolled ? null : node.Bounds,
+                Cover: found is null || scrolled ? null : AndroidFocusReach.Cover(found, tree));
             (forward ? into.Stops : into.Before).Add(stop);
         }
         foreach (var message in messages.OrderBy(message => message.LogTime))
@@ -294,7 +358,7 @@ public static class FocusReplay
                     investigation = id;
                     var at = rest.IndexOf("window ", StringComparison.Ordinal);
                     window = at >= 0 && int.TryParse(new string(rest[(at + 7)..].TakeWhile(char.IsDigit).ToArray()), out var number) ? number : null;
-                    (swipe, tab, scrolled, texts, lastFocus, windowBounds) = (new("Swipe"), new("Tab"), false, [], null, null);
+                    (swipe, tab, scrolled, texts, lastFocus, windowBounds, endPhone) = (new("Swipe"), new("Tab"), false, [], null, null, 0);
                     (startTree, startTime) = (live.Current, message.LogTime);
                 }
                 else if (rest.Contains(": ended", StringComparison.Ordinal) && id == investigation)
@@ -323,6 +387,10 @@ public static class FocusReplay
             {
                 continue;
             }
+            if (PhoneTime(payload) is { } latest)
+            {
+                endPhone = Math.Max(endPhone, latest);
+            }
             var swiped = type == AccessibilityFocused && PhoneTime(payload) is { } phoneAt ? SwipeOf(phoneAt) : null;
             if (swiped is { } gesture && (!explorerSeen || activity == AndroidExplorerRecords.TestingBySwipe))
             {
@@ -331,6 +399,7 @@ public static class FocusReplay
                 {
                     Add(swipe, begun, forward: true);
                 }
+                swipe.From ??= gesture.Phone;
                 Add(swipe, node, gesture.Next);
             }
             else if (type == InputFocused && (!explorerSeen || activity == AndroidExplorerRecords.TestingByTab))
@@ -351,6 +420,22 @@ public static class FocusReplay
                 $"; {model.Reused} answers reused, {model.Waited} waited for.");
         }
         return 0;
+    }
+
+    private static string Key(AndroidAccessibilityNode node) =>
+        $"{node.Bounds.Left},{node.Bounds.Top},{node.Bounds.Right},{node.Bounds.Bottom}|{node.ClassName}|{node.Text}|{node.ContentDescription}";
+
+    /// <summary>The text of a TalkBack log line that speaks a fragment, or null for any other line.</summary>
+    private static string? SpokenText(string line)
+    {
+        const string start = "Speaking fragment text=\"";
+        var at = line.IndexOf(start, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            return null;
+        }
+        var end = line.IndexOf("\", utteranceId=", at + start.Length, StringComparison.Ordinal);
+        return end < 0 ? null : line[(at + start.Length)..end];
     }
 
     private static ProjectDescription? Description(string json)

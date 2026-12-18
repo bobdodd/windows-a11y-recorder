@@ -8,6 +8,25 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: focus behind an open overlay, and content the swipes never reached
+
+- Each focus stop is measured for content the tree draws over it, and a
+  stop at least half covered, or outside an open panel, is put to the
+  model with the screen's picture. Focus outside an overlay the model
+  judges modal is a failure of WCAG 2.4.3; a Tab stop it judges entirely
+  hidden is a failure of WCAG 2.4.11; partly hidden stops and stops
+  with no judgement are listed for review.
+- For a swipe pass that ran to its end, each visible text no stop read
+  and TalkBack never spoke is one finding: a failure of WCAG 1.3.2 when
+  the tree holds it, and of WCAG 1.3.1 when Android hides it from
+  accessibility services. Text the model judges behind an open modal
+  overlay is not a failure, and text with no judgement is listed for
+  review. The model also says whether the text carries information
+  found nowhere else, which never removes a failure.
+- The Focus order section and the run summary report both checks, and
+  the replay tool's `focus` command measures them for past recordings,
+  with `--assume-complete` to treat every swipe pass as complete.
+
 ### Exploration: whether each focus order failure harms meaning
 
 - After a screen's input passes, the explorer asks the complex model
