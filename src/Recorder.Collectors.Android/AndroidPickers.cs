@@ -21,17 +21,31 @@ internal static class AndroidPickers
 
     /// <summary>
     /// The picker the app's window in <paramref name="opened"/> shows by its tree, in words, with the evidence; null when
-    /// the tree shows none. A window that covers most of the display is not taken as a dialog for a control with a range.
+    /// the tree shows none. With <paramref name="before"/>, the tree of the same window before the tap, only the nodes the
+    /// tap added count, inside <paramref name="panel"/> where given: a panel that opened in the app's own window. A window
+    /// or panel that covers nine tenths of the display or more is left to the model, as a screen may hold a picker inline.
     /// </summary>
-    internal static (string Words, string Evidence)? FromTree(AndroidInteractionSnapshot opened)
+    internal static (string Words, string Evidence)? FromTree(AndroidInteractionSnapshot opened, AndroidInteractionSnapshot? before = null,
+        AndroidNodeBounds? panel = null)
     {
-        var nodes = (opened.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser).ToArray();
+        var added = Added(opened, before, panel);
+        var place = before is null ? "the window's tree holds" : "the nodes the tap added to the app's window hold";
+        var nodes = added;
+        // The tree decides only for a window or panel smaller than the display, as a dialog or sheet: a screen of its own may
+        // hold an inline date field or calendar, so for anything larger the model is asked.
+        var window = before is null ? opened.App.Window.Bounds : panel ?? opened.App.Window.Bounds;
+        var display = opened.Tree.Windows.Select(entry => entry.Window.Bounds).Aggregate(window, (all, bounds) => new AndroidNodeBounds(
+            Math.Min(all.Left, bounds.Left), Math.Min(all.Top, bounds.Top), Math.Max(all.Right, bounds.Right), Math.Max(all.Bottom, bounds.Bottom)));
+        if (Area(window) * 10 >= Area(display) * 9)
+        {
+            return null;
+        }
         string? Class(Func<string, bool> match) => nodes.Select(node => node.ClassName).FirstOrDefault(name => name is not null && match(name));
         var date = Class(name => DateClasses.Contains(name) || name.StartsWith(MaterialDate, StringComparison.Ordinal));
         var time = Class(name => TimeClasses.Contains(name) || name.StartsWith(MaterialTime, StringComparison.Ordinal));
         var number = nodes.Count(node => node.ClassName == NumberClass);
         var classes = string.Join(" and ", new[] { date, time, number > 0 ? NumberClass : null }.OfType<string>().Distinct());
-        var evidence = $"the window's tree holds a node of class {classes} (observation from the tree)";
+        var evidence = $"{place} a node of class {classes} (observation from the tree)";
         if (date is not null && time is not null)
         {
             return ("a date and time picker", evidence);
@@ -46,22 +60,40 @@ internal static class AndroidPickers
         }
         if (number > 0)
         {
-            return ("a number picker", $"the window's tree holds {number} node{(number == 1 ? "" : "s")} of class {NumberClass}, Android's " +
+            return ("a number picker", $"{place} {number} node{(number == 1 ? "" : "s")} of class {NumberClass}, Android's " +
                 "number wheel (observation from the tree)");
         }
-        var window = opened.App.Window.Bounds;
-        var display = opened.Tree.Windows.Select(entry => entry.Window.Bounds).Aggregate(window, (all, bounds) => new AndroidNodeBounds(
-            Math.Min(all.Left, bounds.Left), Math.Min(all.Top, bounds.Top), Math.Max(all.Right, bounds.Right), Math.Max(all.Bottom, bounds.Bottom)));
         // A control with a range the user can set: a progress bar showing a load has a range too, but takes no input.
         var ranged = nodes.FirstOrDefault(node => node.RangeInfo is not null && node.Enabled &&
             (node.Actions.Any(action => action.Id == AndroidScrollContainers.SetProgressId) || node.Focusable || node.Clickable || node.Scrollable));
-        if (ranged is not null && Area(window) * 10 < Area(display) * 9)
+        if (ranged is not null)
         {
-            return ("a dialog that holds a control with a range", $"the window covers less than nine tenths of the display and holds " +
+            return ("a dialog that holds a control with a range", $"{(before is null ? "the window" : "the panel")} covers less than nine " +
+                $"tenths of the display, and {place} " +
                 $"{AndroidInteractionExploration.Named(ranged)}, which has range info and takes input (observation from the tree)");
         }
         return null;
     }
+
+    /// <summary>
+    /// The visible nodes of <paramref name="opened"/>'s app window, or with <paramref name="before"/> only those not in it by
+    /// class, view id, text and bounds, inside <paramref name="panel"/> where given.
+    /// </summary>
+    internal static AndroidTreeNode[] Added(AndroidInteractionSnapshot opened, AndroidInteractionSnapshot? before, AndroidNodeBounds? panel)
+    {
+        var nodes = (opened.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser);
+        if (before is null)
+        {
+            return nodes.ToArray();
+        }
+        var had = (before.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser).Select(Key).ToHashSet();
+        return nodes.Where(node => !had.Contains(Key(node)) && (panel is not { } area || Inside(node.Bounds, area))).ToArray();
+    }
+
+    internal static string Key(AndroidTreeNode node) => $"{node.ClassName}|{node.ViewId}|{node.Text}|{node.Bounds}";
+
+    private static bool Inside(AndroidNodeBounds box, AndroidNodeBounds area) =>
+        box.Left >= area.Left && box.Top >= area.Top && box.Right <= area.Right && box.Bottom <= area.Bottom;
 
     private static long Area(AndroidNodeBounds box) => (long)Math.Max(0, box.Right - box.Left) * Math.Max(0, box.Bottom - box.Top);
 }
@@ -76,8 +108,12 @@ internal static class AndroidPickers
 /// <param name="Control">The control the tap was on, in words.</param>
 /// <param name="Place">The place the tap was on, in words: its label and name.</param>
 /// <param name="Description">That place's description as the model gave it, as JSON, or null with none.</param>
+/// <param name="Panel">
+/// For a panel that opened inside the app's own window, its bounds [left,top,right,bottom] in phone pixels; null for a window
+/// of its own.
+/// </param>
 public sealed record AndroidPickerQuestion(AndroidLivePreviewFrame Picture, string Tree, (int Top, int Bottom, int Width, int Height) Rows,
-    string Control, string Place, string? Description);
+    string Control, string Place, string? Description, string? Panel = null);
 
 /// <summary>The model's answer to whether a window a tap opened is a picker. All of it is model inference.</summary>
 public sealed record AndroidPickerAnswer(string Kind, string Confidence, string Evidence)

@@ -1072,6 +1072,13 @@ public sealed partial class AndroidInteractionExploration
                 "as it was when investigated before going on; this input is setup, not test evidence.");
             at = null;
         }
+        if (here is not null && at?.Picker is { } picker)
+        {
+            // A picker is never a place to go on from: it is not explored, and the phone is placed on one only when Back did
+            // not cancel it, so the tester is asked, as for any return that fails (stage 3a, change 9).
+            marker($"Recorder app exploration {tag}: the app is on {at.Name}, {picker} that Back did not cancel; asking the tester.");
+            return await AskForHomeAsync(graph, stack, at, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
+        }
         if (here is not null && at is not null && stack.IndexOf(at) is var index and >= 0)
         {
             stack.RemoveRange(index + 1, stack.Count - index - 1);
@@ -1849,12 +1856,6 @@ public sealed partial class AndroidInteractionExploration
             // The same window with other content: a panel over the screen, another tab beside it, or a screen of its own.
             var inWindow = after.PackageName == package && after.App.Window.Id == before.App.Window.Id &&
                 after.App.Window.DisplayId == before.App.Window.DisplayId;
-            // A picker in a window of its own is cancelled without choosing a value, and no screen is recorded for it.
-            if (!dialogGone && !inWindow && after.PackageName == package &&
-                await owner.PickerAsync(screen, control, after, marker, tag, token).ConfigureAwait(false) is { } picker)
-            {
-                return await owner.CancelPickerAsync(modes, after, picker, marker, tag, token).ConfigureAwait(false);
-            }
             // The events since the tap say whether the app reported a window state change in its own window.
             var arrival = inWindow ? AndroidInWindow.Classify(before, after, control,
                 AndroidInWindow.StateChange(before, owner._signals.After(before.Cursor).Events.OfType<AndroidAccessibilityEvent>())) : null;
@@ -1888,8 +1889,40 @@ public sealed partial class AndroidInteractionExploration
                 graph.InWindow(to, beneath, overDialog);
                 to.OwnWindow = to.Relation == AndroidScreenRelation.Overlay;
             }
+            // A picker, in a window of its own or as a panel in the app's window taken as an overlay, is kept as an overlay
+            // of the screen it opened over and cancelled without choosing a value; it is not explored (stage 3a, change 9).
+            // Only a place found now is asked about; one found before is a picker when it was taken as one then.
+            (string Words, string Evidence)? picker = null;
+            if (!dialogGone && after.PackageName == package && to.Kind != AndroidScreenKind.OutsideApp && to.StateOf is null &&
+                !ReferenceEquals(to, screen) && !ReferenceEquals(to, graph.Home) && (!inWindow || to.Relation == AndroidScreenRelation.Overlay))
+            {
+                picker = to.Picker is { } known ? (known, $"it was taken as {known} when it first opened") : found ?
+                    await owner.PickerAsync(screen, control, after, inWindow ? before : null, inWindow ? to.Panel : null, marker, tag, token)
+                        .ConfigureAwait(false) : null;
+                if (found && picker is { } taken)
+                {
+                    graph.Picker(to, screen, taken.Words, taken.Evidence, inWindow ? arrival ?? new AndroidInWindowArrival(
+                        AndroidScreenRelation.Overlay, []) : null);
+                    owner._places?.Picker(to, screen, taken.Evidence);
+                }
+            }
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
             marker($"Recorder app exploration {tag}: a tap on {screen.Name} led to {to.Name}" + (found ? ", found now." : "."));
+            if (picker is { } open)
+            {
+                if (owner._places is null && to.Given is null)
+                {
+                    // Without the placement host, nothing else names it; with it, the host names it at the return check.
+                    await owner.UnderstandAsync(graph, to, after, null, marker, null, tag, token).ConfigureAwait(false);
+                }
+                var cancelled = await owner.CancelPickerAsync(modes, after, inWindow ? before : null, inWindow ? to.Panel : null, open, marker,
+                    tag, token).ConfigureAwait(false);
+                if (cancelled.Problem is null)
+                {
+                    Unconfirmed = (to, AndroidNavigationMethod.Back, "Back", null);
+                }
+                return cancelled;
+            }
             if ((inWindow || screen.Relation == AndroidScreenRelation.Slide) && ReferenceEquals(to, screen))
             {
                 return new(null, $"Its content changed in the same window, but the tree matched {screen.Name} again by its " +

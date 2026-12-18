@@ -191,6 +191,12 @@ public sealed class AndroidScreenNode
     /// <summary>For an overlay, whether it is a window of its own, not a panel inside the window of the screen it is over.</summary>
     public bool OwnWindow { get; internal set; }
 
+    /// <summary>
+    /// For an overlay that is a picker, as a date or time picker, the picker in words. It is cancelled each time it opens and
+    /// not explored (stage 3a, change 9 of docs/architecture/android-screen-understanding-plan.md).
+    /// </summary>
+    public string? Picker { get; internal set; }
+
     /// <summary>For an overlay, the node the panel was recognised by; mapping scrolls only containers in its part of the tree.</summary>
     internal AndroidScrollTarget? PanelNode { get; set; }
 
@@ -266,6 +272,7 @@ public sealed class AndroidScreenNode
     {
         _ when Relation == AndroidScreenRelation.Slide && Parent is { } parent => $"{parent.Name}, slide show {ShowNumber}, slide {SlideNumber}",
         _ when StateOf is { } screen => $"{screen.Name}, tab \"{StateTab}\"",
+        _ when Picker is not null && Parent is { } opener => Given is null ? $"{Numbered} over {opener.Name}" : $"{Numbered}, {Given}, over {opener.Name}",
         AndroidScreenKind.Dialog or AndroidScreenKind.OutsideApp => Given is null ? Numbered : $"{Numbered}, {Given}",
         _ when Relation == AndroidScreenRelation.Overlay && SameAs is { } same && Parent is { } under =>
             same.Given is null ? $"{same.Name} over {under.Name}" : $"{same.Numbered}, {same.Given}, over {under.Name}",
@@ -277,6 +284,7 @@ public sealed class AndroidScreenNode
     public string Numbered => Kind switch
     {
         _ when StateOf is { } screen => $"{screen.Numbered}, tab \"{StateTab}\"",
+        _ when Picker is not null => $"Overlay {Number}",
         AndroidScreenKind.Dialog => $"Dialog {Number}",
         AndroidScreenKind.OutsideApp => $"Other app {Number}",
         _ when Relation == AndroidScreenRelation.Overlay => $"Overlay {Number}",
@@ -783,6 +791,33 @@ public sealed class AndroidNavigationGraph
             $"opened over {host.Name}; its controls were tested on {known.Name} and are not tested again here (inference from the trees)";
     }
 
+    /// <summary>
+    /// Makes <paramref name="node"/>, just found after a tap on <paramref name="over"/>, a picker overlay over it: an overlay
+    /// in a window of its own or, with <paramref name="arrival"/>, a panel in the window, which is cancelled each time it
+    /// opens and is not explored (stage 3a, change 9). Home, the start and a state are never made one.
+    /// </summary>
+    public void Picker(AndroidScreenNode node, AndroidScreenNode over, string words, string evidence, AndroidInWindowArrival? arrival)
+    {
+        if (ReferenceEquals(node, Home) || ReferenceEquals(node, Start) || ReferenceEquals(node, over) || node.StateOf is not null ||
+            node.Kind == AndroidScreenKind.OutsideApp || node.Relation is AndroidScreenRelation.Tab or AndroidScreenRelation.Slide)
+        {
+            return;
+        }
+        var signals = node.Relation == AndroidScreenRelation.Overlay ? node.RelationSignals : arrival?.Signals ?? [];
+        node.Relation = AndroidScreenRelation.Overlay;
+        node.Parent = over;
+        node.OwnWindow = arrival is null;
+        node.Panel ??= arrival?.Panel;
+        node.PanelNode ??= arrival?.PanelNode;
+        node.RelationSignals = [.. signals, $"it is {words}: {evidence}"];
+        node.Picker = words;
+        node.Pending = new HashSet<int>();
+        node.PendingPasses = AndroidInvestigationPasses.None;
+        node.Progress = AndroidScreenProgress.NotExplored;
+        node.Note = $"it is {words}, which the recorder cancels with Back each time it opens, without choosing a value; its parts are " +
+            "not tested yet";
+    }
+
     /// <summary>Notes the areas of a screen's moving content, from its quiet watch, for matching later arrivals.</summary>
     public void Moving(AndroidScreenNode screen, IEnumerable<AndroidNodeBounds> areas)
     {
@@ -1140,9 +1175,12 @@ public sealed class AndroidNavigationGraph
         var states = _screens.Where(screen => screen.StateOf is not null).ToArray();
         var inApp = _screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp && screen.SameAs is null && screen.StateOf is null).ToArray();
         var again = _screens.Count(screen => screen.SameAs is not null);
-        var dialogs = inApp.Count(screen => screen.Kind == AndroidScreenKind.Dialog);
+        var pickers = inApp.Count(screen => screen.Picker is not null);
+        var dialogs = inApp.Count(screen => screen.Kind == AndroidScreenKind.Dialog && screen.Picker is null);
         var outside = _screens.Count(screen => screen.Kind == AndroidScreenKind.OutsideApp);
-        lines.Add($"Found {Count(inApp.Length - dialogs, "screen")} and {Count(dialogs, "dialog")} in the app, starting from " +
+        lines.Add($"Found {Count(inApp.Length - dialogs - pickers, "screen")}" +
+            (pickers > 0 ? $", {Count(dialogs, "dialog")} and {Count(pickers, "picker")}, kept as overlays and cancelled each time they opened," :
+                $" and {Count(dialogs, "dialog")}") + " in the app, starting from " +
             (Rehomed ? $"{Start.Name}, {Start.Label}, a dialog that was open when exploration started. It closed onto " +
                 $"{Home.Name}, {Home.Label}, which was taken as home, because a dialog cannot be brought back on request" :
                 $"{Home.Name}, {Home.Label}, taken as home") +
@@ -1368,6 +1406,11 @@ public sealed class AndroidNavigationGraph
             else if (screen.Relation == AndroidScreenRelation.Overlay && screen.Parent is { } host && screen.SameAs is { } same)
             {
                 relation = $"the same panel as {same.Name}, over {host.Name}, in its window";
+            }
+            else if (screen.Picker is { } picker && screen.Parent is { } chooser)
+            {
+                relation = $"{picker} over {chooser.Name}, {(screen.OwnWindow ? "in a window of its own" : "in its window")}, cancelled " +
+                    "each time it opened";
             }
             else if (screen.Relation == AndroidScreenRelation.Overlay && screen.OwnWindow && screen.Parent is { } opener)
             {

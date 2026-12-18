@@ -171,6 +171,20 @@ internal sealed class AndroidExplorerPlaces
             "(inference from the model)"]), over);
     }
 
+    /// <summary>
+    /// Keeps a picker the tap opened as an overlay over the place it opened over, as the graph keeps it, so later questions
+    /// see it as one (stage 3a, change 9).
+    /// </summary>
+    public void Picker(AndroidScreenNode node, AndroidScreenNode over, string evidence)
+    {
+        if (places.TryGetValue(node, out var place) && place.Kind == AndroidPlaceKind.Screen &&
+            PlaceOf(AndroidNavigationGraph.Shown(over)) is { } under && !ReferenceEquals(place, under))
+        {
+            place.Overlay(under.Number, $"it is a picker that opened over {under.Label}: {evidence}");
+            marker($"Recorder app exploration {tag}: {place.Label} is kept as an overlay over {under.Label}, as it is a picker.");
+        }
+    }
+
     /// <summary>Null when the two trees show the same tabs selected, else the tabs selected in <paramref name="now"/>, in words.</summary>
     public string? SameTabs(AndroidInteractionSnapshot start, AndroidInteractionSnapshot now)
     {

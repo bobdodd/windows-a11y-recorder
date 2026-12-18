@@ -20,19 +20,23 @@ public static class AndroidPickerVision
     /// </summary>
     public static ModelRequest Request(ProjectDescription? description, byte[] picture, string tree, string flagKey, int top, int bottom,
         int width, string control, string place, string? placeDescription, IReadOnlyList<string> kinds, IReadOnlyList<string> confidences,
-        int evidenceLimit)
+        int evidenceLimit, string? panel = null)
     {
         ArgumentNullException.ThrowIfNull(picture);
+        // A picker in a window of its own, or a panel the app drew inside its own window.
+        var opened = panel is null ? "a window of the app opened" : $"a panel opened inside the app's own window, at {panel} in phone pixels";
+        var thing = panel is null ? "that window" : "that panel";
         var rows = $"phone rows {top.ToString(CultureInfo.InvariantCulture)} to {bottom.ToString(CultureInfo.InvariantCulture)} of a display " +
             $"{width.ToString(CultureInfo.InvariantCulture)} phone pixels wide, scaled to the picture's size";
         var instructions =
-            "You are helping an automated accessibility tester that explores an Android app on a phone. It tapped a control, and a " +
-            "window of the app opened. Tell it whether that window is a picker: a dialog, sheet or panel whose purpose is to choose a " +
+            $"You are helping an automated accessibility tester that explores an Android app on a phone. It tapped a control, and {opened}. " +
+            $"Tell it whether {thing} is a picker: a dialog, sheet or panel whose purpose is to choose a " +
             "value, such as a date, a time, a date range, a number on a wheel or a colour, and then confirm or cancel the choice. A " +
             "picker is cancelled without choosing, so the app's settings are not changed; anything else is explored as a new place. " +
             "Use the picture and the tree together: badly built screens leave content out of the tree, and a picker the app draws " +
             "itself may declare nothing. " +
-            $"The picture is the app's part of the phone's screen with the window open, {rows}: Android's status bar and navigation bar " +
+            $"The picture is the app's part of the phone's screen with {(panel is null ? "the window" : "the panel")} open, {rows}: Android's " +
+            "status bar and navigation bar " +
             "are cut off. " +
             "The description of the place the tap was on was written earlier by a model and may contain mistakes. " +
             "Answer date, time, date_time, date_range, number or colour for a picker of that value, and other_value for a picker of any " +
@@ -52,11 +56,12 @@ public static class AndroidPickerVision
         input.Append("The place the tap was on: ").Append(place).Append(".\n");
         input.Append("Its description: ").Append(placeDescription ?? "(none: the model has not described it)").Append("\n\n");
         input.Append("The control tapped: ").Append(control).Append(".\n\n");
-        input.Append("Accessibility tree of the window that opened: every node Android reports visible, indented ")
+        input.Append(panel is null ? "Accessibility tree of the window that opened" : "Accessibility tree of the app's window with the panel open")
+            .Append(": every node Android reports visible, indented ")
             .Append("by depth, with its class, view id, text, content description, state description, hint, flags and bounds ")
             .Append("[left,top,right,bottom] in phone pixels. Flags: ").Append(flagKey).Append(".\n").Append(tree);
 
-        return new ModelRequest("live-picker", 1, instructions, input.ToString(), [new ModelImage("0", "image/png", picture)], [],
+        return new ModelRequest("live-picker", 2, instructions, input.ToString(), [new ModelImage("0", "image/png", picture)], [],
             new HashSet<string>()) { Use = AndroidInteractionVision.ModelUse };
     }
 

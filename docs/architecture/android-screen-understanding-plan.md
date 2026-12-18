@@ -5961,6 +5961,54 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 9, pickers as named overlays and pickers inside the app's window (2026-12-18)
+
+Slice 8 cancelled a picker in a window of its own but recorded nothing
+for it, and it did not check panels the app draws inside its own
+window. A picker opens over the screen it was opened from and can only
+be cancelled or confirmed, so by the design rules it is an overlay of
+that screen, not a screen. This slice records it as one.
+
+1. **A picker is an overlay of the screen it opened over.** After a tap,
+   the place the phone shows is placed as for any tap, so the model
+   names and describes it as any place. When it is a picker, it is
+   kept as an overlay over the screen the tap was on, in a window of
+   its own or in that screen's window, numbered as an overlay, as
+   "Overlay 5, Date picker, over Screen 3". The tap is
+   recorded as an edge to it. The placement host keeps it as an
+   overlay over the same place, so later questions see it as one.
+2. **Not explored.** Its testing is marked not explored, with the note
+   that it is cancelled with Back each time it opens and its parts are
+   not tested yet. No route goes to it. The graph's summary counts
+   pickers apart from screens and dialogs.
+3. **A picker found again.** Only a place found for the first time is
+   checked. A place found before is a picker when it was taken as one
+   then, so the same picker opened again is cancelled without another
+   question.
+4. **Pickers inside the app's window.** When a tap changed the screen's
+   own window and the change is taken as an overlay, by the tree's
+   panel signals or by the placement model, the same check is made on
+   that overlay. For the tree, only the nodes the tap added count,
+   inside the panel's area where it is known, so a date field the
+   screen already held inline is not taken as a picker that opened.
+   For the model, the question names the panel and its bounds in phone
+   pixels; the prompt is at version 2.
+5. **Cancelled with Back.** A picker in its own window is closed when
+   its window is gone, and one inside the app's window when none of
+   the nodes it added are left. Back is sent again only after a Back
+   that closed another window, as in slice 8. The return Back is kept
+   as the picker's unconfirmed edge back to the screen.
+6. **The tree decides only for a dialog-sized window or panel.** A
+   window or panel covering nine tenths of the display or more may be
+   a screen with a date field or calendar inline, so the tree's picker
+   classes do not decide it; the model is asked. This narrows slice 8,
+   which took any new window with a picker class as a picker.
+7. **A picker Back did not cancel.** The phone placed on a picker is
+   never a place to go on from, since its only way out already failed,
+   so the tester is asked, as for any return that fails.
+
+Still not built: the items listed after slice 8.
+
 ### As built: slice 8, switches put back and pickers cancelled (2026-12-18)
 
 A real-app phone run turned off three switches on a preferences

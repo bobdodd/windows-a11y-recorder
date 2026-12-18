@@ -504,18 +504,29 @@ public sealed record AndroidPlaceReference(AndroidPlaceEvidence Evidence, string
 public sealed class AndroidPlace
 {
     private readonly List<AndroidPlaceReference> references = [];
+    private AndroidPlaceKind kind;
+    private int? over;
+    private string kindReason = "";
+
+    /// <summary>Makes the place an overlay over <paramref name="under"/>, for a picker the tap opened (stage 3a, change 9).</summary>
+    internal void Overlay(int under, string reason)
+    {
+        kind = AndroidPlaceKind.Overlay;
+        over = under;
+        kindReason = reason;
+    }
 
     public required int Number { get; init; }
-    public required AndroidPlaceKind Kind { get; init; }
+    public required AndroidPlaceKind Kind { get => kind; init => kind = value; }
 
     /// <summary>For an overlay, the place it opened over.</summary>
-    public int? Over { get; init; }
+    public int? Over { get => over; init => over = value; }
 
     /// <summary>For another app, its package.</summary>
     public string? Package { get; init; }
 
     /// <summary>Why it is this kind, in words.</summary>
-    public required string KindReason { get; init; }
+    public required string KindReason { get => kindReason; init => kindReason = value; }
 
     /// <summary>The place's name, which a model gives; null until then.</summary>
     public string? Name { get; set; }

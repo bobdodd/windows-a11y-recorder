@@ -4,8 +4,8 @@ using Recorder.Contracts;
 namespace Recorder.Tests;
 
 // Stage 3a, rule 3 and changes 7 and 9 of docs/architecture/android-screen-understanding-plan.md: a value a direct tap
-// changed is put back and checked, and a picker a tap opened in a window of its own is cancelled with Back, with no screen
-// recorded for it.
+// changed is put back and checked, and a picker a tap opened, in a window of its own or as a panel in the app's window, is kept
+// as an overlay of the screen and cancelled with Back, not explored.
 public sealed partial class AndroidInteractionExplorationTests
 {
     [Theory]
@@ -63,7 +63,7 @@ public sealed partial class AndroidInteractionExplorationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task APickerATapOpenedIsCancelledWithBackAndIsNotAScreen(bool keyboardFirst)
+    public async Task APickerATapOpenedIsAnOverlayOfTheScreenCancelledWithBack(bool keyboardFirst)
     {
         var app = new ValueApp(new Rig()) { WithPicker = true, KeyboardFirst = keyboardFirst };
 
@@ -71,7 +71,7 @@ public sealed partial class AndroidInteractionExplorationTests
 
         var graph = report.Graph!;
         var status = $"{report.Status} | {string.Join(" | ", graph.Describe())}";
-        Assert.True(graph.Screens.Count == 1, status);
+        AssertPicker(graph, ownWindow: true, status);
         Assert.True(app.PickerOpened > 0, status);
         Assert.True(app.Current == "home", status);
         var finding = Assert.Single(report.Screens[0].Input!.Findings, finding => finding.Item.Label == "Fixture date");
@@ -80,21 +80,83 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task APickerPanelInTheAppsWindowIsAnOverlayOfTheScreenCancelledWithBack()
+    {
+        var app = new ValueApp(new Rig()) { WithPicker = true, InWindow = true };
+
+        var report = await app.ExploreAsync();
+
+        var graph = report.Graph!;
+        var status = $"{report.Status} | {string.Join(" | ", graph.Describe())}";
+        AssertPicker(graph, ownWindow: false, status);
+        Assert.True(app.PickerOpened > 0, status);
+        Assert.True(app.Current == "home", status);
+        var finding = Assert.Single(report.Screens[0].Input!.Findings, finding => finding.Item.Label == "Fixture date");
+        Assert.True(finding.TouchOutcome == AndroidTouchOutcome.OpenedPicker, status);
+        Assert.True(app.BackOnHome == 0, status);
+    }
+
+    [Fact]
+    public async Task APanelOverAScreenThatAlreadyHoldsAPickerIsNotTakenAsOne()
+    {
+        // Only what the tap added counts: the inline date field the screen held before is not the panel's.
+        var app = new ValueApp(new Rig()) { WithPicker = true, InWindow = true, Inline = true, PanelWithoutPicker = true };
+
+        var report = await app.ExploreAsync();
+
+        var graph = report.Graph!;
+        var status = $"{report.Status} | {string.Join(" | ", graph.Describe())}";
+        Assert.True(graph.Screens.All(screen => screen.Picker is null), status);
+        Assert.Contains(graph.Screens, screen => screen.Relation == AndroidScreenRelation.Overlay &&
+            screen.Progress != AndroidScreenProgress.NotExplored);
+    }
+
+    [Fact]
+    public async Task AScreenOfItsOwnThatHoldsADateFieldIsNotTakenAsAPickerByTheTree()
+    {
+        // A window as large as the display may be a screen with a date field inline; without the model, it is explored.
+        var app = new ValueApp(new Rig()) { WithPicker = true, FullSize = true };
+
+        var report = await app.ExploreAsync();
+
+        var graph = report.Graph!;
+        var status = $"{report.Status} | {string.Join(" | ", graph.Describe())}";
+        Assert.True(graph.Screens.Count == 2 && graph.Screens.All(screen => screen.Picker is null), status);
+    }
+
+    [Fact]
     public async Task APickerThatStaysOpenAfterBackIsNotLeftBehindUnnoticed()
     {
-        var app = new ValueApp(new Rig()) { WithPicker = true, PickerStays = true };
+        var rig = new Rig();
+        var app = new ValueApp(rig) { WithPicker = true, PickerStays = true };
 
         var report = await app.ExploreAsync(asked: () => app.Show("home"));
 
         var graph = report.Graph!;
-        // No screen is recorded for the picker, and the tester is asked, as for any return that fails.
-        Assert.True(graph.Screens.Count == 1, string.Join(" | ", graph.Describe()));
-        Assert.True(app.Asked > 0, report.Status);
+        // The picker is kept as an overlay, and the tester is asked, as for any return that fails.
+        AssertPicker(graph, ownWindow: true, string.Join(" | ", graph.Describe()));
+        Assert.True(app.Asked > 0, string.Join("\n", rig.Markers));
+    }
+
+    private static void AssertPicker(AndroidNavigationGraph graph, bool ownWindow, string status)
+    {
+        Assert.True(graph.Screens.Count == 2, status);
+        var picker = Assert.Single(graph.Screens, screen => !ReferenceEquals(screen, graph.Home));
+        Assert.True(picker.Picker == "a date picker", status);
+        Assert.True(picker.Relation == AndroidScreenRelation.Overlay && ReferenceEquals(picker.Parent, graph.Home), status);
+        Assert.True(picker.OwnWindow == ownWindow, status);
+        Assert.True(picker.Progress == AndroidScreenProgress.NotExplored, status);
+        Assert.StartsWith($"Overlay {picker.Number} over {graph.Home.Name}", picker.Name, StringComparison.Ordinal);
+        Assert.Contains(graph.Edges, edge => ReferenceEquals(edge.From, graph.Home) && ReferenceEquals(edge.To, picker) &&
+            edge.Method == AndroidNavigationMethod.Touch);
+        Assert.Contains(graph.Describe(), line => line.Contains("1 picker, kept as overlays", StringComparison.Ordinal));
     }
 
     /// <summary>
     /// A small app for the value tests: one screen with a switch, and with <see cref="WithPicker"/> a button that opens a
-    /// date picker in a window of its own over the screen, which Back closes, after the keyboard when it opens with one.
+    /// date picker in a window of its own over the screen, or with <see cref="InWindow"/> as a titled panel in the screen's
+    /// window, which Back closes, after the keyboard when it opens with one. With <see cref="Inline"/>, the screen itself
+    /// holds a date field, and with <see cref="PanelWithoutPicker"/> the panel holds plain buttons.
     /// </summary>
     private sealed class ValueApp(Rig rig)
     {
@@ -109,6 +171,10 @@ public sealed partial class AndroidInteractionExplorationTests
         public bool WithPicker { get; init; }
         public bool KeyboardFirst { get; init; }
         public bool PickerStays { get; init; }
+        public bool InWindow { get; init; }
+        public bool Inline { get; init; }
+        public bool PanelWithoutPicker { get; init; }
+        public bool FullSize { get; init; }
         public string Option { get; private set; } = "unchecked";
         public string Current { get; private set; } = "home";
         public int PickerOpened { get; private set; }
@@ -145,17 +211,17 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             Current = name;
             _keyboard = name == "picker" && _keyboard;
-            var home = HomeWindow(active: name == "home");
+            var home = HomeWindow(active: name == "home" || InWindow, panel: name == "picker" && InWindow);
             List<AndroidAccessibilityWindow> windows = [home];
-            if (name == "picker")
+            if (name == "picker" && !InWindow)
             {
                 windows.Add(App with
                 {
-                    Id = 31, Bounds = PickerBounds, Layer = 1, Active = true, Focused = true, AccessibilityFocused = true,
+                    Id = 31, Bounds = FullSize ? Viewport : PickerBounds, Layer = 1, Active = true, Focused = true, AccessibilityFocused = true,
                     TransitionTimeMilliseconds = 1,
                     Items =
                     [
-                        Node(0, PickerBounds) with { WindowId = 31, PackageName = PackageName },
+                        Node(0, FullSize ? Viewport : PickerBounds) with { WindowId = 31, PackageName = PackageName },
                         Node(1, new(40, 160, 260, 400)) with { WindowId = 31, ClassName = "android.widget.DatePicker", Text = "Fixture month" },
                         Node(2, new(40, 400, 260, 440)) with
                         {
@@ -172,7 +238,7 @@ public sealed partial class AndroidInteractionExplorationTests
             rig.PublishWindows(++_index, windows);
         }
 
-        private AndroidAccessibilityWindow HomeWindow(bool active)
+        private AndroidAccessibilityWindow HomeWindow(bool active, bool panel = false)
         {
             List<AndroidTreeNode> items =
             [
@@ -188,6 +254,21 @@ public sealed partial class AndroidInteractionExplorationTests
                 items.Add(Node(2, DateBox) with
                 {
                     Text = "Fixture date", ClassName = "android.widget.Button", Clickable = true, ViewId = "fixture:id/date"
+                });
+            }
+            if (Inline)
+            {
+                items.Add(Node(3, new(10, 460, 290, 600)) with { ClassName = "android.widget.DatePicker", Text = "Fixture day" });
+            }
+            if (panel)
+            {
+                items.Add(Node(4, PickerBounds) with { PaneTitle = "Fixture pane", ClassName = "android.widget.FrameLayout" });
+                items.Add(PanelWithoutPicker ?
+                    Node(5, new(40, 160, 260, 220)) with { ClassName = "android.widget.Button", Text = "Fixture first", Clickable = true } :
+                    Node(5, new(40, 160, 260, 400)) with { ClassName = "android.widget.DatePicker", Text = "Fixture month" });
+                items.Add(Node(6, new(40, 400, 260, 440)) with
+                {
+                    ClassName = "android.widget.Button", Text = "Fixture cancel", Clickable = true, ViewId = "fixture:id/cancel"
                 });
             }
             return App with

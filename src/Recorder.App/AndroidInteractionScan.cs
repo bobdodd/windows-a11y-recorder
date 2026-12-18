@@ -456,7 +456,7 @@ internal static class AndroidInteractionScan
                 return new((problem ?? "No model is selected for complex vision-based checks.").TrimEnd('.'), null);
             }
             model = profile.Name;
-            progress?.Report($"Asking the complex vision model, {model}, whether the window a tap opened is a picker.");
+            progress?.Report($"Asking the complex vision model, {model}, whether what a tap opened is a picker.");
             return await Task.Run(async () =>
             {
                 using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
@@ -471,7 +471,7 @@ internal static class AndroidInteractionScan
                 }
                 var request = AndroidPickerVision.Request(description, Encode(question.Picture), question.Tree, AndroidScreenBrief.FlagKey,
                     question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Control, question.Place, question.Description,
-                    AndroidPickerAnswer.Kinds, AndroidPickerAnswer.Confidences, AndroidPickerAnswer.EvidenceLimit);
+                    AndroidPickerAnswer.Kinds, AndroidPickerAnswer.Confidences, AndroidPickerAnswer.EvidenceLimit, question.Panel);
                 var body = AndroidPickerVision.Build(profile, request, AndroidPickerAnswer.Kinds, AndroidPickerAnswer.Confidences);
                 var sent = ChatRequest.Sha256(body);
                 var asked = AndroidPlacementVision.QuestionSha256(request);

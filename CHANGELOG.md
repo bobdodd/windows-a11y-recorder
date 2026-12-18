@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: pickers as named overlays, and pickers inside the app's window
+
+- A picker a tap opened is now kept as an overlay of the screen it
+  opened over, named by the model as any place, as "Overlay 5, Date
+  picker, over Screen 3", with the tap as an edge to it. It is
+  marked not explored, and the summary counts pickers apart from
+  screens and dialogs.
+- A panel a tap opened inside the app's own window and taken as an
+  overlay is checked for a picker too, by the nodes the tap added or
+  by the model, and cancelled with Back the same way.
+- The same picker opened again is cancelled without another question.
+- A new window or panel as large as the display is no longer taken as
+  a picker by its classes alone, as it may be a screen with a date
+  field inline; the model decides it.
+- When Back does not cancel a picker, the tester is asked.
+
 ### Exploration: switches put back and pickers cancelled
 
 - After each direct tap, the values of the screen's controls are
