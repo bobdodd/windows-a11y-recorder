@@ -5961,6 +5961,84 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 8, switches put back and pickers cancelled (2026-12-18)
+
+A real-app phone run turned off three switches on a preferences
+screen with direct taps and left them off, then tapped the screen's
+confirm button. Taps on a date field and a time field opened Android's
+pickers, which were recorded as two new screens named only as dialogs,
+and the run ended in the time picker. The switch taps and the pickers
+as screens were old behaviour: rule 3 and changes 7 and 9 were planned
+but not built (observation from the report).
+
+This slice builds the put back of rule 3 for two-state controls
+(change 7) and the cancel of change 9.
+
+1. **Values compared after each direct tap.** Once the screen under
+   test is confirmed after a tap, by staying on it or by a confirmed
+   return, the values of the controls that hold one are compared with
+   the tree read before the tap. A control is matched by view id,
+   class and place among nodes with both, as mapping already matched
+   them. A control mostly inside an area that changes by itself is
+   left out, since no input explains its change. A control that is
+   gone is not a change.
+2. **Two-state controls put back.** A control that is checkable before
+   and after, with its checked state changed, is two-state. When one
+   option became chosen and exactly one other was cleared, as a radio
+   button or segment, the recorder taps the one chosen before.
+   Otherwise, as a switch, check box, toggle or filter chip, it taps
+   the same point again. The tree is then read and compared with the
+   tree before the first tap. The report gives the sequence, with both
+   tree numbers, as observation from the trees.
+3. **A value left changed is an item for review.** When the restore
+   tap is not sent, the control is outside the app's window, or the
+   tree still shows the changed value, the value is listed under "A
+   value a tap changed and the recorder did not put back". A value of
+   another kind, such as a field's text or a slider's position, is
+   listed there too, with the reason: those are not put back yet.
+4. **The count in the report.** "How the test ran" says how many values
+   taps changed, how many were put back and checked, and how many were
+   left changed, with each one listed.
+5. **Pickers recognised by the tree.** When a tap opens a new window of
+   the app, it is a picker when its tree holds Android's DatePicker,
+   CalendarView, TimePicker or NumberPicker, a class from Material's
+   date or time picker packages where Android reports one, or, in a window that covers less than
+   nine tenths of the display, an enabled control with a range that
+   takes input. A progress bar showing a load has a range but takes no
+   input, so it does not count.
+6. **Pickers recognised by the model.** A picker the app draws itself
+   may declare nothing. For any other new window of the app, the
+   complex vision model is asked whether it is a picker, from the
+   project's description, the place the tap was on and its description,
+   the control tapped, the app's part of the screen with the window
+   open, and the window's tree. The answer is held to its schema, a
+   kind (date, time, date and time, date range, number, colour, another
+   value, not a picker, unclear), a confidence and the evidence, and
+   is recorded as a marker, as an inference from the model. A list of
+   options or a menu is not a picker. With no usable answer, the window
+   is handled as before.
+7. **A picker is cancelled, not explored.** Back is sent, which cancels
+   a picker dialog without choosing a value. When the picker's window
+   is gone, the screen under test is confirmed as for any return, and
+   no screen or edge is recorded for the picker. Back is sent again
+   only after a Back that closed another window, such as the keyboard,
+   so each Back must make progress. In the run above, the first Back
+   on the time picker closed only the keyboard (observation from the
+   report). A picker still open after a Back
+   that closed nothing ends the return, and the tester is asked as for
+   any return that fails.
+8. **The tap's result.** A tap with no Android click that opened a
+   picker reads "Opened a picker, cancelled" in place of "Opened
+   another screen or app". A click Android reported keeps its result.
+   After the cancel, the opening control's value is checked as in
+   items 1 to 3.
+
+Still not built: testing a picker's parts and changing its value
+(change 9), controls with a range (change 8), the system window a
+change can open (change 7), choosing options (rule 4), and the
+question before a risky tap. A failed model call does not yet stop the
+run.
+
 ### As built: slice 7, the frame round a list, setups tried in turn, the edge that moved, and segments past an empty first (2026-12-15)
 
 Built after the phone run at slice 6, which reached 26 screens and then

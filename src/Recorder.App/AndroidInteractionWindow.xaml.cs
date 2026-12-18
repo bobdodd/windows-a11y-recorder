@@ -193,6 +193,23 @@ public partial class AndroidInteractionWindow : Window
                     marker($"Recorder model moving content question {tag}: ended.");
                 }
             });
+            // When a tap opens a window the tree does not show to be a picker, the model is asked whether it is one (stage 3a).
+            exploration?.JudgePickerWith(async (question, token) =>
+            {
+                var tag = Guid.NewGuid().ToString("N")[..8];
+                if (!marker($"Recorder model picker question {tag}: started; {question.Place}."))
+                {
+                    return new("the recording no longer accepts annotations", null);
+                }
+                try
+                {
+                    return await AndroidInteractionScan.JudgePickerAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    marker($"Recorder model picker question {tag}: ended.");
+                }
+            });
             // While a screen is mapped, the model is asked whether its list keeps loading more (stage 3, step 3).
             exploration?.AskAboutListsWith(async (question, token) =>
             {

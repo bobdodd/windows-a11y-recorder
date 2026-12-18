@@ -24,6 +24,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     public const string LookAlikeGroup = "Looks like a control, but isn't";
     public const string ChangesGroup = "Changes without input";
     public const string HiddenGroup = "Reached but not shown on screen";
+    public const string ValuesGroup = "A value a tap changed and the recorder did not put back";
     public const string BehindGroup = "Reached behind the panel";
     public const string ElsewhereGroup = "Tested on another segment";
     public const string LookAlikeNote = "Android declares no touch action where these were tapped, and nothing " +
@@ -156,6 +157,11 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             groups.Add(new(ChangesGroup, changes));
         }
+        var left = (input?.Values ?? []).Where(value => !value.Restored).Select(value => $"{value.Target}: {Trim(value.Detail)}.").ToList();
+        if (left.Count > 0)
+        {
+            groups.Add(new(ValuesGroup, left));
+        }
         var hidden = input?.HiddenStops ?? [];
         if (hidden.Count > 0)
         {
@@ -280,6 +286,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         AndroidTouchOutcome.AppMessage => "App message only",
         AndroidTouchOutcome.LeftScreen => "Opened another screen or app",
         AndroidTouchOutcome.ClosedPanel => "Closed its panel",
+        AndroidTouchOutcome.OpenedPicker => "Opened a picker, cancelled",
         AndroidTouchOutcome.Unclear => "Unclear",
         AndroidTouchOutcome.NoResponse => "No response",
         AndroidTouchOutcome.Skipped => "Skipped",

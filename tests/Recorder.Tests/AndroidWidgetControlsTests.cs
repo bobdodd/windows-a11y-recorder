@@ -6,7 +6,7 @@ namespace Recorder.Tests;
 // Stage 3a, slice 1 of docs/architecture/android-screen-understanding-plan.md: controls that hold a value are not
 // containers of content, setup drags are timed and placed for the phone's touch rules, and a control value a setup
 // input changed is seen by comparing the trees.
-public sealed class AndroidWidgetControlsTests
+public sealed partial class AndroidWidgetControlsTests
 {
     private const string PackageName = "org.example.synthetic";
 

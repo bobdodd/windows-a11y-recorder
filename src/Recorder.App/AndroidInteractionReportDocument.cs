@@ -466,6 +466,13 @@ internal static class AndroidInteractionReportDocument
             {
                 blocks.Paragraph(still);
             }
+            if (tested.Values.Count > 0)
+            {
+                // Each value a tap changed, and whether the recorder put it back (stage 3a, rule 3).
+                blocks.Paragraph($"Values changed by taps: {tested.Values.Count(value => value.Restored)} put back and checked, " +
+                    $"{tested.Values.Count(value => !value.Restored)} left changed.");
+                blocks.List([.. tested.Values.Select(value => $"{value.Target}: {value.Detail}")]);
+            }
             foreach (var scrolling in tested.ListScrolling)
             {
                 blocks.Paragraph(scrolling);

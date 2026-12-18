@@ -91,6 +91,11 @@ public enum AndroidTouchOutcome
     /// <summary>No Android click was matched, and the tap took the phone away from the screen under test.</summary>
     LeftScreen,
     /// <summary>
+    /// The tap opened a picker, such as a date or time picker, in a window of its own, and the recorder cancelled it
+    /// without choosing a value (stage 3a, change 9); the opening control's value is then checked.
+    /// </summary>
+    OpenedPicker,
+    /// <summary>
     /// No Android click was matched, and the tap closed the in-window panel under test: none of the panel's items were
     /// in the tree read after the tap. Android sends the click event after the control's own action, so a control that
     /// its tap removes sends none.
@@ -138,6 +143,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// the other way from the input, in words, for manual review.
     /// </summary>
     public IReadOnlyList<string> ListRanOn { get; init; } = [];
+    /// <summary>
+    /// Each value a direct tap changed, as a switch turned off, and what the recorder did to put it back, with the result
+    /// read from the tree (stage 3a, rule 3). Restored is false for a value left changed, which needs manual review.
+    /// </summary>
+    public IReadOnlyList<AndroidValueReport> Values { get; init; } = [];
     /// <summary>
     /// On a mapped screen, the keys of the list items with words seen whole in trees that passed every scope check during
     /// testing, for recognising the screen later with its list left there.
@@ -341,6 +351,7 @@ public sealed partial class AndroidInteractionExploration
         _talkBackOn.Clear();
         _taps.Clear();
         _tapControls.Clear();
+        _values.Clear();
         _inputTimes.Clear();
         _preview.StopSlides();
         var held = new HashSet<int>();
@@ -1270,6 +1281,18 @@ public sealed partial class AndroidInteractionExploration
                         returns += way.Same ? 0 : 1;
                         backReturns += way.ByBack ? 1 : 0;
                         direct = Direct();
+                        if (way.Picker is { } picker)
+                        {
+                            // The tap opened a picker, which the host cancelled: no other screen was opened. A click Android
+                            // reported on the control keeps its outcome; only "opened another screen" is replaced.
+                            foreach (var target in targets.Where(target => target.TouchState.Outcome == AndroidTouchOutcome.LeftScreen))
+                            {
+                                target.TouchState = (AndroidTouchOutcome.OpenedPicker, $"it opened {picker}, which was cancelled");
+                            }
+                        }
+                        // A value the tap changed is put back once the screen under test is confirmed.
+                        phase = await PutBackAsync(viewport, before, phase, point, box, targets, way.Picker, tag, marker, token)
+                            .ConfigureAwait(false);
                         continue;
                     }
                     if (control is not null && result.Outcome is AndroidTouchOutcome.Click or AndroidTouchOutcome.PictureOnly)
@@ -1295,6 +1318,8 @@ public sealed partial class AndroidInteractionExploration
                         phase = await PauseCheckAsync(viewport, pauseWatch, pauseChecked, phase, original, pauseTarget, reply.Started, point, box,
                             progress, token).ConfigureAwait(false);
                     }
+                    // A value the tap changed, as a switch turned off, is put back and checked before the next tap.
+                    phase = await PutBackAsync(viewport, before, phase, point, box, targets, null, tag, marker, token).ConfigureAwait(false);
                 }
                 if (tapped == 0 && skipped > 0 && skipped == tapPoints.Length)
                 {
@@ -1405,6 +1430,7 @@ public sealed partial class AndroidInteractionExploration
             ListScrolling = guardedViewport is null ? [] : guardedViewport.ListStillScrolls is { Count: > 0 } listStill ?
                 [.. guardedViewport.ListNotes, ListStillNote(listStill)] : guardedViewport.ListNotes.ToArray(),
             ListRanOn = guardedViewport?.RanOn.ToArray() ?? [],
+            Values = _values.ToArray(),
             ListSeen = guardedViewport?.ListSeen.ToHashSet() ?? [],
             ListViews = guardedViewport?.ListViews.ToArray() ?? [],
             ListStops = guardedViewport?.ListStops.ToArray() ?? [],

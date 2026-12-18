@@ -52,6 +52,12 @@ internal sealed record AndroidReopenResult(string? Problem, string Detail)
     /// itself left out, so the tap did not leave the screen and no return input was sent.
     /// </summary>
     public bool Same { get; init; }
+
+    /// <summary>
+    /// The picker the tap opened and the return cancelled without choosing a value, in words, such as "a date picker";
+    /// null when the tap opened no picker. No screen was recorded for it (stage 3a, change 9).
+    /// </summary>
+    public string? Picker { get; init; }
 }
 
 /// <summary>Temporarily changes one known service without changing the other services or the global switch.</summary>

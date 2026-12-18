@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: switches put back and pickers cancelled
+
+- After each direct tap, the values of the screen's controls are
+  compared with the tree before the tap. A switch, check box, toggle
+  or filter chip the tap changed is put back with a second tap, and a
+  radio button or segment by tapping the option chosen before. The
+  result is read from the tree and reported. Before, a switch a tap
+  turned off was left off.
+- A value left changed, because the restore failed or because it is a
+  kind the recorder does not put back yet, is an item for review. The
+  report says how many values taps changed and how many were put back.
+- A window a tap opened is recognised as a picker by Android's and
+  Material's picker classes, or by a dialog with a control whose range
+  takes input. For any other new window of the app, the model is
+  asked whether it is a picker, and its answer is recorded as a marker.
+- A picker is cancelled with Back, without choosing a value, and is no
+  longer recorded as a screen. Back is sent again only after a Back
+  that closed another window, such as the keyboard. The tap reads
+  "Opened a picker, cancelled".
+
 ### Exploration: moving content that is not a slide show
 
 - Before a screen's slide shows have their slides investigated as child

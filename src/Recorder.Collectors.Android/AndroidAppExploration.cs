@@ -862,8 +862,8 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     internal static IReadOnlyList<string> ControlChanges(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after)
     {
-        var was = Values(before);
-        var now = Values(after);
+        var was = AndroidValueControls.Values(before);
+        var now = AndroidValueControls.Values(after);
         var changes = new List<string>();
         foreach (var (key, (node, value)) in was)
         {
@@ -877,55 +877,6 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         return changes;
-
-        static Dictionary<string, (AndroidTreeNode Node, string Value)> Values(IReadOnlyList<AndroidTreeNode> nodes)
-        {
-            var children = nodes.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
-            var places = new Dictionary<string, int>();
-            var values = new Dictionary<string, (AndroidTreeNode, string)>();
-            foreach (var node in nodes.Where(node => node.Checkable || node.RangeInfo is not null || node.Editable ||
-                !string.IsNullOrEmpty(node.StateDescription) || AndroidScrollContainers.ValueControl(node) is not null))
-            {
-                var kind = $"{node.ViewId}|{node.ClassName}";
-                places[kind] = places.GetValueOrDefault(kind) + 1;
-                var inner = new List<string>();
-                var queue = new Queue<int>([node.Index]);
-                while (queue.Count > 0)
-                {
-                    foreach (var child in children[queue.Dequeue()])
-                    {
-                        if (!string.IsNullOrEmpty(child.Text))
-                        {
-                            inner.Add(child.Text);
-                        }
-                        queue.Enqueue(child.Index);
-                    }
-                }
-                var parts = new List<string>();
-                if (node.Checkable)
-                {
-                    parts.Add(node.Checked);
-                }
-                if (node.RangeInfo is { } range)
-                {
-                    parts.Add($"value {range.Current}");
-                }
-                if (!string.IsNullOrEmpty(node.Text))
-                {
-                    parts.Add($"text \"{node.Text}\"");
-                }
-                if (!string.IsNullOrEmpty(node.StateDescription))
-                {
-                    parts.Add($"state \"{node.StateDescription}\"");
-                }
-                if (inner.Count > 0)
-                {
-                    parts.Add($"showing \"{string.Join(" ", inner)}\"");
-                }
-                values[$"{kind}|{places[kind]}"] = (node, parts.Count == 0 ? "no value" : string.Join(", ", parts));
-            }
-            return values;
-        }
     }
 
     /// <summary>
@@ -1041,6 +992,7 @@ public sealed partial class AndroidInteractionExploration
             Findings = findings,
             Restoration = later.Restoration ?? first.Restoration,
             Keyboard = [.. first.Keyboard, .. later.Keyboard.Select(line => "Later visit. " + line)],
+            Values = [.. first.Values, .. later.Values.Select(value => value with { Detail = "Later visit. " + value.Detail })],
             PassesBegun = first.PassesBegun | begun
         };
         if (!methods)
@@ -1897,6 +1849,12 @@ public sealed partial class AndroidInteractionExploration
             // The same window with other content: a panel over the screen, another tab beside it, or a screen of its own.
             var inWindow = after.PackageName == package && after.App.Window.Id == before.App.Window.Id &&
                 after.App.Window.DisplayId == before.App.Window.DisplayId;
+            // A picker in a window of its own is cancelled without choosing a value, and no screen is recorded for it.
+            if (!dialogGone && !inWindow && after.PackageName == package &&
+                await owner.PickerAsync(screen, control, after, marker, tag, token).ConfigureAwait(false) is { } picker)
+            {
+                return await owner.CancelPickerAsync(modes, after, picker, marker, tag, token).ConfigureAwait(false);
+            }
             // The events since the tap say whether the app reported a window state change in its own window.
             var arrival = inWindow ? AndroidInWindow.Classify(before, after, control,
                 AndroidInWindow.StateChange(before, owner._signals.After(before.Cursor).Events.OfType<AndroidAccessibilityEvent>())) : null;

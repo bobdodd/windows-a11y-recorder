@@ -1,0 +1,248 @@
+using Recorder.Collectors.Android;
+using Recorder.Contracts;
+
+namespace Recorder.Tests;
+
+// Stage 3a, rule 3 and changes 7 and 9 of docs/architecture/android-screen-understanding-plan.md: a value a direct tap
+// changed is put back and checked, and a picker a tap opened in a window of its own is cancelled with Back, with no screen
+// recorded for it.
+public sealed partial class AndroidInteractionExplorationTests
+{
+    [Theory]
+    [InlineData("{\"kind\":\"time\",\"confidence\":\"high\",\"evidence\":\"Hour and minute fields with Cancel and OK\"}", "a time picker")]
+    [InlineData("{\"kind\":\"not_a_picker\",\"confidence\":\"medium\",\"evidence\":\"A list of options\"}", null)]
+    public void APickerAnswerIsReadToTheSchema(string content, string? words)
+    {
+        var (answer, problem) = AndroidPickerAnswer.Parse(content);
+
+        Assert.Null(problem);
+        Assert.NotNull(answer);
+        Assert.Equal(words, answer.Words);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"kind\":\"time\",\"confidence\":\"high\"}")]
+    [InlineData("{\"kind\":\"clock\",\"confidence\":\"high\",\"evidence\":\"A clock\"}")]
+    [InlineData("{\"kind\":\"time\",\"confidence\":\"certain\",\"evidence\":\"A clock\"}")]
+    [InlineData("{\"kind\":\"time\",\"confidence\":\"high\",\"evidence\":\"\"}")]
+    public void APickerAnswerOfAnotherFormIsNotUsed(string content)
+    {
+        var (answer, problem) = AndroidPickerAnswer.Parse(content);
+
+        Assert.Null(answer);
+        Assert.NotNull(problem);
+    }
+
+    [Fact]
+    public async Task ASwitchADirectTapTurnedOnIsPutBackAndChecked()
+    {
+        var app = new ValueApp(new Rig());
+
+        var report = await app.ExploreAsync();
+
+        var values = report.Screens.SelectMany(visit => visit.Input?.Values ?? []).ToArray();
+        var value = Assert.Single(values);
+        Assert.True(value.Restored, value.Detail);
+        Assert.Equal("unchecked", app.Option);
+        Assert.Single(report.Graph!.Screens);
+    }
+
+    [Fact]
+    public async Task ASwitchThatDoesNotGoBackIsLeftForReview()
+    {
+        var app = new ValueApp(new Rig()) { Sticks = true };
+
+        var report = await app.ExploreAsync();
+
+        var value = Assert.Single(report.Screens.SelectMany(visit => visit.Input?.Values ?? []));
+        Assert.False(value.Restored, value.Detail);
+        Assert.Equal("checked", app.Option);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APickerATapOpenedIsCancelledWithBackAndIsNotAScreen(bool keyboardFirst)
+    {
+        var app = new ValueApp(new Rig()) { WithPicker = true, KeyboardFirst = keyboardFirst };
+
+        var report = await app.ExploreAsync();
+
+        var graph = report.Graph!;
+        var status = $"{report.Status} | {string.Join(" | ", graph.Describe())}";
+        Assert.True(graph.Screens.Count == 1, status);
+        Assert.True(app.PickerOpened > 0, status);
+        Assert.True(app.Current == "home", status);
+        var finding = Assert.Single(report.Screens[0].Input!.Findings, finding => finding.Item.Label == "Fixture date");
+        Assert.True(finding.TouchOutcome == AndroidTouchOutcome.OpenedPicker, status);
+        Assert.True(app.BackOnHome == 0, status);
+    }
+
+    [Fact]
+    public async Task APickerThatStaysOpenAfterBackIsNotLeftBehindUnnoticed()
+    {
+        var app = new ValueApp(new Rig()) { WithPicker = true, PickerStays = true };
+
+        var report = await app.ExploreAsync(asked: () => app.Show("home"));
+
+        var graph = report.Graph!;
+        // No screen is recorded for the picker, and the tester is asked, as for any return that fails.
+        Assert.True(graph.Screens.Count == 1, string.Join(" | ", graph.Describe()));
+        Assert.True(app.Asked > 0, report.Status);
+    }
+
+    /// <summary>
+    /// A small app for the value tests: one screen with a switch, and with <see cref="WithPicker"/> a button that opens a
+    /// date picker in a window of its own over the screen, which Back closes, after the keyboard when it opens with one.
+    /// </summary>
+    private sealed class ValueApp(Rig rig)
+    {
+        private static readonly AndroidNodeBounds SwitchBox = new(10, 20, 290, 70);
+        private static readonly AndroidNodeBounds DateBox = new(10, 80, 290, 130);
+        private static readonly AndroidNodeBounds PickerBounds = new(30, 150, 270, 450);
+        private long _index = 1;
+        private bool _keyboard;
+        private int _taps;
+
+        public bool Sticks { get; init; }
+        public bool WithPicker { get; init; }
+        public bool KeyboardFirst { get; init; }
+        public bool PickerStays { get; init; }
+        public string Option { get; private set; } = "unchecked";
+        public string Current { get; private set; } = "home";
+        public int PickerOpened { get; private set; }
+        public int BackOnHome { get; private set; }
+        public int Asked { get; private set; }
+
+        public async Task<AndroidAppExplorationReport> ExploreAsync(Action? asked = null)
+        {
+            Show("home");
+            var modes = new ModeRig { OnBack = Back, OnReopen = () => Show(Current) };
+            var service = rig.Service(() => throw new InvalidOperationException());
+            service.ConfigureInvestigation((_, point, kind, _) =>
+            {
+                if (kind == AndroidInvestigationInput.Tap)
+                {
+                    Tap(point);
+                }
+                return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                    Started + 200_000_000));
+            }, () => modes, _ => Task.CompletedTask, (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched",
+                Started + 50_000_000)), _ => Task.CompletedTask);
+            service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(150), token => Task.Delay(20, token));
+            return await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(Discover(snapshot)),
+                (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
+                (_, _) =>
+                {
+                    Asked++;
+                    (asked ?? (() => Show("home")))();
+                    return Task.FromResult(true);
+                }, rig.Marker, null, TestContext.Current.CancellationToken);
+        }
+
+        public void Show(string name)
+        {
+            Current = name;
+            _keyboard = name == "picker" && _keyboard;
+            var home = HomeWindow(active: name == "home");
+            List<AndroidAccessibilityWindow> windows = [home];
+            if (name == "picker")
+            {
+                windows.Add(App with
+                {
+                    Id = 31, Bounds = PickerBounds, Layer = 1, Active = true, Focused = true, AccessibilityFocused = true,
+                    TransitionTimeMilliseconds = 1,
+                    Items =
+                    [
+                        Node(0, PickerBounds) with { WindowId = 31, PackageName = PackageName },
+                        Node(1, new(40, 160, 260, 400)) with { WindowId = 31, ClassName = "android.widget.DatePicker", Text = "Fixture month" },
+                        Node(2, new(40, 400, 260, 440)) with
+                        {
+                            WindowId = 31, ClassName = "android.widget.Button", Text = "Fixture cancel", Clickable = true,
+                            ViewId = "fixture:id/cancel"
+                        }
+                    ]
+                });
+                if (_keyboard)
+                {
+                    windows.Add(Keyboard with { Layer = 2 });
+                }
+            }
+            rig.PublishWindows(++_index, windows);
+        }
+
+        private AndroidAccessibilityWindow HomeWindow(bool active)
+        {
+            List<AndroidTreeNode> items =
+            [
+                Node(0, Viewport) with { PackageName = PackageName },
+                Node(1, SwitchBox) with
+                {
+                    Text = "Fixture option", ClassName = "android.widget.Switch", Clickable = true, Checkable = true, Checked = Option,
+                    ViewId = "fixture:id/option", AccessibilityFocused = true
+                }
+            ];
+            if (WithPicker)
+            {
+                items.Add(Node(2, DateBox) with
+                {
+                    Text = "Fixture date", ClassName = "android.widget.Button", Clickable = true, ViewId = "fixture:id/date"
+                });
+            }
+            return App with
+            {
+                Layer = 0, Active = active, Focused = active, AccessibilityFocused = active, TransitionTimeMilliseconds = 1, Items = items
+            };
+        }
+
+        private void Tap(AndroidInteractionPoint point)
+        {
+            if (Current != "home")
+            {
+                return;
+            }
+            if (Inside(SwitchBox, point))
+            {
+                _taps++;
+                Option = Sticks && _taps > 1 ? Option : Option == "checked" ? "unchecked" : "checked";
+                Show("home");
+            }
+            else if (WithPicker && Inside(DateBox, point))
+            {
+                PickerOpened++;
+                _keyboard = KeyboardFirst;
+                Show("picker");
+            }
+        }
+
+        private void Back()
+        {
+            if (Current != "picker")
+            {
+                BackOnHome++;
+                return;
+            }
+            if (_keyboard)
+            {
+                _keyboard = false;
+                Show("picker");
+                return;
+            }
+            if (!PickerStays)
+            {
+                Show("home");
+            }
+        }
+
+        private static bool Inside(AndroidNodeBounds box, AndroidInteractionPoint point) =>
+            point.X >= box.Left && point.X < box.Right && point.Y >= box.Top && point.Y < box.Bottom;
+
+        private static AndroidScreenDiscovery Discover(AndroidInteractionSnapshot snapshot)
+        {
+            var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable).ToArray();
+            return new(buttons.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+                new("Fixture tree", buttons.Select(Match).ToArray()), null);
+        }
+    }
+}
