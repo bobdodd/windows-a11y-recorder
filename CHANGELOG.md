@@ -26,6 +26,12 @@ Changes on `main` since 1.1.0, not yet released.
 - The Focus order section and the run summary report both checks, and
   the replay tool's `focus` command measures them for past recordings,
   with `--assume-complete` to treat every swipe pass as complete.
+- Commit `c463cfa`. The model's question is now version 2 of
+  `live-focus-order`, and its answer holds `departures`, `hidden` and
+  `unreached`, each parsed strictly. Checked offline only: the test
+  suite passed apart from 10 known browser failures outside this
+  change, and the placement replay was unchanged. Check B is not yet
+  checked on a phone.
 
 ### Exploration: whether each focus order failure harms meaning
 

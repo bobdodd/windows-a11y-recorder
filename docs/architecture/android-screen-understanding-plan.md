@@ -6041,6 +6041,36 @@ one place, so a change of mapping is one edit.
    model), which leaves every failure unchanged.
 8. **Not in this slice.** A TalkBack scroll that moves a bottom sheet
    still ends the investigation; that guard is unchanged.
+9. **Commit.** Built in commit `c463cfa` (2026-12-18), on `main`
+   after `8a29523`: 16 files, 1,656 lines added and 131 removed.
+   - **New.** `AndroidFocusReach.cs` holds the success criteria's names
+     (`AndroidFocusCriteria`), the cover rule, the panel rule, what a
+     stop reads, and check B. `AndroidInteractionExplorationTests.FocusReach.cs`
+     holds its 11 unit tests.
+   - **Changed.** The model's question (`AndroidFocusVision.cs`, prompt
+     `live-focus-order` version 2, with `hidden` and `unreached` in the
+     answer's schema), the strict reader (`AndroidFocusModel.cs`), the
+     measurement and the investigation's record of each pass
+     (`AndroidFocusOrder.cs`, `AndroidFocusCapture.cs`,
+     `AndroidScreenInvestigation.cs`, `AndroidSwipeInvestigation.cs`),
+     the question and its explorer note
+     (`AndroidExplorationFocusOrder.cs`), the findings
+     (`AndroidFocusOrderReport.cs`), the report
+     (`AndroidInteractionReportDocument.cs`), the live caller
+     (`AndroidInteractionScan.cs`), the replay tool's `focus` command
+     (`FocusReplay.cs`) and slice 12's tests, whose answers now carry
+     the two new lists.
+   - **Checked offline.** The full test suite passed 4,080 of 4,091,
+     with 1 skipped and the 10 known browser evidence and Chromium
+     launcher failures, none in this slice. The placement replay over
+     three past recordings was byte for byte the same as before, and
+     scored 697 places right, none wrong and 8 undecided. Without
+     `--assume-complete`, the replay of one past recording reported
+     check B as not checked on all 9 swipe passes and gave the same one
+     failure of 2.4.3 and one of 2.4.11 for its open drawer.
+   - **Not yet checked on a phone.** Check B can only be tested fully
+     on a phone run, where the investigation records whether each swipe
+     pass ran to its end.
 
 ### As built: slice 12, whether a focus order failure harms meaning, and the report (2026-12-18)
 
