@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using Recorder.Analysis;
+using Recorder.Analysis.Summary;
 using Recorder.Collectors.Android;
 using Recorder.Contracts;
 using Recorder.Database.RecordingFiles;
@@ -15,7 +17,10 @@ namespace Recorder.ExploreReplay;
 /// stop, going forward or back as the swipe did; the focus TalkBack held at the pass's first swipe is its start; and an
 /// input focus change is a Tab stop. Once Android reports a scroll in that window,
 /// later stops are not compared. Where the Explorer channel says what the explorer was doing, only stops reached while
-/// testing by swipe or by Tab count. Every result is labelled an estimate. Nothing here knows any app.
+/// testing by swipe or by Tab count. Every result is labelled an estimate. With --shots and --model (see
+/// <see cref="StoredAnswers"/>), each investigation's departures are put to the model as the explorer asks, with the
+/// screenshot taken last before the investigation began and the tree then, and each finding is written with its
+/// judgement; the replay has no place description. Nothing here knows any app.
 /// </summary>
 public static class FocusReplay
 {
@@ -24,6 +29,8 @@ public static class FocusReplay
     private const string Explorer = AndroidExplorerRecords.Channel;
     private const string TalkBackLog = "screen-reader.talkback.log";
     private const string Trees = "accessibility.android.tree";
+    private const string Shots = AndroidScreenshotRecords.Channel;
+    private const string DescriptionMarker = "Recorder project description for app exploration: ";
     private const int InputFocused = 8;
     private const int AccessibilityFocused = 32768;
     private const int Scrolled = 4096;
@@ -43,17 +50,30 @@ public static class FocusReplay
 
     public static int Run(string[] args)
     {
-        if (args.Length != 2)
+        var positional = new List<string>();
+        string? shotsFolder = null, modelFolder = null, descriptionFile = null;
+        for (var i = 0; i < args.Length; i++)
         {
-            Console.Error.WriteLine("Usage: ExploreReplay focus RECORDING_FILE OUTPUT_FILE");
+            switch (args[i])
+            {
+                case "--shots" when i + 1 < args.Length: shotsFolder = args[++i]; break;
+                case "--model" when i + 1 < args.Length: modelFolder = args[++i]; break;
+                case "--description" when i + 1 < args.Length: descriptionFile = args[++i]; break;
+                default: positional.Add(args[i]); break;
+            }
+        }
+        if (positional.Count != 2 || (shotsFolder is null) != (modelFolder is null))
+        {
+            Console.Error.WriteLine("Usage: ExploreReplay focus RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE]]");
             return 2;
         }
+        args = [.. positional];
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         using var reader = RecordingFileReader.Open(args[0]);
         var messages = new List<RecordingFileMessage>();
         try
         {
-            messages.AddRange(reader.ReadAll().Where(message => message.Channel.Topic is Events or Markers or Explorer or TalkBackLog or Trees));
+            messages.AddRange(reader.ReadAll().Where(message => message.Channel.Topic is Events or Markers or Explorer or TalkBackLog or Trees or Shots));
         }
         catch (InvalidDataException exception)
         {
@@ -98,6 +118,24 @@ public static class FocusReplay
             used.Add(gestures[at].Phone);
             return gestures[at];
         }
+        // With stored answers, the model is asked about each investigation's departures as the explorer asks it, with the
+        // screenshot taken last before the investigation began and the tree then; the replay has no place description.
+        var shots = new List<(long Time, string Path)>();
+        foreach (var message in messages.Where(message => message.Channel.Topic == Shots))
+        {
+            if (Payload(message) is { } shot && shot.TryGetProperty("path", out var path) && path.GetString() is { } file)
+            {
+                shots.Add((message.LogTime, file));
+            }
+        }
+        shots.Sort((a, b) => a.Time.CompareTo(b.Time));
+        var model = modelFolder is null ? null : new StoredAnswers(modelFolder);
+        ProjectDescription? description = descriptionFile is null ? null : Description(File.ReadAllText(descriptionFile));
+        var live = new AndroidLiveTree();
+        AndroidLiveTreeSnapshot? startTree = null;
+        long startTime = 0;
+        var asked = 0;
+        var judged = new Dictionary<string, int>();
         using var output = new StreamWriter(args[1], false, new UTF8Encoding(false));
         string? investigation = null;
         int? window = null;
@@ -109,6 +147,23 @@ public static class FocusReplay
         Pass swipe = new("Swipe"), tab = new("Tab");
         var texts = new List<string?>();
         var passes = 0;
+        // The screen as the investigation began: the screenshot taken last before it, cut to the app's rows of the tree then.
+        AndroidFocusPicture? Picture()
+        {
+            if (shotsFolder is null || startTree is null || AndroidTalkBackScope.ActiveApp(startTree) is not { } front ||
+                shots.LastOrDefault(shot => shot.Time <= startTime).Path is not { } recorded)
+            {
+                return null;
+            }
+            var file = Path.Combine(shotsFolder, Path.GetFileNameWithoutExtension(recorded) + ".png");
+            if (!File.Exists(file) || Decode(File.ReadAllBytes(file)) is not { } frame)
+            {
+                return null;
+            }
+            var bars = startTree.Windows.Select(entry => entry.Window).ToArray();
+            return new(AndroidPictureArea.AppPart(frame, bars), AndroidPictureArea.AppRows(bars) ?? (0, frame.Height, frame.Width, frame.Height),
+                AndroidScreenBrief.Tree(front));
+        }
         void Finish()
         {
             if (investigation is null)
@@ -116,21 +171,47 @@ public static class FocusReplay
                 return;
             }
             var rightToLeft = AndroidFocusOrder.RightToLeft(texts);
+            var results = new List<AndroidFocusOrderResult>();
             foreach (var pass in new[] { swipe, tab })
             {
                 var order = pass.Before.AsEnumerable().Reverse().Concat(pass.Stops)
                     .Select((stop, index) => stop with { Number = index + 1 }).ToArray();
-                if (order.Length == 0)
+                if (order.Length > 0)
                 {
-                    continue;
+                    results.Add(AndroidFocusOrder.Measure(pass.Method, order, rightToLeft));
                 }
-                var result = AndroidFocusOrder.Measure(pass.Method, order, rightToLeft);
+            }
+            if (model is not null && results.Any(result => result.Departures.Count > 0) && Picture() is { } picture)
+            {
+                var question = AndroidInteractionExploration.FocusQuestion($"window {window} (investigation {investigation})", null,
+                    [.. results.Where(result => result.Departures.Count > 0).Select(result => result with { Picture = picture })])!;
+                var request = AndroidFocusVision.Request(description, [.. question.Pictures.Select(shown => Png(shown.Picture))], question.Tree,
+                    AndroidScreenBrief.FlagKey, question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place, question.Description,
+                    question.Passes, [.. question.Pictures.Select(shown => shown.Pass)], AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Confidences,
+                    AndroidFocusAnswer.EvidenceLimit);
+                var (_, content) = model.Get(request, $"focus order departures on window {window}");
+                asked++;
+                var (answer, problem) = AndroidFocusAnswer.Parse(content, question.Asked);
+                foreach (var result in results.Where(result => result.Departures.Count > 0))
+                {
+                    result.Judging = new(problem, "stored", answer is null ? [] : [.. answer.Verdicts.Where(verdict => verdict.Pass == result.Method)]);
+                    foreach (var departure in result.Departures)
+                    {
+                        var key = result.VerdictOf(departure)?.Judgement ?? "no usable answer";
+                        judged[key] = judged.GetValueOrDefault(key) + 1;
+                    }
+                }
+            }
+            foreach (var result in results)
+            {
+                var order = result.Order;
                 passes++;
                 output.WriteLine(JsonSerializer.Serialize(new
                 {
-                    investigation, window, method = pass.Method, estimate = true, stops = order.Length, compared = result.Compared,
+                    investigation, window, method = result.Method, estimate = true, stops = order.Count, compared = result.Compared,
                     departures = result.Departures.Count, summary = result.Summary,
                     words = result.Departures.Select(departure => departure.Words),
+                    findings = result.Judging is null ? null : result.Departures.Select(departure => AndroidFocusOrderReport.Finding(result, departure)),
                     order = order.Select(stop => new { stop.Number, stop.Label, stop.Frame, stop.NotCompared })
                 }, options));
             }
@@ -151,7 +232,7 @@ public static class FocusReplay
             var stop = new AndroidFocusStop(0, label, scrolled ? null : node.Bounds, 0,
                 scrolled ? "read after Android reported the screen scrolling (replay estimate)" :
                 !node.VisibleToUser ? "on content Android reported as not visible on screen" :
-                outside ? "lying mostly outside the app's window" : null);
+                outside ? "lying mostly outside the app's window" : null, Shown: scrolled ? null : node.Bounds);
             (forward ? into.Stops : into.Before).Add(stop);
         }
         foreach (var message in messages.OrderBy(message => message.LogTime))
@@ -164,8 +245,16 @@ public static class FocusReplay
             {
                 continue;
             }
+            if (message.Channel.Topic == Shots)
+            {
+                continue;
+            }
             if (message.Channel.Topic == Trees)
             {
+                if (payload.Deserialize<AndroidAccessibilityTree>(options) is { } read)
+                {
+                    live.Publish(read);
+                }
                 // The investigated window's bounds, as the latest tree reported them.
                 if (window is not null && payload.TryGetProperty("windows", out var windows) && windows.ValueKind == JsonValueKind.Array)
                 {
@@ -189,6 +278,10 @@ public static class FocusReplay
                 }
                 var note = payload.TryGetProperty("note", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() :
                     payload.TryGetProperty("text", out var words) && words.ValueKind == JsonValueKind.String ? words.GetString() : null;
+                if (description is null && note is not null && note.StartsWith(DescriptionMarker, StringComparison.Ordinal))
+                {
+                    description = Description(note[DescriptionMarker.Length..]);
+                }
                 if (note is null || !note.StartsWith("Recorder screen investigation ", StringComparison.Ordinal))
                 {
                     continue;
@@ -202,6 +295,7 @@ public static class FocusReplay
                     var at = rest.IndexOf("window ", StringComparison.Ordinal);
                     window = at >= 0 && int.TryParse(new string(rest[(at + 7)..].TakeWhile(char.IsDigit).ToArray()), out var number) ? number : null;
                     (swipe, tab, scrolled, texts, lastFocus, windowBounds) = (new("Swipe"), new("Tab"), false, [], null, null);
+                    (startTree, startTime) = (live.Current, message.LogTime);
                 }
                 else if (rest.Contains(": ended", StringComparison.Ordinal) && id == investigation)
                 {
@@ -250,8 +344,57 @@ public static class FocusReplay
         }
         Finish();
         Console.Error.WriteLine($"{passes} passes measured (estimate).");
+        if (model is not null)
+        {
+            Console.Error.WriteLine($"{asked} focus order questions; judgements: " +
+                string.Join(", ", judged.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key} {pair.Value}")) +
+                $"; {model.Reused} answers reused, {model.Waited} waited for.");
+        }
         return 0;
     }
+
+    private static ProjectDescription? Description(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+            string? Part(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            return new(Part("purpose"), Part("example_content"), Part("instructions"));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static AndroidLivePreviewFrame? Decode(byte[] png)
+    {
+        if (PngKey.Decode(png) is not { } pixels)
+        {
+            return null;
+        }
+        var step = pixels.Wide ? 2 : 1;
+        var rgb = new byte[pixels.Width * pixels.Height * 3];
+        for (var y = 0; y < pixels.Height; y++)
+        {
+            var row = pixels.Rows[y];
+            for (var x = 0; x < pixels.Width; x++)
+            {
+                for (var c = 0; c < 3; c++)
+                {
+                    rgb[(y * pixels.Width + x) * 3 + c] = row[(x * 4 + c) * step];
+                }
+            }
+        }
+        return new(0, pixels.Width, pixels.Height, rgb);
+    }
+
+    private static byte[] Png(AndroidLivePreviewFrame frame) => PngWriter.Encode(frame.Width, frame.Height, frame.Rgb.Span);
 
     private static long Area(AndroidNodeBounds box) => (long)Math.Max(0, box.Right - box.Left) * Math.Max(0, box.Bottom - box.Top);
 

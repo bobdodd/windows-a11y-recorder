@@ -130,6 +130,11 @@ internal static class AndroidInteractionReportDocument
         {
             blocks.List(lines);
         }
+        // Focus order failures across the run, and how many the model judged to harm meaning (WCAG 2.4.3).
+        if (AndroidFocusOrderReport.RunSummary(exploration.Screens.Select(visit => visit.Input?.FocusOrders ?? [])) is { } focus)
+        {
+            blocks.Paragraph(focus);
+        }
         if (exploration.Graph is { } graph)
         {
             blocks.Heading(2, "App navigation");
@@ -384,6 +389,27 @@ internal static class AndroidInteractionReportDocument
         }
     }
 
+    /// <summary>
+    /// A screen's focus order for each pass: the measurement, the order, each departure as a failure of WCAG 2.4.3 with
+    /// the model's judgement on it, and the stops not compared and why.
+    /// </summary>
+    private static void ComposeFocusOrder(InvestigationReport blocks, IReadOnlyList<AndroidFocusOrderResult> orders, int level)
+    {
+        blocks.Heading(level, "Focus order");
+        foreach (var order in orders)
+        {
+            blocks.Heading(level + 1, AndroidFocusOrderReport.Heading(order));
+            blocks.Paragraph(order.Summary);
+            if (order.Departures.Count > 0)
+            {
+                blocks.Heading(level + 2, "Failures of WCAG 2.4.3 Focus Order");
+                blocks.List([.. order.Departures.Select(departure => AndroidFocusOrderReport.Finding(order, departure))]);
+            }
+            blocks.Heading(level + 2, "The order focus took");
+            blocks.List(AndroidFocusOrderReport.Stops(order));
+        }
+    }
+
     /// <summary>One screen's sections, with the top heading at the given level.</summary>
     private static void ComposeScreen(InvestigationReport blocks, AndroidModelDiscoveryReport report, int level,
         IReadOnlyDictionary<int, string>? elsewhere = null, string? swipeAndTab = null)
@@ -437,6 +463,11 @@ internal static class AndroidInteractionReportDocument
                 "a click on the matched node. Unclear: something happened that could not be tied to this target. " +
                 "No tree match: there was no clear Android node, so swipe and Tab stops could not be credited to it. " +
                 "Not tested: the method did not reach this target before it ended or stopped. Each target's details follow below.");
+        }
+
+        if (report.Input is { FocusOrders.Count: > 0 } focused)
+        {
+            ComposeFocusOrder(blocks, focused.FocusOrders, level);
         }
 
         blocks.Heading(level, "How the test ran");

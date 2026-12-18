@@ -193,6 +193,23 @@ public partial class AndroidInteractionWindow : Window
                     marker($"Recorder model moving content question {tag}: ended.");
                 }
             });
+            // When a screen's focus order departs from its visual order, the model is asked whether each departure harms meaning.
+            exploration?.JudgeFocusWith(async (question, token) =>
+            {
+                var tag = Guid.NewGuid().ToString("N")[..8];
+                if (!marker($"Recorder model focus order question {tag}: started; {question.Place}."))
+                {
+                    return new("the recording no longer accepts annotations", null);
+                }
+                try
+                {
+                    return await AndroidInteractionScan.JudgeFocusAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    marker($"Recorder model focus order question {tag}: ended.");
+                }
+            });
             // When a tap opens a window the tree does not show to be a picker, the model is asked whether it is one (stage 3a).
             exploration?.JudgePickerWith(async (question, token) =>
             {

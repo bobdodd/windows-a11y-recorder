@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: whether each focus order failure harms meaning
+
+- After a screen's input passes, the explorer asks the complex model
+  once about every focus order departure on it, with a picture of the
+  screen as testing began, each stop numbered in focus order and each
+  departure marked, and the tree.
+- For each departure the model answers harms meaning, meaning kept or
+  unclear, with a confidence and its evidence (inference from the
+  model). The answer is parsed strictly and never repaired, and every
+  departure stays a failure of WCAG 2.4.3 whatever it says.
+- The exploration report gains a Focus order section for each screen,
+  listing each pass's failures with the model's judgement and the order
+  focus took, and the run summary counts the failures and judgements.
+- The replay tool's `focus` command can ask the same questions with
+  `--shots` and `--model`.
+
 ### Exploration: focus order measured against the layout (WCAG 2.4.3)
 
 - Each screen investigation records the order its swipe and Tab passes
@@ -19,9 +35,7 @@ Changes on `main` since 1.1.0, not yet released.
   Android reported as not visible or a list reached after its own
   items, are listed with the reason.
 - Each stop out of visual order is one failure of 2.4.3, with the stops
-  it lies between on the screen (measurement from the trees). The
-  model's judgement of whether each harms meaning, and the report's
-  focus order sections, follow.
+  it lies between on the screen (measurement from the trees).
 - The replay tool's `focus` command estimates the same measurement for
   past recordings from their focus events and TalkBack's log.
 

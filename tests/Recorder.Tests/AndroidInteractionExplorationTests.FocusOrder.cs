@@ -192,10 +192,14 @@ public sealed partial class AndroidInteractionExplorationTests
             var departure = Assert.Single(swipe.Departures);
             Assert.Contains("Swipe stop", departure.Words);
             Assert.Contains("1 stop is out of the visual order", swipe.Summary);
+            // The screen as testing began is kept for the model's question, with each stop where it lay then.
+            Assert.NotNull(swipe.Picture);
+            Assert.All(swipe.Order, stop => Assert.Equal(stop.Frame, stop.Shown));
         }
         else
         {
             Assert.Empty(swipe.Departures);
+            Assert.Null(swipe.Picture);
         }
 
         void Focus(AndroidTreeNode target)

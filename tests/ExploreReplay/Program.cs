@@ -72,7 +72,7 @@ if (args.Length is < 2 or > 3)
 {
     Console.Error.WriteLine("Usage: ExploreReplay RECORDING_FILE OUTPUT_FILE [PACKAGE]");
     Console.Error.WriteLine("       ExploreReplay decisions RECORDING_FILE OUTPUT_FILE");
-    Console.Error.WriteLine("       ExploreReplay focus RECORDING_FILE OUTPUT_FILE");
+    Console.Error.WriteLine("       ExploreReplay focus RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE]]");
     return 2;
 }
 

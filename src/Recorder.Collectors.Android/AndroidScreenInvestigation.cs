@@ -2082,10 +2082,19 @@ public sealed partial class AndroidInteractionExploration
                 viewport.ListViews).TestedAt;
         }
         var rightToLeft = AndroidFocusOrder.RightToLeft(nodes.SelectMany(node => new[] { node.Text, node.ContentDescription }));
-        return [.. new[] { (Pass: AndroidInvestigationPasses.Swipe, Name: "Swipe"), (Pass: AndroidInvestigationPasses.Tab, Name: "Tab") }
+        var results = new[] { (Pass: AndroidInvestigationPasses.Swipe, Name: "Swipe"), (Pass: AndroidInvestigationPasses.Tab, Name: "Tab") }
             .Select(pass => (pass.Name, Stops: viewport.FocusStops.Where(stop => stop.Method == pass.Pass).ToArray()))
             .Where(pass => pass.Stops.Length > 0)
-            .Select(pass => AndroidFocusOrder.FromCaptures(pass.Name, pass.Stops, viewAt, axis, rightToLeft))];
+            .Select(pass => AndroidFocusOrder.FromCaptures(pass.Name, pass.Stops, viewAt, axis, rightToLeft)).ToArray();
+        // The screen as testing began, kept for the model's question when a pass departs from the visual order.
+        if (viewport.Start is { Frame: { } frame } start && results.Any(result => result.Departures.Count > 0))
+        {
+            var windows = start.Tree.Windows.Select(entry => entry.Window).ToArray();
+            var picture = new AndroidFocusPicture(AndroidPictureArea.AppPart(frame, windows),
+                AndroidPictureArea.AppRows(windows) ?? (0, frame.Height, frame.Width, frame.Height), AndroidScreenBrief.Tree(start.App));
+            results = [.. results.Select(result => result.Departures.Count > 0 ? result with { Picture = picture } : result)];
+        }
+        return results;
     }
 
     internal static string ListStillNote(IReadOnlyList<long> still) =>

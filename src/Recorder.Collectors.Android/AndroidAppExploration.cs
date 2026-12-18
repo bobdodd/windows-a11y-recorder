@@ -235,6 +235,8 @@ public sealed partial class AndroidInteractionExploration
                         order.Add(screen);
                     }
                     visits[screen] = visit;
+                    // Departures from the visual order get the model's judgement once the screen's passes are measured.
+                    await JudgeFocusAsync(screen, visit.Input, marker, progress, tag, token).ConfigureAwait(false);
                     layoutStop = visit.Input?.LayoutMoved;
                     graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
                         report?.QuietWatch?.MovingAreas ?? []));

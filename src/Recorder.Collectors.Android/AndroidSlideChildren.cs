@@ -279,6 +279,7 @@ public sealed partial class AndroidInteractionExploration
                 var report = await InvestigateFromAsync(shown, (_, _) => Task.FromResult(plan), marker, progress, token, host: navigator,
                     inherited: run.Inherited, list: AndroidTestedList.Of(visit.Map)).ConfigureAwait(false);
                 visits[slide] = slideVisit with { Input = report };
+                await JudgeFocusAsync(slide, report, marker, progress, tag, token).ConfigureAwait(false);
                 var finished = report.Status == "Investigation finished on the selected viewport.";
                 if (report.Appeared is not null)
                 {

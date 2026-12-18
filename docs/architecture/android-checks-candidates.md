@@ -288,9 +288,13 @@ checked.
    ([Understanding 2.1.4](https://www.w3.org/WAI/WCAG22/Understanding/character-key-shortcuts)).
    Possible finding: a letter or number key pressed with no text field
    focused, followed by a change. Inferred, so a warning.
-8. **Focus order (2.4.3), recorded only.** The order the tester tabbed
-   through, listed for review, not judged: as with reading order, more
-   than one order can be meaningful.
+8. **Focus order (2.4.3), measured and judged.** Built for the explorer:
+   each swipe and Tab pass's order is measured against the visual
+   order, top to bottom and in the reading direction, and every stop out
+   of it is a failure (measurement). As more than one order can be
+   meaningful, the model adds whether it considers each failure harms
+   meaning, with its evidence (inference), but never removes one: focus
+   out of the visual order still affects someone using magnification.
 
 The same approach would apply to TalkBack swipes: focus stuck after
 repeated swipes, items skipped in a full pass, or focus on an item not

@@ -8,10 +8,11 @@ namespace Recorder.Collectors.Android;
 /// lies in one frame for the whole screen, or null with the reason it cannot be compared. <paramref name="Region"/> puts
 /// stops above a scrolled list (0), in its content (1) and below it (2) in that order; it is 0 for every stop of a
 /// screen whose list did not scroll. <paramref name="Recovered"/> is true for a stop reached after the recorder put the
-/// focus back where it was lost.
+/// focus back where it was lost. <paramref name="Shown"/> is where it lay on the screen as testing began, for numbering it
+/// on that picture, or null for a stop read after the list had scrolled it to another place.
 /// </summary>
 public sealed record AndroidFocusStop(int Number, string Label, AndroidNodeBounds? Frame, int Region, string? NotCompared,
-    bool Recovered = false);
+    bool Recovered = false, AndroidNodeBounds? Shown = null);
 
 /// <summary>
 /// A stop out of visual order: its number in focus order, its place in visual order, and the stops it lies between
@@ -29,6 +30,19 @@ public sealed record AndroidFocusOrderResult(string Method, IReadOnlyList<Androi
 {
     /// <summary>True for an order a later visit to the screen measured.</summary>
     public bool Later { get; init; }
+
+    /// <summary>The screen as the pass's testing began, for the model's question; null when no picture was kept.</summary>
+    public AndroidFocusPicture? Picture { get; init; }
+
+    /// <summary>
+    /// The model's judgement on the departures, or why there is none; null when it was not asked. It never removes or
+    /// changes a departure: each stays a failure of WCAG 2.4.3.
+    /// </summary>
+    public AndroidFocusJudging? Judging { get; set; }
+
+    /// <summary>The model's judgement on <paramref name="departure"/>, or null with none.</summary>
+    public AndroidFocusVerdict? VerdictOf(AndroidFocusDeparture departure) =>
+        Judging?.Verdicts.FirstOrDefault(verdict => verdict.Stop == departure.Stop.Number);
 
     /// <summary>The reading direction in words.</summary>
     public string Direction => RightToLeft ? "top to bottom, right to left" : "top to bottom, left to right";
@@ -160,7 +174,9 @@ public static class AndroidFocusOrder
                     }
                 }
             }
-            stops.Add(new(number, capture.Label, why is null ? frame : null, region, why, capture.Recovered));
+            // Content outside the list stays where it was as the list scrolls; the list's content moves.
+            var shown = !capture.Scrolled || !capture.InList ? capture.Bounds : (AndroidNodeBounds?)null;
+            stops.Add(new(number, capture.Label, why is null ? frame : null, region, why, capture.Recovered, shown));
         }
         return Measure(method, stops, rightToLeft);
     }

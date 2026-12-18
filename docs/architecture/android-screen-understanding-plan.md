@@ -5961,6 +5961,59 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 12, whether a focus order failure harms meaning, and the report (2026-12-18)
+
+Slice 11 measures each pass's focus order and makes every departure a
+failure of WCAG 2.4.3. The owner's decision (2026-12-18) adds a hybrid:
+the failure stays strict, and the model says whether it considers each
+departure harms meaning, since what harms meaning is relative and focus
+out of the visual order seriously affects someone using magnification.
+
+1. **The picture.** When testing begins, the investigation keeps the
+   app's part of the screen, cut from the status bar to the navigation
+   bar, and the tree then. It is kept only for a pass with departures.
+   Each stop shown on it, a stop read before the list scrolled, gets a
+   tab at its box's top left corner with its number in focus order:
+   white on magenta with a thicker magenta outline for a departure,
+   white on dark blue otherwise. Stops read after the list scrolled are
+   not drawn.
+2. **One question per screen visit.** After a visit's input passes end,
+   the explorer asks the complex model once about every pass with
+   departures not yet judged: one picture per pass, the tree, the
+   project description, the place's name and description, and each
+   pass's order in words with every stop's bounds and why a stop was not
+   compared. Slide visits are asked in the same way.
+3. **The answer.** For each departure, exactly one item: the pass, the
+   stop's number, `harms_meaning`, `meaning_kept` or `unclear`, a
+   confidence, and evidence of at most 600 characters. The answer is
+   parsed strictly: a missing, extra or repeated item, or an unknown
+   value, makes the whole answer unusable, and nothing is repaired. The
+   reply is kept in an explorer note, with the words "Every departure
+   stays a failure of WCAG 2.4.3".
+4. **No judgement.** With no picture kept, the model is not asked and the
+   report says so. With no usable answer, the report gives the reason
+   and says the failure stands on the measurement.
+5. **The report.** Each screen gains a "Focus order" section before "How
+   the test ran", with, for each pass, its summary, the failures of
+   2.4.3 one per item, and the order focus took. Each failure gives the
+   measurement and then the judgement, marked as inferred by the model.
+   A departure judged to keep meaning adds that it stays a failure, as
+   it still moves the focus away from where someone using magnification
+   expects it. The run summary counts the failures, the screens they are
+   on, and the model's judgements.
+6. **Checking without the phone.** The replay tool's `focus` command
+   takes `--shots` and `--model`, and `--description` for recordings
+   without a project description, and asks each investigation's
+   question as the explorer would, with the screenshot taken last
+   before the investigation began and the tree then. Over three past
+   recordings, the measurement was unchanged (12 departures in 9
+   passes) and the model answered all 12 in 9 questions: 3 judged to
+   harm meaning, 8 to keep meaning and 1 unclear (inference from the
+   model). All three harms judgements, and the unclear one, rest on a
+   stop the model could not see as part of the place: a control behind
+   an open drawer, a list the starting tree does not have, or a control
+   the picture does not show.
+
 ### As built: slice 11, focus order measured against the layout (2026-12-18)
 
 WCAG 2.4.3 Focus Order asks that focusable components receive focus in
@@ -5972,7 +6025,7 @@ and WCAG2ICT applies it to software
 moves out of it seriously affects someone using magnification, and a
 model may add a judgement of whether a departure harms meaning but
 never removes one. This slice records each pass's order and measures
-it. The model's judgement and the report sections are the next step.
+it. Slice 12 adds the model's judgement and the report sections.
 
 1. **Recording the order.** The swipe and Tab passes note each stop the
    first time they reach it: its label, its bounds, whether it comes
