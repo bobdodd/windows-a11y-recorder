@@ -32,6 +32,9 @@ public sealed partial class AndroidInteractionExploration
         var starting = before.App.Items!.Nodes.Single(node => node.VisibleToUser && node.AccessibilityFocused);
         var startKey = viewport.StopKey(starting, before.App.Items.Nodes);
         var startLabel = AndroidTalkBackExploration.StopLabel(starting, before.App.Items.Nodes);
+        viewport.NoteOrder(AndroidInvestigationPasses.Swipe, starting, before.App.Items.Nodes, startKey, forward: true);
+        // The recoveries before the latest new stop, so the first stop after a recovery is marked as reached after one.
+        var orderRecoveries = 0;
         var seen = new HashSet<NodeKey> { startKey };
         // The stops of the current direction in the order they were first reached, and those a swipe may reach again
         // without ending the pass after TalkBack's focus was put back on an earlier stop.
@@ -160,6 +163,12 @@ public sealed partial class AndroidInteractionExploration
                 }
                 var stop = viewport.StopKey(focus.Node, after.App.Items!.Nodes);
                 moved = Reached(stop);
+                if (moved)
+                {
+                    viewport.NoteOrder(AndroidInvestigationPasses.Swipe, focus.Node, after.App.Items!.Nodes, stop, useRight,
+                        recovered: focus.Moved == FocusMatch.Undone || recoveries != orderRecoveries);
+                    orderRecoveries = recoveries;
+                }
                 if (moved && !useRight && !returning && leftFirst is null)
                 {
                     leftFirst = stop;
@@ -531,6 +540,8 @@ public sealed partial class AndroidInteractionExploration
         {
             viewport.NoteBehind("TalkBack swipe", char.ToUpperInvariant(how[0]) + how[1..], focus.Node, focus.Event, focus.Tree);
             viewport.NoteStop(AndroidInvestigationPasses.Swipe, focus.Node, tree, how, focus.Event, focus.Tree, shown: true);
+            viewport.NoteOrder(AndroidInvestigationPasses.Swipe, focus.Node, tree, viewport.StopKey(focus.Node, tree), forward: true,
+                notCompared: "reached by a sweep from the other end of the screen after content that changes by itself stopped the swipes");
             var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, tree);
             matched += targets.Count > 0 ? 1 : 0;
             foreach (var target in targets)

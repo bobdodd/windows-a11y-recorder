@@ -8,6 +8,23 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: focus order measured against the layout (WCAG 2.4.3)
+
+- Each screen investigation records the order its swipe and Tab passes
+  first reached each stop, and measures it against the screen's visual
+  order: top to bottom and, within a row, in the reading direction,
+  right to left for a screen mostly in a right-to-left script.
+- Stops in a scrolled list are placed along the joined list, as the
+  stitch places them. Stops that cannot be compared, such as content
+  Android reported as not visible or a list reached after its own
+  items, are listed with the reason.
+- Each stop out of visual order is one failure of 2.4.3, with the stops
+  it lies between on the screen (measurement from the trees). The
+  model's judgement of whether each harms meaning, and the report's
+  focus order sections, follow.
+- The replay tool's `focus` command estimates the same measurement for
+  past recordings from their focus events and TalkBack's log.
+
 ### Player: the explorer on the timeline
 
 - New phone recordings hold the explorer's work on a timeline lane of

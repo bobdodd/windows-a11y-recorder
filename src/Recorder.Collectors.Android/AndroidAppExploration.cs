@@ -1033,6 +1033,9 @@ public sealed partial class AndroidInteractionExploration
             ListStops = [.. first.ListStops, .. later.ListStops.Where(stop => ran.HasFlag(stop.Method))
                 .Select(stop => stop with { Where = "later visit, " + stop.Where })],
             ListPlaces = first.ListPlaces.Count > 0 ? first.ListPlaces : later.ListPlaces,
+            FocusOrders = [.. first.FocusOrders, .. later.FocusOrders
+                .Where(order => ran.HasFlag(order.Method == "Tab" ? AndroidInvestigationPasses.Tab : AndroidInvestigationPasses.Swipe))
+                .Select(order => order with { Later = true })],
             PassesCompleted = first.PassesCompleted | (later.PassesCompleted & ran),
             MotionNotice = first.MotionNotice ?? later.MotionNotice,
             SpeechOutputNotice = first.SpeechOutputNotice ?? later.SpeechOutputNotice,

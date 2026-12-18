@@ -5961,6 +5961,75 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 11, focus order measured against the layout (2026-12-18)
+
+WCAG 2.4.3 Focus Order asks that focusable components receive focus in
+an order that preserves meaning and operability
+([Understanding 2.4.3](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html)),
+and WCAG2ICT applies it to software
+([WCAG2ICT](https://www.w3.org/TR/wcag2ict-22/)). The owner's decision
+(2026-12-18) is strict: visual order is the requirement, as focus that
+moves out of it seriously affects someone using magnification, and a
+model may add a judgement of whether a departure harms meaning but
+never removes one. This slice records each pass's order and measures
+it. The model's judgement and the report sections are the next step.
+
+1. **Recording the order.** The swipe and Tab passes note each stop the
+   first time they reach it: its label, its bounds, whether it comes
+   after the starting focus in the order (a stop a left swipe reached
+   first comes before it), whether the recorder had put the focus back
+   just before it, and, for a screen with a mapped list, whether the
+   stop is in the list's content, where the list's box was, and which
+   view of the list it was read in. Stops credited from content
+   Android reported as not visible, stops on content that changes by
+   itself, stops lying mostly outside the app's window, and stops
+   reached by the sweep from the other end of the screen after moving
+   content stopped the swipes are kept and marked as not compared, with
+   the reason.
+2. **One frame.** While the list never scrolled, every stop is where
+   Android reported it. Once it had, a stop in the list's content is
+   placed along the joined list by the offset of the view it was read
+   in, from the same placing the stitch uses (measurement). Along a
+   horizontal list that is the whole frame; along a vertical one, stops
+   outside the list go before it when above it and after it when below,
+   and a stop over or beside it by whether its centre is nearer the
+   list's top or bottom. A stop whose view could not be placed is not
+   compared.
+3. **Visual order.** Reading goes top to bottom and left to right, or
+   right to left when most of the screen's letters are of a
+   right-to-left script (measurement from the tree's text). A stop that
+   holds another, such as a list reached after its items, has no place
+   of its own and is not compared. Two stops share a row when they
+   overlap vertically by at least half the shorter one's height. A
+   stop overlapping two stops that do not overlap each other spans
+   rows: it goes before them when it lies wholly on the side reading
+   starts from, as a panel down that side, after them when wholly on
+   the other side, as a switch beside a label and its description, and
+   otherwise by its top.
+4. **Departures.** The stops left out of the longest run whose visual
+   places rise in focus order are the fewest that would have to move
+   for the orders to match. Each one is a departure, written as one
+   item: its number in focus order, its place in visual order, and the
+   stops it lies between on the screen (measurement from the trees).
+   Every departure is a failure of 2.4.3. Each pass is measured
+   separately, and a later visit's passes are kept as later visits.
+5. **Checking without the phone.** The replay tool's `focus` command
+   estimates each investigation's passes from a recording's focus
+   events. For recordings made before the Explorer channel, a swipe
+   stop is the first accessibility focus event after TalkBack's log
+   recognized a swipe to the next or previous item, on the phone's
+   clock, within 2 seconds and with no touch between; the focus held at
+   the pass's first swipe is the start; an input focus change is a Tab
+   stop; and stops after Android reports a scroll are not compared.
+   Three corpus recordings gave 120 passes and 435 compared stops, with
+   12 departures in 9 passes (estimate). Two earlier versions of the
+   estimate were wrong and are recorded here: matching swipes by the
+   time the log reached the recorder, which runs behind the events,
+   gave each focus the previous swipe's direction; and a 2 second
+   window took stops reached by Explore by Touch as swipe stops.
+   TalkBack navigates with wrapping on (observed in its log), so a swipe
+   past the end of its order goes on from the other end.
+
 ### As built: slice 10, the explorer on the timeline (2026-12-18)
 
 The player showed the explorer's notes among the tester's markers, and

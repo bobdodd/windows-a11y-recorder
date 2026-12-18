@@ -111,6 +111,12 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
     /// <summary>Views testing scrolled to that showed no part of the list past what was stitched before them.</summary>
     public int TestedWithin { get; init; }
 
+    /// <summary>
+    /// Where each view testing scrolled the list to was placed, in the order read, as the offset of the list from where
+    /// the first mapped segment shows it, or null for a view not placed.
+    /// </summary>
+    internal IReadOnlyList<(int X, int Y)?> TestedAt { get; init; } = [];
+
     /// <summary>Views testing scrolled to that could not be placed.</summary>
     public int TestedNotPlaced { get; init; }
 
@@ -155,9 +161,10 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             }
         }
         var (within, notPlaced) = (0, 0);
+        (int X, int Y)?[] testedAt = [];
         if (tested is { Count: > 0 })
         {
-            foreach (var (piece, segment) in PlaceTested(pieces, segments, tested, axis, out within, out notPlaced))
+            foreach (var (piece, segment) in PlaceTested(pieces, segments, tested, axis, out within, out notPlaced, out testedAt))
             {
                 pieces.Add(piece);
                 segments.Add(segment);
@@ -178,7 +185,7 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
         return stitch with
         {
             Picture = AndroidStitchedPicture.Join(sources, axis, stitch.Extra), Tested = tested?.Count ?? 0, TestedWithin = within,
-            TestedNotPlaced = notPlaced
+            TestedNotPlaced = notPlaced, TestedAt = testedAt
         };
     }
 
@@ -195,9 +202,10 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
     /// <see cref="AndroidScrollMovement.Compare"/>), and a view whose items stayed put is placed where they are.
     /// </summary>
     private static List<(Piece Piece, AndroidStitchedSegment Segment)> PlaceTested(List<Piece> pieces, List<AndroidStitchedSegment> segments,
-        IReadOnlyList<AndroidListView> tested, AndroidScrollAxis axis, out int within, out int notPlaced)
+        IReadOnlyList<AndroidListView> tested, AndroidScrollAxis axis, out int within, out int notPlaced, out (int X, int Y)?[] places)
     {
         (within, notPlaced) = (0, 0);
+        places = new (int X, int Y)?[tested.Count];
         var across = axis == AndroidScrollAxis.Horizontal;
         int Along(int x, int y) => across ? x : y;
         var known = pieces.Zip(segments).Where(pair => pair.Second.Placed)
@@ -208,20 +216,20 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
             notPlaced = tested.Count;
             return [];
         }
+        var placesAt = places;
         var far = known.Max(entry => Along(entry.X, entry.Y));
         var number = segments.Max(segment => segment.Number);
         var added = new List<(Piece, AndroidStitchedSegment)>();
         var starts = new Dictionary<IReadOnlyList<AndroidTreeNode>, (int X, int Y)?>(ReferenceEqualityComparer.Instance);
         AndroidListView? before = null;
         (int X, int Y)? beforeAt = null;
-        var places = new (int X, int Y)?[tested.Count];
         var inside = 0;
         var pending = new List<int>();
         // Counts a placed view, as a segment when it reaches further than every one before it.
         void Placed(int index, (int X, int Y, int Matched, string Name, AndroidSegmentPlacing By) placedAt)
         {
             var view = tested[index];
-            places[index] = (placedAt.X, placedAt.Y);
+            placesAt[index] = (placedAt.X, placedAt.Y);
             known.Add((view.Nodes, view.Target, placedAt.X, placedAt.Y, $"the view after {view.Input}"));
             if (Along(placedAt.X, placedAt.Y) <= far)
             {
@@ -297,7 +305,7 @@ public sealed record AndroidScreenStitch(IReadOnlyList<AndroidStitchedSegment> S
                 var previous = index > 0 ? tested[index - 1] : null;
                 (int X, int Y, int Matched, string Name, AndroidSegmentPlacing By)? place = null;
                 if (previous is not null && ReferenceEquals(previous.Start, view.Start) && previous.Episode == view.Episode &&
-                    places[index - 1] is { } from)
+                    placesAt[index - 1] is { } from)
                 {
                     var name = $"the view after {previous.Input}";
                     place = Match(previous.Nodes, view.Nodes, view.Target) is { } shift ?

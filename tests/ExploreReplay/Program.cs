@@ -12,7 +12,8 @@ using Recorder.ExploreReplay;
 // output stay outside the repository; nothing here knows any app.
 // With "decisions" first, it writes one line per decision the explorer recorded instead (see DecisionsReplay); with
 // "shadow" first, it runs the placement resolver in shadow at each decision (see ShadowReplay); with "nodes" first, it
-// writes every node of the app window at the given trees, for diagnosing identity rules.
+// writes every node of the app window at the given trees, for diagnosing identity rules; with "focus" first, it
+// estimates each investigation's swipe and Tab orders against the screen's layout (see FocusReplay).
 if (args.Length > 0 && args[0] == "decisions")
 {
     return DecisionsReplay.Run(args[1..]);
@@ -20,6 +21,10 @@ if (args.Length > 0 && args[0] == "decisions")
 if (args.Length > 0 && args[0] == "shadow")
 {
     return ShadowReplay.Run(args[1..]);
+}
+if (args.Length > 0 && args[0] == "focus")
+{
+    return FocusReplay.Run(args[1..]);
 }
 if (args.Length > 0 && args[0] == "nodes")
 {
@@ -67,6 +72,7 @@ if (args.Length is < 2 or > 3)
 {
     Console.Error.WriteLine("Usage: ExploreReplay RECORDING_FILE OUTPUT_FILE [PACKAGE]");
     Console.Error.WriteLine("       ExploreReplay decisions RECORDING_FILE OUTPUT_FILE");
+    Console.Error.WriteLine("       ExploreReplay focus RECORDING_FILE OUTPUT_FILE");
     return 2;
 }
 

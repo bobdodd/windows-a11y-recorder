@@ -155,6 +155,12 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     public IReadOnlySet<string> ListSeen { get; init; } = new HashSet<string>();
     /// <summary>On a mapped screen, the views of its list that testing scrolled to, for stitching with mapping's segments.</summary>
     internal IReadOnlyList<AndroidListView> ListViews { get; init; } = [];
+
+    /// <summary>
+    /// The swipe and Tab orders measured against the screen's visual order (WCAG 2.4.3, Focus Order), one per pass that
+    /// reached at least one stop.
+    /// </summary>
+    public IReadOnlyList<AndroidFocusOrderResult> FocusOrders { get; init; } = [];
     /// <summary>On a mapped screen, each swipe and Tab stop, for tying stops to the targets of segments further down.</summary>
     internal IReadOnlyList<AndroidListStop> ListStops { get; init; } = [];
     /// <summary>On a mapped screen, where each matched target is, by its place in the model's list, for the same.</summary>
@@ -721,6 +727,8 @@ public sealed partial class AndroidInteractionExploration
                 var tabOrder = new List<NodeKey>();
                 var tabPassing = new HashSet<NodeKey>();
                 var tabRecovered = new List<string>();
+                // The recovery notes before the latest stop, so the first stop after one is marked as reached after it.
+                var tabOrderRecovered = 0;
                 (NodeKey Key, AndroidAccessibilityNode Node, int Step, bool Shown)? latest = null;
                 // The screen as read just before Tab 1, and where Tab 1 started when that was partway into a list.
                 AndroidInteractionSnapshot? beforeFirstTab = null;
@@ -864,6 +872,10 @@ public sealed partial class AndroidInteractionExploration
                             viewport.NoteBehind("Tab", $"Tab {step}", stop.Node, stop.Event, stop.Tree);
                             viewport.NoteStop(AndroidInvestigationPasses.Tab, stop.Node, phase.App.Items!.Nodes, $"Tab {step}", stop.Event,
                                 stop.Tree, shown: true);
+                            viewport.NoteOrder(AndroidInvestigationPasses.Tab, stop.Node, phase.App.Items!.Nodes,
+                                viewport.StopKey(stop.Node, phase.App.Items!.Nodes), forward: true,
+                                recovered: tabRecovered.Count != tabOrderRecovered);
+                            tabOrderRecovered = tabRecovered.Count;
                             foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly, viewport, phase.App.Items!.Nodes))
                             {
                                 matched.Tabbed();
@@ -1441,6 +1453,7 @@ public sealed partial class AndroidInteractionExploration
             ListSeen = guardedViewport?.ListSeen.ToHashSet() ?? [],
             ListViews = guardedViewport?.ListViews.ToArray() ?? [],
             ListStops = guardedViewport?.ListStops.ToArray() ?? [],
+            FocusOrders = FocusOrders(guardedViewport),
             ListPlaces = guardedViewport is { List: not null } placing ? rows
                 .Where(row => row.Candidate.ProposalIndex is not null && placing.PlaceOf(row) is not null)
                 .GroupBy(row => row.Candidate.ProposalIndex!.Value)
@@ -2050,6 +2063,31 @@ public sealed partial class AndroidInteractionExploration
         $"events {string.Join(", ", indexes.Take(indexes.Count - 1))} and {indexes[^1]}";
 
     /// <summary>The report's words for scroll events from the mapped list that did not move it.</summary>
+    /// <summary>
+    /// Measures each pass's focus order from the stops the viewport noted, placing stops read in scrolled views of the
+    /// list by stitching those views against the screen as testing began, and reading the screen right to left when most
+    /// of its letters are of a right-to-left script.
+    /// </summary>
+    private static AndroidFocusOrderResult[] FocusOrders(InvestigationViewport? viewport)
+    {
+        if (viewport is null || viewport.FocusStops.Count == 0 || viewport.Start.App.Items?.Nodes is not { } nodes)
+        {
+            return [];
+        }
+        IReadOnlyList<(int X, int Y)?> viewAt = [];
+        var axis = viewport.List?.Axis ?? AndroidScrollAxis.Vertical;
+        if (viewport.List is { } list && viewport.ListViews.Count > 0)
+        {
+            viewAt = AndroidScreenStitch.Build([new AndroidScreenStitch.Piece(0, nodes, list.Target, [])], list.Axis,
+                viewport.ListViews).TestedAt;
+        }
+        var rightToLeft = AndroidFocusOrder.RightToLeft(nodes.SelectMany(node => new[] { node.Text, node.ContentDescription }));
+        return [.. new[] { (Pass: AndroidInvestigationPasses.Swipe, Name: "Swipe"), (Pass: AndroidInvestigationPasses.Tab, Name: "Tab") }
+            .Select(pass => (pass.Name, Stops: viewport.FocusStops.Where(stop => stop.Method == pass.Pass).ToArray()))
+            .Where(pass => pass.Stops.Length > 0)
+            .Select(pass => AndroidFocusOrder.FromCaptures(pass.Name, pass.Stops, viewAt, axis, rightToLeft))];
+    }
+
     internal static string ListStillNote(IReadOnlyList<long> still) =>
         (still.Count == 1 ? $"Android's scroll event {still[0]} came" : $"{still.Count} of Android's scroll events, event {still[0]} first, came") +
         " from the mapped list with no scroll distance, and a tree read after " + (still.Count == 1 ? "it" : "each") +
@@ -2815,6 +2853,8 @@ public sealed partial class AndroidInteractionExploration
         {
             viewport.NoteStop(swipe ? AndroidInvestigationPasses.Swipe : AndroidInvestigationPasses.Tab, stop.Node, tree, where,
                 stop.Event, stop.Tree, shown: false);
+            viewport.NoteOrder(swipe ? AndroidInvestigationPasses.Swipe : AndroidInvestigationPasses.Tab, stop.Node, tree,
+                viewport.StopKey(stop.Node, tree), forward: !where.Contains("(left)", StringComparison.Ordinal), shown: false);
         }
         var probe = new List<Finding>(findings);
         foreach (var target in FocusTargets(probe, original, stop.Node, proposalsOnly, viewport, tree).Where(findings.Contains))
@@ -3772,6 +3812,54 @@ public sealed partial class AndroidInteractionExploration
         /// </summary>
         public IReadOnlyList<AndroidListStop> ListStops => _stops;
         private readonly List<AndroidListStop> _stops = [];
+
+        /// <summary>The swipe and Tab stops in the order first reached, for the focus order check (see <see cref="AndroidFocusCapture"/>).</summary>
+        public IReadOnlyList<AndroidFocusCapture> FocusStops => _focusStops;
+        private readonly List<AndroidFocusCapture> _focusStops = [];
+        private readonly HashSet<(AndroidInvestigationPasses, NodeKey)> _focusSeen = [];
+
+        /// <summary>
+        /// Notes a swipe or Tab stop for the focus order check when the pass reaches it for the first time: where it is on
+        /// the screen, whether it is in the mapped list's content and where the list was then, and, when its place in the
+        /// order is the recorder's rather than the app's, why. <paramref name="forward"/> is false for a stop a left swipe
+        /// reached first, which comes before the starting focus in the order.
+        /// </summary>
+        public void NoteOrder(AndroidInvestigationPasses method, AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> tree, NodeKey key,
+            bool forward, bool recovered = false, bool shown = true, string? notCompared = null)
+        {
+            if (!_focusSeen.Add((method, key)))
+            {
+                return;
+            }
+            AndroidNodeBounds? container = null;
+            var inList = false;
+            if (List is { } list && AndroidScrollContainers.Locate(tree, list.Target, exactBounds: false) is { } holder)
+            {
+                container = holder.Bounds;
+                var byIndex = tree.ToDictionary(entry => entry.Index);
+                for (int? at = node.Parent; at is { } index && byIndex.TryGetValue(index, out var up); at = up.Parent)
+                {
+                    if (index == holder.Index)
+                    {
+                        inList = true;
+                        break;
+                    }
+                }
+            }
+            // A stop read while the list was scrolled is in the view noted after the input that scrolled it; the view
+            // is unknown when the list scrolled with no view noted since the recorder last brought it back.
+            int? view = !Scrolled ? null : _views.Count > 0 && _views[^1].Episode == _returns ? _views.Count - 1 : -1;
+            var window = Start.App.Window.Bounds;
+            var onScreen = AndroidInteractionInventory.Intersection(node.Bounds, window) is { } seen ? Area(seen) : 0;
+            var why = notCompared ??
+                (!shown ? "on content Android reported as not visible on screen" :
+                 onScreen * 2 < Area(node.Bounds) ? "lying mostly outside the app's window" :
+                 MostlyMoving(node.Bounds) ? "on content that changes by itself" : null);
+            _focusStops.Add(new(method, AndroidTalkBackExploration.StopLabel(node, tree), node.Bounds, forward, recovered, why, inList,
+                container, Scrolled, view));
+        }
+
+        private static long Area(AndroidNodeBounds box) => (long)Math.Max(0, box.Right - box.Left) * Math.Max(0, box.Bottom - box.Top);
 
         /// <summary>Notes a swipe or Tab stop on <paramref name="node"/>, on <paramref name="where"/>, such as "swipe 9 (right)".</summary>
         public void NoteStop(AndroidInvestigationPasses method, AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> tree, string where,
