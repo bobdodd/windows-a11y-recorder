@@ -199,8 +199,10 @@ public sealed partial class AndroidInteractionExploration
             }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
-            var reply = await _dispatch(snapshot.Scope,
-                new(x, y, before.Width, before.Height, snapshot.Display!.Rotation), timeout.Token).ConfigureAwait(false);
+            Doing(AndroidExplorerRecords.TestingByDirectTouch);
+            AndroidInteractionPoint probe = new(x, y, before.Width, before.Height, snapshot.Display!.Rotation);
+            var reply = await StepAsync(AndroidExplorerRecords.Tap, probe, null, null, null,
+                () => _dispatch(snapshot.Scope, probe, timeout.Token)).ConfigureAwait(false);
             if (reply.Status != "dispatched" || reply.Started <= 0)
             {
                 return result = new(reply.Status switch

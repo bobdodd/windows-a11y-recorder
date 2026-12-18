@@ -392,6 +392,7 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<AndroidInteractionSnapshot?> ShowSlideAsync(SlideShowRun run, AndroidScreenNode slide, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.FollowingRoute, "to show a slide to test");
         // The picture shows the slide; the tree is then read again while the area is still on it, as a page turn can end
         // with no Android event and leave the last read on the slide before (fixes after run 115204, E and F).
         run.NoFreshTree = false;
@@ -855,6 +856,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task RestartShowAsync(SlideShowRun run, AndroidNavigationControl pause, IAndroidInvestigationModes modes, Action touched,
         CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.PuttingContentBack, "to start the slide show again");
         touched();
         if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is not null || Capture()?.Frame is not { } frame)
         {

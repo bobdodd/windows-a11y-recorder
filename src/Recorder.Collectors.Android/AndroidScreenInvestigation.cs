@@ -326,7 +326,7 @@ public sealed partial class AndroidInteractionExploration
             return new("An investigation is already running.", "", "", "", "", [], null, null, null);
         }
         var token = cancellation;
-        var modes = _investigationModes?.Invoke();
+        var modes = Recorded(_investigationModes?.Invoke());
         var tag = Guid.NewGuid().ToString("N")[..8];
         var began = false;
         var coverage = "";
@@ -455,6 +455,7 @@ public sealed partial class AndroidInteractionExploration
                 progress?.Report($"Testing TalkBack Explore by Touch at {explorePoints.Length} points. Leave the phone untouched.");
                 _lastAction = "the switch to TalkBack on";
                 _pass = "the switch to TalkBack on";
+                Doing(AndroidExplorerRecords.PreparingModes);
                 Sending();
                 mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
                 Sent();
@@ -475,6 +476,7 @@ public sealed partial class AndroidInteractionExploration
                     var retriedMode = false;
                     talkBack = exploreRuns ? "Interrupted before a point was tested." : NotThisVisit;
                     _pass = ExplorePass;
+                    Doing(AndroidExplorerRecords.TestingByExploreByTouch);
                     begun |= exploreRuns ? AndroidInvestigationPasses.ExploreByTouch : AndroidInvestigationPasses.None;
                     // Recomputed after skips too, so trailing skipped points are not
                     // reported as still to be sampled.
@@ -667,6 +669,7 @@ public sealed partial class AndroidInteractionExploration
                     else if (_investigationSwipe is not null)
                     {
                         _pass = SwipePass;
+                        Doing(AndroidExplorerRecords.TestingBySwipe);
                         begun |= AndroidInvestigationPasses.Swipe;
                         phase = await InvestigateSwipesAsync(viewport, phase, original, rows, modelProposalsOnly,
                             summary => swipe = summary, () => swipeCompleted = true, hidden, progress, token).ConfigureAwait(false);
@@ -691,6 +694,7 @@ public sealed partial class AndroidInteractionExploration
             token.ThrowIfCancellationRequested();
             _lastAction = !tabRuns ? "the switch to TalkBack off for direct taps" : "the switch to TalkBack off for keyboard testing";
             _pass = "the switch to TalkBack off";
+            Doing(AndroidExplorerRecords.PreparingModes);
             Sending();
             mode = await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
             Sent();
@@ -744,6 +748,7 @@ public sealed partial class AndroidInteractionExploration
                         "Why it went is not known: no scroll of the mapped list and no content that changes by itself were seen.";
                 keyboard = !tabRuns ? NotThisVisit : "No Tab key sent.";
                 _pass = TabPass;
+                Doing(AndroidExplorerRecords.TestingByTab);
                 begun |= tabRuns ? AndroidInvestigationPasses.Tab : AndroidInvestigationPasses.None;
                 for (var step = 1; tabRuns; step++)
                 {
@@ -1031,6 +1036,7 @@ public sealed partial class AndroidInteractionExploration
                     ToastWaits() + Returns(stopped);
                 direct = touchRuns ? "No direct-tap points were available." : NotThisVisit;
                 _pass = TouchPass;
+                Doing(AndroidExplorerRecords.TestingByDirectTouch);
                 begun |= touchRuns ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.None;
                 foreach (var (box, targets) in touchRuns ? tapPoints : [])
                 {
@@ -1383,6 +1389,7 @@ public sealed partial class AndroidInteractionExploration
                 if (modes is not null && modeTouched)
                 {
                     progress?.Report("Verifying restoration of the original TalkBack setting.");
+                    Doing(AndroidExplorerRecords.PreparingModes, "testing is over");
                     restoration = await modes.RestoreAsync().ConfigureAwait(false) ??
                         (modelProposalsOnly ? "The original TalkBack setting was verified or no setting change was made." : null);
                 }
@@ -2217,7 +2224,11 @@ public sealed partial class AndroidInteractionExploration
                 throw new InvestigationStop("Live monitoring or sole control of the phone was lost before sending input.");
             }
             token.ThrowIfCancellationRequested();
-            var reply = await _investigationDispatch!(current.Scope, point, input, timeout.Token).ConfigureAwait(false);
+            // The Tab guard checks the window before a Tab key and sends no input; the key itself is recorded where it is sent.
+            var reply = input == AndroidInvestigationInput.Tab
+                ? await _investigationDispatch!(current.Scope, point, input, timeout.Token).ConfigureAwait(false)
+                : await StepAsync(input == AndroidInvestigationInput.Explore ? AndroidExplorerRecords.ExploreByTouch : AndroidExplorerRecords.Tap,
+                    point, null, null, null, () => _investigationDispatch!(current.Scope, point, input, timeout.Token)).ConfigureAwait(false);
             Sent(reply.Started);
             token.ThrowIfCancellationRequested();
             return reply;

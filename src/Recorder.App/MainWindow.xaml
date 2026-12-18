@@ -637,6 +637,12 @@
                             Content="Mar_kers"
                             Checked="TimelineFilter_Changed"
                             Unchecked="TimelineFilter_Changed" />
+                  <CheckBox x:Name="FilterExplorerCheckBox"
+                            IsChecked="True"
+                            Content="E_xplorer"
+                            AutomationProperties.HelpText="What the app explorer did on the phone and why: each input it sent, each decision of where the phone was, and its notes. In a recording made before the explorer had its own lane, its notes are under Markers."
+                            Checked="TimelineFilter_Changed"
+                            Unchecked="TimelineFilter_Changed" />
                   <CheckBox x:Name="FilterBrowserCheckBox"
                             IsChecked="True"
                             Content="_Browser"

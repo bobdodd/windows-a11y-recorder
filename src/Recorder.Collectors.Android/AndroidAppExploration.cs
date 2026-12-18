@@ -101,7 +101,19 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
 }
 
 public sealed record AndroidAppExplorationReport(string Status, AndroidNavigationGraph? Graph,
-    IReadOnlyList<AndroidScreenVisit> Screens, string? Restoration);
+    IReadOnlyList<AndroidScreenVisit> Screens, string? Restoration)
+{
+    /// <summary>
+    /// The inputs the explorer sent with no activity set, by input: a gap in its own records of what each input was for,
+    /// said in the report so it is not hidden. Empty when every input had its activity.
+    /// </summary>
+    public IReadOnlyDictionary<string, int> InputsWithoutActivity { get; init; } = new Dictionary<string, int>();
+
+    /// <summary>The report's sentence on <see cref="InputsWithoutActivity"/>, or null when there were none.</summary>
+    public string? InputsWithoutActivityWords => InputsWithoutActivity.Count == 0 ? null :
+        "The recorder sent some inputs without saying what they were for, so the Explorer timeline gives no activity for them " +
+        $"(measurement): {string.Join(", ", InputsWithoutActivity.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key} {pair.Value}"))}.";
+}
 
 public sealed partial class AndroidInteractionExploration
 {
@@ -141,6 +153,7 @@ public sealed partial class AndroidInteractionExploration
         }
         var token = cancellation;
         var package = home.PackageName;
+        BeginExplorerLog();
         _slideRuns.Clear();
         _noted.Clear();
         var graph = new AndroidNavigationGraph(Sign(home, package), AndroidScreenSignature.LabelOf(home.App));
@@ -148,7 +161,7 @@ public sealed partial class AndroidInteractionExploration
         var order = new List<AndroidScreenNode>();
         var stack = new List<AndroidScreenNode> { graph.Home };
         var failures = new Dictionary<AndroidScreenNode, int>();
-        var modes = _investigationModes?.Invoke();
+        var modes = Recorded(_investigationModes?.Invoke());
         _exploreModes = modes;
         var tag = Guid.NewGuid().ToString("N")[..8];
         var status = "Exploration finished: every screen found in the app was investigated.";
@@ -358,6 +371,7 @@ public sealed partial class AndroidInteractionExploration
                 if (modes is not null && modesTouched)
                 {
                     progress?.Report("Verifying restoration of the original TalkBack setting.");
+                    Doing(AndroidExplorerRecords.PreparingModes, "testing is over");
                     restoration = await modes.RestoreAsync().ConfigureAwait(false);
                 }
                 var counts = graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp && node.StateOf is null);
@@ -374,7 +388,10 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         // A screen whose testing an error ended before its visit was kept is left to the navigation section.
-        return new(status, graph, order.Where(visits.ContainsKey).Select(node => Credited(visits[node])).ToArray(), restoration);
+        return new(status, graph, order.Where(visits.ContainsKey).Select(node => Credited(visits[node])).ToArray(), restoration)
+        {
+            InputsWithoutActivity = InputsWithoutActivity()
+        };
     }
 
     /// <summary>
@@ -662,6 +679,7 @@ public sealed partial class AndroidInteractionExploration
         string package, Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, bool last,
         CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.ClosingDialog, "to close the panel by tapping outside it");
         // Straight after the investigation the phone can be elsewhere, as when a tap inside the panel closed it; the walk
         // then comes back for this tap. When it has come back and still is not on the panel, the report says so.
         var missed = $"A tap outside the panel was not tried, because the phone was not showing {screen.Name} when the " +
@@ -745,6 +763,7 @@ public sealed partial class AndroidInteractionExploration
     internal async Task<string?> UndoSetupWindowAsync(AndroidNavigationGraph graph, AndroidScreenNode screen, AndroidInteractionSnapshot before,
         AndroidScreenMap map, IAndroidInvestigationModes? modes, string package, Action touched, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.ClosingDialog, "to close what mapping opened");
         var opened = Capture();
         if (opened is null || opened.PackageName != package)
         {
@@ -1026,6 +1045,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<(AndroidInteractionSnapshot? Snapshot, AndroidScreenNode? Screen)> LocateAsync(AndroidNavigationGraph graph,
         string package, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.FindingPlace);
         var snapshot = await SettledAsync(token).ConfigureAwait(false);
         return (snapshot, snapshot is null ? null : await FindAsync(graph, snapshot, package, "where the phone settled", token).ConfigureAwait(false));
     }
@@ -1046,6 +1066,7 @@ public sealed partial class AndroidInteractionExploration
         Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token, bool listTried = false,
         (AndroidScreenNode Screen, AndroidLayoutMove Move)? stopped = null, bool layoutTried = false)
     {
+        Doing(AndroidExplorerRecords.FindingPlace);
         var content = here is null ? null : AndroidSettle.ContentOf(here.App.Items?.Nodes ?? []);
         if (_puttingBack is { } tried)
         {
@@ -1237,6 +1258,7 @@ public sealed partial class AndroidInteractionExploration
         IAndroidInvestigationModes modes, string package, Func<string, bool> marker, IProgress<string>? progress, string tag,
         CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.FindingPlace, "to open the app again after Back left it");
         marker($"Recorder app exploration {tag}: Back on {from.Name} left the app; opening the app again from its launcher entry.");
         progress?.Report("Back left the app. Opening the app again from its launcher entry.");
         var reopened = await modes.ReopenAsync(package, token).ConfigureAwait(false);
@@ -1271,6 +1293,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<AndroidReopenResult> LeaveOtherAppAsync(IAndroidInvestigationModes modes, string package,
         AndroidInteractionSnapshot shown, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.FindingPlace, "to return to the app from another app");
         if (await modes.FrontTaskAsync(token).ConfigureAwait(false) is not { } task || !task.OpenedInside(package))
         {
             return await modes.ReopenAsync(package, token).ConfigureAwait(false);
@@ -1365,6 +1388,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<bool> TryRehomeAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack, AndroidInteractionSnapshot? here,
         AndroidScreenNode? at, string package, Func<string, bool> marker, string tag, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.FindingPlace);
         if (graph.Rehomed || graph.Home.Kind != AndroidScreenKind.Dialog || here is null || here.PackageName != package ||
             ReferenceEquals(at, graph.Home))
         {
@@ -1391,6 +1415,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidScreenNode? from, string package, Func<string, CancellationToken, Task<bool>> askTester,
         Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.FindingPlace, "to ask the tester to put the app on home");
         var home = $"\"{graph.Home.Label}\" ({graph.Home.Name})";
         var (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
         var seen = new List<string>();
@@ -1481,6 +1506,7 @@ public sealed partial class AndroidInteractionExploration
         Dictionary<AndroidScreenNode, int> failures, Func<string, CancellationToken, Task<bool>> askTester,
         Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.FollowingRoute);
         progress?.Report($"Going to {route.Target.Name}.");
         marker($"Recorder app exploration {tag}: going to {route.Target.Name} in {route.Steps.Count} {(route.Steps.Count == 1 ? "step" : "steps")}.");
         touched();
@@ -1846,6 +1872,7 @@ public sealed partial class AndroidInteractionExploration
         public async Task<AndroidReopenResult> ReturnAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot before,
             AndroidNavigationControl control, CancellationToken token)
         {
+            Doing(AndroidExplorerRecords.Returning);
             var after = await owner.SettledAsync(token).ConfigureAwait(false);
             if (after is null)
             {

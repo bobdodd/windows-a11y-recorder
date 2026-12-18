@@ -691,7 +691,9 @@ public sealed partial class AndroidInteractionExploration
         };
         try
         {
-            var reply = await AnswerAsync(send, token).ConfigureAwait(false);
+            // A drag has its two points; an input without them is an accessibility action sent to the container.
+            var reply = await AnswerAsync(answer => StepAsync(points is null ? AndroidExplorerRecords.AccessibilityAction : AndroidExplorerRecords.Drag,
+                points?.From, points?.To, points is null ? method : null, $"{purpose}, by {method}", () => send(answer)), token).ConfigureAwait(false);
             _unlisted = (steps, steps.Count, Unjudged(reply.Status), cursor);
             return reply;
         }
@@ -743,6 +745,7 @@ public sealed partial class AndroidInteractionExploration
     internal async Task<(AndroidScreenMap? Map, AndroidInteractionSnapshot Current)> MapAsync(AndroidInteractionSnapshot start,
         AndroidNodeBounds? within, string name, IProgress<string>? progress, CancellationToken token, AndroidScrollTarget? panelNode = null)
     {
+        Doing(AndroidExplorerRecords.MappingScreen);
         (_panelCheck, _stepBefore, _lastRead, _openedPanel, _panelAxis, _firstSeen) = (true, null, null, null, null, start);
         try
         {
@@ -1171,6 +1174,7 @@ public sealed partial class AndroidInteractionExploration
     internal async Task<(AndroidInteractionSnapshot Current, IReadOnlyList<AndroidMapStep> Steps)> ToStartAsync(
         AndroidInteractionSnapshot current, AndroidNodeBounds? within, CancellationToken token, AndroidScrollTarget? panelNode = null)
     {
+        Doing(AndroidExplorerRecords.PuttingContentBack, "to bring its list back to the start");
         if (_scroll is null || current.App.Items is not { } items ||
             AndroidScrollContainers.Find(items.Nodes, within, panelNode, LearntControls(items.Nodes)).FirstOrDefault(container => container.Main) is not { } main)
         {
@@ -1226,6 +1230,7 @@ public sealed partial class AndroidInteractionExploration
         // The place to bring the list to: where testing began, or a mapped segment further on (stage 3, step 6).
         var goal = destination ?? start;
         var to = place ?? "the start of testing";
+        Doing(place is null ? AndroidExplorerRecords.PuttingContentBack : AndroidExplorerRecords.ScrollingToSegment, $"to bring the list to {to}");
         var startNodes = goal.App.Items!.Nodes;
         var startPicture = Picture(goal, target);
         var steps = new List<AndroidMapStep>();
@@ -2009,6 +2014,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot current, IReadOnlyList<AndroidTreeNode> firstNodes, AndroidScrollTarget target, AndroidScrollAxis axis,
         CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.PuttingContentBack, "to move content back where it was");
         if (_scroll is null || current.App.Items is not { } items || Retarget(current, target) is not { } located)
         {
             return (current, false, "the container was not found in the Android tree", 0, [], null);
@@ -2250,6 +2256,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidScrollAction action, string change, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start,
         CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.PuttingValueBack);
         if (after.App.Items?.Nodes is { } nodes && AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is { } node)
         {
             _valueControls.Add(ValueKey(nodes, node));

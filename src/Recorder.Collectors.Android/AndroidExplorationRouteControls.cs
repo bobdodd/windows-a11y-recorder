@@ -36,6 +36,7 @@ public sealed partial class AndroidInteractionExploration
         string action, AndroidInteractionSnapshot snapshot, string package, Func<string, bool> marker, IProgress<string>? progress,
         string tag, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.PuttingContentBack, "to restore the state a route step needs");
         var moved = false;
         var scrolled = false;
         var reference = top.Signature.Nodes;
@@ -134,6 +135,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot snapshot, AndroidScrollTarget target, AndroidScrollAxis axis, string package, Func<string, bool> marker,
         string tag, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.PuttingContentBack, "to move content back for a route step");
         var (_, restored, ended, inputs, steps, off) = await RestoreLayoutAsync(snapshot, top.Signature.Nodes, target, axis, token)
             .ConfigureAwait(false);
         var near = off is { } pixels ? $", with the items first seen {(pixels == 1 ? "1 pixel" : $"{pixels} pixels")} from where " +
@@ -147,6 +149,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<(AndroidInteractionSnapshot? Snapshot, bool Left)> ScrollBackAsync(AndroidNavigationGraph graph, AndroidScreenNode top,
         AndroidInteractionSnapshot snapshot, string package, Func<string, bool> marker, string tag, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.PuttingContentBack, "to scroll back for a route step");
         var overlay = top.Relation == AndroidScreenRelation.Overlay;
         var (_, steps) = await ToStartAsync(snapshot, overlay ? top.Panel : null, token, overlay ? top.PanelNode : null).ConfigureAwait(false);
         marker($"Recorder app exploration {tag}: the scroll back to the start ended.{StepsSent(steps)}");

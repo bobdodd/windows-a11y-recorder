@@ -27,7 +27,8 @@ public sealed class SessionPlaybackArchiveBuilder
         AndroidFrameRecords.FramesChannel,
         "graphics.magnifier",
         "system.assistive-technology",
-        "input.keyboard-hook"
+        "input.keyboard-hook",
+        AndroidExplorerRecords.Channel
     ];
 
     /// <summary>
@@ -47,6 +48,8 @@ public sealed class SessionPlaybackArchiveBuilder
     public static IReadOnlyList<string> PayloadProperties { get; } =
     [
         "automationId",
+        // An explorer decision's channel, for the timeline.
+        "by",
         "checkpointId",
         "committed",
         "context",
@@ -64,6 +67,8 @@ public sealed class SessionPlaybackArchiveBuilder
         "fullscreenColorEffect",
         "fullscreenMagnification",
         "height",
+        // An explorer step's intent, for the timeline.
+        "intent",
         "mode",
         "name",
         "navigationId",
@@ -72,6 +77,8 @@ public sealed class SessionPlaybackArchiveBuilder
         "outcome",
         "pageFrameTreeNodeId",
         "path",
+        // The place an explorer decision found.
+        "place",
         "preference",
         "preferences",
         "primaryPage",
@@ -79,6 +86,8 @@ public sealed class SessionPlaybackArchiveBuilder
         "reason",
         "registrationKind",
         "rendererProcessId",
+        // An explorer step's reply, when it was not sent.
+        "reply",
         "sameDocument",
         "setting",
         "settings",
@@ -86,6 +95,8 @@ public sealed class SessionPlaybackArchiveBuilder
         "title",
         "truncated",
         "url",
+        // An explorer decision's verdict.
+        "verdict",
         "width",
         "x",
         "y",
@@ -1063,6 +1074,11 @@ public sealed class SessionPlaybackArchiveBuilder
         if (channel == "session.annotations")
         {
             return JoinSummary(eventType, ReadString(payload, "note"));
+        }
+
+        if (ExplorerTimeline.IsExplorerRecord(channel))
+        {
+            return ExplorerTimeline.Summary(eventType, payload);
         }
 
         if (channel.StartsWith("audio.", StringComparison.Ordinal))

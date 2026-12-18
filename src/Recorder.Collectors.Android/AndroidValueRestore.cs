@@ -32,6 +32,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot current, AndroidInteractionPoint point, AndroidNodeBounds box, IReadOnlyList<Finding> targets,
         string? picker, string tag, Func<string, bool> marker, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.PuttingValueBack);
         var name = TargetName(targets[0]);
         var was = before.App.Items?.SnapshotIndex;
         var changes = AndroidValueControls.Changes(before.App.Items?.Nodes ?? [], current.App.Items?.Nodes ?? [], viewport.WatchedAreas);

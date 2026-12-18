@@ -19,6 +19,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot current, List<Finding> rows, AndroidLiveTreeItems original, IReadOnlyList<NodeKey> order,
         IAndroidInvestigationModes modes, IProgress<string>? progress, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.TestingByTab, "to reach a control the Tab pass had not shown");
         var due = rows.Where(row => !row.TabReached && row.Candidate.Item.NodeIndex is not null && row.Candidate.Item.Boxes.Count > 0 &&
                 SlideUnder(viewport, row.Candidate.Item.Boxes[0]) is not null)
             .Select(row => (Row: row, Key: original.Nodes.FirstOrDefault(node => node.Index == row.Candidate.Item.NodeIndex) is { } node ?

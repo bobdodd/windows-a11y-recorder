@@ -64,6 +64,7 @@ public partial class MainWindow : Window
         Recorder.Contracts.AndroidSoundRecords.Channel,
         "audio.screen-reader",
         "session.annotations",
+        Recorder.Contracts.AndroidExplorerRecords.Channel,
         .. BrowserChannels
     ];
     private static readonly JsonSerializerOptions InspectorJsonOptions = new()
@@ -416,6 +417,9 @@ public partial class MainWindow : Window
         var touch = new AndroidTouchCollector(adb, serial, companion, companion);
         var accessibility = new AndroidAccessibilityCollector(serial, companion, companion);
         _androidInteractionExploration = new(screen.LivePreview, trees.LiveTree, accessibility, touch, companion, adb, serial, _talkBack);
+        // Each input the explorer sends, with what it was for, and each place it decided, go on the recording's Explorer channel.
+        _androidInteractionExploration.ConfigureExplorerLog(() => _coordinator?.ElapsedNanoseconds,
+            (type, payload, at) => _coordinator?.AddExplorerEvent(type, payload, at) == true);
         _androidInvestigationProject = project;
         var settings = new AndroidSettingsCollector(adb, serial, companion, companion);
         // A toast's time on screen comes from the phone's Time to take action setting as recorded, and the longest wait
@@ -733,6 +737,13 @@ public partial class MainWindow : Window
     {
         using var document = JsonDocument.Parse(archive.ReadEventJson(item));
         var json = JsonSerializer.Serialize(document.RootElement, InspectorJsonOptions);
+
+        // An explorer record in words, before the record.
+        if (document.RootElement.TryGetProperty("payload", out var explorerPayload) &&
+            ExplorerTimeline.Describe(item.Channel, item.EventType, explorerPayload) is { Count: > 0 } explorer)
+        {
+            json = string.Join(Environment.NewLine, explorer) + Environment.NewLine + Environment.NewLine + json;
+        }
 
         // A record of NVDA's windows: the window and its part in it come
         // before the record (screen-reader-activity.md, "2c-3, NVDA's
@@ -1679,6 +1690,12 @@ public partial class MainWindow : Window
             FilterMarkersCheckBox,
             "session.annotations",
             visibleChannels);
+        // The explorer's records have a lane and filter of their own, apart
+        // from the tester's markers.
+        AddVisibleChannel(
+            FilterExplorerCheckBox,
+            Recorder.Contracts.AndroidExplorerRecords.Channel,
+            visibleChannels);
         if (FilterBrowserCheckBox.IsChecked == true)
         {
             foreach (var channel in BrowserChannels)
@@ -1700,9 +1717,18 @@ public partial class MainWindow : Window
         TimelineControl.SetVisibleChannels(_visibleTimelineChannels);
         FilterSummaryTextBlock.Text =
             $"{_visibleTimelineEventCount:N0} of " +
-            $"{timeline.Count:N0} events shown";
+            $"{timeline.Count:N0} events shown" + ExplorerFilterNote(timeline);
         DisplayNearestEvent(_playbackPositionNanoseconds);
     }
+
+    // A recording of a phone made before the explorer had its own lane
+    // holds the explorer's notes as markers, which stay there.
+    private static string ExplorerFilterNote(ISessionTimeline timeline) =>
+        !timeline.ChannelCounts.ContainsKey(Recorder.Contracts.AndroidExplorerRecords.Channel) &&
+        timeline.ChannelCounts.ContainsKey(Recorder.Contracts.AndroidAccessibilityRecords.TreeChannel) &&
+        timeline.ChannelCounts.ContainsKey("session.annotations")
+            ? ". This recording has no Explorer lane: it was made before the explorer had one, so any notes the explorer wrote are under Markers."
+            : string.Empty;
 
     private static void AddVisibleChannel(
         System.Windows.Controls.CheckBox checkBox,
@@ -1729,6 +1755,7 @@ public partial class MainWindow : Window
         FilterMicrophoneCheckBox.IsChecked = selected;
         FilterSystemAudioCheckBox.IsChecked = selected;
         FilterMarkersCheckBox.IsChecked = selected;
+        FilterExplorerCheckBox.IsChecked = selected;
         FilterBrowserCheckBox.IsChecked = selected;
         FilterOtherCheckBox.IsChecked = selected;
         ApplyTimelineFilters();

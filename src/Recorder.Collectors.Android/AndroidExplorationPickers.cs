@@ -67,6 +67,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot? before, AndroidNodeBounds? panel, (string Words, string Evidence) picker, Func<string, bool> marker,
         string tag, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.CancellingPicker);
         var window = opened.App.Window.Id;
         // In the app's window, the picker is open while any node it added is still there.
         var added = before is null ? null : AndroidPickers.Added(opened, before, panel).Select(AndroidPickers.Key).ToHashSet();

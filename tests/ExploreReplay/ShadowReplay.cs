@@ -25,6 +25,8 @@ public static class ShadowReplay
 {
     private const string Trees = "accessibility.android.tree";
     private const string Markers = "session.annotations";
+    // Recordings made since the Explorer lane keep the explorer's notes on its own channel; older ones keep them as markers.
+    private const string Explorer = AndroidExplorerRecords.Channel;
     private const string Shots = AndroidScreenshotRecords.Channel;
     private const string DescriptionMarker = "Recorder project description for app exploration: ";
 
@@ -53,7 +55,7 @@ public static class ShadowReplay
         var messages = new List<RecordingFileMessage>();
         try
         {
-            messages.AddRange(reader.ReadAll().Where(message => message.Channel.Topic is Trees or Markers or Shots));
+            messages.AddRange(reader.ReadAll().Where(message => message.Channel.Topic is Trees or Markers or Explorer or Shots));
         }
         catch (InvalidDataException exception)
         {

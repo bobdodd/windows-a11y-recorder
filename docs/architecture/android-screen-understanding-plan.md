@@ -5961,6 +5961,62 @@ None of these was caused by slices 41 to 43.
     - **Restore.** The control is collapsed again and checked. Bottom
       sheets keep the rules of stage 3.
 
+### As built: slice 10, the explorer on the timeline (2026-12-18)
+
+The player showed the explorer's notes among the tester's markers, and
+showed none of its inputs: the explorer sends them through the companion
+app or ADB, not through the touch screen, so the phone's touch records
+do not hold them. Replaying a recording did not say what each input was
+for. This slice puts the explorer's work on a timeline lane of its own,
+Explorer, with a filter of its own.
+
+1. **A channel of its own.** New recordings hold the explorer's records
+   on the channel `exploration.android`: one step for each input it
+   sends, one decision for each placement, and its notes. The Markers
+   lane keeps the tester's own markers only. The player's Explorer
+   filter shows or hides the lane, and the properties panel shows a
+   record in words before its values.
+2. **A step for each input.** Every input the explorer sends is written
+   as a step, at the session time it began sending it: a direct tap, an
+   Explore by Touch touch, a swipe to the next or previous item, Tab,
+   Shift+Tab, Back, a slow drag, an accessibility action such as a
+   scroll, opening the app again, and turning TalkBack on or off or
+   putting the phone's modes back. Each step holds its number, the
+   input, the point and the end point of a drag, the node under the
+   point with its words and class, the place last decided, the reply
+   (sent, refused or failed, with the phone's own answer), and the
+   phone's time for it when the companion gave one (measurement). The
+   Tab guard, which checks the window before a Tab key and sends
+   nothing, is not a step.
+3. **What the input was for.** Each step holds the activity the explorer
+   was doing when it sent it: testing by direct touch, Explore by Touch,
+   swipe or Tab; mapping the screen; returning to the screen under
+   test; following a route; finding where the phone is; putting a value
+   back; cancelling a picker; putting content back; scrolling a list to
+   the segment tested next; closing what opened over the app; or setting
+   the phone's modes. The activity is set where that work begins and
+   holds for the inputs it sends, so a new kind of work that forgets to
+   set one is not hidden: its inputs are written as "activity not
+   known", and the exploration report lists them by input
+   (measurement). Inputs of a testing activity are marked as test
+   evidence; the rest are setup. The step's intent says it in one
+   sentence, as "Tap "Search" (Button), to test it by direct touch, on
+   Place 1, Home." These are the explorer's own records of why it sent
+   an input, not a judgement of the app.
+4. **A decision for each placement.** Each placement writes the place it
+   decided, with the node bound to it, the verdict (known, new,
+   undecided, other app or loading), the channel that decided it
+   (trees or model), whether it was an arrival or a check, its reason,
+   and the line the notes already hold.
+5. **Older recordings.** The player finds events by their recorded
+   channel, so the explorer's notes in recordings made before this
+   slice stay on the Markers lane; for a phone recording with no
+   Explorer records, the filter summary says so. The replay tools read
+   notes from both channels.
+
+The TalkBack exploration window's own swipes, an older tool apart from
+Explore app, are not steps yet.
+
 ### As built: slice 9, pickers as named overlays and pickers inside the app's window (2026-12-18)
 
 Slice 8 cancelled a picker in a window of its own but recorded nothing

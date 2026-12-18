@@ -23,11 +23,15 @@ internal sealed class AndroidExplorerPlaces
     // Nodes made for new places, named once their arrival is recorded, before the next placement.
     private readonly List<(AndroidScreenNode Node, AndroidInteractionSnapshot Shown)> unnamed = [];
     private readonly Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name;
+    // Takes each placement for the explorer's own records: the outcome, arrival or check, the reason, the node bound and the line.
+    private readonly Action<AndroidPlacementOutcome, bool, string, string?, string>? placed;
 
     internal AndroidExplorerPlaces(AndroidNavigationGraph graph, string package, AndroidPlacementSettings settings, IAndroidPlacementSenses senses,
         Func<AndroidInteractionSnapshot, AndroidPlacementObservation> observe, Func<string, bool> marker, string tag,
-        Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name)
+        Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name,
+        Action<AndroidPlacementOutcome, bool, string, string?, string>? placed = null)
     {
+        this.placed = placed;
         this.graph = graph;
         this.package = package;
         this.marker = marker;
@@ -210,8 +214,10 @@ internal sealed class AndroidExplorerPlaces
         await NameAsync(token).ConfigureAwait(false);
         var outcome = await Host.PlaceAsync(observe(snapshot), arrive, reason, token, trees).ConfigureAwait(false);
         Last = outcome;
-        var node = outcome.Place is { } place && NodeOf(place, outcome) is { } bound ? $"; node {bound.Name}" : "";
+        var boundName = outcome.Place is { } place && NodeOf(place, outcome) is { } bound ? bound.Name : null;
+        var node = boundName is null ? "" : $"; node {boundName}";
         marker($"{outcome.Line}{node}; {(arrive ? "arrival" : "check")}: {reason}.");
+        placed?.Invoke(outcome, arrive, reason, boundName, outcome.Line);
         if (outcome.Reply is { } reply)
         {
             marker($"Recorder placement answer: {reply.ToJson()}");

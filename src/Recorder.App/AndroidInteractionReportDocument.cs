@@ -102,6 +102,10 @@ internal static class AndroidInteractionReportDocument
         {
             blocks.Paragraph(restoration);
         }
+        if (exploration.InputsWithoutActivityWords is { } unrecorded)
+        {
+            blocks.Paragraph(unrecorded);
+        }
         var lines = new List<string>();
         foreach (var visit in exploration.Screens)
         {

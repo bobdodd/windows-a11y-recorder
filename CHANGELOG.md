@@ -8,6 +8,24 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Player: the explorer on the timeline
+
+- New phone recordings hold the explorer's work on a timeline lane of
+  its own, Explorer, with its own filter: a step for each input it
+  sends (tap, Explore by Touch, swipe, Tab, Shift+Tab, Back, drag,
+  accessibility action, reopening the app, TalkBack on or off), a
+  decision for each placement, and its notes. The Markers lane keeps
+  the tester's own markers.
+- Each step says in one sentence what the input was and what it was
+  for, as "Tap "Search" (Button), to test it by direct touch, on
+  Place 1, Home", with the reply, the node under the point, and
+  whether it is test evidence or setup. The properties panel shows it
+  in words.
+- An input sent without an activity is written as "activity not known"
+  and listed in the exploration report.
+- In recordings made before this change, the explorer's notes stay on
+  the Markers lane.
+
 ### Exploration: pickers as named overlays, and pickers inside the app's window
 
 - A picker a tap opened is now kept as an overlay of the screen it

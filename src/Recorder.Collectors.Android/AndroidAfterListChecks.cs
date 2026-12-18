@@ -19,6 +19,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<(AndroidInteractionSnapshot Current, string? Summary)> SwipeAfterListAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot current, IReadOnlyList<Finding> rows, IProgress<string>? progress, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.TestingBySwipe, "to reach content after the list");
         var due = rows.Where(row => !row.SwipeReached && row.Candidate.Item.Boxes.Count > 0 && viewport.OutsideList(row)).ToArray();
         if (due.Length == 0)
         {
@@ -86,6 +87,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot current, List<Finding> rows, AndroidLiveTreeItems original, IReadOnlyList<NodeKey> order,
         IAndroidInvestigationModes modes, bool proposalsOnly, IProgress<string>? progress, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.TestingByTab, "to reach content after the list");
         var due = rows.Where(row => !row.TabReached && viewport.OutsideList(row) && viewport.Original(row) is { Focusable: true })
             .ToArray();
         if (due.Length == 0)

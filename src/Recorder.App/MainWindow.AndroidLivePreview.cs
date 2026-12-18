@@ -38,7 +38,7 @@ public partial class MainWindow
         if (!await AndroidExplorationEnd.EndedWithinAsync(completion, AndroidExplorationEnd.Grace))
         {
             // Stop is heeded at the exploration's next check; one held up there must not hold up stopping the recording.
-            _coordinator?.AddMarker(
+            _coordinator?.AddExplorerNote(
                 $"Exploration had not ended {AndroidExplorationEnd.Grace.TotalSeconds:0} s after Stop; the recording stopped without waiting for it.");
         }
     }
@@ -64,7 +64,8 @@ public partial class MainWindow
         var coordinator = _coordinator;
         var window = new AndroidLivePreviewWindow(preview, tree, _androidLiveDisplay, _androidInteractionExploration,
             InvestigationVisionProfileAsync, InvestigationDescriptionAsync,
-            coordinator.AddMarker, task =>
+            // The explorer's notes go on its own channel, so the Markers lane keeps the tester's markers only.
+            coordinator.AddExplorerNote, task =>
         {
             // If the preview was just reopened, keep waiting for any previous
             // scan's cancellation and end marker as well.

@@ -23,22 +23,26 @@ public sealed class SessionTimelineControl : FrameworkElement
             ["graphics.magnifier"] = Freeze("#B5C93F"),
             ["browser.preferences"] = Freeze("#C26BB0"),
             ["system.assistive-technology"] = Freeze("#7FB8E0"),
-            ["session.annotations"] = Freeze("#E8AF34")
+            ["session.annotations"] = Freeze("#E8AF34"),
+            [Recorder.Contracts.AndroidExplorerRecords.Channel] = Freeze("#56C79A")
         };
 
     // Lane 7 holds the Windows settings records (system.preferences), and
     // lane 8 the Magnifier change records (graphics.magnifier), and lane 9
     // the browser settings records (browser.preferences), and lane 10 the
     // assistive technology records (system.assistive-technology).
-    private const int LaneCount = 12;
-    private const int OtherLane = 11;
-    private const int AnnotationSeries = 11;
-    private const int OtherSeries = 12;
-    private const int SeriesCount = 13;
+    // Lane 11 holds the explorer's records (exploration.android), under the
+    // strips, apart from the tester's markers in the last lane.
+    private const int LaneCount = 13;
+    private const int ExplorerLane = 11;
+    private const int OtherLane = 12;
+    private const int AnnotationSeries = 12;
+    private const int OtherSeries = 13;
+    private const int SeriesCount = 14;
 
     // Series are drawn in this order, so markers stay visible over other
     // channels that share their lane.
-    private static readonly int[] SeriesDrawOrder = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, OtherSeries, AnnotationSeries];
+    private static readonly int[] SeriesDrawOrder = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ExplorerLane, OtherSeries, AnnotationSeries];
 
     private static readonly Brush BackgroundBrush = Freeze("#201F1D");
 
@@ -1145,6 +1149,7 @@ public sealed class SessionTimelineControl : FrameworkElement
         // What TalkBack said shares the Screen reader lane: a recording of a
         // phone has no NVDA (Android slice 6, step 6b).
         "system.assistive-technology" or Recorder.Contracts.AndroidTalkBackRecords.SpeechChannel => 10,
+        Recorder.Contracts.AndroidExplorerRecords.Channel => ExplorerLane,
         _ => OtherLane
     };
 
@@ -1175,6 +1180,7 @@ public sealed class SessionTimelineControl : FrameworkElement
         8 => ChannelBrushes["graphics.magnifier"],
         9 => ChannelBrushes["browser.preferences"],
         10 => ChannelBrushes["system.assistive-technology"],
+        ExplorerLane => ChannelBrushes[Recorder.Contracts.AndroidExplorerRecords.Channel],
         AnnotationSeries => ChannelBrushes["session.annotations"],
         _ => OtherChannelBrush
     };

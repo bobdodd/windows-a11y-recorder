@@ -16,6 +16,8 @@ public static class DecisionsReplay
 {
     private const string Trees = "accessibility.android.tree";
     private const string Markers = "session.annotations";
+    // Recordings made since the Explorer lane keep the explorer's notes on its own channel; older ones keep them as markers.
+    private const string Explorer = AndroidExplorerRecords.Channel;
     private const string Shots = AndroidScreenshotRecords.Channel;
 
     /// <summary>How long after a decision a screenshot still counts as showing it, when one was taken.</summary>
@@ -33,7 +35,7 @@ public static class DecisionsReplay
         var messages = new List<RecordingFileMessage>();
         try
         {
-            messages.AddRange(reader.ReadAll().Where(message => message.Channel.Topic is Trees or Markers or Shots));
+            messages.AddRange(reader.ReadAll().Where(message => message.Channel.Topic is Trees or Markers or Explorer or Shots));
         }
         catch (InvalidDataException exception)
         {

@@ -54,7 +54,8 @@ internal static class EventPayloadValidator
         Recorder.Contracts.AndroidAccessibilityRecords.TreeChannel,
         Recorder.Contracts.AndroidScreenshotRecords.Channel,
         Recorder.Contracts.AndroidSettingsRecords.Channel,
-        Recorder.Contracts.AndroidDeviceRecords.Channel
+        Recorder.Contracts.AndroidDeviceRecords.Channel,
+        Recorder.Contracts.AndroidExplorerRecords.Channel
     ];
 
     /// <summary>Whether the recorder defines the channel.</summary>
@@ -304,6 +305,45 @@ internal static class EventPayloadValidator
                 break;
             case (Recorder.Contracts.AndroidDeviceRecords.Channel, Recorder.Contracts.AndroidDeviceRecords.UnavailableEventType):
                 ValidateShape(payload, [RequiredString("serial"), RequiredString("reason")], issues);
+                break;
+            case (Recorder.Contracts.AndroidExplorerRecords.Channel, Recorder.Contracts.AndroidExplorerRecords.StepEventType):
+                ValidateShape(
+                    payload,
+                    [
+                        RequiredInteger("step", positive: true),
+                        RequiredEnum("input", [.. Recorder.Contracts.AndroidExplorerRecords.Inputs]),
+                        RequiredEnum("activity", [.. Recorder.Contracts.AndroidExplorerRecords.Activities]),
+                        RequiredBoolean("evidence"),
+                        RequiredString("intent"),
+                        NullableString("place"),
+                        NullableString("target"),
+                        NullableInteger("x"),
+                        NullableInteger("y"),
+                        NullableInteger("toX"),
+                        NullableInteger("toY"),
+                        NullableString("action"),
+                        RequiredEnum("reply", [.. Recorder.Contracts.AndroidExplorerRecords.Replies]),
+                        NullableText("detail"),
+                        NullableInteger("phoneStartedNanoseconds", nonnegative: true),
+                        RequiredInteger("endedAtNanoseconds")
+                    ],
+                    issues);
+                break;
+            case (Recorder.Contracts.AndroidExplorerRecords.Channel, Recorder.Contracts.AndroidExplorerRecords.PlaceEventType):
+                ValidateShape(
+                    payload,
+                    [
+                        NullableString("place"),
+                        RequiredEnum("verdict", [.. Recorder.Contracts.AndroidExplorerRecords.Verdicts]),
+                        RequiredString("by"),
+                        RequiredBoolean("arrival"),
+                        RequiredText("reason"),
+                        RequiredString("detail")
+                    ],
+                    issues);
+                break;
+            case (Recorder.Contracts.AndroidExplorerRecords.Channel, Recorder.Contracts.AndroidExplorerRecords.NoteEventType):
+                ValidateShape(payload, [RequiredString("note")], issues);
                 break;
             case (Recorder.Contracts.AndroidTalkBackRecords.SpeechChannel, Recorder.Contracts.AndroidTalkBackRecords.UtteranceStartedEventType):
             case (Recorder.Contracts.AndroidTalkBackRecords.SpeechChannel, Recorder.Contracts.AndroidTalkBackRecords.FragmentStartedEventType):

@@ -66,7 +66,8 @@ public sealed partial class AndroidInteractionExploration
         // next question has its name and description; otherwise on its first visit, as before.
         Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name = _placeWith is null ? null :
             (node, shown, wait) => UnderstandAsync(graph, node, shown, null, marker, progress, tag, wait);
-        _places = new(graph, home.PackageName, _placementSettings, senses, Observe, marker, tag, name);
+        _places = new(graph, home.PackageName, _placementSettings, senses, Observe, marker, tag, name,
+            (outcome, arrival, reason, node, line) => Placed(outcome, arrival, reason, node, line));
         await _places.BeginAsync(home, token).ConfigureAwait(false);
     }
 

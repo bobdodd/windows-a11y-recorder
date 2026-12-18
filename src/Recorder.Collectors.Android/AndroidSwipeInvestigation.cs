@@ -1245,7 +1245,8 @@ public sealed partial class AndroidInteractionExploration
                 throw new InvestigationStop("Live monitoring or sole control of the phone was lost before sending a swipe.");
             }
             token.ThrowIfCancellationRequested();
-            var reply = await _investigationSwipe!(right, start.Scope, timeout.Token).ConfigureAwait(false);
+            var reply = await StepAsync(right ? AndroidExplorerRecords.SwipeNext : AndroidExplorerRecords.SwipePrevious, null, null,
+                null, null, () => _investigationSwipe!(right, start.Scope, timeout.Token)).ConfigureAwait(false);
             Sending(reply.Started);
             token.ThrowIfCancellationRequested();
             return reply;

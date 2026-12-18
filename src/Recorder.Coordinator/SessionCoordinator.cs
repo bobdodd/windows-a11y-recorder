@@ -26,6 +26,7 @@ public sealed class SessionCoordinator : IAsyncDisposable
     private string? _message;
     private bool _disposed;
     private long _annotationSequence = -1;
+    private long _explorerSequence = -1;
 
     /// <param name="database">
     /// The database each recording's events are written to. The session
@@ -118,6 +119,7 @@ public sealed class SessionCoordinator : IAsyncDisposable
             _message = "Preparing recording session.";
             _options = options;
             _annotationSequence = -1;
+            _explorerSequence = -1;
             _databaseRecording = null;
             _databaseResult = null;
             _written = null;
@@ -234,6 +236,42 @@ public sealed class SessionCoordinator : IAsyncDisposable
             "session-marker",
             new { note = string.IsNullOrWhiteSpace(note) ? null : note.Trim() }));
     }
+
+    /// <summary>The session time now, or null when not recording.</summary>
+    public long? ElapsedNanoseconds =>
+        State == RecordingSessionState.Recording && _clock is { } clock ? clock.GetElapsedNanoseconds() : null;
+
+    /// <summary>
+    /// Writes one of the explorer's records (<see cref="AndroidExplorerRecords"/>), at <paramref name="atNanoseconds"/>
+    /// when given, as a step is written at the time its input began, else now. False when not recording.
+    /// </summary>
+    public bool AddExplorerEvent<T>(string eventType, T payload, long? atNanoseconds = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventType);
+        if (State != RecordingSessionState.Recording ||
+            _sink is null ||
+            _clock is null ||
+            _sessionId is null)
+        {
+            return false;
+        }
+
+        var sequence = unchecked(
+            (ulong)Interlocked.Increment(ref _explorerSequence));
+        return _sink.TryWrite(RecorderEventFactory.Create(
+            _sessionId,
+            ExplorerDescriptor.Value,
+            AndroidExplorerRecords.Channel,
+            sequence,
+            atNanoseconds ?? _clock.GetElapsedNanoseconds(),
+            eventType,
+            payload));
+    }
+
+    /// <summary>Writes one of the explorer's notes to its own channel, apart from the tester's markers.</summary>
+    public bool AddExplorerNote(string note) =>
+        !string.IsNullOrWhiteSpace(note) &&
+        AddExplorerEvent(AndroidExplorerRecords.NoteEventType, new AndroidExplorerNote(note.Trim()));
 
     public async Task<RecordingSessionStatus> StopAsync(
         CancellationToken cancellationToken = default)
@@ -617,6 +655,16 @@ public sealed class SessionCoordinator : IAsyncDisposable
     {
         public ICaptureCollector Collector { get; } = collector;
         public CapabilityResult? Capability { get; set; }
+    }
+
+    private static class ExplorerDescriptor
+    {
+        public static readonly CollectorDescriptor Value = CollectorDescriptor.Create(
+            "android.explorer",
+            "AndroidInteractionExploration",
+            typeof(SessionCoordinator).Assembly.GetName().Version?.ToString() ?? "0.0.0",
+            [AndroidExplorerRecords.Channel],
+            "explorer-action");
     }
 
     private static class AnnotationDescriptor
