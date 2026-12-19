@@ -171,7 +171,7 @@ internal sealed class AndroidExplorerPlaces
             .OrderBy(node => node.StateOf is null ? 0 : 1).FirstOrDefault() : null;
         var over = named is { Kind: AndroidScreenKind.Screen } ? named.StateOf ?? named : from;
         return (new(AndroidScreenRelation.Overlay, [
-            $"it opened in a window of its own, and the model judged it an overlay over {over.Name}, which can only go back to it " +
+            $"it opened in a window of its own, and the model judged it an overlay over {over.Name}, which it closes back to " +
             "(inference from the model)"]), over);
     }
 

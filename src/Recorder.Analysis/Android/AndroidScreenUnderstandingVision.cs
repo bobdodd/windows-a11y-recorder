@@ -92,8 +92,12 @@ public static class AndroidScreenUnderstandingVision
                 "one screen-long part each, in order from its start. " : "") +
             "Every screenshot has Android's status bar at the top and Android's navigation bar at the bottom; they are not part of the app. " +
             "Rules: A menu, drawer, dialog, prompt, sheet or pop-up that opens over content is an overlay, never a screen. " +
-            "A view that fills the screen but can only go back to the place it opened from, such as a full-screen search or a " +
-            "full-screen sign-in prompt with a close control, is a full-screen overlay over that place, not a screen. " +
+            "Filling the screen does not on its own make a view a screen, and neither do its importance, a map or results of its " +
+            "own, or controls that lead on. A view that fills the screen is a full-screen overlay over the place it opened from " +
+            "whenever it shows a clear control of its own to close it: a close (X) button or a back arrow, wherever it sits on " +
+            "the view, such as at its top, beside its search or input fields, or in a card over a map. A view that fills the " +
+            "screen with no such control, so that Android's own Back is its only way out, is a screen, even when it looks like " +
+            "a sheet, card or dialog. " +
             "A place keeps its identity in every state: a map at any size, whichever tab panel is open, any scroll position, a " +
             "search field open or holding text, values chosen, and while it loads. A place with the same layout and controls " +
             "showing different content, such as the details of different list entries, is one place: name what it is, not the " +

@@ -1971,8 +1971,8 @@ public sealed partial class AndroidInteractionExploration
             else if (found && !inWindow && !dialogGone && after.PackageName == package && to.Kind == AndroidScreenKind.Screen &&
                 owner._places?.NewWindow(screen) is var (overlay, over))
             {
-                // A window of the app's own that the model judged an overlay, as a full-screen sign-in prompt that can only
-                // go back, is an overlay over the screen it opened over, not a screen of its own.
+                // A window of the app's own that the model judged an overlay, as a full-screen sign-in prompt with a close
+                // control of its own, is an overlay over the screen it opened over, not a screen of its own.
                 graph.InWindow(to, over, overlay);
                 to.OwnWindow = to.Relation == AndroidScreenRelation.Overlay;
             }
