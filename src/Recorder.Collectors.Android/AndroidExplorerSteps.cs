@@ -79,7 +79,6 @@ public sealed partial class AndroidInteractionExploration
         AndroidPlacementVerdict.Known => "known",
         AndroidPlacementVerdict.New => "new",
         AndroidPlacementVerdict.OtherApp => "other-app",
-        AndroidPlacementVerdict.Loading => "loading",
         _ => "undecided"
     };
 

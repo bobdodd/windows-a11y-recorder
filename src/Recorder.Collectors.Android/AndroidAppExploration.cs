@@ -1071,7 +1071,12 @@ public sealed partial class AndroidInteractionExploration
     {
         Doing(AndroidExplorerRecords.FindingPlace);
         var snapshot = await SettledAsync(token).ConfigureAwait(false);
-        return (snapshot, snapshot is null ? null : await FindAsync(graph, snapshot, package, "where the phone settled", token).ConfigureAwait(false));
+        if (snapshot is null)
+        {
+            return (null, null);
+        }
+        var screen = await FindAsync(graph, snapshot, package, "where the phone settled", token).ConfigureAwait(false);
+        return (Loaded(snapshot), screen);
     }
 
     /// <summary>
@@ -1957,6 +1962,8 @@ public sealed partial class AndroidInteractionExploration
             var (to, found) = dialogGone ? await owner.ArriveAfterDialogAsync(graph, screen, Below(stack, screen), after, package, marker, tag, token)
                 .ConfigureAwait(false) : await owner.ArriveAsync(graph, after, package, reason, token,
                 arrival, screen).ConfigureAwait(false);
+            // Once the host waited for the place to load or move into place, what follows uses it as it is now.
+            after = owner.Loaded(after);
             if (ReferenceEquals(to, AndroidNavigationGraph.Shown(screen)))
             {
                 // On a slide, the screen it is shown on is the slide still.

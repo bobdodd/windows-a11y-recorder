@@ -25,7 +25,7 @@ public sealed record AndroidScreenUnderstanding(string Name, string Kind, string
     public sealed record Unexposed(string Description, int Picture, AndroidNodeBounds Box);
 
     /// <summary>The kinds the model chooses from.</summary>
-    public static readonly IReadOnlyList<string> Kinds = ["screen", "overlay", "full_screen_overlay", "other_app_window", "loading", "unclear"];
+    public static readonly IReadOnlyList<string> Kinds = ["screen", "overlay", "full_screen_overlay", "other_app_window", "unclear"];
 
     /// <summary>The limits an answer is held to, which the model is told. An answer past any of them is not used.</summary>
     public const int NameLimit = 60;
@@ -50,7 +50,6 @@ public sealed record AndroidScreenUnderstanding(string Name, string Kind, string
         "overlay" => "an overlay over a screen",
         "full_screen_overlay" => "a full-screen overlay over a screen",
         "other_app_window" => "another app's window",
-        "loading" => "a screen still loading",
         _ => "unclear"
     };
 

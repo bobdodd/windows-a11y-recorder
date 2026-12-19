@@ -8,7 +8,7 @@ namespace Recorder.Tests;
 public sealed partial class AndroidInteractionExplorationTests
 {
     private static string PlacementAnswer(string answer, int place = 0, int over = 0, string newKind = "none") =>
-        $$"""{"answer":"{{answer}}","place":{{place}},"over":{{over}},"new_kind":"{{newKind}}","overlays_open":[],"state":[],"differs":"","runner_up":0,"confidence":"high","evidence":"Scripted for the test."}""";
+        $$"""{"answer":"{{answer}}","place":{{place}},"over":{{over}},"new_kind":"{{newKind}}","overlays_open":[],"state":[],"differs":"","runner_up":0,"confidence":"high","evidence":"Scripted for the test.","waiting":"none","indicator":"","indicator_box":[]}""";
 
     /// <summary>
     /// A scripted model: the first question whose tree holds <paramref name="word"/> is answered with

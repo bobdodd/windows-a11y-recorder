@@ -161,8 +161,9 @@ public static class ShadowReplay
             var shotFile = treeTime is { } readAt ? DecisionsReplay.NearestShot(shots, readAt, nextRead) : null;
             var observation = AndroidPlacementObservation.Of(d.TreeIndex, d.Snapshot, Frame(shotFile), d.Time / 100);
             senses.Now = d;
-            // The recording holds no tree read again after a wait the explorer did not make, so a decision still loading or
-            // unclear stays open, and the place learnt from is the tree channel's own choice, with no reference.
+            // The recording holds no tree read again after a wait the explorer did not make, so a decision unclear stays
+            // open, and the place learnt from is the tree channel's own choice, with no reference; a place still loading or
+            // moving into place is learnt from the reading recorded, with its loading state kept.
             var outcome = host.PlaceAsync(observation, arrive: true, $"decision {d.Id} ({d.Decision.Type})", CancellationToken.None).GetAwaiter().GetResult();
             var (placement, decided, place, reply) = (outcome.Tree, outcome.Decision, outcome.Place!, outcome.Reply);
             var tree = observation.Evidence;
@@ -246,7 +247,8 @@ public static class ShadowReplay
                 question.Titles,
                 [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
                     candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Png(candidate.Picture), candidate.PictureFacts))],
-                AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences, Limits);
+                AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences,
+                AndroidPlacementModelAnswer.Waits, Limits);
             var (hash, content) = model.Get(request, $"where is the phone, decision {Now!.Id}");
             var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers);
             return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "stored") { Answer = answer, Content = content, Question = hash });
@@ -272,7 +274,8 @@ public static class ShadowReplay
 
     private static readonly AndroidPlacementVision.Limits Limits = new(AndroidPlacementModelAnswer.OverlayLimit,
         AndroidPlacementModelAnswer.OverlayWordsLimit, AndroidPlacementModelAnswer.StateLimit, AndroidPlacementModelAnswer.FactLimit,
-        AndroidPlacementModelAnswer.ValueLimit, AndroidPlacementModelAnswer.DiffersLimit, AndroidPlacementModelAnswer.EvidenceLimit);
+        AndroidPlacementModelAnswer.ValueLimit, AndroidPlacementModelAnswer.DiffersLimit, AndroidPlacementModelAnswer.EvidenceLimit,
+        AndroidPlacementModelAnswer.IndicatorLimit);
 
     private static readonly AndroidScreenUnderstandingVision.Limits UnderstandingLimits = new(AndroidScreenUnderstanding.NameLimit,
         AndroidScreenUnderstanding.OverLimit, AndroidScreenUnderstanding.PurposeLimit, AndroidScreenUnderstanding.PartLimit,

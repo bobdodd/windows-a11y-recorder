@@ -207,7 +207,7 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("Limits, in characters: name 60,", text, StringComparison.Ordinal);
         Assert.Contains("Names already given to other places: \\\"Trip planner\\\"", text, StringComparison.Ordinal);
         Assert.Contains("that is already the name of Screen 1, Trip planner", text, StringComparison.Ordinal);
-        Assert.Contains("\"enum\":[\"screen\",\"overlay\",\"full_screen_overlay\",\"other_app_window\",\"loading\",\"unclear\"]", text, StringComparison.Ordinal);
+        Assert.Contains("\"enum\":[\"screen\",\"overlay\",\"full_screen_overlay\",\"other_app_window\",\"unclear\"]", text, StringComparison.Ordinal);
         Assert.DoesNotContain("protected-secret", text, StringComparison.Ordinal);
         Assert.DoesNotContain("protected-secret", AndroidScreenUnderstandingVision.DescriptionJson(description), StringComparison.Ordinal);
         Assert.Equal("null", AndroidScreenUnderstandingVision.DescriptionJson(null));

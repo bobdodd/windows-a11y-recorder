@@ -504,6 +504,7 @@ public sealed record AndroidPlaceReference(AndroidPlaceEvidence Evidence, string
 public sealed class AndroidPlace
 {
     private readonly List<AndroidPlaceReference> references = [];
+    private readonly List<AndroidPlaceLoading> loadings = [];
     private AndroidPlaceKind kind;
     private int? over;
     private string kindReason = "";
@@ -538,6 +539,11 @@ public sealed class AndroidPlace
     public AndroidLivePreviewFrame? Picture { get; set; }
 
     public IReadOnlyList<AndroidPlaceReference> References => references;
+
+    /// <summary>The loading states read on the place, each kept apart from its loaded references, in the order read.</summary>
+    public IReadOnlyList<AndroidPlaceLoading> Loadings => loadings;
+
+    internal void Loaded(AndroidPlaceLoading loading) => loadings.Add(loading);
 
     public string Label => Kind == AndroidPlaceKind.OtherApp ? $"Place {Number} (another app)" : $"Place {Number}";
 
@@ -580,10 +586,16 @@ public sealed record AndroidPlacementSettings
     public int ModelPictures { get; init; } = 4;
 
     /// <summary>
-    /// The most times the host asks the model about one decision when it answers still loading or unclear, or null for no
-    /// cap: asking again then stops only when it makes no progress.
+    /// The most times the host asks the model about one decision when it answers unclear, or null for no cap: asking again
+    /// then stops only when it makes no progress.
     /// </summary>
     public int? AskAgainCap { get; init; }
+
+    /// <summary>
+    /// The longest the host waits for a place to finish loading, or null for no cap, the default: the wait then ends only
+    /// when the place has loaded or the tester stops the run. A transition needs no cap: it ends when the view is still.
+    /// </summary>
+    public TimeSpan? LoadingWaitCap { get; init; }
 
     /// <summary>How often the live explorer reads the tree and picture through the settle wait.</summary>
     public TimeSpan ReadEvery { get; init; } = TimeSpan.FromMilliseconds(250);
@@ -602,10 +614,7 @@ public enum AndroidPlacementVerdict
     Undecided,
 
     /// <summary>Another app is in front.</summary>
-    OtherApp,
-
-    /// <summary>The model saw the screen still loading: it is placed once it has loaded.</summary>
-    Loading
+    OtherApp
 }
 
 /// <summary>
@@ -620,7 +629,34 @@ public enum AndroidPlacementVerdict
 public readonly record struct AndroidPlacementTrees(AndroidPlace Place, bool Tab, string Why);
 
 public sealed record AndroidPlacementDecision(AndroidPlacementVerdict Verdict, AndroidPlace? Place, AndroidPlaceKind? NewKind, int? Over,
-    string By, string Agreement, string Reason);
+    string By, string Agreement, string Reason)
+{
+    /// <summary>
+    /// What the place is waiting on, a state of the place decided: <c>loading</c> while a loading indicator shows, which
+    /// is a state the place keeps and tests, or <c>transition</c> while the view still moves into place, which is only
+    /// waited out; null for neither. The model says it from the picture; with no model answer, a progress bar the tree
+    /// reports visible says loading.
+    /// </summary>
+    public string? Waiting { get; init; }
+
+    /// <summary>The loading indicator or the moving view in words, and its area in thousandths of the picture, where given.</summary>
+    public string Indicator { get; init; } = "";
+    public IReadOnlyList<int>? IndicatorBox { get; init; }
+}
+
+/// <summary>
+/// A loading state of a place: the reading taken while the loading indicator showed, kept apart from the place's loaded
+/// references, so it can be tested later. It holds the tree (by its snapshot) and the picture, the indicator as the model
+/// gave it in words with its area in thousandths of the app's part of the picture, the progress bars the tree reported
+/// visible, by node index, who saw it, when it was first and last read, and how the wait ended. The TalkBack and
+/// accessibility events while it showed are the recording's own, from <see cref="From"/> to <see cref="To"/>.
+/// </summary>
+public sealed record AndroidPlaceLoading(AndroidPlaceEvidence Evidence, AndroidLivePreviewFrame? Picture, string Indicator,
+    IReadOnlyList<int>? IndicatorBox, IReadOnlyList<int> ProgressBars, string By, long From, long To, string Ended)
+{
+    /// <summary>How long the indicator showed, from the first reading to the reading that ended the wait.</summary>
+    public TimeSpan Lasted => TimeSpan.FromTicks(Math.Max(0, To - From));
+}
 
 /// <summary>One placement: the verdict, the place, the ranked scores, the margin, the state reasons and the reason in words.</summary>
 public sealed record AndroidPlacement(AndroidPlacementVerdict Verdict, AndroidPlace? Place,
@@ -709,7 +745,8 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
 
     /// <summary>
     /// The decision from the model's answer and the tree channel's placement. The model's usable answer decides: a known
-    /// place, a new place of the kind it says, still loading, or unclear. Android's evidence of another app's package in
+    /// place, a new place of the kind it says, or unclear, each with what it is waiting on, loading or a transition, as a
+    /// state of the place. Android's evidence of another app's package in
     /// front decides over any answer, and an answer of another app while the app's own package is in front is left
     /// undecided, as the channels disagree. With no usable answer, the tree channel's own verdict stands.
     /// </summary>
@@ -729,6 +766,19 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
             return new(tree.Verdict, tree.Place, null, null, "tree", "no model answer",
                 $"the model gave no usable answer ({why}), so the tree channel decides: {tree.Reason}");
         }
+        var decided = Decided(tree, answer, treeSays);
+        return answer.Waiting is not { } waiting ? decided : decided with
+        {
+            Waiting = waiting,
+            Indicator = answer.Indicator,
+            IndicatorBox = answer.IndicatorBox,
+            Reason = decided.Reason + (waiting == "loading" ? $" The model saw it still loading ({answer.Indicator}) (inference)." :
+                $" The model saw it still moving into place ({answer.Indicator}) (inference).")
+        };
+    }
+
+    private AndroidPlacementDecision Decided(AndroidPlacement tree, AndroidPlacementModelAnswer answer, string treeSays)
+    {
         AndroidPlace? Known(int? number) => number is { } n ? places.FirstOrDefault(place => place.Number == n) : null;
         if (tree.Verdict == AndroidPlacementVerdict.OtherApp)
         {
@@ -752,10 +802,6 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
             case "other_app":
                 return new(AndroidPlacementVerdict.Undecided, null, null, null, "model", "differs",
                     $"the model answered another app, but the app's own package is in front (observation); the tree channel says {treeSays}.");
-            case "loading":
-                return new(AndroidPlacementVerdict.Loading, null, null, null, "model",
-                    tree.Verdict == AndroidPlacementVerdict.Undecided ? "tree undecided" : "differs",
-                    $"the model saw the screen still loading (inference); the tree channel says {treeSays}.");
             default:
                 return new(AndroidPlacementVerdict.Undecided, null, null, null, "model", "tree " + (tree.Verdict == AndroidPlacementVerdict.Undecided ? "undecided" : "decided"),
                     $"the model found it unclear (inference); the tree channel says {treeSays}.");
@@ -866,7 +912,7 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
 
     /// <summary>
     /// Learns from a decision, as every caller does: a known place or another app takes the tree, a new place is made of the
-    /// kind the model gave or else the tree's, and an undecided or loading decision, which a live caller asks about again
+    /// kind the model gave or else the tree's, and an undecided decision, which a live caller asks about again
     /// before it learns, takes the tree channel's own choice and adds no reference. When the decision overrules the tree
     /// channel (<see cref="Overrules"/>), the tree adds no reference to the known place the model chose, and a new place the
     /// model made holds it only as a provisional reference, which the first settled tree the channels do not disagree on
@@ -959,7 +1005,7 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
     }
 
     /// <summary>
-    /// The decision when asking again made no progress: the model answered still loading or unclear, and the tree and
+    /// The decision when asking again made no progress: the model answered unclear, and the tree and
     /// picture read again after the settle wait were unchanged, so the same question would have the same answer. The tree
     /// channel's own verdict decides, with the model's last answer in the reason.
     /// </summary>
@@ -967,9 +1013,8 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
     {
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(last);
-        var said = last.Verdict == AndroidPlacementVerdict.Loading ? "still loading" : "unclear";
         return new(tree.Verdict, tree.Place, null, null, "tree", "no progress",
-            $"the model answered {said} and the tree and picture read again after the settle wait were unchanged (observation), " +
+            $"the model answered unclear and the tree and picture read again after the settle wait were unchanged (observation), " +
             $"so the tree channel decides: {tree.Reason}");
     }
 

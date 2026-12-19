@@ -67,9 +67,16 @@ public sealed partial class AndroidInteractionExploration
         Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name = _placeWith is null ? null :
             (node, shown, wait) => UnderstandAsync(graph, node, shown, null, marker, progress, tag, wait);
         _places = new(graph, home.PackageName, _placementSettings, senses, Observe, marker, tag, name,
-            (outcome, arrival, reason, node, line) => Placed(outcome, arrival, reason, node, line));
+            (outcome, arrival, reason, node, line) => Placed(outcome, arrival, reason, node, line), Capture,
+            words => progress?.Report(words));
         await _places.BeginAsync(home, token).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The phone as read once the placement of <paramref name="snapshot"/> ended: read again when the host waited for the
+    /// place to load or move into place, so what follows uses the place loaded; else the snapshot itself.
+    /// </summary>
+    private AndroidInteractionSnapshot Loaded(AndroidInteractionSnapshot snapshot) => _places?.Now(snapshot) ?? snapshot;
 
     /// <summary>The node of the known screen the phone is on, in any state, or null; nothing is added.</summary>
     private async Task<AndroidScreenNode?> FindAsync(AndroidNavigationGraph graph, AndroidInteractionSnapshot snapshot, string package,

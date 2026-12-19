@@ -1,4 +1,5 @@
 using System.Globalization;
+using Area = (int Left, int Top, int Right, int Bottom);
 using System.Security.Cryptography;
 using System.Text;
 
@@ -79,6 +80,9 @@ public interface IAndroidPlacementSenses
 public sealed record AndroidPlacementOutcome(AndroidPlacementObservation Seen, AndroidPlacement Tree, AndroidPlacementDecision Decision,
     AndroidPlace? Place, string Kept, AndroidPlacementModelReply? Reply, bool? Settled, bool? Still, int Asks, IReadOnlyList<string> Again)
 {
+    /// <summary>The wait for the place to load or move into place, or null when it was neither.</summary>
+    public AndroidPlacementWait? Wait { get; init; }
+
     /// <summary>Whether the phone is on <paramref name="place"/>, in any of its states.</summary>
     public bool On(AndroidPlace place) => Decision.Verdict == AndroidPlacementVerdict.Known && ReferenceEquals(Place, place);
 
@@ -121,6 +125,12 @@ public sealed record AndroidPlacementOutcome(AndroidPlacementObservation Seen, A
             {
                 text.Append(still ? ", the picture was still" : ", the picture moved");
             }
+            if (Wait is { } waited)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"; waited {waited.Lasted.TotalSeconds:0.#} s, {waited.Reads} reading(s), for it to ")
+                    .Append(waited.Kind == "loading" ? "finish loading" : "move into place").Append(", until ").Append(waited.Ended)
+                    .Append(waited.Loading is null ? "" : ", its loading state kept");
+            }
             text.Append("; kept ").Append(Kept).Append(' ').Append(Decision.Reason);
             return text.ToString();
         }
@@ -128,10 +138,23 @@ public sealed record AndroidPlacementOutcome(AndroidPlacementObservation Seen, A
 }
 
 /// <summary>
+/// A wait while a place loaded or moved into place: loading or transition, when it was first and last read, in ticks, how
+/// many readings it took, how it ended, and the loading state kept on the place, or null for a transition.
+/// </summary>
+public sealed record AndroidPlacementWait(string Kind, long From, long To, int Reads, string Ended, AndroidPlaceLoading? Loading)
+{
+    public TimeSpan Lasted => TimeSpan.FromTicks(Math.Max(0, To - From));
+}
+
+/// <summary>
 /// The explorer's one answer to where the phone is, for one run: it places what was read with the resolver's tree channel,
 /// asks the model at every decision in the app, decides, and learns, as a replay of a recording does with the same code.
-/// The same question as the last one has the last answer, as nothing it depends on has changed. When the model answers
-/// still loading or unclear, it reads again after the settle wait and asks again, until the model repeats an answer while
+/// The same question as the last one has the last answer, as nothing it depends on has changed. Loading and a transition
+/// are states of the place decided: while either shows, the host keeps the place, reads again after the settle wait and
+/// asks again only when what it reads changed, not for a spinner turning in place. Loading ends when the place has loaded,
+/// or when the tester stops the run, or at <see cref="AndroidPlacementSettings.LoadingWaitCap"/> when set; the first
+/// loading reading is kept on the place as its loading state. A transition ends when the tree and picture are still. When
+/// the model answers unclear, it reads again after the settle wait and asks again, until the model repeats an answer while
 /// the tree channel's verdict and place are the same as at an earlier ask, which is no progress, and the tree channel
 /// decides; <see cref="AndroidPlacementSettings.AskAgainCap"/> caps the asks when set. Whether the tree settled and the
 /// picture stayed still is judged only when a decision could keep something that depends on it. A check (not an arrival)
@@ -163,13 +186,81 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
         var asks = 0;
         var again = new List<string>();
         var heard = new HashSet<(AndroidPlacementVerdict Said, AndroidPlacementVerdict Tree, int? Place)>();
+        AndroidPlacementModelReply? reply = null;
+        // The reading the model was last asked about, the reading before this one in a wait, the area of the picture that
+        // moved from one reading to the next while the place stayed loading, as a spinner or loading animation does in its
+        // own area, and the indicator's area as the model last gave it.
+        AndroidPlacementObservation? asked = null, previous = null;
+        Area? moving = null;
+        IReadOnlyList<int>? indicated = null;
+        Waited? wait = null;
         while (true)
         {
             var placement = resolver.Place(seen.Evidence);
-            var reply = await AskAsync(seen, placement, token).ConfigureAwait(false);
-            asks += reply is null ? 0 : 1;
+            var waitingBefore = wait?.Kind;
+            var step = previous?.Picture is { } last && seen.Picture is { } current ?
+                AndroidPictureArea.Changed(last, current, settings.PictureTolerance) : null;
+            if (asked is null || Changed(asked, previous, seen, moving, Scaled(indicated, seen.Picture), waitingBefore))
+            {
+                reply = await AskAsync(seen, placement, token).ConfigureAwait(false);
+                asks += reply is null ? 0 : 1;
+                asked = seen;
+            }
             var decision = resolver.Decide(placement, reply);
-            if (decision.By == "model" && decision.Verdict is AndroidPlacementVerdict.Loading or AndroidPlacementVerdict.Undecided)
+            indicated = decision.IndicatorBox;
+            if (decision.By != "model" && seen.Evidence.Package == appPackage && seen.Evidence.Facts.Any(fact => fact.Type == "loading"))
+            {
+                decision = decision with
+                {
+                    Waiting = "loading",
+                    Reason = decision.Reason + " The tree shows a progress bar Android reports as visible, so it is still loading (observation from the tree)."
+                };
+            }
+            if (decision.Waiting is { } waiting && decision.Verdict is AndroidPlacementVerdict.Known or AndroidPlacementVerdict.New)
+            {
+                wait ??= new(seen.Time);
+                wait.Kind = waiting;
+                wait.To = seen.Time;
+                wait.Reads++;
+                if (waiting == "loading")
+                {
+                    wait.Loading ??= (seen, decision);
+                    // Still loading after this reading: what moved since the last one is the indicator's own movement.
+                    moving = Union(moving, step);
+                }
+                if (waiting == "transition" && ReferenceEquals(asked, seen) && previous is not null && Same(previous, seen))
+                {
+                    // Asked again once the tree and picture were unchanged over the settle wait: the view is not moving, so it is in place.
+                    decision = decision with
+                    {
+                        Waiting = null,
+                        Reason = decision.Reason + " The tree and picture were unchanged over the settle wait (observation), so the view is taken as in place."
+                    };
+                    wait.Ended = "the view was still";
+                }
+                else if (waiting == "loading" && settings.LoadingWaitCap is { } cap && seen.Time - wait.From >= cap.Ticks)
+                {
+                    decision = decision with
+                    {
+                        Reason = decision.Reason + string.Create(CultureInfo.InvariantCulture,
+                            $" It was still loading after {cap.TotalSeconds:0.#} s, the cap set for the loading wait, so the wait ended.")
+                    };
+                    wait.Ended = "the loading wait's cap";
+                }
+                else
+                {
+                    Report?.Invoke(Waiting(decision, waiting, seen.Time - wait.From));
+                    var next = await senses.AgainAsync(seen, token).ConfigureAwait(false);
+                    if (next is not null)
+                    {
+                        previous = seen;
+                        seen = next;
+                        continue;
+                    }
+                    wait.Ended = "the tree and picture could not be read again";
+                }
+            }
+            else if (decision.By == "model" && decision.Verdict == AndroidPlacementVerdict.Undecided)
             {
                 if (!heard.Add((decision.Verdict, placement.Verdict, placement.Place?.Number)))
                 {
@@ -186,13 +277,116 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
                 else if (await senses.AgainAsync(seen, token).ConfigureAwait(false) is { } next)
                 {
                     again.Add(decision.Reason);
+                    previous = null;
+                    asked = null;
+                    moving = null;
                     seen = next;
                     continue;
                 }
             }
+            if (wait is not null && wait.Ended is null)
+            {
+                wait.To = seen.Time;
+                wait.Ended = wait.Kind == "loading" ? "it loaded" : "the view was in place";
+            }
             decision = resolver.WithTrees(placement, decision, trees);
-            return await FinishAsync(seen, placement, decision, reply, arrive, reason, asks, again, token).ConfigureAwait(false);
+            var outcome = await FinishAsync(seen, placement, decision, reply, arrive, reason, asks, again, token).ConfigureAwait(false);
+            if (wait is null)
+            {
+                return outcome;
+            }
+            var held = wait.Loading is var (loading, shown) && outcome.Place is { Kind: not AndroidPlaceKind.OtherApp } ?
+                new AndroidPlaceLoading(loading.Evidence, loading.Picture, shown.Indicator, shown.IndicatorBox, ProgressBars(loading),
+                    shown.By, loading.Time, wait.To, wait.Ended!) : null;
+            if (held is not null)
+            {
+                outcome.Place!.Loaded(held);
+            }
+            return outcome with { Wait = new(wait.Loading is null ? "transition" : "loading", wait.From, wait.To, wait.Reads, wait.Ended!, held) };
         }
+    }
+
+    /// <summary>Takes the host's words while it waits for a place to load or move into place, for the tester to see.</summary>
+    public Action<string>? Report { get; init; }
+
+    // The smallest area holding both, or either alone.
+    private static Area? Union(Area? first, Area? second) =>
+        first is not { } a ? second : second is not { } b ? a :
+            (Math.Min(a.Left, b.Left), Math.Min(a.Top, b.Top), Math.Max(a.Right, b.Right), Math.Max(a.Bottom, b.Bottom));
+
+    // The indicator's area the model gave, in thousandths, in the picture's own pixels, with a margin of a fiftieth of the
+    // picture on each side, as a model's box is not exact.
+    private static Area? Scaled(IReadOnlyList<int>? box, AndroidLivePreviewFrame? picture)
+    {
+        if (box is not [var left, var top, var right, var bottom] || picture is null)
+        {
+            return null;
+        }
+        var (w, h) = (picture.Width, picture.Height);
+        var (mx, my) = (Math.Max(1, w / 50), Math.Max(1, h / 50));
+        return (Math.Max(0, left * w / 1000 - mx), Math.Max(0, top * h / 1000 - my), Math.Min(w, (right * w + 999) / 1000 + mx),
+            Math.Min(h, (bottom * h + 999) / 1000 + my));
+    }
+
+    // Whether the reading is worth asking about again during a wait: in a transition, only once the view is still, as the
+    // tree and picture are unchanged over the settle wait; while loading, once the tree's content changed since the ask, the
+    // picture changed outside both the area seen moving and the indicator's area the model gave, or what was seen moving
+    // stopped, as when a spinner goes. A spinner turning in place, or a loading message standing still, asks nothing new.
+    private bool Changed(AndroidPlacementObservation asked, AndroidPlacementObservation? previous, AndroidPlacementObservation seen,
+        Area? moving, Area? indicator, string? waiting)
+    {
+        if (waiting is null)
+        {
+            return !ReferenceEquals(asked, seen);
+        }
+        if (waiting == "transition")
+        {
+            return previous is not null && Same(previous, seen);
+        }
+        if (asked.Content != seen.Content)
+        {
+            return true;
+        }
+        if (asked.Picture is not { } then || seen.Picture is not { } now)
+        {
+            return false;
+        }
+        if (!AndroidPictureArea.SameOutside(then, now, Union(moving, indicator), settings.PictureShare, settings.PictureTolerance))
+        {
+            return true;
+        }
+        return moving is not null && previous?.Picture is { } before && AndroidPictureArea.Same(before, now, settings.PictureShare, settings.PictureTolerance);
+    }
+
+    // Whether two readings show the same: the tree's content and, where both have one, the picture.
+    private bool Same(AndroidPlacementObservation first, AndroidPlacementObservation second) =>
+        first.Content == second.Content && (first.Picture is not { } a || second.Picture is not { } b ||
+            AndroidPictureArea.Same(a, b, settings.PictureShare, settings.PictureTolerance));
+
+    private static string Waiting(AndroidPlacementDecision decision, string waiting, long ticks)
+    {
+        var name = decision.Place?.Named ?? (decision.NewKind == AndroidPlaceKind.Screen ? "the new screen" : "the new overlay");
+        var seconds = TimeSpan.FromTicks(Math.Max(0, ticks)).TotalSeconds;
+        return waiting == "loading" ?
+            string.Create(CultureInfo.InvariantCulture, $"Waiting for {name} to finish loading, {seconds:0} s so far.") :
+            $"Waiting for {name} to finish moving into place.";
+    }
+
+    // The progress bars the tree reports visible, by node index.
+    private static int[] ProgressBars(AndroidPlacementObservation seen) =>
+        [.. (seen.Front?.Items?.Nodes ?? []).Where(node => node.VisibleToUser && node.ClassName?.Split('.').LastOrDefault() == "ProgressBar")
+            .Select(node => node.Index)];
+
+    // A wait while a place loads or moves into place: when it began and was last read, how many readings, what it was
+    // waiting on last, the first reading that showed loading with its decision, and how it ended.
+    private sealed class Waited(long from)
+    {
+        public long From { get; } = from;
+        public long To { get; set; } = from;
+        public int Reads { get; set; }
+        public string Kind { get; set; } = "";
+        public (AndroidPlacementObservation Seen, AndroidPlacementDecision Decision)? Loading { get; set; }
+        public string? Ended { get; set; }
     }
 
     private async Task<AndroidPlacementModelReply?> AskAsync(AndroidPlacementObservation seen, AndroidPlacement placement, CancellationToken token)

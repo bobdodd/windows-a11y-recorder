@@ -75,7 +75,7 @@ public static class AndroidScreenUnderstandingReport
         var recorder = Recorded(screen);
         var agrees = understanding.Kind switch
         {
-            "screen" or "loading" => recorder == "a screen",
+            "screen" => recorder == "a screen",
             "overlay" or "full_screen_overlay" => recorder is "an overlay" or "a dialog",
             "other_app_window" => recorder == "another app's window",
             _ => true

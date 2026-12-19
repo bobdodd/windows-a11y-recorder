@@ -6,18 +6,38 @@ namespace Recorder.Collectors.Android;
 
 /// <summary>
 /// The model channel's answer to "where is the phone" (step 3 part 3 of docs/architecture/android-screen-understanding-plan.md):
-/// a known place, a new place, another app, a screen still loading, or unclear; for an overlay, the screen beneath; the
-/// overlays it sees open; the state it reads; how the screen differs from the place's reference; the runner-up; its
-/// confidence; and its evidence. All of it is model inference. Place numbers are the resolver's.
+/// a known place, a new place, another app, or unclear; for an overlay, the screen beneath; the overlays it sees open; the
+/// state it reads; how the screen differs from the place's reference; the runner-up; its confidence; its evidence; and
+/// whether the place is still loading or still moving into place, with the loading indicator in words and its area in the
+/// picture. Loading and a transition are states of the place named, not answers of their own. All of it is model
+/// inference. Place numbers are the resolver's.
 /// </summary>
 public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int? Over, string? NewKind, IReadOnlyList<string> Overlays,
     IReadOnlyList<AndroidPlacementModelAnswer.StateFact> States, string Differs, int? RunnerUp, string Confidence, string Evidence)
 {
+    /// <summary>
+    /// What the place is waiting on: <c>loading</c> for a loading indicator (a message, spinner, progress bar or loading
+    /// animation), <c>transition</c> for the view itself still moving into place, or null for neither.
+    /// </summary>
+    public string? Waiting { get; init; }
+
+    /// <summary>The loading indicator or the moving view in words, as the model gave them, or empty for neither.</summary>
+    public string Indicator { get; init; } = "";
+
+    /// <summary>
+    /// The indicator's area in the app's part of the picture, left, top, right and bottom in thousandths of its width and
+    /// height, or null when the model gave none.
+    /// </summary>
+    public IReadOnlyList<int>? IndicatorBox { get; init; }
+
     /// <summary>A fact about the place's state, as the model read it.</summary>
     public sealed record StateFact(string Fact, string Value);
 
     /// <summary>The answers the model chooses from.</summary>
-    public static readonly IReadOnlyList<string> Answers = ["known", "new", "other_app", "loading", "unclear"];
+    public static readonly IReadOnlyList<string> Answers = ["known", "new", "other_app", "unclear"];
+
+    /// <summary>What the place is waiting on, or none.</summary>
+    public static readonly IReadOnlyList<string> Waits = ["loading", "transition", "none"];
 
     /// <summary>What a new place is, or none when the answer is not new.</summary>
     public static readonly IReadOnlyList<string> NewKinds = ["screen", "overlay", "full_screen_overlay", "none"];
@@ -32,6 +52,7 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
     public const int ValueLimit = 120;
     public const int DiffersLimit = 400;
     public const int EvidenceLimit = 600;
+    public const int IndicatorLimit = 200;
 
     /// <summary>
     /// Reads the model's JSON answer, held to the schema the model is given, for a question about the places numbered in
@@ -51,7 +72,8 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         {
             return (null, "its answer was not JSON");
         }
-        string[] fields = ["answer", "place", "over", "new_kind", "overlays_open", "state", "differs", "runner_up", "confidence", "evidence"];
+        string[] fields = ["answer", "place", "over", "new_kind", "overlays_open", "state", "differs", "runner_up", "confidence", "evidence",
+            "waiting", "indicator", "indicator_box"];
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != fields.Length ||
             fields.Any(field => !root.TryGetProperty(field, out _)))
         {
@@ -115,8 +137,39 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         {
             return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters");
         }
+        if (Choice(root.GetProperty("waiting"), Waits) is not { } waiting)
+        {
+            return (null, "what it is waiting on was not one of " + string.Join(", ", Waits));
+        }
+        if (Words(root.GetProperty("indicator"), IndicatorLimit, empty: true) is not { } indicator || (waiting == "none") != (indicator.Length == 0))
+        {
+            return (null, $"its indicator was not on one line within {IndicatorLimit} characters, given for loading or a transition " +
+                "and empty for none");
+        }
+        if (Box(root.GetProperty("indicator_box")) is not { } box || waiting == "none" && box.Length > 0)
+        {
+            return (null, "its indicator_box was not empty or four numbers from 0 to 1000 with left below right and top below bottom, " +
+                "or was given with nothing waited on");
+        }
         return (new(answer, place == 0 ? null : place, over == 0 ? null : over, newKind == "none" ? null : newKind, overlays, states,
-            differs, runnerUp == 0 ? null : runnerUp, confidence, evidence), null);
+            differs, runnerUp == 0 ? null : runnerUp, confidence, evidence)
+        {
+            Waiting = waiting == "none" ? null : waiting,
+            Indicator = indicator,
+            IndicatorBox = box.Length == 0 ? null : box
+        }, null);
+    }
+
+    // An empty list, or left, top, right and bottom in thousandths, with left below right and top below bottom. Null otherwise.
+    private static int[]? Box(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() is not (0 or 4) ||
+            value.EnumerateArray().Any(entry => entry.ValueKind != JsonValueKind.Number || !entry.TryGetInt32(out var number) || number is < 0 or > 1000))
+        {
+            return null;
+        }
+        var box = value.EnumerateArray().Select(entry => entry.GetInt32()).ToArray();
+        return box.Length == 0 || box[0] < box[2] && box[1] < box[3] ? box : null;
     }
 
     private static string? Choice(JsonElement value, IReadOnlyList<string> choices) =>
@@ -142,9 +195,8 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         "known" => $"Place {Place}" + (Over is { } beneath ? $", over Place {beneath}" : ""),
         "new" => $"a new {NewKind?.Replace('_', ' ')}" + (Over is { } under ? $" over Place {under}" : ""),
         "other_app" => "another app",
-        "loading" => "still loading",
         _ => "unclear"
-    } + $" ({Confidence} confidence)";
+    } + (Waiting switch { "loading" => ", still loading", "transition" => ", still moving into place", _ => "" }) + $" ({Confidence} confidence)";
 }
 
 /// <summary>
@@ -292,6 +344,85 @@ public static class AndroidPictureArea
             }
         }
         return differ <= share * (a.Length / 3);
+    }
+
+    /// <summary>
+    /// The smallest area holding every pixel that differs by more than <paramref name="tolerance"/> in any colour between two
+    /// pictures of the same size, as left, top, right (exclusive) and bottom (exclusive) in the pictures' own pixels; null
+    /// when none differs or the sizes differ.
+    /// </summary>
+    public static (int Left, int Top, int Right, int Bottom)? Changed(AndroidLivePreviewFrame first, AndroidLivePreviewFrame second, int tolerance)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        if (first.Width != second.Width || first.Height != second.Height)
+        {
+            return null;
+        }
+        var a = first.Rgb.Span;
+        var b = second.Rgb.Span;
+        int left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
+        for (var y = 0; y < first.Height; y++)
+        {
+            var row = y * first.Width * 3;
+            for (var x = 0; x < first.Width; x++)
+            {
+                var i = row + x * 3;
+                if (i + 2 >= a.Length)
+                {
+                    break;
+                }
+                if (Math.Abs(a[i] - b[i]) > tolerance || Math.Abs(a[i + 1] - b[i + 1]) > tolerance || Math.Abs(a[i + 2] - b[i + 2]) > tolerance)
+                {
+                    left = Math.Min(left, x);
+                    top = Math.Min(top, y);
+                    right = Math.Max(right, x + 1);
+                    bottom = Math.Max(bottom, y + 1);
+                }
+            }
+        }
+        return right < 0 ? null : (left, top, right, bottom);
+    }
+
+    /// <summary>
+    /// Whether two pictures of the same size show the same outside <paramref name="area"/>, in the pictures' own pixels: at
+    /// most <paramref name="share"/> of the pixels outside it differ by more than <paramref name="tolerance"/> in any colour.
+    /// A spinner or loading animation turning in its own area leaves the rest of the picture the same.
+    /// </summary>
+    public static bool SameOutside(AndroidLivePreviewFrame first, AndroidLivePreviewFrame second, (int Left, int Top, int Right, int Bottom)? area,
+        double share, int tolerance)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        if (first.Width != second.Width || first.Height != second.Height)
+        {
+            return false;
+        }
+        var a = first.Rgb.Span;
+        var b = second.Rgb.Span;
+        long differ = 0, outside = 0;
+        for (var y = 0; y < first.Height; y++)
+        {
+            var row = y * first.Width * 3;
+            for (var x = 0; x < first.Width; x++)
+            {
+                var i = row + x * 3;
+                if (i + 2 >= a.Length)
+                {
+                    break;
+                }
+                if (area is var (left, top, right, bottom) && x >= left && x < right && y >= top && y < bottom)
+                {
+                    continue;
+                }
+                outside++;
+                if (Math.Abs(a[i] - b[i]) > tolerance || Math.Abs(a[i + 1] - b[i + 1]) > tolerance || Math.Abs(a[i + 2] - b[i + 2]) > tolerance)
+                {
+                    differ++;
+                }
+            }
+        }
+        return differ <= share * outside;
     }
 
     /// <summary>

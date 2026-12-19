@@ -229,7 +229,8 @@ internal static class AndroidInteractionScan
 
     private static readonly AndroidPlacementVision.Limits PlacementLimits = new(AndroidPlacementModelAnswer.OverlayLimit,
         AndroidPlacementModelAnswer.OverlayWordsLimit, AndroidPlacementModelAnswer.StateLimit, AndroidPlacementModelAnswer.FactLimit,
-        AndroidPlacementModelAnswer.ValueLimit, AndroidPlacementModelAnswer.DiffersLimit, AndroidPlacementModelAnswer.EvidenceLimit);
+        AndroidPlacementModelAnswer.ValueLimit, AndroidPlacementModelAnswer.DiffersLimit, AndroidPlacementModelAnswer.EvidenceLimit,
+        AndroidPlacementModelAnswer.IndicatorLimit);
 
     /// <summary>
     /// Asks the complex vision model where the phone is (step 3 part 4c): the app's part of the screen now, its tree, the
@@ -268,9 +269,10 @@ internal static class AndroidInteractionScan
                     question.Windows, question.Titles,
                     [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
                         candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Encode(candidate.Picture), candidate.PictureFacts))],
-                    AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences, PlacementLimits);
+                    AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences,
+                    AndroidPlacementModelAnswer.Waits, PlacementLimits);
                 var body = AndroidPlacementVision.Build(profile, request, AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds,
-                    AndroidPlacementModelAnswer.Confidences);
+                    AndroidPlacementModelAnswer.Confidences, AndroidPlacementModelAnswer.Waits);
                 var sent = ChatRequest.Sha256(body);
                 var asked = AndroidPlacementVision.QuestionSha256(request);
                 var answer = await endpoint.CompleteAsync(profile, body,

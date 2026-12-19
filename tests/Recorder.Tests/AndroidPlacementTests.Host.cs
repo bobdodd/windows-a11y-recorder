@@ -46,27 +46,10 @@ public sealed partial class AndroidPlacementTests
     }
 
     [Fact]
-    public async Task LoadingIsAskedAgainAfterTheSettleWaitUntilTheModelDecides()
-    {
-        var phone = new ScriptedPhone(Answer("loading", 0, state: "[]"), Answer("new", 0, 0, "screen", state: "[]"));
-        var loaded = Screen("alpha", "Alpha points", items: ["First stop", "Second stop", "Third stop"]);
-        phone.Reads.Enqueue(Seen(loaded, 20));
-        var host = new AndroidPlacementHost(PackageName, new(), phone);
-
-        var outcome = await host.PlaceAsync(Seen(Screen("alpha", "Alpha points", items: []), 10), arrive: true, "arrive", CancellationToken.None);
-        Assert.Equal(2, outcome.Asks);
-        Assert.Single(outcome.Again);
-        Assert.Equal(AndroidPlacementVerdict.New, outcome.Decision.Verdict);
-        Assert.Equal("model", outcome.Decision.By);
-        // The place holds the tree read again, which the model decided on.
-        Assert.Same(outcome.Seen.Evidence.Words, outcome.Place!.References[0].Evidence.Words);
-    }
-
-    [Fact]
     public async Task AskingAgainStopsWhenTheModelRepeatsItselfOverTheSameTreeVerdictEvenAsThePictureMoves()
     {
-        // A spinner: the picture changes at every read, the tree does not, and the model keeps answering still loading.
-        var phone = new ScriptedPhone(Answer("loading", 0, state: "[]"));
+        // The picture changes at every read, the tree does not, and the model keeps answering unclear.
+        var phone = new ScriptedPhone(Answer("unclear", 0, state: "[]"));
         var screen = Screen("alpha", "Alpha points");
         for (byte shade = 20; shade < 30; shade++)
         {
@@ -79,22 +62,232 @@ public sealed partial class AndroidPlacementTests
         Assert.Equal("tree", outcome.Decision.By);
         Assert.Equal("no progress", outcome.Decision.Agreement);
         Assert.Equal(AndroidPlacementVerdict.New, outcome.Decision.Verdict);
-        Assert.Contains("still loading", outcome.Decision.Reason, StringComparison.Ordinal);
+        Assert.Contains("unclear", outcome.Decision.Reason, StringComparison.Ordinal);
+        Assert.Null(outcome.Wait);
         Assert.Single(host.Places);
     }
 
     [Fact]
     public async Task ACapOnAskingAgainLeavesTheDecisionOpen()
     {
-        var phone = new ScriptedPhone(Answer("loading", 0, state: "[]"));
+        var phone = new ScriptedPhone(Answer("unclear", 0, state: "[]"));
         phone.Reads.Enqueue(Seen(Screen("alpha", "Alpha points", items: ["Another stop"]), 20));
         var host = new AndroidPlacementHost(PackageName, new() { AskAgainCap = 1 }, phone);
 
         var outcome = await host.PlaceAsync(Seen(Screen("alpha", "Alpha points"), 10), arrive: true, "arrive", CancellationToken.None);
         Assert.Equal(1, outcome.Asks);
-        Assert.Equal(AndroidPlacementVerdict.Loading, outcome.Decision.Verdict);
+        Assert.Equal(AndroidPlacementVerdict.Undecided, outcome.Decision.Verdict);
         Assert.Contains("the cap set for asking again", outcome.Decision.Reason, StringComparison.Ordinal);
         Assert.Single(phone.Reads);
+    }
+
+    [Fact]
+    public async Task ASpinnerOnlyThePictureShowsIsWaitedOutWithoutAskingAgainUntilThePlaceLoads()
+    {
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]", waiting: "loading", indicator: "A spinner in the middle",
+            box: "[400,400,600,600]"), Answer("new", 0, 0, "screen", state: "[]"));
+        var loading = Screen("alpha", "Alpha points", items: []);
+        var loaded = Screen("alpha", "Alpha points", items: ["First stop", "Second stop", "Third stop"]);
+        // The spinner turns in its own area: the tree is the same and the rest of the picture is the same.
+        foreach (var phase in new byte[] { 1, 2, 3 })
+        {
+            phone.Reads.Enqueue(Seen(loading, Spinner(phase), time: phase * Tick));
+        }
+        phone.Reads.Enqueue(Seen(loaded, Frame(10, 10, 10), time: 4 * Tick));
+        var said = new List<string>();
+        var host = new AndroidPlacementHost(PackageName, new(), phone) { Report = said.Add };
+
+        var outcome = await host.PlaceAsync(Seen(loading, Spinner(0)), arrive: true, "arrive", CancellationToken.None);
+        Assert.Equal(2, outcome.Asks);
+        Assert.Equal(AndroidPlacementVerdict.New, outcome.Decision.Verdict);
+        Assert.Null(outcome.Decision.Waiting);
+        Assert.Equal(("loading", 4, "it loaded"), (outcome.Wait!.Kind, outcome.Wait.Reads, outcome.Wait.Ended));
+        Assert.Equal(TimeSpan.FromTicks(4 * Tick), outcome.Wait.Lasted);
+        Assert.Equal(4, said.Count);
+        Assert.All(said, words => Assert.StartsWith("Waiting for the new screen to finish loading, ", words, StringComparison.Ordinal));
+        // The place is named and held from the loaded reading; its loading state is kept apart from its references.
+        var place = outcome.Place!;
+        Assert.Same(outcome.Seen.Evidence.Words, place.References.Single().Evidence.Words);
+        Assert.Equal(1, phone.Understands);
+        var kept = Assert.Single(place.Loadings);
+        Assert.Equal(("A spinner in the middle", "model", "it loaded"), (kept.Indicator, kept.By, kept.Ended));
+        Assert.Equal([400, 400, 600, 600], kept.IndicatorBox);
+        Assert.Equal((0L, 4 * Tick), (kept.From, kept.To));
+        Assert.Contains("for it to finish loading, until it loaded, its loading state kept", outcome.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASpinnerTheModelGivesNoAreaForIsAskedAboutOnceMoreAndThenLearntFromItsMovement()
+    {
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]", waiting: "loading", indicator: "A spinner"),
+            Answer("new", 0, 0, "screen", state: "[]", waiting: "loading", indicator: "A spinner"), Answer("new", 0, 0, "screen", state: "[]"));
+        var loading = Screen("alpha", "Alpha points", items: []);
+        foreach (var phase in new byte[] { 1, 2, 3, 4 })
+        {
+            phone.Reads.Enqueue(Seen(loading, Spinner(phase), time: phase * Tick));
+        }
+        phone.Reads.Enqueue(Seen(Screen("alpha", "Alpha points"), Frame(10, 10, 10), time: 5 * Tick));
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+
+        var outcome = await host.PlaceAsync(Seen(loading, Spinner(0)), arrive: true, "arrive", CancellationToken.None);
+        // The first change could have been anything, so it was asked about; after that the spinner's own area is known.
+        Assert.Equal(3, outcome.Asks);
+        Assert.Equal(("loading", 5, "it loaded"), (outcome.Wait!.Kind, outcome.Wait.Reads, outcome.Wait.Ended));
+    }
+
+    [Fact]
+    public async Task ALoadingMessageStandingStillIsNotAskedAboutAgainUntilThePlaceLoads()
+    {
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]", waiting: "loading", indicator: "Loading message",
+            box: "[300,450,700,550]"), Answer("new", 0, 0, "screen", state: "[]"));
+        var loading = Screen("alpha", "Alpha points", items: []);
+        foreach (var read in Enumerable.Range(1, 4))
+        {
+            phone.Reads.Enqueue(Seen(loading, 10, time: read * Tick));
+        }
+        phone.Reads.Enqueue(Seen(Screen("alpha", "Alpha points"), 10, time: 5 * Tick));
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+
+        var outcome = await host.PlaceAsync(Seen(loading, 10), arrive: true, "arrive", CancellationToken.None);
+        Assert.Equal(2, outcome.Asks);
+        Assert.Equal("it loaded", outcome.Wait!.Ended);
+    }
+
+    [Fact]
+    public async Task ALoadingAnimationTheTreeDoesNotShowEndsWhenThePictureChangesOutsideIt()
+    {
+        // The tree is the same before and after loading, as when the content is drawn without nodes.
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]", waiting: "loading", indicator: "An animated logo",
+            box: "[400,400,600,600]"), Answer("new", 0, 0, "screen", state: "[]"));
+        var screen = Screen("alpha", "Alpha points");
+        phone.Reads.Enqueue(Seen(screen, Spinner(1), time: Tick));
+        phone.Reads.Enqueue(Seen(screen, Spinner(2), time: 2 * Tick));
+        phone.Reads.Enqueue(Seen(screen, Frame(90, 10, 10), time: 3 * Tick));
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+
+        var outcome = await host.PlaceAsync(Seen(screen, Spinner(0)), arrive: true, "arrive", CancellationToken.None);
+        Assert.Equal(2, outcome.Asks);
+        Assert.Equal("it loaded", outcome.Wait!.Ended);
+        Assert.Equal("An animated logo", Assert.Single(outcome.Place!.Loadings).Indicator);
+    }
+
+    [Fact]
+    public async Task ASpinnerTheTreeShowsIsWaitedOutWithNoModelAndItsProgressBarKept()
+    {
+        var phone = new ScriptedPhone { NoModel = true };
+        var loading = Spinning(Screen("alpha", "Alpha points", items: []));
+        phone.Reads.Enqueue(Seen(loading, 10, time: Tick));
+        phone.Reads.Enqueue(Seen(loading, 10, time: 2 * Tick));
+        phone.Reads.Enqueue(Seen(Screen("alpha", "Alpha points"), 10, time: 3 * Tick));
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+
+        var outcome = await host.PlaceAsync(Seen(loading, 10), arrive: true, "arrive", CancellationToken.None);
+        Assert.Equal("tree", outcome.Decision.By);
+        Assert.Equal(("loading", 3), (outcome.Wait!.Kind, outcome.Wait.Reads));
+        var kept = Assert.Single(outcome.Place!.Loadings);
+        Assert.Equal("tree", kept.By);
+        Assert.Equal([99], kept.ProgressBars);
+        Assert.Contains(kept.Evidence.Facts, fact => fact.Type == "loading");
+        Assert.DoesNotContain(outcome.Place.References.Single().Evidence.Facts, fact => fact.Type == "loading");
+    }
+
+    [Fact]
+    public async Task ADrawerMovingIntoPlaceIsWaitedOutAndKeptAsNoState()
+    {
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "overlay", state: "[]", waiting: "transition", indicator: "A drawer sliding in"),
+            Answer("new", 0, 0, "overlay", state: "[]"));
+        var screen = Screen("alpha", "Alpha points", behindPanel: true);
+        phone.Reads.Enqueue(Seen(screen, 90, time: Tick));
+        phone.Reads.Enqueue(Seen(screen, 90, time: 2 * Tick));
+        var said = new List<string>();
+        var host = new AndroidPlacementHost(PackageName, new(), phone) { Report = said.Add };
+
+        var outcome = await host.PlaceAsync(Seen(screen, 10), arrive: true, "arrive", CancellationToken.None);
+        // Asked again only once the view was still.
+        Assert.Equal(2, outcome.Asks);
+        Assert.Equal(AndroidPlaceKind.Overlay, outcome.Place!.Kind);
+        Assert.Equal(("transition", "the view was in place"), (outcome.Wait!.Kind, outcome.Wait.Ended));
+        Assert.Null(outcome.Wait.Loading);
+        Assert.Empty(outcome.Place.Loadings);
+        Assert.All(said, words => Assert.Equal("Waiting for the new overlay to finish moving into place.", words));
+    }
+
+    [Fact]
+    public async Task AViewTheModelStillSeesMovingIsTakenAsInPlaceOnceTheTreeAndPictureAreStill()
+    {
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "overlay", state: "[]", waiting: "transition", indicator: "A sheet rising"));
+        var screen = Screen("alpha", "Alpha points", behindPanel: true);
+        phone.Reads.Enqueue(Seen(screen, 90, time: Tick));
+        phone.Reads.Enqueue(Seen(screen, 90, time: 2 * Tick));
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+
+        var outcome = await host.PlaceAsync(Seen(screen, 10), arrive: true, "arrive", CancellationToken.None);
+        Assert.Equal(2, outcome.Asks);
+        Assert.Null(outcome.Decision.Waiting);
+        Assert.Contains("taken as in place", outcome.Decision.Reason, StringComparison.Ordinal);
+        Assert.Equal("the view was still", outcome.Wait!.Ended);
+        Assert.Single(host.Places);
+    }
+
+    [Fact]
+    public async Task APageSlidingInWithASpinnerIsWaitedOutAsLoadingAndItsLoadingStateKept()
+    {
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]", waiting: "transition", indicator: "A page sliding in"),
+            Answer("new", 0, 0, "screen", state: "[]", waiting: "loading", indicator: "A spinner on the page"),
+            Answer("new", 0, 0, "screen", state: "[]"));
+        var loading = Screen("alpha", "Alpha points", items: []);
+        phone.Reads.Enqueue(Seen(loading, 90, time: Tick));
+        phone.Reads.Enqueue(Seen(loading, 90, time: 2 * Tick));
+        phone.Reads.Enqueue(Seen(Screen("alpha", "Alpha points"), 90, time: 3 * Tick));
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+
+        var outcome = await host.PlaceAsync(Seen(loading, 10), arrive: true, "arrive", CancellationToken.None);
+        Assert.Equal(3, outcome.Asks);
+        Assert.Equal(("loading", "it loaded"), (outcome.Wait!.Kind, outcome.Wait.Ended));
+        var kept = Assert.Single(outcome.Place!.Loadings);
+        Assert.Equal("A spinner on the page", kept.Indicator);
+        // Its time is from the first reading that showed loading, not from the start of the transition.
+        Assert.Equal((2 * Tick, 3 * Tick), (kept.From, kept.To));
+    }
+
+    [Fact]
+    public async Task StoppingTheRunEndsALoadingWaitThatHasNoCap()
+    {
+        using var stop = new CancellationTokenSource();
+        var screen = Screen("alpha", "Alpha points", items: []);
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]", waiting: "loading", indicator: "Loading words"))
+        {
+            Repeat = Seen(screen, 10),
+            OnAgain = reads => { if (reads == 6) { stop.Cancel(); } }
+        };
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+        Assert.Null(host.Resolver.Settings.LoadingWaitCap);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            host.PlaceAsync(Seen(screen, 10), arrive: true, "arrive", stop.Token));
+        // A still loading message asks the model nothing new while it waits.
+        Assert.Equal(1, phone.Asks);
+        Assert.Equal(6, phone.Again);
+    }
+
+    [Fact]
+    public async Task ACapOnTheLoadingWaitEndsItWithThePlaceKeptAndSaysSo()
+    {
+        var screen = Screen("alpha", "Alpha points", items: []);
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]", waiting: "loading", indicator: "Loading words"));
+        for (var read = 1; read <= 10; read++)
+        {
+            phone.Reads.Enqueue(Seen(screen, 10, time: read * Tick));
+        }
+        var host = new AndroidPlacementHost(PackageName, new() { LoadingWaitCap = TimeSpan.FromTicks(3 * Tick) }, phone);
+
+        var outcome = await host.PlaceAsync(Seen(screen, 10), arrive: true, "arrive", CancellationToken.None);
+        Assert.Equal(AndroidPlacementVerdict.New, outcome.Decision.Verdict);
+        Assert.Equal("loading", outcome.Decision.Waiting);
+        Assert.Contains("the cap set for the loading wait", outcome.Decision.Reason, StringComparison.Ordinal);
+        Assert.Equal(("the loading wait's cap", 4), (outcome.Wait!.Ended, outcome.Wait.Reads));
+        Assert.Equal("the loading wait's cap", Assert.Single(outcome.Place!.Loadings).Ended);
+        Assert.Equal(7, phone.Reads.Count);
     }
 
     [Fact]
@@ -236,15 +429,43 @@ public sealed partial class AndroidPlacementTests
         Assert.Equal("tree", stays.Decision.By);
     }
 
-    private static AndroidPlacementObservation Seen(AndroidLiveWindowSnapshot window, byte shade, long time = 0) => new()
+    private static AndroidPlacementObservation Seen(AndroidLiveWindowSnapshot window, byte shade, long time = 0) =>
+        Seen(window, Frame(shade), time);
+
+    private static AndroidPlacementObservation Seen(AndroidLiveWindowSnapshot window, AndroidLivePreviewFrame picture, long time = 0) => new()
     {
         Evidence = AndroidPlaceEvidence.Of(1, window, PackageName, [window], settled: false),
         Content = AndroidSettle.ContentOf(window.Items!.Nodes),
         Front = window,
         Windows = [window],
-        Whole = Frame(shade),
-        Picture = Frame(shade),
+        Whole = picture,
+        Picture = picture,
         Time = time
+    };
+
+    // One settle wait in ticks.
+    private const long Tick = 15_000_000;
+
+    // A picture of one shade with a spinner turning in its own area, in a phase of its turn.
+    private static AndroidLivePreviewFrame Spinner(byte phase)
+    {
+        var frame = Frame(10, 10, 10);
+        var rgb = frame.Rgb.ToArray();
+        for (var y = 4; y < 6; y++)
+        {
+            for (var x = 4; x < 6; x++)
+            {
+                var i = (y * 10 + x) * 3;
+                rgb[i] = rgb[i + 1] = rgb[i + 2] = (byte)(60 + ((x + y + phase) % 4) * 40);
+            }
+        }
+        return frame with { Rgb = rgb };
+    }
+
+    // The window with a progress bar Android reports as visible, as a spinner in the tree.
+    private static AndroidLiveWindowSnapshot Spinning(AndroidLiveWindowSnapshot window) => window with
+    {
+        Items = window.Items! with { Nodes = [.. window.Items.Nodes, Node(99, 0, "android.widget.ProgressBar", new(490, 1600, 590, 1700))] }
     };
 
     private static AndroidLivePreviewFrame Frame(byte shade, int width = 4, int height = 4) =>
@@ -281,8 +502,22 @@ public sealed partial class AndroidPlacementTests
             return Task.FromResult((true, seen.Picture is null ? (bool?)null : true));
         }
 
-        public Task<AndroidPlacementObservation?> AgainAsync(AndroidPlacementObservation seen, CancellationToken token) =>
-            Task.FromResult(Reads.Count > 0 ? Reads.Dequeue() : null);
+        /// <summary>The reading taken again once the queue is empty, or null for none.</summary>
+        public AndroidPlacementObservation? Repeat { get; init; }
+
+        /// <summary>Called with the number of readings taken again so far, as each is taken.</summary>
+        public Action<int>? OnAgain { get; init; }
+
+        public int Again { get; private set; }
+
+        public Task<AndroidPlacementObservation?> AgainAsync(AndroidPlacementObservation seen, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Again++;
+            OnAgain?.Invoke(Again);
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult(Reads.Count > 0 ? Reads.Dequeue() : Repeat);
+        }
 
         public Task UnderstandAsync(AndroidPlace place, AndroidPlacementObservation seen, IReadOnlyList<AndroidPlace> places, CancellationToken token)
         {

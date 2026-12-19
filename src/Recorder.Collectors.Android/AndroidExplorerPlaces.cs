@@ -25,21 +25,34 @@ internal sealed class AndroidExplorerPlaces
     private readonly Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name;
     // Takes each placement for the explorer's own records: the outcome, arrival or check, the reason, the node bound and the line.
     private readonly Action<AndroidPlacementOutcome, bool, string, string?, string>? placed;
+    // Reads the phone again once the host waited for a place to load or move into place, so what follows uses the place as
+    // it is now, not as it was while it loaded.
+    private readonly Func<AndroidInteractionSnapshot?>? capture;
+    private (AndroidInteractionSnapshot Given, AndroidInteractionSnapshot Now)? latest;
 
     internal AndroidExplorerPlaces(AndroidNavigationGraph graph, string package, AndroidPlacementSettings settings, IAndroidPlacementSenses senses,
         Func<AndroidInteractionSnapshot, AndroidPlacementObservation> observe, Func<string, bool> marker, string tag,
         Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name,
-        Action<AndroidPlacementOutcome, bool, string, string?, string>? placed = null)
+        Action<AndroidPlacementOutcome, bool, string, string?, string>? placed = null, Func<AndroidInteractionSnapshot?>? capture = null,
+        Action<string>? report = null)
     {
         this.placed = placed;
+        this.capture = capture;
         this.graph = graph;
         this.package = package;
         this.marker = marker;
         this.tag = tag;
         this.observe = observe;
         this.name = name;
-        Host = new(package, settings, senses);
+        Host = new(package, settings, senses) { Report = report };
     }
+
+    /// <summary>
+    /// The phone as read once the last placement ended, for the snapshot that placement was given: read again after the host
+    /// waited for the place to load or move into place, else the snapshot itself.
+    /// </summary>
+    public AndroidInteractionSnapshot Now(AndroidInteractionSnapshot given) =>
+        latest is { } held && ReferenceEquals(held.Given, given) ? held.Now : given;
 
     public AndroidPlacementHost Host { get; }
 
@@ -67,6 +80,7 @@ internal sealed class AndroidExplorerPlaces
     public async Task<AndroidScreenNode?> FindAsync(AndroidInteractionSnapshot snapshot, string reason, CancellationToken token)
     {
         var outcome = await PlaceAsync(snapshot, arrive: false, reason, token).ConfigureAwait(false);
+        snapshot = Now(snapshot);
         var signature = AndroidInteractionExploration.Sign(snapshot, package);
         if (snapshot.PackageName != package || outcome.Place?.Kind == AndroidPlaceKind.OtherApp)
         {
@@ -78,7 +92,7 @@ internal sealed class AndroidExplorerPlaces
         var chosen = outcome.Decision.Verdict switch
         {
             AndroidPlacementVerdict.Known => outcome.Place,
-            AndroidPlacementVerdict.Undecided or AndroidPlacementVerdict.Loading => Host.Resolver.TreeOnlyChoice(outcome.Tree),
+            AndroidPlacementVerdict.Undecided => Host.Resolver.TreeOnlyChoice(outcome.Tree),
             _ => null
         };
         return chosen is { } place && NodeOf(place, outcome) is { } node ? AndroidNavigationGraph.Seen(node, signature) : null;
@@ -99,6 +113,11 @@ internal sealed class AndroidExplorerPlaces
             PlaceOf(AndroidNavigationGraph.Shown(from)) : null;
         var trees = shownOn is null ? (AndroidPlacementTrees?)null : new(shownOn, tab, string.Join("; ", arrival!.Signals));
         var outcome = await PlaceAsync(snapshot, arrive: true, reason, token, trees).ConfigureAwait(false);
+        if (!ReferenceEquals(Now(snapshot), snapshot))
+        {
+            snapshot = Now(snapshot);
+            label = snapshot.PackageName == package ? AndroidScreenSignature.LabelOf(snapshot.App) : snapshot.PackageName;
+        }
         var signature = AndroidInteractionExploration.Sign(snapshot, package);
         if (snapshot.PackageName != package || outcome.Place is not { } place || place.Kind == AndroidPlaceKind.OtherApp)
         {
@@ -214,6 +233,7 @@ internal sealed class AndroidExplorerPlaces
         await NameAsync(token).ConfigureAwait(false);
         var outcome = await Host.PlaceAsync(observe(snapshot), arrive, reason, token, trees).ConfigureAwait(false);
         Last = outcome;
+        latest = outcome.Wait is not null && capture?.Invoke() is { } now ? (snapshot, now) : null;
         var boundName = outcome.Place is { } place && NodeOf(place, outcome) is { } bound ? bound.Name : null;
         var node = boundName is null ? "" : $"; node {boundName}";
         marker($"{outcome.Line}{node}; {(arrive ? "arrival" : "check")}: {reason}.");
