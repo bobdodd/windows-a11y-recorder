@@ -71,6 +71,29 @@ internal static class AndroidInWindow
         return was.ShapeWithout(moving) != now.ShapeWithout(moving);
     }
 
+    /// <summary>
+    /// Whether the words shown in the same window changed between two reads: the text and descriptions of the visible
+    /// nodes, counted as a multiset, with nodes whose middle lies inside the moving areas or inside the tapped box left out,
+    /// so content that changes by itself and the tapped control's own label do not count. A list whose rows keep their
+    /// classes and view ids but show other words, as a list of one level replaced by the next, has changed. False for a
+    /// partial tree, a different window or another app; the caller handles those.
+    /// </summary>
+    internal static bool WordsChanged(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,
+        IReadOnlyList<AndroidNodeBounds> moving, AndroidNodeBounds tapped)
+    {
+        if (after.PackageName != before.PackageName || after.App.Window.Id != before.App.Window.Id ||
+            Partial(before) || Partial(after))
+        {
+            return false;
+        }
+        List<string> Words(AndroidInteractionSnapshot snapshot) => (snapshot.App.Items?.Nodes ?? [])
+            .Where(node => node.VisibleToUser && (node.Text is { Length: > 0 } || node.ContentDescription is { Length: > 0 }) &&
+                !Inside(node.Bounds, tapped) && !moving.Any(area => Inside(node.Bounds, area)))
+            .Select(node => (node.Text ?? "") + "\u0001" + (node.ContentDescription ?? ""))
+            .Order(StringComparer.Ordinal).ToList();
+        return !Words(before).SequenceEqual(Words(after), StringComparer.Ordinal);
+    }
+
     /// <summary>Whether the node declares that it expands or collapses content in place, by its state or its actions.</summary>
     internal static bool Discloses(AndroidTreeNode node) =>
         node.ExpandedState is > 0 || node.Actions.Any(action => action.Id is 262144 or 524288);

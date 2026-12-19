@@ -405,6 +405,9 @@ public sealed partial class AndroidInteractionExplorationTests
         private readonly Dictionary<string, (string? Below, AndroidTreeNode[] Nodes)> _states = [];
         private readonly Dictionary<(string State, string Button), string> _opens = [];
         private readonly Dictionary<string, AndroidNodeBounds> _outside = [];
+        private readonly Dictionary<(string State, string Button), (string To, Action Tapped, int Settles)> _late = [];
+        private string? _pending;
+        private int _waits;
         private long _index = 1;
         public string Current { get; private set; } = "";
         public Action<string>? Shown { get; set; }
@@ -421,6 +424,24 @@ public sealed partial class AndroidInteractionExplorationTests
         public void Opens(string state, string button, string to) => _opens[(state, button)] = to;
 
         public void OutsideCloses(string state, AndroidNodeBounds panel) => _outside[state] = panel;
+
+        /// <summary>
+        /// The first tap on the button shows the state only once the phone has had time to settle, as an app that answers
+        /// a tap after the first read does; <paramref name="tapped"/> runs as the tap lands, as for an event the app sends then.
+        /// </summary>
+        /// <param name="settles">How many waits for motion to settle pass before the state shows.</param>
+        public void OpensLate(string state, string button, string to, Action tapped, int settles = 1) =>
+            _late[(state, button)] = (to, tapped, settles);
+
+        /// <summary>Shows the state a late tap opened, if one is waiting and its waits have passed.</summary>
+        public void ShowLate()
+        {
+            if (_pending is { } to && --_waits <= 0)
+            {
+                _pending = null;
+                Show(to);
+            }
+        }
 
         public void Show(string name)
         {
@@ -441,7 +462,14 @@ public sealed partial class AndroidInteractionExplorationTests
             static bool Inside(AndroidNodeBounds box, AndroidInteractionPoint at) =>
                 at.X >= box.Left && at.X < box.Right && at.Y >= box.Top && at.Y < box.Bottom;
             var hit = _states[Current].Nodes.LastOrDefault(node => node.Clickable && Inside(node.Bounds, point));
-            if (hit is not null && _opens.TryGetValue((Current, hit.ViewId!.Split('/')[^1]), out var to))
+            if (hit is not null && _late.Remove((Current, hit.ViewId!.Split('/')[^1]), out var late))
+            {
+                // Late once: later taps on the button show the state at once, as an app whose next screen is loaded.
+                _opens[(Current, hit.ViewId!.Split('/')[^1])] = late.To;
+                (_pending, _waits) = (late.To, late.Settles);
+                late.Tapped();
+            }
+            else if (hit is not null && _opens.TryGetValue((Current, hit.ViewId!.Split('/')[^1]), out var to))
             {
                 Show(to);
             }
@@ -493,7 +521,11 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
                     Started + 200_000_000));
             }, () => modes, _ => Task.CompletedTask, (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched",
-                Started + 50_000_000)), _ => Task.CompletedTask);
+                Started + 50_000_000)), _ =>
+                {
+                    ShowLate();
+                    return Task.CompletedTask;
+                });
             service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(150), token => Task.Delay(20, token));
             return service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(ArrivalApp.Discover(snapshot)),
                 (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),

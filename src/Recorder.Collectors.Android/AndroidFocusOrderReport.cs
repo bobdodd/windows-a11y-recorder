@@ -269,12 +269,13 @@ public static class AndroidFocusOrderReport
         text.Append($"{Count(obscured, "Tab stop", "Tab stops")} entirely hidden, each a failure of {AndroidFocusCriteria.FocusNotObscured}; ");
         text.Append($"{Count(swipeHidden, "swipe stop", "swipe stops")} entirely hidden, listed without a success criterion; and ");
         text.Append($"{Count(partly, "stop", "stops")} partly hidden, listed for review (inferred by the model)");
-        text.Append(unjudged > 0 ? $"; {Count(unjudged, "stop has", "stops have")} no judgement from the model and is listed for review. " : ". ");
+        text.Append(unjudged > 0 ? $"; {Count(unjudged, "stop has", "stops have")} no judgement from the model and " +
+            $"{(unjudged == 1 ? "is" : "are")} listed for review. " : ". ");
         }
         if (swipes.Length > 0)
         {
             text.Append($"Content the swipes never reached: {Count(checkedPasses, "swipe pass", "swipe passes")} of {swipes.Length.ToString(CultureInfo.InvariantCulture)} " +
-                $"ran to its end and was checked, finding {Count(skipped, "failure", "failures")} of {AndroidFocusCriteria.MeaningfulSequence} and " +
+                (checkedPasses == 1 ? "ran to its end and was checked" : "ran to their end and were checked") + $", finding {Count(skipped, "failure", "failures")} of {AndroidFocusCriteria.MeaningfulSequence} and " +
                 $"{Count(hiddenFromServices, "failure", "failures")} of {AndroidFocusCriteria.InfoAndRelationships} (measurement from the trees and " +
                 "observation from the swipes)" + (behind > 0 ? $", and {Count(behind, "text", "texts")} the model judged to lie behind an open " +
                 "modal overlay, not failures" : "") + (review > 0 ? $", and {Count(review, "text", "texts")} with no judgement from the model on " +

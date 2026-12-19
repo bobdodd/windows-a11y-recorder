@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Recorder.Contracts;
 using NodeKey = Recorder.Collectors.Android.AndroidTalkBackExploration.NodeKey;
 
@@ -247,6 +248,12 @@ public sealed partial class AndroidInteractionExploration
     private readonly List<(long Time, string Target, int X, int Y)> _taps = [];
     // The control each direct tap was sent to, by the tap's phone time, so a slide show's step controls can be named.
     private readonly List<(long Time, AndroidNavigationControl Control)> _tapControls = [];
+    // The last direct tap with the control it was sent to, and its words as the last action, so the explorer can tell that a
+    // place reached after testing was reached by this tap: no other input was sent since while the last action is the same.
+    private (string Action, AndroidNavigationControl Control)? _lastTap;
+    // The last direct tap when a check of the screen's scope from the app itself stopped testing with that tap as the last
+    // action; null when testing ended any other way.
+    private (string Action, AndroidNavigationControl Control)? _tapBeforeStop;
     // Phone times of the recorder's own input, to tell picture changes in response to it from video or animation.
     private readonly List<long> _inputTimes = [];
 
@@ -357,6 +364,8 @@ public sealed partial class AndroidInteractionExploration
         _talkBackOn.Clear();
         _taps.Clear();
         _tapControls.Clear();
+        _lastTap = null;
+        _tapBeforeStop = null;
         _values.Clear();
         _inputTimes.Clear();
         _preview.StopSlides();
@@ -1180,6 +1189,7 @@ public sealed partial class AndroidInteractionExploration
                     _activating = true;
                     _taps.Add((reply.Started, TargetName(targets[0]), point.X, point.Y));
                     _tapControls.Add((reply.Started, ControlOf(targets[0], original, box)));
+                    _lastTap = (_lastAction, _tapControls[^1].Control);
                     tapped++;
                     toastWaits += toastWaited && !toastCapped ? 1 : 0;
                     toastsCapped += toastCapped ? 1 : 0;
@@ -1197,13 +1207,21 @@ public sealed partial class AndroidInteractionExploration
                         left = LeftScreen(before, Capture());
                     }
                     var inWindow = false;
-                    if (left is null && host is not null && after is not null &&
-                        await InWindowChangeAsync(viewport, before, after, box, targets, original, token).ConfigureAwait(false))
+                    if (left is null && host is not null && after is not null)
                     {
-                        // The app stayed in its window but now shows other content there, as single-activity apps,
-                        // in-window panels and tabs do: the screen under test has gone, so the return is checked as for another window.
-                        left = InWindowLeft;
-                        inWindow = true;
+                        var (changedWindow, hostNote) = await InWindowChangeAsync(viewport, before, after, box, targets, original, host, token)
+                            .ConfigureAwait(false);
+                        if (hostNote is not null)
+                        {
+                            marker($"Recorder screen investigation {tag}: {hostNote}.");
+                        }
+                        if (changedWindow)
+                        {
+                            // The app stayed in its window but now shows other content there, as single-activity apps,
+                            // in-window panels and tabs do: the screen under test has gone, so the return is checked as for another window.
+                            left = InWindowLeft;
+                            inWindow = true;
+                        }
                     }
                     var panelClosed = inWindow && viewport.Panel is { } shown && Capture() is { } now ? PanelClosed(before, now, shown) : null;
                     var afterMotion = modelProposalsOnly && after is not null ? viewport.MotionAt(_preview, after) : null;
@@ -1257,6 +1275,7 @@ public sealed partial class AndroidInteractionExploration
                     }
                     direct = Direct();
                     var control = host is null ? null : ControlOf(targets[0], original, box);
+                leave:
                     if (left is not null)
                     {
                         // The picture shows another screen from the tap until the return: none of it is this screen's slides.
@@ -1329,12 +1348,54 @@ public sealed partial class AndroidInteractionExploration
                             .ConfigureAwait(false);
                         continue;
                     }
-                    if (control is not null && result.Outcome is AndroidTouchOutcome.Click or AndroidTouchOutcome.PictureOnly)
+                    var stayed = control is not null && result.Outcome is AndroidTouchOutcome.Click or AndroidTouchOutcome.PictureOnly;
+                    var asksModel = host?.AsksModel == true;
+                    if (stayed && !asksModel)
                     {
-                        host!.Stayed(control);
+                        host!.Stayed(control!);
                     }
-                    phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: result.ClickEvent,
-                        pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
+                    InvestigationStop? stoppedAfterTap = null;
+                    try
+                    {
+                        phase = await VerifyAsync(viewport, before.Cursor, token, afterTap: true, expectedClick: result.ClickEvent,
+                            pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
+                    }
+                    catch (InvestigationStop stop) when (asksModel && control is not null && stop is ScopeStop { External: false })
+                    {
+                        stoppedAfterTap = stop;
+                    }
+                    if (stoppedAfterTap is not null && await LateLeftAsync(before, host!, token).ConfigureAwait(false) is { } late)
+                    {
+                        // The tap's response came after the first read, or only the model saw it as another place: the check
+                        // that fired is the tap leaving, which is returned from as any other leave (stage 3a slice 14, fix 2).
+                        marker($"Recorder screen investigation {tag}: a check stopped input just after the tap ({stoppedAfterTap.Message}), " +
+                            $"but {late.Note}, so the tap is taken as leaving the screen.");
+                        (left, inWindow) = (late.Left, late.InWindow);
+                        foreach (var target in targets)
+                        {
+                            var stay = stays[target];
+                            target.TouchState = stay.Prior;
+                            if (stay.Outcome is AndroidTouchOutcome.Click or AndroidTouchOutcome.ClickElsewhere)
+                            {
+                                target.Touched(stay.Outcome, stay.Reason);
+                                target.Touch.Add($"After the tap {left}, seen when the screen was read again.");
+                            }
+                            else
+                            {
+                                target.Touched(AndroidTouchOutcome.LeftScreen, left);
+                                target.Touch.Add($"No Android click was matched; after the tap {left}, seen when the screen was read again.");
+                            }
+                        }
+                        goto leave;
+                    }
+                    if (stayed && asksModel)
+                    {
+                        host!.Stayed(control!);
+                    }
+                    if (stoppedAfterTap is not null)
+                    {
+                        ExceptionDispatchInfo.Capture(stoppedAfterTap).Throw();
+                    }
                     if (after is not null && result.AfterFrame.HasValue &&
                         !FrameChangedOutside(before.Frame!, after.Frame!, before.App.Window.Bounds, box, afterMotion, viewport.WatchedAreas) &&
                         AndroidInvestigationPictures.TapPair(before, after, box) is { } pictures)
@@ -1383,6 +1444,7 @@ public sealed partial class AndroidInteractionExploration
             else
             {
                 status = exception.Message + (_lastAction is { } last ? $" The last action before this stop was {last}." : "");
+                _tapBeforeStop = exception is ScopeStop { External: false } && _lastTap is { } tap && tap.Action == _lastAction ? tap : null;
                 if (exception is ScopeStop { Moved: { } moved } && guardedViewport?.Start.App.Items?.Nodes is { } startNodes)
                 {
                     layoutMoved = new(moved, startNodes);
@@ -1535,35 +1597,84 @@ public sealed partial class AndroidInteractionExploration
     internal const string InWindowLeft = "the app's window changed to show other content, another screen or a panel, in the same window";
 
     /// <summary>
+    /// After a check of the screen's scope stopped input just after a tap, whether the tap left the screen: the phone is read
+    /// again once motion has settled, and the tap left when another window or app is now in front, or when the host that
+    /// asks the model does not find the screen under test in the app's window. Null when the screen is still the one under
+    /// test, so the stop stands. Note says what was found, for the recording.
+    /// </summary>
+    private async Task<(string Left, bool InWindow, string Note)?> LateLeftAsync(AndroidInteractionSnapshot before,
+        IAndroidNavigationHost host, CancellationToken token)
+    {
+        await _motionSettle(token).ConfigureAwait(false);
+        if (Capture() is not { } now)
+        {
+            return null;
+        }
+        if (LeftScreen(before, now) is { } gone)
+        {
+            return (gone, false, $"when the screen was read again {gone}");
+        }
+        return await host.LeftAsync(now, token).ConfigureAwait(false) is { } found ? (InWindowLeft, true, found) : null;
+    }
+
+    /// <summary>
     /// Whether a tap that kept the app in its window changed the window's content enough to be another screen, a panel or
     /// a tab: the tree's shape changed outside the moving areas. Not when a tapped node declares that it expands or
     /// collapses content in place, nor when the tree only grew, keeping every node it had and adding more, as content
     /// that grows in place does unless the new nodes form a panel. When the shape is unchanged but the picture changed
     /// beyond the target, the tree is read again once the picture has had time to settle. The events Android sent since
     /// the tap say whether the app reported a window state change in its own window, a sign of a panel.
+    /// With a host that asks the model where the phone is, those rules no longer have the last word when they take the tap
+    /// as staying: a tap that changed the tree's shape, or the words shown outside the moving areas and the tapped box, is
+    /// placed by the host, and has left when the host does not find the screen under test (stage 3a slice 14, fix 1). A
+    /// list of one level replaced by the next keeps its rows' classes and view ids and only grows, so only the words show
+    /// it. Note says what the host found, for the recording, when it was asked.
     /// </summary>
-    private async Task<bool> InWindowChangeAsync(InvestigationViewport viewport, AndroidInteractionSnapshot before,
+    private async Task<(bool Left, string? Note)> InWindowChangeAsync(InvestigationViewport viewport, AndroidInteractionSnapshot before,
         AndroidInteractionSnapshot after, AndroidNodeBounds box, IReadOnlyList<Finding> targets, AndroidLiveTreeItems original,
-        CancellationToken token)
+        IAndroidNavigationHost? host, CancellationToken token)
     {
+        var asksModel = host?.AsksModel == true;
         var controls = targets.Select(target => ControlOf(target, original, box)).ToArray();
-        if (controls.Any(control => AndroidInWindow.NodeOf(before, control) is { } node && AndroidInWindow.Discloses(node)))
+        var discloses = controls.Any(control => AndroidInWindow.NodeOf(before, control) is { } node && AndroidInWindow.Discloses(node));
+        if (discloses && !asksModel)
         {
-            return false;
+            return (false, null);
         }
-        var changed = AndroidInWindow.Changed(before, after, viewport.WatchedAreas);
-        if (!changed && before.Frame is { } was && after.Frame is { } now &&
+        bool Moved(AndroidInteractionSnapshot read) => AndroidInWindow.Changed(before, read, viewport.WatchedAreas) ||
+            asksModel && AndroidInWindow.WordsChanged(before, read, viewport.WatchedAreas, box);
+        var moved = Moved(after);
+        if (!moved && before.Frame is { } was && after.Frame is { } now &&
             FrameChangedOutside(was, now, before.App.Window.Bounds, box, null, viewport.WatchedAreas))
         {
             await _motionSettle(token).ConfigureAwait(false);
             if (Capture() is { } later)
             {
-                (after, changed) = (later, AndroidInWindow.Changed(before, later, viewport.WatchedAreas));
+                (after, moved) = (later, Moved(later));
             }
         }
+        if (!moved)
+        {
+            return (false, null);
+        }
+        var changed = AndroidInWindow.Changed(before, after, viewport.WatchedAreas);
         var stateChange = AndroidInWindow.StateChange(before, _signals.After(before.Cursor).Events.OfType<AndroidAccessibilityEvent>());
-        return changed && (AndroidInWindow.Classify(before, after, controls[0], stateChange).Relation != AndroidScreenRelation.None ||
-            !AndroidInWindow.Grew(before, after, viewport.WatchedAreas));
+        if (!discloses && changed && (AndroidInWindow.Classify(before, after, controls[0], stateChange).Relation != AndroidScreenRelation.None ||
+            !AndroidInWindow.Grew(before, after, viewport.WatchedAreas)))
+        {
+            return (true, null);
+        }
+        if (!asksModel)
+        {
+            return (false, null);
+        }
+        var rule = discloses ? "the tapped control declares that it expands content in place" : changed ?
+            "the tree only grew, keeping every node it had" : "the tree kept its shape and only the words shown changed";
+        var found = await host!.LeftAsync(after, token).ConfigureAwait(false);
+        return found is null ?
+            (false, $"the tap changed the window's content, which the tree's rules take as staying on the screen ({rule}), and the " +
+                "placement found the screen under test again") :
+            (true, $"the tap changed the window's content, which the tree's rules take as staying on the screen ({rule}), but {found}");
     }
 
     /// <summary>

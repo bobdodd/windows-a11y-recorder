@@ -37,6 +37,18 @@ internal interface IAndroidNavigationHost
     /// same tabs selected as at <paramref name="start"/>, else what it found, in words.
     /// </summary>
     Task<string?> ReturnedAsync(AndroidInteractionSnapshot start, AndroidInteractionSnapshot current, CancellationToken token);
+
+    /// <summary>
+    /// Whether the model is asked where the phone is: the placement host places the screen under test and a model is wired.
+    /// Then a tap whose trees the shape rules take as staying on the screen is placed by the host, not by those rules.
+    /// </summary>
+    bool AsksModel { get; }
+
+    /// <summary>
+    /// After a tap, with the phone in the window of the screen under test: null when the placement host places the phone on
+    /// that screen, in any state, else what it found, in words.
+    /// </summary>
+    Task<string?> LeftAsync(AndroidInteractionSnapshot current, CancellationToken token);
 }
 
 /// <summary>
@@ -304,6 +316,13 @@ public sealed partial class AndroidInteractionExploration
                         (here, at) = await ReopenAfterBackAsync(graph, unconfirmed.From, at, here!, modes, package, marker, progress, tag, token)
                             .ConfigureAwait(false);
                     }
+                }
+                else if (here is { } settled && at is null && settled.PackageName == package && _tapBeforeStop is { } tap &&
+                    tap.Action == _lastAction && _places?.Last is { Decision: { By: "model", Verdict: AndroidPlacementVerdict.New } decision })
+                {
+                    // A tap whose new place the investigation's checks missed is returned from by Back before anything else.
+                    (here, at) = await LeftByTestAsync(graph, stack, screen, settled, tap, decision.Reason, modes, package, marker, progress, tag,
+                        token).ConfigureAwait(false);
                 }
                 current = await PlaceAsync(graph, stack, here, at, package, askTester, marker, progress, tag, token,
                     stopped: layoutStop is null ? null : (screen, layoutStop)).ConfigureAwait(false);
@@ -1254,6 +1273,49 @@ public sealed partial class AndroidInteractionExploration
         steps.Count == 0 ? "" : " " + string.Join(" ", AndroidScreenMap.StepLines(steps));
 
     /// <summary>
+    /// Testing on a screen was stopped by a check of its scope just after a test tap on it, the tap being the last input, and
+    /// the phone is where the model places a place not known before: the tap opened it, though the investigation's own
+    /// checks did not take it as leaving (stage 3a slice 14, fix 3). The place is recorded as reached by that tap, as any
+    /// other tap that leaves, Back is sent on it once, and the phone is placed again, so the exploration goes on from the
+    /// screen under test rather than moving content back on a place it never showed, or asking the tester. A place the
+    /// arrival finds known, or one on the way here, is left to the placing that follows, which knows how to go on from it.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot? Snapshot, AndroidScreenNode? Screen)> LeftByTestAsync(AndroidNavigationGraph graph,
+        List<AndroidScreenNode> stack, AndroidScreenNode screen, AndroidInteractionSnapshot here,
+        (string Action, AndroidNavigationControl Control) tap, string reason, IAndroidInvestigationModes modes, string package,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
+    {
+        var (to, found) = await ArriveAsync(graph, here, package, $"where testing on {screen.Name} left the phone", token).ConfigureAwait(false);
+        if (!found || to.Kind == AndroidScreenKind.OutsideApp || SameScreen(to, screen) || stack.Contains(to))
+        {
+            return (here, to);
+        }
+        graph.Record(screen, tap.Control.Label, AndroidNavigationMethod.Touch, to, control: tap.Control);
+        marker($"Recorder app exploration {tag}: testing on {screen.Name} ended with the phone on a place not known before " +
+            $"({reason}), and the last input was {tap.Action} on {screen.Name}, so that tap led to {to.Name}, found now; sending Back " +
+            "on it to return; this input is setup, not test evidence.");
+        progress?.Report($"A tap on {screen.Name} led to {to.Name}. Sending Back to return.");
+        Doing(AndroidExplorerRecords.FindingPlace, $"to return from {to.Name}");
+        _lastAction = $"Back on {to.Name}, which a tap on {screen.Name} led to";
+        if (await modes.BackAsync(token).ConfigureAwait(false) is { } problem)
+        {
+            marker($"Recorder app exploration {tag}: Back could not be sent on {to.Name}: {problem}");
+            return (here, to);
+        }
+        var (back, at) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+        if (back is null)
+        {
+            return (null, null);
+        }
+        var arrived = at ?? (await ArriveAsync(graph, back, package, $"Back on {to.Name}", token).ConfigureAwait(false)).Screen;
+        graph.Record(to, "Back", AndroidNavigationMethod.Back, arrived, expected: screen);
+        marker($"Recorder app exploration {tag}: Back on {to.Name} led to {arrived.Name}.");
+        return arrived.Kind == AndroidScreenKind.OutsideApp ?
+            await ReopenAfterBackAsync(graph, to, arrived, back, modes, package, marker, progress, tag, token).ConfigureAwait(false) :
+            (back, arrived);
+    }
+
+    /// <summary>
     /// Back on a screen left the app, as Back does on the first screen of an app's task. The app is opened again once
     /// from its launcher entry, as a person would from its icon; it is never force-stopped and its task is not cleared.
     /// Where it opens is an edge of its own, from the other app in front.
@@ -2060,6 +2122,17 @@ public sealed partial class AndroidInteractionExploration
             }
             return owner._places!.SameTabs(start, current) is { } other ?
                 $"the phone was on {shown.Name}, but with {other} selected, not the tab selected when testing began" : null;
+        }
+
+        public bool AsksModel => owner._placeWith is not null && Places;
+
+        public async Task<string?> LeftAsync(AndroidInteractionSnapshot current, CancellationToken token)
+        {
+            var shown = AndroidNavigationGraph.Shown(screen);
+            var at = await owner.FindAsync(graph, current, package, $"the check whether a tap left {shown.Name}", token).ConfigureAwait(false);
+            return ReferenceEquals(at, shown) ? null :
+                $"the placement took the phone to be on {at?.Name ?? "a place not known before"}, not {shown.Name}: " +
+                    (owner._places?.Last?.Decision.Reason ?? "no placement was made");
         }
 
         /// <summary>Takes on a return sent while a slide of this screen was investigated, for the exploration to check.</summary>
