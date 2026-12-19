@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation.Peers;
@@ -22,6 +23,7 @@ public partial class AndroidLivePreviewWindow : Window
     private readonly Func<CancellationToken, Task<ProjectDescription?>> _description;
     private readonly Func<string, bool> _recordMarker;
     private readonly Action<Task> _trackExploration;
+    private readonly Func<string?> _recordingFolder;
     private readonly DispatcherTimer _timer;
     private AndroidLiveTreeWindow? _treeWindow;
     private AndroidInteractionWindow? _interactionsWindow;
@@ -35,8 +37,9 @@ public partial class AndroidLivePreviewWindow : Window
         AndroidInteractionExploration? exploration,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> visionProfile,
         Func<CancellationToken, Task<ProjectDescription?>> description,
-        Func<string, bool> recordMarker, Action<Task> trackExploration)
+        Func<string, bool> recordMarker, Func<string?> recordingFolder, Action<Task> trackExploration)
     {
+        _recordingFolder = recordingFolder;
         _preview = preview;
         _liveTree = liveTree;
         _display = display;
@@ -181,8 +184,50 @@ public partial class AndroidLivePreviewWindow : Window
 
     private void ExploreButton_Click(object sender, RoutedEventArgs e) => OpenInvestigation(exploreApp: true);
 
+    /// <summary>
+    /// Continues an exploration from the state saved at the end of an earlier recording. A state that cannot be read is
+    /// refused with the reason, and nothing is sent to the phone.
+    /// </summary>
+    private void ContinueButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_interactionsWindow is not null)
+        {
+            OpenInvestigation(exploreApp: true);
+            return;
+        }
+        var current = _recordingFolder();
+        var picker = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Choose the recording to continue from",
+            InitialDirectory = current is null ? null : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(current)))
+        };
+        if (picker.ShowDialog(this) != true)
+        {
+            return;
+        }
+        var chosen = picker.FolderName;
+        if (current is not null && string.Equals(Path.GetFullPath(chosen).TrimEnd('\\', '/'), Path.GetFullPath(current).TrimEnd('\\', '/'),
+            StringComparison.OrdinalIgnoreCase))
+        {
+            PreviewStatus.Text = "That is the recording in progress. Choose an earlier recording to continue from.";
+            return;
+        }
+        AndroidSavedExploration state;
+        try
+        {
+            state = AndroidSavedExploration.Load(chosen);
+        }
+        catch (AndroidSavedStateException ex)
+        {
+            PreviewStatus.Text = $"The exploration cannot continue from {Path.GetFileName(Path.TrimEndingDirectorySeparator(chosen))}: {ex.Message}.";
+            return;
+        }
+        PreviewStatus.Text = $"Continuing from the state saved at the end of recording {state.Recording}.";
+        OpenInvestigation(exploreApp: true, state);
+    }
+
     // One investigation or exploration at a time: both send phone input through the same exploration service.
-    private void OpenInvestigation(bool exploreApp)
+    private void OpenInvestigation(bool exploreApp, AndroidSavedExploration? continuing = null)
     {
         if (_interactionsWindow is { } open)
         {
@@ -199,7 +244,8 @@ public partial class AndroidLivePreviewWindow : Window
         var picture = start is null ? _preview.Current.Frame : start.Frame;
         var tree = start?.Tree ?? _liveTree.Current;
         var window = new AndroidInteractionWindow(picture, tree, _display, _exploration, start,
-            _visionProfile, _description, _recordMarker, _trackExploration, exploreApp) { Owner = this };
+            _visionProfile, _description, _recordMarker, _trackExploration, exploreApp, continuing,
+            exploreApp ? _recordingFolder() : null) { Owner = this };
         PlaceTreeWindow(window);
         _interactionsWindow = window;
         window.Closed += (_, _) =>
@@ -209,7 +255,7 @@ public partial class AndroidLivePreviewWindow : Window
             {
                 if (IsActive && IsVisible)
                 {
-                    (exploreApp ? ExploreButton : InteractionsButton).Focus();
+                    (continuing is not null ? ContinueButton : exploreApp ? ExploreButton : InteractionsButton).Focus();
                 }
             }));
         };

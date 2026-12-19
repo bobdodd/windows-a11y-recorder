@@ -25,7 +25,8 @@ public partial class AndroidInteractionWindow : Window
         AndroidInteractionExploration? exploration, AndroidInteractionSnapshot? start,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> vision,
         Func<CancellationToken, Task<ProjectDescription?>> description,
-        Func<string, bool> marker, Action<Task> track, bool exploreApp = false)
+        Func<string, bool> marker, Action<Task> track, bool exploreApp = false, AndroidSavedExploration? continuing = null,
+        string? saveIn = null)
     {
         InitializeComponent();
         _exploreApp = exploreApp;
@@ -35,6 +36,11 @@ public partial class AndroidInteractionWindow : Window
             Title = "App exploration";
             RunStatus.Text = "Preparing to explore the app. The screen it is on now" +
                 (start?.App is { } app ? $", \"{AndroidScreenSignature.LabelOf(app)}\"," : "") + " is taken as home.";
+            if (continuing is not null)
+            {
+                RunStatus.Text = $"Preparing to continue the exploration saved at the end of recording {continuing.Recording}. " +
+                    "The screens it finished are not tested again; the phone's place is found first, then the next unfinished screen is tested.";
+            }
             Report.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, AndroidInteractionReportDocument.ExplorationTitle);
             Report.SetValue(System.Windows.Automation.AutomationProperties.HelpTextProperty,
                 "Select text and use Ctrl+C to copy. The summary lists each screen found, the app navigation, then one section per screen with its vision targets and separate swipe, Explore by Touch, Tab, and direct-touch findings.");
@@ -246,7 +252,8 @@ public partial class AndroidInteractionWindow : Window
             });
             var task = exploration is null
                 ? Task.FromResult(new AndroidAppExplorationReport("No live app viewport was available. No input was sent.", null, [], null))
-                : exploration.ExploreAppAsync(start, (snapshot, token) => DiscoverAsync(snapshot, progress, token), RematchAsync, AskTesterAsync, marker, progress, _closed.Token);
+                : exploration.ExploreAppAsync(start, (snapshot, token) => DiscoverAsync(snapshot, progress, token), RematchAsync, AskTesterAsync, marker, progress, _closed.Token,
+                    continuing, saveIn);
             track(task.ContinueWith(_ => { }, CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
             try

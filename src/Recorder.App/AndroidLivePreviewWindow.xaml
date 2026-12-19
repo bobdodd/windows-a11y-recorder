@@ -58,6 +58,11 @@
       <Button x:Name="ExploreButton" MinHeight="44" Padding="12,0" Margin="0,0,8,0"
               Content="_Explore app" Click="ExploreButton_Click"
               AutomationProperties.HelpText="Investigates this screen as home, then each app screen its controls open, and reports the app navigation. This sends input, activates controls and sends Back on app screens other than home. Use only on the test app." />
+      <Button x:Name="ContinueButton" MinHeight="44" MaxWidth="260" Padding="12,0" Margin="0,0,8,0" Click="ContinueButton_Click"
+              AutomationProperties.Name="Continue from a recording"
+              AutomationProperties.HelpText="For development. Chooses an earlier recording's folder and continues its exploration from the state saved when it ended: screens it finished are not tested again, and the next unfinished screen is tested next. Leave the app on a screen that recording knows, home is simplest. This sends input as Explore app does. Use only on the test app.">
+        <AccessText Text="C_ontinue from a recording" TextWrapping="Wrap" />
+      </Button>
       <Button x:Name="CloseButton" MinHeight="44" MinWidth="110"
               Content="_Close preview" Click="CloseButton_Click" />
     </WrapPanel>

@@ -65,7 +65,7 @@ public partial class MainWindow
         var window = new AndroidLivePreviewWindow(preview, tree, _androidLiveDisplay, _androidInteractionExploration,
             InvestigationVisionProfileAsync, InvestigationDescriptionAsync,
             // The explorer's notes go on its own channel, so the Markers lane keeps the tester's markers only.
-            coordinator.AddExplorerNote, task =>
+            coordinator.AddExplorerNote, () => coordinator.GetStatus().SessionDirectory, task =>
         {
             // If the preview was just reopened, keep waiting for any previous
             // scan's cancellation and end marker as well.

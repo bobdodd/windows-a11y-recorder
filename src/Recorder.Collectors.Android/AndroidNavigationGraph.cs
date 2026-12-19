@@ -459,6 +459,34 @@ public sealed class AndroidNavigationGraph
         Start = Home;
     }
 
+    // For reading a saved state (AndroidSavedFields), which sets every field after; the field initialisers run first, so a
+    // field added later starts as a new graph's does.
+    private AndroidNavigationGraph()
+    {
+        Home = null!;
+        Start = null!;
+    }
+
+    /// <summary>
+    /// Leaves a screen to be tested again from the start, as one not yet investigated, in a run that continues from a saved
+    /// state: the visit records that a later visit continues from are not saved. What the graph learnt from it is kept.
+    /// </summary>
+    internal void Unfinish(AndroidScreenNode screen)
+    {
+        if (screen.Kind == AndroidScreenKind.OutsideApp)
+        {
+            return;
+        }
+        screen.Progress = AndroidScreenProgress.NotInvestigated;
+        screen.Pending = new HashSet<int>();
+        screen.PendingPasses = AndroidInvestigationPasses.None;
+        screen.SegmentsPending = false;
+        screen.PartlyForSegments = false;
+        screen.LaterMethods.Clear();
+        screen.Restarting = false;
+        screen.Note = null;
+    }
+
     /// <summary>
     /// The screen routes start from and the tester is asked to return to. It is the window the exploration started
     /// on, unless that was a dialog that has since closed (<see cref="Rehome"/>).

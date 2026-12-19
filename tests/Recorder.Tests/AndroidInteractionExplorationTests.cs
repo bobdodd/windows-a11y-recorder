@@ -3849,7 +3849,8 @@ public sealed partial class AndroidInteractionExplorationTests
             Show(_screens[Current].Back!);
         }
 
-        public Task<AndroidAppExplorationReport> ExploreAsync(AndroidInteractionExploration service, CancellationToken token) =>
+        public Task<AndroidAppExplorationReport> ExploreAsync(AndroidInteractionExploration service, CancellationToken token,
+            AndroidSavedExploration? continuing = null, string? saveIn = null) =>
             service.ExploreAppAsync(service.Capture(), (snapshot, _) => Fails?.Invoke(Current) is { } error ? throw error :
                     Task.FromResult(Discover(snapshot)),
                 (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
@@ -3859,7 +3860,7 @@ public sealed partial class AndroidInteractionExplorationTests
                     Messages.Add(message);
                     Show(TesterLeaves ?? "home");
                     return Task.FromResult(true);
-                }, rig.Marker, null, token);
+                }, rig.Marker, null, token, continuing, saveIn);
 
         private static AndroidScreenDiscovery Discover(AndroidInteractionSnapshot snapshot)
         {

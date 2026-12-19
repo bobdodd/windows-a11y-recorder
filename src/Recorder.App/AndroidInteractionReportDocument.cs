@@ -143,6 +143,12 @@ internal static class AndroidInteractionReportDocument
         if (exploration.Graph is { } graph)
         {
             blocks.Heading(2, "App navigation");
+            if (exploration.ContinuedFrom is { } earlier)
+            {
+                blocks.Paragraph($"This run continued from the state saved at the end of recording {earlier}. The navigation " +
+                    "below lists every screen found since the first run it continues, and the screen sections cover only the " +
+                    "screens tested in this run. A screen being tested when the earlier run ended was tested again from the start.");
+            }
             blocks.Paragraph("Screens are told apart by their window and the shape of their Android tree, not by their words, so " +
                 "two screens with the same shape are taken to be one: this is inference. On a screen whose quiet watch found a " +
                 "slide show or other moving content, the nodes inside its area are left out when matching, because each slide " +

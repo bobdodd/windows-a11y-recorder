@@ -298,3 +298,97 @@ public static class PngWriter
         return table;
     }
 }
+
+/// <summary>
+/// Reads back 8-bit RGB PNG, as <see cref="PngWriter"/> writes it (W3C, Portable Network Graphics, third edition): not
+/// interlaced, with any of the five filters on each row. Any other PNG is refused with the reason, as is a file whose
+/// chunks or pixels are incomplete.
+/// </summary>
+public static class PngReader
+{
+    public static (int Width, int Height, byte[] Rgb) Decode(ReadOnlySpan<byte> png)
+    {
+        ReadOnlySpan<byte> signature = [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        if (png.Length < 8 || !png[..8].SequenceEqual(signature))
+        {
+            throw new InvalidDataException("the file is not a PNG");
+        }
+        int width = 0, height = 0;
+        using var compressed = new MemoryStream();
+        var at = 8;
+        var ended = false;
+        while (!ended)
+        {
+            if (at + 12 > png.Length)
+            {
+                throw new InvalidDataException("the PNG ends before its last chunk");
+            }
+            var length = checked((int)BinaryPrimitives.ReadUInt32BigEndian(png[at..]));
+            var type = png.Slice(at + 4, 4);
+            if (at + 12L + length > png.Length)
+            {
+                throw new InvalidDataException("a chunk of the PNG is cut short");
+            }
+            var data = png.Slice(at + 8, length);
+            if (type.SequenceEqual("IHDR"u8))
+            {
+                width = checked((int)BinaryPrimitives.ReadUInt32BigEndian(data));
+                height = checked((int)BinaryPrimitives.ReadUInt32BigEndian(data[4..]));
+                if (data[8] != 8 || data[9] != 2 || data[10] != 0 || data[11] != 0 || data[12] != 0)
+                {
+                    throw new InvalidDataException("the PNG is not 8-bit RGB without interlacing");
+                }
+            }
+            else if (type.SequenceEqual("IDAT"u8))
+            {
+                compressed.Write(data);
+            }
+            else if (type.SequenceEqual("IEND"u8))
+            {
+                ended = true;
+            }
+            at += 12 + length;
+        }
+        if (width <= 0 || height <= 0)
+        {
+            throw new InvalidDataException("the PNG has no size");
+        }
+        var rowBytes = checked(width * 3);
+        var rgb = new byte[checked((long)rowBytes * height)];
+        var row = new byte[rowBytes + 1];
+        compressed.Position = 0;
+        using var zlib = new ZLibStream(compressed, CompressionMode.Decompress);
+        for (var y = 0; y < height; y++)
+        {
+            zlib.ReadExactly(row);
+            var current = rgb.AsSpan(y * rowBytes, rowBytes);
+            var above = y == 0 ? Span<byte>.Empty : rgb.AsSpan((y - 1) * rowBytes, rowBytes);
+            for (var i = 0; i < rowBytes; i++)
+            {
+                var left = i >= 3 ? current[i - 3] : 0;
+                var up = y == 0 ? 0 : above[i];
+                var corner = i >= 3 && y > 0 ? above[i - 3] : 0;
+                var value = row[i + 1];
+                current[i] = row[0] switch
+                {
+                    0 => value,
+                    1 => unchecked((byte)(value + left)),
+                    2 => unchecked((byte)(value + up)),
+                    3 => unchecked((byte)(value + (left + up) / 2)),
+                    4 => unchecked((byte)(value + Paeth(left, up, corner))),
+                    _ => throw new InvalidDataException($"row {y} of the PNG has an unknown filter")
+                };
+            }
+        }
+        return (width, height, rgb);
+    }
+
+    private static int Paeth(int left, int up, int corner)
+    {
+        var estimate = left + up - corner;
+        var toLeft = Math.Abs(estimate - left);
+        var toUp = Math.Abs(estimate - up);
+        var toCorner = Math.Abs(estimate - corner);
+        return toLeft <= toUp && toLeft <= toCorner ? left : toUp <= toCorner ? up : corner;
+    }
+}

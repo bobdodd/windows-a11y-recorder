@@ -121,6 +121,9 @@ public sealed record AndroidAppExplorationReport(string Status, AndroidNavigatio
     /// </summary>
     public IReadOnlyDictionary<string, int> InputsWithoutActivity { get; init; } = new Dictionary<string, int>();
 
+    /// <summary>The recording whose saved state the run continued from, or null for a run that began anew.</summary>
+    public string? ContinuedFrom { get; init; }
+
     /// <summary>The report's sentence on <see cref="InputsWithoutActivity"/>, or null when there were none.</summary>
     public string? InputsWithoutActivityWords => InputsWithoutActivity.Count == 0 ? null :
         "The recorder sent some inputs without saying what they were for, so the Explorer timeline gives no activity for them " +
@@ -153,11 +156,17 @@ public sealed partial class AndroidInteractionExploration
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover,
         Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidVisionProposal>, CancellationToken, Task<AndroidProposalTreeReport?>> rematch,
         Func<string, CancellationToken, Task<bool>> askTester,
-        Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation)
+        Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation,
+        AndroidSavedExploration? continuing = null, string? saveIn = null)
     {
         if (home?.App.Items is null)
         {
             return new("No live app viewport was available. No input was sent.", null, [], null);
+        }
+        if (continuing is not null && continuing.Package != home.PackageName)
+        {
+            return new("The saved state is for another app than the one on the phone, so the run did not continue from it. " +
+                "No input was sent.", null, [], null);
         }
         if (Interlocked.Exchange(ref _exploring, 1) != 0)
         {
@@ -168,19 +177,31 @@ public sealed partial class AndroidInteractionExploration
         BeginExplorerLog();
         _slideRuns.Clear();
         _noted.Clear();
-        var graph = new AndroidNavigationGraph(Sign(home, package), AndroidScreenSignature.LabelOf(home.App));
+        var graph = continuing?.Graph ?? new AndroidNavigationGraph(Sign(home, package), AndroidScreenSignature.LabelOf(home.App));
+        // A run that continues tests again from the start the screens whose visits it does not have (AndroidSavedExploration).
+        var again = continuing?.TestedAgain() ?? [];
+        foreach (var node in again)
+        {
+            graph.Unfinish(node);
+        }
         var visits = new Dictionary<AndroidScreenNode, AndroidScreenVisit>();
         var order = new List<AndroidScreenNode>();
         var stack = new List<AndroidScreenNode> { graph.Home };
-        var failures = new Dictionary<AndroidScreenNode, int>();
+        var failures = continuing is null ? new Dictionary<AndroidScreenNode, int>() : new Dictionary<AndroidScreenNode, int>(continuing.Failures);
+        // The screen under test, from the start of its visit to its end, so a run that ends during it saves it to be tested again.
+        AndroidScreenNode? testing = null;
         var modes = Recorded(_investigationModes?.Invoke());
         _exploreModes = modes;
         var tag = Guid.NewGuid().ToString("N")[..8];
         var status = "Exploration finished: every screen found in the app was investigated.";
         string? restoration = null;
         var modesTouched = false;
-        var began = marker($"Recorder app exploration {tag}: started on {graph.Home.Name}; window {home.App.Window.Id}, " +
-            $"tree {home.App.Items.SnapshotIndex}.");
+        var began = marker(continuing is null ? $"Recorder app exploration {tag}: started on {graph.Home.Name}; window {home.App.Window.Id}, " +
+            $"tree {home.App.Items.SnapshotIndex}." :
+            $"Recorder app exploration {tag}: continued from the state saved in recording {continuing.Recording}, with " +
+            $"{graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp && node.StateOf is null)} app screens and dialogs known" +
+            (again.Count == 0 ? "" : $", {again.Count} of them tested again from the start") +
+            $"; window {home.App.Window.Id}, tree {home.App.Items.SnapshotIndex}.");
         if (!began)
         {
             Volatile.Write(ref _exploring, 0);
@@ -192,140 +213,157 @@ public sealed partial class AndroidInteractionExploration
             {
                 throw new InvestigationStop("Input controls were unavailable. No input was sent.");
             }
-            await BeginPlacesAsync(graph, home, marker, progress, tag, token).ConfigureAwait(false);
+            await BeginPlacesAsync(graph, home, marker, progress, tag, token, continuing).ConfigureAwait(false);
             var current = home;
             var screen = graph.Home;
+            // A run that continues first finds where the phone is, then routes to the next screen left to test.
+            var placeFirst = continuing is not null;
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                var navigator = new Navigator(this, graph, stack, screen, package, tag, marker);
-                // A stop on this visit for content that moved within a container, which placing the phone can undo.
-                AndroidLayoutMove? layoutStop = null;
-                if (screen.OutsidePending)
+                if (placeFirst)
                 {
-                    // Only the tap outside the panel is left, because a tap inside it closed the panel during its
-                    // investigation; the investigation is not run again.
-                    await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: true,
-                        token).ConfigureAwait(false);
-                }
-                else if (screen.SegmentsPending && screen.Pending.Count == 0 && screen.PendingPasses == AndroidInvestigationPasses.None &&
-                    visits.TryGetValue(screen, out var held))
-                {
-                    // Only segments further down are left: the first segment is not tested again.
-                    progress?.Report($"Returning to {screen.Name} to test the segments further down that are left.");
-                    marker($"Recorder app exploration {tag}: investigating {screen.Name}, remaining segments only.");
-                    screen.Visits++;
-                    var within = screen.Relation == AndroidScreenRelation.Overlay ? screen.Panel : null;
-                    marker($"Recorder app exploration {tag}: scrolling {screen.Name} back to the start; this input is setup, not test evidence.");
-                    var (_, toStart) = await ToStartAsync(current, within, token, within is null ? null : screen.PanelNode).ConfigureAwait(false);
-                    if (toStart.Count > 0)
-                    {
-                        marker($"Recorder app exploration {tag}: the scroll back to the start ended.{StepsSent(toStart)}");
-                    }
-                    var (segmentVisit, segmentAppeared) = await SegmentsAsync(screen, held, navigator, modes, rematch, package, marker, progress,
-                        tag, () => modesTouched = true, token).ConfigureAwait(false);
-                    visits[screen] = segmentVisit;
-                    if (segmentAppeared is { } appeared && navigator.Unconfirmed is null)
-                    {
-                        var there = await SettledAsync(token).ConfigureAwait(false);
-                        var window = there is null ? null :
-                            (await ArriveAsync(graph, there, package, "a window appeared without input", token).ConfigureAwait(false)).Screen;
-                        if (window is not null && !ReferenceEquals(window, screen))
-                        {
-                            graph.AppearedOver(screen, window, appeared);
-                            marker($"Recorder app exploration {tag}: {window.Name} appeared over {screen.Name} without input.");
-                        }
-                    }
+                    placeFirst = false;
+                    var (found, on) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                    current = await PlaceAsync(graph, stack, found, on, package, askTester, marker, progress, tag, token).ConfigureAwait(false);
                 }
                 else
                 {
-                    var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token,
-                            modes, () => modesTouched = true)
-                        .ConfigureAwait(false);
-                    if (!visits.ContainsKey(screen))
+                    testing = screen;
+                    var navigator = new Navigator(this, graph, stack, screen, package, tag, marker);
+                    // A stop on this visit for content that moved within a container, which placing the phone can undo.
+                    AndroidLayoutMove? layoutStop = null;
+                    if (screen.OutsidePending)
                     {
-                        order.Add(screen);
-                    }
-                    visits[screen] = visit;
-                    // Departures from the visual order get the model's judgement once the screen's passes are measured.
-                    await JudgeFocusAsync(screen, visit.Input, marker, progress, tag, token).ConfigureAwait(false);
-                    layoutStop = visit.Input?.LayoutMoved;
-                    graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
-                        report?.QuietWatch?.MovingAreas ?? []));
-                    // The segments further down are tested next, each where mapping read it (stage 3, step 6).
-                    var segmentAppeared = (AndroidWindowAppearance?)null;
-                    if (visit.Segments.Any(segment => !segment.Done) && visit.Input?.Appeared is null && navigator.Unconfirmed is null &&
-                        !navigator.ResumesLater && !visit.MappingStopped && screen.PendingPasses == AndroidInvestigationPasses.None &&
-                        screen.Pending.Count == 0)
-                    {
-                        (visit, segmentAppeared) = await SegmentsAsync(screen, visit, navigator, modes, rematch, package, marker, progress, tag,
-                            () => modesTouched = true, token).ConfigureAwait(false);
-                        visits[screen] = visit;
-                    }
-                    // Every slide of the screen's slide shows is a child screen, investigated once, after the screen itself.
-                    var slideAppeared = (AndroidWindowAppearance?)null;
-                    if (visit.Input is { Appeared: null } && segmentAppeared is null && navigator.Unconfirmed is null && !navigator.ResumesLater &&
-                        screen.Relation != AndroidScreenRelation.Slide && !graph.Slides.Any(slide => ReferenceEquals(slide.Parent, screen)))
-                    {
-                        var (appearedOnSlide, unconfirmedOnSlide) = await SlidesAsync(graph, screen, visit, stack, visits, order, modes,
-                            discover, package, marker, progress, tag, () => modesTouched = true, token).ConfigureAwait(false);
-                        slideAppeared = appearedOnSlide;
-                        navigator.Unconfirm(unconfirmedOnSlide);
-                    }
-                    if (screen.Relation == AndroidScreenRelation.Overlay && screen.OutsideTap is null && visit.Input?.Appeared is null &&
-                        segmentAppeared is null && !navigator.ResumesLater &&
-                        navigator.Unconfirmed is null && !visit.MappingStopped)
-                    {
-                        await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: false,
+                        // Only the tap outside the panel is left, because a tap inside it closed the panel during its
+                        // investigation; the investigation is not run again.
+                        await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: true,
                             token).ConfigureAwait(false);
                     }
-
-                    // A window that appeared without input is a node of its own, investigated next when it is the app's.
-                    if ((visit.Input?.Appeared ?? segmentAppeared ?? slideAppeared) is { } appeared && navigator.Unconfirmed is null)
+                    else if (screen.SegmentsPending && screen.Pending.Count == 0 && screen.PendingPasses == AndroidInvestigationPasses.None &&
+                        visits.TryGetValue(screen, out var held))
                     {
-                        var there = await SettledAsync(token).ConfigureAwait(false);
-                        var window = there is null ? null :
-                            (await ArriveAsync(graph, there, package, "a window appeared without input", token).ConfigureAwait(false)).Screen;
-                        if (window is not null && !ReferenceEquals(window, screen))
+                        // Only segments further down are left: the first segment is not tested again.
+                        progress?.Report($"Returning to {screen.Name} to test the segments further down that are left.");
+                        marker($"Recorder app exploration {tag}: investigating {screen.Name}, remaining segments only.");
+                        screen.Visits++;
+                        var within = screen.Relation == AndroidScreenRelation.Overlay ? screen.Panel : null;
+                        marker($"Recorder app exploration {tag}: scrolling {screen.Name} back to the start; this input is setup, not test evidence.");
+                        var (_, toStart) = await ToStartAsync(current, within, token, within is null ? null : screen.PanelNode).ConfigureAwait(false);
+                        if (toStart.Count > 0)
                         {
-                            graph.AppearedOver(screen, window, appeared);
-                            marker($"Recorder app exploration {tag}: {window.Name} appeared over {screen.Name} without input.");
-                            if (window.Kind != AndroidScreenKind.OutsideApp && window.Progress == AndroidScreenProgress.NotInvestigated &&
-                                stack.IndexOf(screen) is var below and >= 0 && !stack.Contains(window))
+                            marker($"Recorder app exploration {tag}: the scroll back to the start ended.{StepsSent(toStart)}");
+                        }
+                        var (segmentVisit, segmentAppeared) = await SegmentsAsync(screen, held, navigator, modes, rematch, package, marker, progress,
+                            tag, () => modesTouched = true, token).ConfigureAwait(false);
+                        visits[screen] = segmentVisit;
+                        if (segmentAppeared is { } appeared && navigator.Unconfirmed is null)
+                        {
+                            var there = await SettledAsync(token).ConfigureAwait(false);
+                            var window = there is null ? null :
+                                (await ArriveAsync(graph, there, package, "a window appeared without input", token).ConfigureAwait(false)).Screen;
+                            if (window is not null && !ReferenceEquals(window, screen))
                             {
-                                stack.RemoveRange(below + 1, stack.Count - below - 1);
-                                stack.Add(window);
-                                screen = window;
-                                current = there!;
-                                continue;
+                                graph.AppearedOver(screen, window, appeared);
+                                marker($"Recorder app exploration {tag}: {window.Name} appeared over {screen.Name} without input.");
                             }
                         }
                     }
-                }
-
-                // Where the phone is now: the screen under test, a screen on the way here, or somewhere the recorder cannot route from.
-                var (here, at) = await LocateAsync(graph, package, token).ConfigureAwait(false);
-                if (navigator.Unconfirmed is { } unconfirmed && here is not null)
-                {
-                    // A return that went elsewhere is an edge of its own, even to a screen not seen before.
-                    at = (await ArriveAsync(graph, here, package, $"the return from {unconfirmed.From.Name}", token).ConfigureAwait(false)).Screen;
-                    graph.Record(unconfirmed.From, unconfirmed.Action, unconfirmed.Method, at, expected: screen,
-                        control: unconfirmed.Control);
-                    if (at.Kind == AndroidScreenKind.OutsideApp && unconfirmed.Method == AndroidNavigationMethod.Back)
+                    else
                     {
-                        (here, at) = await ReopenAfterBackAsync(graph, unconfirmed.From, at, here!, modes, package, marker, progress, tag, token)
+                        var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token,
+                                modes, () => modesTouched = true)
                             .ConfigureAwait(false);
+                        if (!visits.ContainsKey(screen))
+                        {
+                            order.Add(screen);
+                        }
+                        visits[screen] = visit;
+                        // Departures from the visual order get the model's judgement once the screen's passes are measured.
+                        await JudgeFocusAsync(screen, visit.Input, marker, progress, tag, token).ConfigureAwait(false);
+                        layoutStop = visit.Input?.LayoutMoved;
+                        graph.Moving(screen, new[] { visit.Interrupted, visit.Input }.SelectMany(report =>
+                            report?.QuietWatch?.MovingAreas ?? []));
+                        // The segments further down are tested next, each where mapping read it (stage 3, step 6).
+                        var segmentAppeared = (AndroidWindowAppearance?)null;
+                        if (visit.Segments.Any(segment => !segment.Done) && visit.Input?.Appeared is null && navigator.Unconfirmed is null &&
+                            !navigator.ResumesLater && !visit.MappingStopped && screen.PendingPasses == AndroidInvestigationPasses.None &&
+                            screen.Pending.Count == 0)
+                        {
+                            (visit, segmentAppeared) = await SegmentsAsync(screen, visit, navigator, modes, rematch, package, marker, progress, tag,
+                                () => modesTouched = true, token).ConfigureAwait(false);
+                            visits[screen] = visit;
+                        }
+                        // Every slide of the screen's slide shows is a child screen, investigated once, after the screen itself.
+                        var slideAppeared = (AndroidWindowAppearance?)null;
+                        if (visit.Input is { Appeared: null } && segmentAppeared is null && navigator.Unconfirmed is null && !navigator.ResumesLater &&
+                            screen.Relation != AndroidScreenRelation.Slide && !graph.Slides.Any(slide => ReferenceEquals(slide.Parent, screen)))
+                        {
+                            var (appearedOnSlide, unconfirmedOnSlide) = await SlidesAsync(graph, screen, visit, stack, visits, order, modes,
+                                discover, package, marker, progress, tag, () => modesTouched = true, token).ConfigureAwait(false);
+                            slideAppeared = appearedOnSlide;
+                            navigator.Unconfirm(unconfirmedOnSlide);
+                        }
+                        if (screen.Relation == AndroidScreenRelation.Overlay && screen.OutsideTap is null && visit.Input?.Appeared is null &&
+                            segmentAppeared is null && !navigator.ResumesLater &&
+                            navigator.Unconfirmed is null && !visit.MappingStopped)
+                        {
+                            await OutsideTapAsync(graph, screen, modes, package, marker, progress, tag, () => modesTouched = true, last: false,
+                                token).ConfigureAwait(false);
+                        }
+
+                        // A window that appeared without input is a node of its own, investigated next when it is the app's.
+                        if ((visit.Input?.Appeared ?? segmentAppeared ?? slideAppeared) is { } appeared && navigator.Unconfirmed is null)
+                        {
+                            var there = await SettledAsync(token).ConfigureAwait(false);
+                            var window = there is null ? null :
+                                (await ArriveAsync(graph, there, package, "a window appeared without input", token).ConfigureAwait(false)).Screen;
+                            if (window is not null && !ReferenceEquals(window, screen))
+                            {
+                                graph.AppearedOver(screen, window, appeared);
+                                marker($"Recorder app exploration {tag}: {window.Name} appeared over {screen.Name} without input.");
+                                if (window.Kind != AndroidScreenKind.OutsideApp && window.Progress == AndroidScreenProgress.NotInvestigated &&
+                                    stack.IndexOf(screen) is var below and >= 0 && !stack.Contains(window))
+                                {
+                                    stack.RemoveRange(below + 1, stack.Count - below - 1);
+                                    stack.Add(window);
+                                    screen = window;
+                                    current = there!;
+                                    continue;
+                                }
+                            }
+                        }
                     }
+
+                    // A visit that Stop ended part way still reports what it tested, and the screen is still the one under test.
+                    if (!cancellation.IsCancellationRequested)
+                    {
+                        testing = null;
+                    }
+                    // Where the phone is now: the screen under test, a screen on the way here, or somewhere the recorder cannot route from.
+                    var (here, at) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                    if (navigator.Unconfirmed is { } unconfirmed && here is not null)
+                    {
+                        // A return that went elsewhere is an edge of its own, even to a screen not seen before.
+                        at = (await ArriveAsync(graph, here, package, $"the return from {unconfirmed.From.Name}", token).ConfigureAwait(false)).Screen;
+                        graph.Record(unconfirmed.From, unconfirmed.Action, unconfirmed.Method, at, expected: screen,
+                            control: unconfirmed.Control);
+                        if (at.Kind == AndroidScreenKind.OutsideApp && unconfirmed.Method == AndroidNavigationMethod.Back)
+                        {
+                            (here, at) = await ReopenAfterBackAsync(graph, unconfirmed.From, at, here!, modes, package, marker, progress, tag, token)
+                                .ConfigureAwait(false);
+                        }
+                    }
+                    else if (here is { } settled && at is null && settled.PackageName == package && _tapBeforeStop is { } tap &&
+                        tap.Action == _lastAction && _places?.Last is { Decision: { By: "model", Verdict: AndroidPlacementVerdict.New } decision })
+                    {
+                        // A tap whose new place the investigation's checks missed is returned from by Back before anything else.
+                        (here, at) = await LeftByTestAsync(graph, stack, screen, settled, tap, decision.Reason, modes, package, marker, progress, tag,
+                            token).ConfigureAwait(false);
+                    }
+                    current = await PlaceAsync(graph, stack, here, at, package, askTester, marker, progress, tag, token,
+                        stopped: layoutStop is null ? null : (screen, layoutStop)).ConfigureAwait(false);
                 }
-                else if (here is { } settled && at is null && settled.PackageName == package && _tapBeforeStop is { } tap &&
-                    tap.Action == _lastAction && _places?.Last is { Decision: { By: "model", Verdict: AndroidPlacementVerdict.New } decision })
-                {
-                    // A tap whose new place the investigation's checks missed is returned from by Back before anything else.
-                    (here, at) = await LeftByTestAsync(graph, stack, screen, settled, tap, decision.Reason, modes, package, marker, progress, tag,
-                        token).ConfigureAwait(false);
-                }
-                current = await PlaceAsync(graph, stack, here, at, package, askTester, marker, progress, tag, token,
-                    stopped: layoutStop is null ? null : (screen, layoutStop)).ConfigureAwait(false);
 
                 // Follow the route to the next unfinished screen, checking each step. A route that goes astray is planned again.
                 AndroidNavigationRoute? route;
@@ -404,6 +442,10 @@ public sealed partial class AndroidInteractionExploration
             }
             finally
             {
+                if (saveIn is not null)
+                {
+                    status += " " + SaveState(saveIn, graph, testing, failures, status, continuing, marker, tag);
+                }
                 _places = null;
                 Volatile.Write(ref _exploring, 0);
             }
@@ -411,8 +453,53 @@ public sealed partial class AndroidInteractionExploration
         // A screen whose testing an error ended before its visit was kept is left to the navigation section.
         return new(status, graph, order.Where(visits.ContainsKey).Select(node => Credited(visits[node])).ToArray(), restoration)
         {
-            InputsWithoutActivity = InputsWithoutActivity()
+            InputsWithoutActivity = InputsWithoutActivity(),
+            ContinuedFrom = continuing?.Recording
         };
+    }
+
+    /// <summary>
+    /// Saves what the run knew in the recording's folder, however it ended, to continue from in a later recording
+    /// (<see cref="AndroidSavedExploration"/>), and says so in words for the run's status. A save that fails is said too; it
+    /// does not change how the run ended.
+    /// </summary>
+    /// <summary>The state the last run saved, as it was held when saved.</summary>
+    internal AndroidSavedExploration? Saved { get; private set; }
+
+    private string SaveState(string recording, AndroidNavigationGraph graph, AndroidScreenNode? testing, Dictionary<AndroidScreenNode, int> failures,
+        string status, AndroidSavedExploration? continuing, Func<string, bool> marker, string tag)
+    {
+        try
+        {
+            var bindings = _places?.Bindings();
+            AndroidSavedExploration.Save(recording, Saved = new()
+            {
+                Package = graph.Home.Signature.PackageName,
+                Recording = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(recording))),
+                ContinuedFrom = continuing?.Recording,
+                Ended = status,
+                Graph = graph,
+                Interrupted = testing,
+                Failures = failures,
+                Places = [.. _places?.Host.Places ?? []],
+                LastScreen = _places?.Host.Resolver.LastScreen,
+                PlaceNodes = bindings?.Nodes ?? [],
+                PlaceTabs = bindings?.Tabs ?? [],
+                NodePlaces = bindings?.Places ?? [],
+                PutBack = [.. _putBack],
+                PutBackFailed = [.. _putBackFailed],
+                ValueControls = [.. _valueControls]
+            });
+            marker($"Recorder app exploration {tag}: its state was saved in the recording's folder, to continue from" +
+                (testing is null ? "." : $"; {testing.Name}, being tested when it ended, is tested again from the start there."));
+            return "The state at the end was saved in this recording's folder, so a later run can continue from this recording" +
+                (testing is null ? "." : $"; {testing.Name}, being tested when the run ended, is tested again from the start then.");
+        }
+        catch (Exception ex)
+        {
+            marker($"Recorder app exploration {tag}: its state could not be saved: {FailureWords(ex)}");
+            return $"The state at the end could not be saved, so no later run can continue from this recording ({ex.GetType().Name}: {ex.Message}).";
+        }
     }
 
     /// <summary>

@@ -679,6 +679,17 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
     public AndroidPlacementSettings Settings => settings;
     public IReadOnlyList<AndroidPlace> Places => places;
 
+    /// <summary>The last screen placed, which a new overlay is taken to be over when nothing else says.</summary>
+    internal AndroidPlace? LastScreen => lastScreen;
+
+    /// <summary>Starts from the places of a saved state, for a run that continues from it.</summary>
+    internal void Restore(IEnumerable<AndroidPlace> saved, AndroidPlace? last)
+    {
+        places.Clear();
+        places.AddRange(saved);
+        lastScreen = last;
+    }
+
     /// <summary>Places a tree, without learning from it.</summary>
     public AndroidPlacement Place(AndroidPlaceEvidence tree)
     {

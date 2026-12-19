@@ -53,13 +53,22 @@ public sealed partial class AndroidInteractionExploration
             AndroidPlacementObservation.Of(current.Index, current, _preview.Current.Frame, PlacementNow());
     }
 
-    /// <summary>Starts the run's placement host and binds home to its first place.</summary>
+    /// <summary>
+    /// Starts the run's placement host and binds home to its first place; or, for a run that continues, starts it from the
+    /// saved places and bindings, with the values put back and the controls learnt to hold a value.
+    /// </summary>
     private async Task BeginPlacesAsync(AndroidNavigationGraph graph, AndroidInteractionSnapshot home, Func<string, bool> marker,
-        IProgress<string>? progress, string tag, CancellationToken token)
+        IProgress<string>? progress, string tag, CancellationToken token, AndroidSavedExploration? continuing = null)
     {
         _putBack.Clear();
         _putBackFailed.Clear();
         _puttingBack = null;
+        if (continuing is not null)
+        {
+            _putBack.UnionWith(continuing.PutBack);
+            _putBackFailed.UnionWith(continuing.PutBackFailed);
+            _valueControls.UnionWith(continuing.ValueControls);
+        }
         var senses = new AndroidLivePlacementSenses(_placeWith, ObserveNow, (span, wait) => _placementWait(span, wait), PlacementNow,
             _placementSettings);
         // With the model asked where the phone is, each new place is understood as soon as its arrival is recorded, so the
@@ -69,7 +78,14 @@ public sealed partial class AndroidInteractionExploration
         _places = new(graph, home.PackageName, _placementSettings, senses, Observe, marker, tag, name,
             (outcome, arrival, reason, node, line) => Placed(outcome, arrival, reason, node, line), Capture,
             words => progress?.Report(words));
-        await _places.BeginAsync(home, token).ConfigureAwait(false);
+        if (continuing is null)
+        {
+            await _places.BeginAsync(home, token).ConfigureAwait(false);
+        }
+        else
+        {
+            _places.Restore(continuing);
+        }
     }
 
     /// <summary>

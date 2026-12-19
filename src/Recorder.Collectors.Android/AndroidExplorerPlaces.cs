@@ -62,6 +62,32 @@ internal sealed class AndroidExplorerPlaces
     /// <summary>The place a node is bound to, or null for another app, a slide or a node made before the host.</summary>
     public AndroidPlace? PlaceOf(AndroidScreenNode node) => places.GetValueOrDefault(node);
 
+    /// <summary>
+    /// Which node each place is bound to, and the reverse, for a saved state. Left out: the nodes waiting to be named
+    /// (named on their first visit instead), the last reading and outcome, and the host's last answer and counts, which
+    /// are this run's.
+    /// </summary>
+    internal (Dictionary<AndroidPlace, (AndroidScreenNode Node, string? Tabs)> Nodes, Dictionary<(AndroidPlace Place, string Tabs), AndroidScreenNode> Tabs,
+        Dictionary<AndroidScreenNode, AndroidPlace> Places) Bindings() => (new(nodes), new(tabs), new(places));
+
+    /// <summary>Starts from a saved state's places and bindings, for a run that continues from it.</summary>
+    internal void Restore(AndroidSavedExploration saved)
+    {
+        Host.Resolver.Restore(saved.Places, saved.LastScreen);
+        foreach (var (place, bound) in saved.PlaceNodes)
+        {
+            nodes[place] = bound;
+        }
+        foreach (var (key, node) in saved.PlaceTabs)
+        {
+            tabs[key] = node;
+        }
+        foreach (var (node, place) in saved.NodePlaces)
+        {
+            places[node] = place;
+        }
+    }
+
     /// <summary>Places the screen exploration started on and binds it to home.</summary>
     public async Task BeginAsync(AndroidInteractionSnapshot home, CancellationToken token)
     {
