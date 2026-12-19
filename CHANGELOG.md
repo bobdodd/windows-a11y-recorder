@@ -8,6 +8,41 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: loading and transitions are states of a found place
+
+- Placement no longer answers "loading" in place of a place. The model
+  places the view as in any state and says what it is waiting on:
+  loading, when a loading message, spinner, progress bar or loading
+  animation shows; transition, when the view itself is still moving
+  into place, such as a drawer sliding or a page sliding in; or none.
+  When both show, it is loading. The answer also gives the indicator
+  in words and its area in the picture, and is parsed strictly.
+- The explorer waits a loading place out until it loads or the tester
+  stops the run, with no cap by default; a cap is the setting
+  `LoadingWaitCap`. The progress line says what it is waiting for and
+  for how long. A transition is only waited out, until the view is
+  still.
+- During a wait the model is asked again only when the tree changes,
+  the picture changes outside the indicator's area and the area seen
+  moving, or that movement stops. A spinner turning in place, or a
+  loading message standing still, asks nothing new.
+- The first reading that showed loading is kept on the place as a
+  loading state, apart from its loaded references, with the indicator,
+  its area, the progress bars the tree reported, and when it was first
+  and last read. No checks of it are built yet. The place is named,
+  understood and held from the loaded reading, and "loading" is no
+  longer an understanding kind.
+- When there is a model answer, it decides loading; a progress bar the
+  tree reports visible counts only when there is none. The replay tool
+  cannot read again, so it keeps the recorded loading state without
+  waiting.
+- Commit `1b44369`. Checked offline only: the test suite passed apart
+  from 181 known database, browser and worker failures outside this
+  change. The model was asked again about the corpus's loading
+  decisions and 20 others: each loading indicator came out as loading
+  and each drawer or panel as a transition, and the 20 others were
+  unchanged. Not yet checked on a phone.
+
 ### Exploration: focus behind an open overlay, and content the swipes never reached
 
 - Each focus stop is measured for content the tree draws over it, and a
