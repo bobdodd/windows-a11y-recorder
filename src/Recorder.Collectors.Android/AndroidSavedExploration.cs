@@ -25,6 +25,7 @@ public sealed class AndroidSavedExploration
     public const string FolderName = "exploration-state";
 
     private const string StateFile = "state.json";
+    private const string RemovedFile = "removed.json";
     private const string PictureFolder = "pictures";
 
     /// <summary>The app's package.</summary>
@@ -119,7 +120,34 @@ public sealed class AndroidSavedExploration
     /// The newest of a project's recordings that holds a saved state, from their folders in the order they were made,
     /// or null when none does. The recording in progress is left out by the caller.
     /// </summary>
-    public static string? NewestIn(IEnumerable<string> recordings) => recordings.LastOrDefault(IsSavedIn);
+    public static string? NewestIn(IEnumerable<string> recordings) => recordings.LastOrDefault(recording => IsSavedIn(recording) && !IsRemoved(recording));
+
+    /// <summary>
+    /// How many of a project's recordings after <paramref name="newest"/>, from their folders in the order they were
+    /// made, hold a saved state that was removed from the exploration.
+    /// </summary>
+    public static int RemovedAfter(IEnumerable<string> recordings, string newest) =>
+        recordings.SkipWhile(recording => !string.Equals(recording, newest, StringComparison.Ordinal)).Skip(1)
+            .Count(recording => IsSavedIn(recording) && IsRemoved(recording));
+
+    /// <summary>Whether a recording was removed from its project's exploration.</summary>
+    public static bool IsRemoved(string recording) => File.Exists(Path.Combine(FolderOf(recording), RemovedFile));
+
+    /// <summary>
+    /// Removes a recording from its project's exploration, as a run that went wrong is: a note saying when is written in
+    /// its state's folder, so the exploration carries on from the recording before it, and its state is refused. The
+    /// recording and its state are kept, so the run can still be played back and looked into. A later save in the same
+    /// recording replaces the folder, note and all, with a new state.
+    /// </summary>
+    public static void Remove(string recording, DateTimeOffset when)
+    {
+        if (!IsSavedIn(recording))
+        {
+            throw new AndroidSavedStateException("the recording's folder holds no saved exploration state");
+        }
+        File.WriteAllText(Path.Combine(FolderOf(recording), RemovedFile),
+            new JsonObject { ["removed"] = when.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }.ToJsonString());
+    }
 
     /// <summary>The folder of a recording's saved state.</summary>
     public static string FolderOf(string recording) => Path.Combine(recording, FolderName);
@@ -173,6 +201,10 @@ public sealed class AndroidSavedExploration
         if (!File.Exists(path))
         {
             throw new AndroidSavedStateException("the recording's folder holds no saved exploration state");
+        }
+        if (IsRemoved(recording))
+        {
+            throw new AndroidSavedStateException("this recording was removed from the project's exploration");
         }
         JsonObject saved;
         try

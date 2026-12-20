@@ -61,6 +61,9 @@
       <Button x:Name="NewExplorationButton" MinHeight="44" Padding="12,0" Margin="0,0,8,0"
               Content="_New exploration" Click="NewExplorationButton_Click"
               AutomationProperties.HelpText="Starts an exploration from nothing, taking this screen as home, whatever the project's recordings saved. This sends input as Explore app does. Use only on the test app." />
+      <Button x:Name="RemoveLastButton" MinHeight="44" Padding="12,0" Margin="0,0,8,0"
+              Content="_Remove last recording" Click="RemoveLastButton_Click"
+              AutomationProperties.HelpText="Takes the last recording of this project's exploration out of it, after asking, so the next exploration carries on from the recording before it. Use it when a run went wrong. The recording and its saved state are kept, so it can still be played back. Nothing is sent to the phone." />
       <Button x:Name="CloseButton" MinHeight="44" MinWidth="110"
               Content="_Close preview" Click="CloseButton_Click" />
     </WrapPanel>

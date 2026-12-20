@@ -339,6 +339,106 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public void RemovingTheLastRecordingMakesTheOneBeforeItTheLastAndKeepsItsFiles()
+    {
+        var first = SavedTwoScreens();
+        var second = SavedTwoScreens();
+        var third = SavedTwoScreens();
+        var project = new[] { first, second, third };
+        var files = Directory.GetFiles(AndroidSavedExploration.FolderOf(third), "*", SearchOption.AllDirectories);
+
+        AndroidSavedExploration.Remove(third, DateTimeOffset.UnixEpoch);
+
+        Assert.Equal(second, AndroidSavedExploration.NewestIn(project));
+        Assert.Equal(1, AndroidSavedExploration.RemovedAfter(project, second));
+        Assert.Contains("removed from the project's exploration", Refused(third), StringComparison.Ordinal);
+        // The recording's state is kept, as it was, so the run can still be looked into.
+        Assert.True(AndroidSavedExploration.IsSavedIn(third));
+        Assert.All(files, file => Assert.True(File.Exists(file)));
+
+        // Removing again steps back one more recording.
+        AndroidSavedExploration.Remove(second, DateTimeOffset.UnixEpoch);
+        Assert.Equal(first, AndroidSavedExploration.NewestIn(project));
+        Assert.Equal(2, AndroidSavedExploration.RemovedAfter(project, first));
+        Assert.Equal(0, AndroidSavedExploration.RemovedAfter(project, third));
+    }
+
+    [Fact]
+    public void WithNothingLeftToRemoveNothingChanges()
+    {
+        var unsaved = RecordingFolder();
+        Assert.Null(AndroidSavedExploration.NewestIn([unsaved]));
+        var error = Assert.Throws<AndroidSavedStateException>(() => AndroidSavedExploration.Remove(unsaved, DateTimeOffset.UnixEpoch));
+        Assert.Contains("holds no saved exploration state", error.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(AndroidSavedExploration.FolderOf(unsaved)));
+
+        var only = SavedTwoScreens();
+        AndroidSavedExploration.Remove(only, DateTimeOffset.UnixEpoch);
+        Assert.Null(AndroidSavedExploration.NewestIn([unsaved, only]));
+    }
+
+    [Fact]
+    public void ARefusedStateCanBeRemovedAndTheOneBeforeItIsCarriedOn()
+    {
+        var first = SavedTwoScreens();
+        var refused = SavedTwoScreens();
+        var state = Path.Combine(AndroidSavedExploration.FolderOf(refused), "state.json");
+        var saved = JsonNode.Parse(File.ReadAllText(state))!.AsObject();
+        saved["format"] = 1;
+        File.WriteAllText(state, saved.ToJsonString());
+        Assert.Equal(refused, AndroidSavedExploration.NewestIn([first, refused]));
+
+        AndroidSavedExploration.Remove(refused, DateTimeOffset.UnixEpoch);
+
+        Assert.Equal(first, AndroidSavedExploration.NewestIn([first, refused]));
+        Assert.Equal("fixture.app", AndroidSavedExploration.Load(first).Package);
+    }
+
+    [Fact]
+    public async Task AfterTheLastRecordingIsRemovedTheNextCarriesOnWithoutItsResults()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (_, app, service, _) = ExplorationRig();
+        ThreeScreens(app);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        app.Tapped = label =>
+        {
+            if (label == "Fixture return home")
+            {
+                stop.Cancel();
+            }
+        };
+        var first = RecordingFolder();
+        await app.ExploreAsync(service, stop.Token, saveIn: first);
+
+        // The second recording carries on and finishes, but its run is taken to have gone wrong and is removed.
+        var (_, app2, service2, _) = ExplorationRig();
+        ThreeScreens(app2);
+        var second = RecordingFolder();
+        await app2.ExploreAsync(service2, token, AndroidSavedExploration.Load(first), second);
+        AndroidSavedExploration.Remove(second, DateTimeOffset.UnixEpoch);
+        Assert.Equal(first, AndroidSavedExploration.NewestIn([first, second]));
+
+        var (rig3, app3, service3, _) = ExplorationRig();
+        ThreeScreens(app3);
+        var third = RecordingFolder();
+        var continued = await app3.ExploreAsync(service3, token, AndroidSavedExploration.Load(first), third);
+
+        var names = (First: Path.GetFileName(first), Second: Path.GetFileName(second), Third: Path.GetFileName(third));
+        Assert.StartsWith("Exploration finished", continued.Status, StringComparison.Ordinal);
+        Assert.Equal([names.First, names.Third], continued.Recordings);
+        Assert.Equal(["Screen 1", "Screen 2", "Screen 3"], continued.Screens.Select(visit => visit.Screen.Name));
+        Assert.Equal([names.First, names.First, names.Third], continued.Screens.Select(visit => visit.Recording));
+        Assert.Contains($"Later visit, in recording {names.Third}: ", continued.Screens[1].Input!.Status, StringComparison.Ordinal);
+        // Nothing of the removed recording is in the report or the markers.
+        Assert.All(continued.Screens, visit => Assert.DoesNotContain(names.Second, visit.Input!.Status, StringComparison.Ordinal));
+        Assert.All(continued.Screens.SelectMany(visit => visit.Input!.Findings).SelectMany(finding => finding.DirectTouch),
+            line => Assert.DoesNotContain(names.Second, line, StringComparison.Ordinal));
+        Assert.All(rig3.Markers, marker => Assert.DoesNotContain(names.Second, marker, StringComparison.Ordinal));
+        Assert.Equal([names.First, names.Third], AndroidSavedExploration.Load(third).Recordings);
+    }
+
+    [Fact]
     public async Task AStopBeforeAnyMethodBeganLeavesEveryMethodForTheNextRecording()
     {
         var token = TestContext.Current.CancellationToken;

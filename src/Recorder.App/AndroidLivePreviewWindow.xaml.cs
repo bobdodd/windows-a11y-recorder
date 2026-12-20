@@ -211,7 +211,7 @@ public partial class AndroidLivePreviewWindow : Window
             var earlier = recordings.Where(folder => current is null || !SameFolder(folder, current));
             if (AndroidSavedExploration.NewestIn(earlier) is not { } newest)
             {
-                PreviewStatus.Text = "No earlier recording in this project saved an exploration, so this one starts from nothing.";
+                PreviewStatus.Text = "No earlier recording in this project holds an exploration that was not removed, so this one starts from nothing.";
                 OpenInvestigation(exploreApp: true);
                 return;
             }
@@ -229,8 +229,11 @@ public partial class AndroidLivePreviewWindow : Window
             }
             // A later recording of the project whose folder is not where the recordings are cannot be looked in, so it is said.
             var unseen = earlier.SkipWhile(folder => !SameFolder(folder, newest)).Skip(1).Count(folder => !Directory.Exists(folder));
+            var removed = AndroidSavedExploration.RemovedAfter(earlier, newest);
             PreviewStatus.Text = $"Carrying on this project's exploration from the state saved at the end of recording {state.Recording}" +
                 (state.Recordings.Count > 1 ? $", which has run over {state.Recordings.Count} recordings." : ".") +
+                (removed == 0 ? "" : $" {(removed == 1 ? "1 later recording was" : $"{removed} later recordings were")} removed from the " +
+                    $"exploration, so {(removed == 1 ? "its" : "their")} results are left out.") +
                 (unseen == 0 ? "" : $" {(unseen == 1 ? "1 later recording" : $"{unseen} later recordings")} of the project " +
                     $"{(unseen == 1 ? "is" : "are")} not in the recordings folder, so {(unseen == 1 ? "its" : "their")} saved state could not be looked for.");
             OpenInvestigation(exploreApp: true, state);
@@ -249,6 +252,64 @@ public partial class AndroidLivePreviewWindow : Window
             PreviewStatus.Text = "Starting a new exploration from nothing; no saved state is carried on.";
         }
         OpenInvestigation(exploreApp: true);
+    }
+
+    /// <summary>
+    /// Takes the last recording of the project's exploration out of it, after asking: the newest recording, this one too,
+    /// whose state was saved and not removed. The next exploration then carries on from the recording before it.
+    /// </summary>
+    private async void RemoveLastButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_interactionsWindow is not null)
+        {
+            PreviewStatus.Text = "Close the investigation window before removing a recording, so no run carries on from the one removed. " +
+                "Nothing was changed.";
+            return;
+        }
+        RemoveLastButton.IsEnabled = false;
+        try
+        {
+            var current = _recordingFolder();
+            var (recordings, problem) = await _projectRecordings(CancellationToken.None);
+            if (problem is not null)
+            {
+                PreviewStatus.Text = $"The last recording could not be found: {problem}. Nothing was changed.";
+                return;
+            }
+            // This recording's own state, saved by a run in it, is the exploration's newest when it has one.
+            var all = current is null || recordings.Any(folder => SameFolder(folder, current)) ? recordings : [.. recordings, current];
+            if (AndroidSavedExploration.NewestIn(all) is not { } last)
+            {
+                PreviewStatus.Text = "No recording of this project holds an exploration that has not been removed, so there is nothing " +
+                    "to remove. Nothing was changed.";
+                return;
+            }
+            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(last));
+            var before = AndroidSavedExploration.NewestIn(all.Where(folder => !SameFolder(folder, last)));
+            var then = before is null ? "the next exploration starts from nothing, as no recording before it holds one" :
+                $"the next exploration carries on from recording {Path.GetFileName(Path.TrimEndingDirectorySeparator(before))}";
+            if (MessageBox.Show(this, $"Remove recording {name} from this project's exploration? Its results are left out and {then}. " +
+                    "The recording and its saved state are kept.", "Remove last recording", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                    MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                PreviewStatus.Text = "No recording was removed.";
+                return;
+            }
+            try
+            {
+                AndroidSavedExploration.Remove(last, DateTimeOffset.Now);
+            }
+            catch (Exception ex) when (ex is AndroidSavedStateException or IOException or UnauthorizedAccessException)
+            {
+                PreviewStatus.Text = $"Recording {name} could not be removed from the exploration: {ex.Message}. Nothing was changed.";
+                return;
+            }
+            PreviewStatus.Text = $"Recording {name} was removed from this project's exploration; {then}.";
+        }
+        finally
+        {
+            RemoveLastButton.IsEnabled = true;
+        }
     }
 
     private static bool SameFolder(string one, string other) =>
