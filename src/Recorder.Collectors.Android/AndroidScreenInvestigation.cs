@@ -2098,6 +2098,29 @@ public sealed partial class AndroidInteractionExploration
             "the log and the trees).";
     }
 
+    /// <summary>The key a wait for TalkBack's focus after its own scroll is counted under, apart from any event's index.</summary>
+    private const long TalkBackFocusKey = long.MinValue;
+
+    /// <summary>
+    /// True during a swipe pass when TalkBack's log shows that, since the recorder's latest input, TalkBack asked the app
+    /// to scroll the container whose content moved, or bring it on screen, and the app accepted. TalkBack moves its focus
+    /// only after such a scroll is done, so the focus event can come after the tree that shows the move.
+    /// </summary>
+    private bool AwaitsTalkBackFocus(InvestigationViewport viewport, AndroidContentMove moved)
+    {
+        if (_pass is not SwipePass || viewport.Returning || _lastAction is null || _talkBackActions is null)
+        {
+            return false;
+        }
+        var since = _inputTimes.Count > 0 ? _inputTimes.Max() : viewport.Start.Frame?.PhoneNanoseconds ?? 0;
+        return _talkBackActions().Any(action => action.Moves && action.Accepted && action.PhoneMicroseconds * 1000 >= since &&
+            SameView(action, moved.Target));
+
+        static bool SameView(TalkBackNodeAction action, AndroidScrollTarget target) =>
+            action.ViewId is { Length: > 0 } id && target.ViewId is { Length: > 0 } other ? id == other :
+                action.ClassName is { Length: > 0 } name && name == target.ClassName;
+    }
+
     /// <summary>
     /// The actions TalkBack's log says it performed on views since the recorder's latest input that move content, which
     /// can say why a layout changed, in words; empty when there are none.
@@ -2266,6 +2289,12 @@ public sealed partial class AndroidInteractionExploration
         {
             if (FocusShown(viewport, current, moved, events) is not { } shown)
             {
+                if (laterTree is not null && AwaitsTalkBackFocus(viewport, moved) && laterTree(TalkBackFocusKey))
+                {
+                    // TalkBack scrolled the container that moved and moves its focus only once the scroll is done, so the
+                    // focus is judged on a tree read after it, as for a scroll event that needs a later tree.
+                    return null;
+                }
                 throw new ScopeStop(LayoutReport(viewport, current, moved) + " Remaining input was not sent.", false, _activating, since)
                 {
                     Moved = moved

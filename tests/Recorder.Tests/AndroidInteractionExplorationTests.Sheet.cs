@@ -151,6 +151,83 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ASwipeWhoseFocusComesAfterTalkBackScrolledTheContainerIsFollowedOnceTheFocusEventArrives()
+    {
+        // TalkBack scrolls a container first and moves its focus once the scroll is done, so the tree that shows the
+        // content moved can come before the focus event. The pass waits for the focus on a later tree and follows it.
+        var panel = new SlidingPanel();
+        var actions = new List<TalkBackNodeAction>();
+        var focusLater = false;
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                actions.Add(new(panel.Now / 1000 + 1_000, "ACTION_SCROLL_FORWARD", true, "android.widget.FrameLayout",
+                    "org.example:id/panel"));
+                panel.Slide(SlidingPanel.Full);
+                focusLater = true;
+            }
+        }, configure: service =>
+        {
+            service.ConfigureTalkBackActions(() => actions);
+            service.ConfigureTreeRequests(_ =>
+            {
+                if (focusLater)
+                {
+                    focusLater = false;
+                    panel.FocusRow("Stop 5");
+                }
+                return Task.CompletedTask;
+            });
+        });
+
+        var input = run.Report.Screens[0].Input!;
+        Assert.DoesNotContain("layout changed with no scroll event", input.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remaining input was not sent", input.Status, StringComparison.Ordinal);
+        Assert.True(run.Swipes > 1);
+        Assert.Contains(input.ListScrolling, line => line.StartsWith("TalkBack swipe 1 (right) moved TalkBack's focus to Stop 5 (item)",
+            StringComparison.Ordinal) && line.Contains("TalkBack's log shows it asked the app to scroll the FrameLayout (view id panel) " +
+            "(ACTION_SCROLL_FORWARD), which the app accepted", StringComparison.Ordinal));
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Equal(AndroidScreenProgress.Investigated, run.Report.Graph!.Home!.Progress);
+    }
+
+    [Fact]
+    public async Task ASwipeAfterWhichTalkBackScrolledTheContainerButMovedNoFocusIntoItIsStillAStop()
+    {
+        // The wait for TalkBack's focus after its scroll ends on the rounds a fresh tree is given; with no focus moved into
+        // the content that moved, the move is a stop at the swipe, as before.
+        var panel = new SlidingPanel();
+        var actions = new List<TalkBackNodeAction>();
+        var requests = 0;
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                actions.Add(new(panel.Now / 1000 + 1_000, "ACTION_SCROLL_FORWARD", true, "android.widget.FrameLayout",
+                    "org.example:id/panel"));
+                panel.Slide(SlidingPanel.Full);
+            }
+        }, configure: service =>
+        {
+            service.ConfigureTalkBackActions(() => actions);
+            service.ConfigureTreeRequests(_ =>
+            {
+                requests++;
+                return Task.CompletedTask;
+            });
+        });
+
+        var status = run.Report.Screens[0].Input!.Status;
+        Assert.Contains("The screen's layout changed with no scroll event", status, StringComparison.Ordinal);
+        Assert.Contains("The last action before this stop was TalkBack swipe 1", status, StringComparison.Ordinal);
+        Assert.Equal(1, run.Swipes);
+        Assert.True(requests > 0);
+    }
+
+    [Fact]
     public void TalkBacksLogOfAnActionOnAViewIsRead()
     {
         var line = new TalkBackLogLine(1_671_934_000, 1, 2, "V", "TalkBack", "PerformActionUtils: perform action=16908342=ACTION_SHOW_ON_SCREEN " +

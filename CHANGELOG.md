@@ -8,6 +8,19 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the second reports across recordings
+
+- A TalkBack swipe after which TalkBack scrolled a container itself is
+  judged on the focus TalkBack moves once its scroll is done. TalkBack
+  scrolls first and moves its focus after, so the tree that shows the
+  content moved can come before the focus event, and the swipe was
+  stopped as a layout change. When TalkBack's log shows that, since the
+  latest input, it scrolled the container whose content moved, or
+  brought it on screen, and the app accepted, the pass reads the tree
+  again over the rounds a fresh read is given, and follows the move once
+  the focus is inside that container. With no focus moved into it by
+  then, the move is still a stop at the swipe.
+
 ### Exploration: fixes from the first reports across recordings
 
 - A tap on an overlay's item that opens another place is counted as
