@@ -1282,10 +1282,32 @@ public sealed partial class AndroidInteractionExploration
                         _preview.PauseSlides(reply.Started);
                         viewport.Watch?.Left(reply.Started);
                         AndroidReopenResult way;
+                        // Once the host has found where the tap went, a tap taken as closing its panel that opened another place,
+                        // or one taken as leaving that closed the overlay under test, says what it did.
+                        void Arrived()
+                        {
+                            if (host?.Arrival is not { } found)
+                            {
+                                return;
+                            }
+                            foreach (var target in targets)
+                            {
+                                if (target.TouchState.Outcome is not (AndroidTouchOutcome.ClosedPanel or AndroidTouchOutcome.LeftScreen) ||
+                                    target.TouchState.Outcome == found.Outcome || !stays.TryGetValue(target, out var stay))
+                                {
+                                    continue;
+                                }
+                                target.Touch.Add(found.Outcome == AndroidTouchOutcome.ClosedPanel ?
+                                    $"Then {found.Reason}, so the tap is counted as closing it, not as opening another screen." :
+                                    $"Then {found.Reason}, so the tap is counted as opening it, not as only closing the panel it was on.");
+                                target.TouchState = stay.Prior;
+                                target.Touched(found.Outcome, found.Reason);
+                            }
+                        }
                         try
                         {
                             (phase, way) = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token,
-                                host, control, inWindow).ConfigureAwait(false);
+                                host, control, inWindow, Arrived).ConfigureAwait(false);
                             var back = phase.Frame?.PhoneNanoseconds ?? PhoneNow();
                             viewport.Watch?.Returned(back);
                             _preview.ResumeSlides(back);
@@ -1737,7 +1759,7 @@ public sealed partial class AndroidInteractionExploration
     private async ValueTask<(AndroidInteractionSnapshot Verified, AndroidReopenResult Way)> ReturnAsync(InvestigationViewport viewport,
         IAndroidInvestigationModes? modes, AndroidInteractionSnapshot before, AndroidInteractionPoint point, AndroidNodeBounds box,
         long? click, string tag, Func<string, bool> marker, IProgress<string>? progress, CancellationToken token,
-        IAndroidNavigationHost? host = null, AndroidNavigationControl? control = null, bool inWindow = false)
+        IAndroidNavigationHost? host = null, AndroidNavigationControl? control = null, bool inWindow = false, Action? arrived = null)
     {
         // The stop reason is also written to the ending marker, so it never names the app that came to the front.
         var tap = $"The direct tap at ({point.X}, {point.Y}) left the screen under test; the target's touch result says what came to the front.";
@@ -1756,6 +1778,7 @@ public sealed partial class AndroidInteractionExploration
             Sending();
             reopened = await host.ReturnAsync(modes, before, control, token).ConfigureAwait(false);
             Sent();
+            arrived?.Invoke();
         }
         else
         {
@@ -1791,11 +1814,17 @@ public sealed partial class AndroidInteractionExploration
             {
                 mismatch = await host!.ReturnedAsync(viewport.Start, current!, token).ConfigureAwait(false);
             }
-            if (mismatch is null)
+            if (mismatch is null || host?.ResumesLater == true)
             {
                 break;
             }
             await _motionSettle(token).ConfigureAwait(false);
+        }
+        if (mismatch is not null && host is not null && !host.ResumesLater && reopened.ByBack && current is not null &&
+            await host.ClosedUnderAsync(current, token).ConfigureAwait(false) is { } under)
+        {
+            // Back went to the screen the overlay under test is over, as the overlay closed when the tap opened the place.
+            mismatch = under;
         }
         if (mismatch is not null)
         {

@@ -72,6 +72,92 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A drawer item opens a page in the same window, and the app closes the drawer as it does, as navigation drawers do
+    /// once an item is chosen. The tap opened the page, not only closed its panel; Back on the page returns to the screen
+    /// the drawer is over, which is where it should go, so the drawer is opened again by its route for the taps left, and
+    /// no Back is reported as going astray.
+    /// </summary>
+    [Fact]
+    public async Task ADrawerItemThatOpensAPageIsCountedAsOpeningItAndBackToTheScreenBelowTheDrawerIsNotAstray()
+    {
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var menu = app.Button(1, "menu", "Fixture menu", new(10, 20, 290, 70));
+        var drawer = Node(2, new(0, 0, 250, 500)) with
+        {
+            WindowId = 11, Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "fixture:id/drawer",
+            Actions = [new(0x00100000, null)]
+        };
+        var go = app.Button(3, "go", "Fixture go to page", new(10, 100, 240, 150)) with { Parent = 2 };
+        var stay = app.Button(4, "stay", "Fixture stay in menu", new(10, 200, 240, 250)) with { Parent = 2 };
+        var title = Node(5, new(10, 20, 290, 70)) with { WindowId = 11, Text = "Fixture page title", Heading = true };
+        var item = app.Button(6, "item", "Fixture page item", new(10, 100, 290, 150));
+        app.Add("home", null, menu);
+        app.Add("drawer", "home", menu, drawer, go, stay);
+        app.Add("page", "home", title, item);
+        app.Opens("home", "menu", "drawer");
+        app.Opens("drawer", "go", "page");
+        app.Show("home");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var asked = 0;
+        var report = await app.ExploreAsync(modes, () => asked++);
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe()) + " | " + string.Join(" | ", rig.Markers);
+        Assert.True(asked == 0, status);
+        var overlay = Assert.Single(graph.Screens, screen => screen.Relation == AndroidScreenRelation.Overlay);
+        var page = graph.Screens.Single(screen => screen.Signature.Nodes.Any(node => node.Text == "Fixture page title"));
+        Assert.DoesNotContain(graph.Describe(), line => line.Contains("as expected.", StringComparison.Ordinal));
+        Assert.DoesNotContain(graph.Edges, edge => edge.Unexpected);
+        Assert.Contains(graph.Edges, edge => edge.Method == AndroidNavigationMethod.Back && ReferenceEquals(edge.From, page) &&
+            ReferenceEquals(edge.To, graph.Home) && ReferenceEquals(edge.Expected, graph.Home));
+        // The drawer's taps left at the return are sent on a later visit, which opens the drawer again by its route.
+        Assert.True(overlay.Progress == AndroidScreenProgress.Investigated, status);
+        Assert.True(overlay.Visits >= 2, status);
+        var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, overlay));
+        var going = visit.Input!.Findings.Single(finding => finding.Item.Label.Contains("Fixture go to page", StringComparison.Ordinal));
+        Assert.True(going.TouchOutcome == AndroidTouchOutcome.LeftScreen, string.Join(" | ", going.DirectTouch));
+        Assert.Contains(going.DirectTouch, line => line.Contains($"the tap opened {page.Name}", StringComparison.Ordinal) &&
+            line.Contains("not as only closing the panel it was on", StringComparison.Ordinal));
+        Assert.Contains(going.DirectTouch, line => line.Contains($"returned to {graph.Home.Name}, which {overlay.Name} is over",
+            StringComparison.Ordinal) || line.Contains("continue on a later visit", StringComparison.Ordinal));
+        Assert.Contains(rig.Markers, marker => marker.Contains($"returned to {graph.Home.Name}, which {overlay.Name} is over",
+            StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A drawer item that only closes the drawer, back onto the screen it is over, is counted as closing its panel, as
+    /// before, whether or not the placement names that screen.
+    /// </summary>
+    [Fact]
+    public async Task ADrawerItemThatOnlyClosesTheDrawerIsCountedAsClosingItsPanel()
+    {
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var menu = app.Button(1, "menu", "Fixture menu", new(10, 20, 290, 70));
+        var drawer = Node(2, new(0, 0, 250, 500)) with
+        {
+            WindowId = 11, Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "fixture:id/drawer",
+            Actions = [new(0x00100000, null)]
+        };
+        var shut = app.Button(3, "shut", "Fixture shut menu", new(10, 100, 240, 150)) with { Parent = 2 };
+        app.Add("home", null, menu);
+        app.Add("drawer", "home", menu, drawer, shut);
+        app.Opens("home", "menu", "drawer");
+        app.Opens("drawer", "shut", "home");
+        app.Show("home");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var report = await app.ExploreAsync(modes, () => { });
+
+        var graph = report.Graph!;
+        var overlay = Assert.Single(graph.Screens, screen => screen.Relation == AndroidScreenRelation.Overlay);
+        var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, overlay));
+        var shutting = visit.Input!.Findings.Single(finding => finding.Item.Label.Contains("Fixture shut menu", StringComparison.Ordinal));
+        Assert.True(shutting.TouchOutcome == AndroidTouchOutcome.ClosedPanel, string.Join(" | ", shutting.DirectTouch));
+        Assert.DoesNotContain(shutting.DirectTouch, line => line.Contains("counted as opening", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// A drawer opened over a screen whose whole window scrolls is an overlay, and mapping it sends no scrolling input: the
     /// screen's scroll view lies mostly under the drawer, but it is outside the drawer's part of the tree, drawn behind it.
     /// </summary>

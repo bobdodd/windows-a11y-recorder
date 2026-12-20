@@ -1387,7 +1387,10 @@ public sealed class AndroidNavigationGraph
         }
         foreach (var edge in _edges.Where(edge => edge.Unexpected))
         {
-            lines.Add($"Back on {edge.From.Name} went to {edge.To.Name}, not {edge.Expected!.Name} as expected.");
+            lines.Add(ReferenceEquals(edge.To, edge.From) ?
+                $"Back on {edge.From.Name} left the phone on it, not on {edge.Expected!.Name} as expected: the placement found " +
+                    $"{edge.From.Name} still shown after Back (inference from the placement)." :
+                $"Back on {edge.From.Name} went to {edge.To.Name}, not {edge.Expected!.Name} as expected.");
         }
         foreach (var (from, arrived) in _reopenedAfterBack)
         {

@@ -8,6 +8,27 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the first reports across recordings
+
+- A tap on an overlay's item that opens another place is counted as
+  opening it. Before, a navigation drawer's item that opened a page was
+  counted as only closing its panel, since the drawer's items left the
+  tree as the page came; the graph already knew the page as new. Once
+  the placement has found where the tap went, the tap's result says it
+  opened that place.
+- A tap that puts the phone on the screen an overlay is over is counted
+  as closing the overlay. Before, the close control of an overlay in a
+  window of its own was counted as opening another screen or app,
+  because another window came to the front.
+- Back on the place an overlay's item opened, when it returns to the
+  screen the overlay is over, goes where it should: the app closed the
+  overlay as the item opened the place, as navigation drawers do once
+  an item is chosen. That Back is no longer reported as going astray,
+  and the overlay's taps left are sent on a later visit, which opens it
+  again by its route.
+- Back that leaves the phone on the place it was sent on is reported as
+  leaving it there, not as going to it.
+
 ### Exploration: one exploration across a project's recordings
 
 - Every run saves its state at its end, however it ends, in its

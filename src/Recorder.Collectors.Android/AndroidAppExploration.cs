@@ -49,6 +49,21 @@ internal interface IAndroidNavigationHost
     /// that screen, in any state, else what it found, in words.
     /// </summary>
     Task<string?> LeftAsync(AndroidInteractionSnapshot current, CancellationToken token);
+
+    /// <summary>
+    /// What the last tap that left the screen under test did, as the host found where it went: it closed the screen under
+    /// test, an overlay, onto the screen it is over, or it opened another place; with the reason in words. Null when the
+    /// tap went nowhere the host could name, or stayed. Set by <see cref="ReturnAsync"/>.
+    /// </summary>
+    (AndroidTouchOutcome Outcome, string Reason)? Arrival { get; }
+
+    /// <summary>
+    /// After Back on the place a tap opened did not return to the screen under test: when that screen is an overlay and the
+    /// phone is on the screen it is over, the overlay closed as the tap opened the place, as a navigation drawer does once
+    /// an item is chosen. The remaining taps then wait for a later visit, which opens the overlay again by its route, and
+    /// this says so in words; null otherwise.
+    /// </summary>
+    Task<string?> ClosedUnderAsync(AndroidInteractionSnapshot current, CancellationToken token);
 }
 
 /// <summary>
@@ -386,7 +401,7 @@ public sealed partial class AndroidInteractionExploration
                     {
                         // A return that went elsewhere is an edge of its own, even to a screen not seen before.
                         at = (await ArriveAsync(graph, here, package, $"the return from {unconfirmed.From.Name}", token).ConfigureAwait(false)).Screen;
-                        graph.Record(unconfirmed.From, unconfirmed.Action, unconfirmed.Method, at, expected: screen,
+                        graph.Record(unconfirmed.From, unconfirmed.Action, unconfirmed.Method, at, expected: navigator.ExpectedBack ?? screen,
                             control: unconfirmed.Control);
                         if (at.Kind == AndroidScreenKind.OutsideApp && unconfirmed.Method == AndroidNavigationMethod.Back)
                         {
@@ -2157,6 +2172,14 @@ public sealed partial class AndroidInteractionExploration
             get; private set;
         }
 
+        public (AndroidTouchOutcome Outcome, string Reason)? Arrival { get; private set; }
+
+        /// <summary>
+        /// Where Back on the place the last tap opened was right to go when it was not the screen under test: the screen
+        /// that screen, an overlay, is over, once the overlay closed as the tap opened the place. Null otherwise.
+        /// </summary>
+        public AndroidScreenNode? ExpectedBack { get; private set; }
+
         public void Stayed(AndroidNavigationControl control) =>
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, screen, control: control);
 
@@ -2164,6 +2187,7 @@ public sealed partial class AndroidInteractionExploration
             AndroidNavigationControl control, CancellationToken token)
         {
             Doing(AndroidExplorerRecords.Returning);
+            Arrival = null;
             var after = await owner.SettledAsync(token).ConfigureAwait(false);
             if (after is null)
             {
@@ -2252,6 +2276,16 @@ public sealed partial class AndroidInteractionExploration
                     Then = "No return input was needed",
                     Same = true
                 };
+            }
+            if (!ReferenceEquals(to, screen))
+            {
+                // What the tap did, as found now: an overlay's tap that put the phone on the screen the overlay is over closed
+                // the overlay; any other place found is one the tap opened, even when the tap also closed the panel it was on.
+                Arrival = screen is { Relation: AndroidScreenRelation.Overlay, Parent: { } under } && ReferenceEquals(to, under) ?
+                    (AndroidTouchOutcome.ClosedPanel, $"the tap closed {screen.Name}: the placement then took the phone to be on " +
+                        $"{to.Name}, which {screen.Name} is over (inference from the placement)") :
+                    (AndroidTouchOutcome.LeftScreen, $"the tap opened {to.Name}" + (to.Kind == AndroidScreenKind.OutsideApp ? "" :
+                        $", as the placement took the phone to be there (inference from the placement)"));
             }
             if (arrival is { Relation: AndroidScreenRelation.Tab, ReturnControl: { } tab } && !ReferenceEquals(to, screen))
             {
@@ -2343,11 +2377,42 @@ public sealed partial class AndroidInteractionExploration
             var at = await owner.FindAsync(graph, current, package, $"the check that the return reached {shown.Name}", token).ConfigureAwait(false);
             if (!ReferenceEquals(at, shown))
             {
-                return $"the placement took the phone to be on {at?.Name ?? "no known screen"}, not {shown.Name}: " +
+                return ClosedUnder(at) ?? $"the placement took the phone to be on {at?.Name ?? "no known screen"}, not {shown.Name}: " +
                     (owner._places?.Last?.Decision.Reason ?? "no placement was made");
             }
             return owner._places!.SameTabs(start, current) is { } other ?
                 $"the phone was on {shown.Name}, but with {other} selected, not the tab selected when testing began" : null;
+        }
+
+        public async Task<string?> ClosedUnderAsync(AndroidInteractionSnapshot current, CancellationToken token)
+        {
+            if (Unconfirmed is not { Method: AndroidNavigationMethod.Back } || screen is not { Relation: AndroidScreenRelation.Overlay })
+            {
+                return null;
+            }
+            var at = await owner.FindAsync(graph, current, package, $"the check where Back on {Unconfirmed.Value.From.Name} left the phone",
+                token).ConfigureAwait(false);
+            return ClosedUnder(at);
+        }
+
+        /// <summary>
+        /// When Back on the place a tap opened put the phone on the screen the overlay under test is over, and that screen is
+        /// on the way here: the overlay closed as the tap opened the place. The remaining taps wait for a later visit, and
+        /// the Back is recorded as going where it should. Null otherwise.
+        /// </summary>
+        private string? ClosedUnder(AndroidScreenNode? at)
+        {
+            if (Unconfirmed is not { Method: AndroidNavigationMethod.Back } sent ||
+                screen is not { Relation: AndroidScreenRelation.Overlay, Parent: { } under } || !ReferenceEquals(at, under) ||
+                stack.IndexOf(under) is var below && (below < 0 || below >= stack.IndexOf(screen)))
+            {
+                return null;
+            }
+            ResumesLater = true;
+            ExpectedBack = under;
+            return $"Back on {sent.From.Name} returned to {under.Name}, which {screen.Name} is over: {screen.Name} closed when the tap " +
+                $"opened {sent.From.Name}, as a panel such as a navigation drawer does once an item is chosen (inference from the " +
+                $"placement), so {screen.Name} is opened again by its route";
         }
 
         public bool AsksModel => owner._placeWith is not null && Places;

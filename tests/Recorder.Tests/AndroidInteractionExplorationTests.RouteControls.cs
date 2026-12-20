@@ -260,4 +260,46 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(graph.Describe(), line => line.Contains("It is an overlay over", StringComparison.Ordinal) &&
             line.Contains("in a window of its own", StringComparison.Ordinal));
     }
+    /// <summary>
+    /// A close control on an overlay in a window of its own, which the model judged an overlay over the screen it opened
+    /// from: the tap that brings that screen to the front closed the overlay, and is counted so, not as opening another
+    /// screen.
+    /// </summary>
+    [Fact(Timeout = 120_000)]
+    public async Task ACloseControlThatClosesAnOverlayInItsOwnWindowIsCountedAsClosingIt()
+    {
+        var (rig, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("prompt", "Fixture open prompt", "prompt"));
+        app.Add("prompt", 40, Viewport, null, "home", ("close", "Fixture close prompt", "home"));
+        var answered = false;
+        service.PlaceScreensWith((question, _) =>
+        {
+            if (!answered && question.Tree.Contains("Fixture close prompt", StringComparison.Ordinal))
+            {
+                answered = true;
+                return Task.FromResult(new AndroidPlacementModelReply(null, "fixture model")
+                {
+                    Answer = new AndroidPlacementModelAnswer("new", null, 1, "full_screen_overlay", [], [], "", null, "high",
+                        "a sign-in prompt with a close control"),
+                    Content = "{}"
+                });
+            }
+            return Task.FromResult(new AndroidPlacementModelReply("the fixture gives no answer", "fixture model"));
+        });
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var status = string.Join("\n", rig.Markers);
+        var prompt = graph.Screens.Single(screen => screen.Signature.Nodes.Any(node => node.Text == "Fixture close prompt"));
+        Assert.True(prompt.Relation == AndroidScreenRelation.Overlay, status);
+        var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, prompt));
+        var closing = Assert.Single(visit.Input!.Findings);
+        Assert.True(closing.TouchOutcome == AndroidTouchOutcome.ClosedPanel, string.Join(" | ", closing.DirectTouch) + "\n" + status);
+        Assert.Contains(closing.DirectTouch, line => line.Contains($"the tap closed {prompt.Name}", StringComparison.Ordinal) &&
+            line.Contains($"{graph.Home.Name}, which {prompt.Name} is over", StringComparison.Ordinal));
+        Assert.Contains("1 closed the panel it was on", AndroidInvestigationSummary.Build(visit.Discovery.Proposals!,
+            visit.Rematch ?? visit.Discovery.Tree, visit.Input, null).Counts.Single(line =>
+                line.StartsWith(AndroidInvestigationSummary.TouchMethod, StringComparison.Ordinal)), StringComparison.Ordinal);
+    }
 }

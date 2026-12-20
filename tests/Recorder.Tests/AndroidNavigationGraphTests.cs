@@ -210,6 +210,16 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
+    public void ABackThatLeavesThePhoneWhereItWasSentSaysSoAndNotThatItWentThere()
+    {
+        var (graph, home, next, _) = Explored();
+        Assert.True(graph.Record(next, "Back", AndroidNavigationMethod.Back, next, expected: home).Unexpected);
+        Assert.Contains("Back on Screen 2 left the phone on it, not on Screen 1 as expected: the placement found Screen 2 still shown " +
+            "after Back (inference from the placement).", graph.Describe());
+        Assert.DoesNotContain(graph.Describe(), line => line.Contains("went to Screen 2", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ABackThatOpensANewDialogIsHowItWasFoundAndRoutesTakeItAgain()
     {
         var (graph, home, next, _) = Explored();
