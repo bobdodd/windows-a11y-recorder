@@ -7,7 +7,8 @@ namespace Recorder.Tests;
 // panel below it, as a bottom sheet over a map does, and when a TalkBack swipe moves focus into the panel's list, which
 // runs on under the screen's lower edge, TalkBack asks the app to bring the list on screen and the app slides the panel
 // up, with Android's content change events and no scroll event. Mapping could not move the page, so it found no change
-// of layout to undo.
+// of layout to undo. When the swipe or Tab key moved focus to an item inside the panel, with its focus event, the move
+// showed that item and testing follows it; with no focus event from the input, the move is a stop.
 public sealed partial class AndroidInteractionExplorationTests
 {
     [Fact]
@@ -96,6 +97,57 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("190 pixels further up", status, StringComparison.Ordinal);
         Assert.Contains("The last action before this stop was TalkBack swipe 1", status, StringComparison.Ordinal);
         Assert.Equal(1, run.Swipes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APanelThatSlidesToShowTheItemFocusMovedToIsFollowedAndPutBackBeforeTheNextMethod(bool tab)
+    {
+        // The first swipe, or the first Tab key, moves focus to a row of the panel that is not wholly on screen, and the
+        // app slides the panel up to show it, with no scroll event, as a bottom sheet does for anyone who moves focus there.
+        var panel = new SlidingPanel();
+        void Moved()
+        {
+            panel.Slide(SlidingPanel.Full);
+            panel.FocusRow("Stop 5", input: tab);
+        }
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (!tab && number == 1)
+            {
+                Moved();
+            }
+        }, tab: number =>
+        {
+            if (tab && number == 1)
+            {
+                Moved();
+            }
+        });
+
+        var input = run.Report.Screens[0].Input!;
+        // The pass is not stopped: it goes on from where the app put the content, and the next method runs.
+        Assert.DoesNotContain("layout changed with no scroll event", input.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remaining input was not sent", input.Status, StringComparison.Ordinal);
+        Assert.True(tab ? run.Tabs > 1 : run.Swipes > 1);
+        Assert.True(run.Tabs > 0);
+        Assert.True(run.Taps > 0);
+        // The move is said, with what it rests on, and so is the move back before the next method.
+        var input1 = tab ? "Tab 1 moved input focus" : "TalkBack swipe 1 (right) moved TalkBack's focus";
+        Assert.Contains(input.ListScrolling, line => line.StartsWith(input1, StringComparison.Ordinal) &&
+            line.Contains(" to Stop 5 (item) (event ", StringComparison.Ordinal) &&
+            line.Contains("the content of the FrameLayout (view id panel)", StringComparison.Ordinal) &&
+            line.Contains("190 pixels further up", StringComparison.Ordinal) &&
+            line.Contains("(inference from the focus and the trees)", StringComparison.Ordinal));
+        Assert.Contains(input.ListScrolling, line => line.StartsWith(tab ? "Before direct touch" : "Before keyboard testing",
+            StringComparison.Ordinal) && line.Contains("moved the content back with", StringComparison.Ordinal) &&
+            line.Contains("This input is setup, not test evidence.", StringComparison.Ordinal));
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Empty(run.Asked);
+        // The pass ran to its end, so the screen is not left partly tested for it.
+        Assert.Equal(AndroidScreenProgress.Investigated, run.Report.Graph!.Home!.Progress);
     }
 
     [Fact]

@@ -1467,7 +1467,9 @@ public sealed partial class AndroidInteractionExploration
             {
                 status = exception.Message + (_lastAction is { } last ? $" The last action before this stop was {last}." : "");
                 _tapBeforeStop = exception is ScopeStop { External: false } && _lastTap is { } tap && tap.Action == _lastAction ? tap : null;
-                if (exception is ScopeStop { Moved: { } moved } && guardedViewport?.Start.App.Items?.Nodes is { } startNodes)
+                // Content that testing followed and had not put back yet is moved back by the exploration, as for a stop it caused.
+                if (((exception as ScopeStop)?.Moved ?? guardedViewport?.Followed) is { } moved &&
+                    guardedViewport?.Start.App.Items?.Nodes is { } startNodes)
                 {
                     layoutMoved = new(moved, startNodes);
                 }
@@ -1547,7 +1549,8 @@ public sealed partial class AndroidInteractionExploration
         {
             Swipe = swipe,
             ListScrolling = guardedViewport is null ? [] : guardedViewport.ListStillScrolls is { Count: > 0 } listStill ?
-                [.. guardedViewport.ListNotes, ListStillNote(listStill)] : guardedViewport.ListNotes.ToArray(),
+                [.. guardedViewport.ListNotes, ListStillNote(listStill), .. guardedViewport.LayoutNotes] :
+                [.. guardedViewport.ListNotes, .. guardedViewport.LayoutNotes],
             ListRanOn = guardedViewport?.RanOn.ToArray() ?? [],
             Values = _values.ToArray(),
             ListSeen = guardedViewport?.ListSeen.ToHashSet() ?? [],
@@ -2023,6 +2026,59 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
+    /// When <paramref name="moved"/> came during the swipe or Tab pass, and the item that pass's focus is on now, TalkBack's
+    /// focus for swipes and input focus for Tab, is inside the container whose content moved, in words: the input, the
+    /// item, how the content moved and what TalkBack's log says it asked the app to do. The app moved the content to show
+    /// the focused item, as Android's views do when focus moves to a view that is not wholly on screen, so the move answered
+    /// the input as it would for anyone. Null otherwise, as while the recorder scrolls the mapped list back, and for any
+    /// other method, whose input is placed by where the screen showed each target when testing began.
+    /// </summary>
+    private string? FocusShown(InvestigationViewport viewport, AndroidInteractionSnapshot current, AndroidContentMove moved,
+        IReadOnlyList<AndroidAccessibilityEvent> events)
+    {
+        if (_pass is not (SwipePass or TabPass) || viewport.Returning || _lastAction is not { } input ||
+            current.App.Items?.Nodes is not { } nodes || AndroidScrollContainers.Locate(nodes, moved.Target, exactBounds: false) is not { } container)
+        {
+            return null;
+        }
+        var tab = _pass == TabPass;
+        // The focus must have moved since the latest input: a focus left inside the container by an earlier method, as
+        // Explore by Touch can leave TalkBack's focus, says nothing of why the content moved.
+        if (events.LastOrDefault(entry => entry.EventTypeName == (tab ? InputFocus : AndroidTalkBackSignals.Focus)) is not { } focusEvent)
+        {
+            return null;
+        }
+        var byIndex = nodes.ToDictionary(node => node.Index);
+        var focused = nodes.FirstOrDefault(node => node.VisibleToUser && node.Index != container.Index &&
+            (tab ? node.Focused : node.AccessibilityFocused) && Inside(node));
+        if (focused is null)
+        {
+            return null;
+        }
+        return $"{Capital(input)} moved {(tab ? "input focus" : "TalkBack's focus")} to {AndroidTalkBackExploration.ItemLabel(focused)} " +
+            $"(event {focusEvent.Index}, tree {current.App.Items!.SnapshotIndex}), " +
+            $"inside the container whose content then moved: {moved.Words}, and Android reported no scroll event from that container " +
+            $"(observation from the trees and the events).{TalkBackMoves(viewport)} The app moved its content to show the item focus " +
+            "moved to, as it would for anyone who moves focus there (inference from the focus and the trees), so the pass went on with " +
+            "the content where the app put it, that container's area left out of the picture checks, until the recorder put the content " +
+            "back before the next method.";
+
+        bool Inside(AndroidTreeNode node)
+        {
+            for (int? at = node.Parent; at is { } index && byIndex.TryGetValue(index, out var parent); at = parent.Parent)
+            {
+                if (index == container.Index)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    /// <summary>
     /// The stop for content that moved within a container with no scroll event from it (see
     /// <see cref="InvestigationViewport.LayoutMoved"/>), in words: the trees that show it, and the actions TalkBack's log
     /// says it performed on views since the recorder's latest input, which can say why the layout changed.
@@ -2032,11 +2088,23 @@ public sealed partial class AndroidInteractionExploration
         var text = $"The screen's layout changed with no scroll event: between tree {viewport.Start.App.Items?.SnapshotIndex}, read " +
             $"when the investigation began, and tree {current.App.Items?.SnapshotIndex}, {moved.Words}, and Android reported no " +
             "scroll event from that container (observation from the trees and the events).";
+        var actions = TalkBackMoves(viewport);
+        return actions.Length == 0 ? text : text + actions + " TalkBack does this when its focus moves to a view that is not " +
+            "wholly on screen, as it would for any user, so the layout change answered that input (inference from the order of " +
+            "the log and the trees).";
+    }
+
+    /// <summary>
+    /// The actions TalkBack's log says it performed on views since the recorder's latest input that move content, which
+    /// can say why a layout changed, in words; empty when there are none.
+    /// </summary>
+    private string TalkBackMoves(InvestigationViewport viewport)
+    {
         var since = _inputTimes.Count > 0 ? _inputTimes.Max() : viewport.Start.Frame?.PhoneNanoseconds ?? 0;
         var actions = _talkBackActions?.Invoke().Where(action => action.Moves && action.PhoneMicroseconds * 1000 >= since).ToArray() ?? [];
         if (actions.Length == 0)
         {
-            return text;
+            return "";
         }
         var described = actions.Select(action =>
         {
@@ -2045,9 +2113,8 @@ public sealed partial class AndroidInteractionExploration
             var asked = action.Action == "ACTION_SHOW_ON_SCREEN" ? $"bring the {kind}{id} on screen" : $"scroll the {kind}{id}";
             return $"{asked} ({action.Action}), which the app {(action.Accepted ? "accepted" : "refused")}";
         }).Distinct().ToArray();
-        return text + $" After the latest input, TalkBack's log shows it asked the app to {Joined(described)} (observation from " +
-            "TalkBack's log). TalkBack does this when its focus moves to a view that is not wholly on screen, as it would for " +
-            "any user, so the layout change answered that input (inference from the order of the log and the trees).";
+        return $" After the latest input, TalkBack's log shows it asked the app to {Joined(described)} (observation from " +
+            "TalkBack's log).";
 
         static string Joined(IReadOnlyList<string> parts) => parts.Count == 1 ? parts[0] :
             string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
@@ -2189,12 +2256,18 @@ public sealed partial class AndroidInteractionExploration
         // Input that only moves focus, as a swipe, a key or a touch that TalkBack reads, should leave the layout as it was;
         // content that moved within a container with no scroll event from it is the screen changing its layout, as a
         // panel that slides open when TalkBack brings a view on screen. The stop comes at the input that did it.
+        // A swipe or Tab that moved focus to an item inside the content that moved is followed instead: the app moved the
+        // content to show the focused item, as it would for anyone, and the pass goes on from there.
         if (!afterTap && viewport.LayoutMoved(current.App.Items) is { } moved)
         {
-            throw new ScopeStop(LayoutReport(viewport, current, moved) + " Remaining input was not sent.", false, _activating, since)
+            if (FocusShown(viewport, current, moved, events) is not { } shown)
             {
-                Moved = moved
-            };
+                throw new ScopeStop(LayoutReport(viewport, current, moved) + " Remaining input was not sent.", false, _activating, since)
+                {
+                    Moved = moved
+                };
+            }
+            viewport.Follow(moved, shown);
         }
         if (!viewport.UpdateTree(current.App.Items))
         {
@@ -3426,7 +3499,7 @@ public sealed partial class AndroidInteractionExploration
         /// own box stayed where it was count, as the list's scrolling can carry others along, as a row of chips in a header
         /// that collapses when the list below it scrolls. Left out are the mapped list and the containers inside it or
         /// holding it, whose movement the mapped-list checks judge, and containers mostly inside an area the quiet watch saw
-        /// changing by itself. Null when none moved.
+        /// changing by itself, and the container whose content testing follows (see <see cref="Follow"/>). Null when none moved.
         /// </summary>
         public AndroidContentMove? LayoutMoved(AndroidLiveTreeItems? items)
         {
@@ -3442,6 +3515,8 @@ public sealed partial class AndroidInteractionExploration
             var start = Start.App.Items?.Nodes ?? _originalItems.Nodes;
             var byIndex = start.ToDictionary(node => node.Index);
             var list = List is { } tested ? AndroidScrollContainers.Locate(start, tested.Target, exactBounds: false)?.Index : null;
+            // Found by its place in the starting tree, as a target's path is a list that two equal targets need not share.
+            var followedNode = Followed is { } followed ? AndroidScrollContainers.Locate(start, followed.Target, exactBounds: false)?.Index : null;
             bool Within(int inner, int outer)
             {
                 for (int? at = inner; at is { } index && byIndex.TryGetValue(index, out var node); at = node.Parent)
@@ -3456,6 +3531,7 @@ public sealed partial class AndroidInteractionExploration
             bool Counted(AndroidScrollContainer container)
             {
                 if (list is { } listNode && (Within(container.Node, listNode) || Within(listNode, container.Node)) ||
+                    followedNode == container.Node ||
                     !byIndex.TryGetValue(container.Node, out var was) || MostlyMoving(was.Bounds) ||
                     AndroidScrollContainers.Locate(items.Nodes, container.Target, exactBounds: false) is not { } now)
                 {
@@ -3466,6 +3542,55 @@ public sealed partial class AndroidInteractionExploration
             }
             return _layoutMove = AndroidScrollMovement.Moving(start, items.Nodes, Counted);
         }
+
+        /// <summary>
+        /// The container whose content moved within it to show the item that a swipe or Tab moved focus to, which testing
+        /// follows until the recorder puts the content back (see <see cref="Follow"/>); null otherwise.
+        /// </summary>
+        public AndroidContentMove? Followed { get; private set; }
+
+        /// <summary>How testing went on through changes of layout and how the content was put back, in words, for the report.</summary>
+        public List<string> LayoutNotes { get; } = [];
+
+        /// <summary>
+        /// Follows the content of a container that moved to show the item a swipe or Tab moved focus to: the pass goes on,
+        /// with the container's area left out of the picture checks while it is away, as the mapped list's is while it is
+        /// scrolled, and the recorder puts the content back before the next method.
+        /// </summary>
+        public void Follow(AndroidContentMove moved, string note)
+        {
+            Followed = moved;
+            _layoutFor = null;
+            LayoutNotes.Add(note);
+        }
+
+        /// <summary>Ends the following once the recorder has put the content back where it was when testing began.</summary>
+        public void PutBack(string note)
+        {
+            Followed = null;
+            _layoutFor = null;
+            LayoutNotes.Add(note);
+        }
+
+        /// <summary>
+        /// The areas of the container testing follows: where it was when testing began and where it is in
+        /// <paramref name="nodes"/>, as content that moves within it, or a panel whose box slides, changes the picture
+        /// there and under it.
+        /// </summary>
+        public IEnumerable<AndroidNodeBounds> LayoutAreas(IReadOnlyList<AndroidTreeNode>? nodes)
+        {
+            if (Followed is { } moved)
+            {
+                yield return moved.Target.Bounds;
+                if (nodes is not null && AndroidScrollContainers.Locate(nodes, moved.Target, exactBounds: false) is { } now &&
+                    now.Bounds != moved.Target.Bounds)
+                {
+                    yield return now.Bounds;
+                }
+            }
+        }
+
+        private IReadOnlyList<AndroidNodeBounds> _layoutAreas = [];
 
         /// <summary>The picture the model's proposals were read from.</summary>
         public AndroidLivePreviewFrame? ProposalFrame { get; init; }
@@ -4031,20 +4156,56 @@ public sealed partial class AndroidInteractionExploration
             // A stop read while the list was scrolled is in the view noted after the input that scrolled it; the view
             // is unknown when the list scrolled with no view noted since the recorder last brought it back.
             int? view = !Scrolled ? null : _views.Count > 0 && _views[^1].Episode == _returns ? _views.Count - 1 : -1;
+            // A stop read while the app had moved the content of a container to show it is placed where the same node was
+            // when testing began, told apart by its identity apart from position; one that was not on the screen then is not
+            // compared, as the screen's visual order holds only what it showed.
+            var bounds = node.Bounds;
+            if (notCompared is null && Followed is { } followed && Inside(node, tree, followed.Target))
+            {
+                var start = Start.App.Items?.Nodes ?? _originalItems.Nodes;
+                var was = start.Where(entry => entry.VisibleToUser && StopKey(entry, start) == key).Take(2).ToArray();
+                if (was.Length == 1)
+                {
+                    bounds = was[0].Bounds;
+                }
+                else
+                {
+                    notCompared = "brought on screen when the app moved the content of its container to show it, so not where the " +
+                        "screen showed it when testing began";
+                }
+            }
             var window = Start.App.Window.Bounds;
-            var onScreen = AndroidInteractionInventory.Intersection(node.Bounds, window) is { } seen ? Area(seen) : 0;
+            var onScreen = AndroidInteractionInventory.Intersection(bounds, window) is { } seen ? Area(seen) : 0;
             var why = notCompared ??
                 (!shown ? AndroidFocusOrderResult.NotVisible :
-                 onScreen * 2 < Area(node.Bounds) ? "lying mostly outside the app's window" :
-                 MostlyMoving(node.Bounds) ? "on content that changes by itself" : null);
+                 onScreen * 2 < Area(bounds) ? "lying mostly outside the app's window" :
+                 MostlyMoving(bounds) ? "on content that changes by itself" : null);
             // For the focus checks: content drawn over the stop, whether it lies outside the open panel, and what it reads.
-            _focusStops.Add(new(method, AndroidTalkBackExploration.StopLabel(node, tree), node.Bounds, forward, recovered, why, inList,
+            _focusStops.Add(new(method, AndroidTalkBackExploration.StopLabel(node, tree), bounds, forward, recovered, why, inList,
                 container, Scrolled, view)
             {
                 Cover = AndroidFocusReach.Cover(node, tree),
                 Outside = AndroidFocusReach.OutsidePanel(node.Bounds, Panel),
                 Reads = [.. AndroidFocusReach.Reads(node, tree).Select(read => StopKey(read, tree))]
             });
+        }
+
+        /// <summary>True when <paramref name="node"/> is inside the container <paramref name="target"/> names in <paramref name="tree"/>.</summary>
+        private static bool Inside(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> tree, AndroidScrollTarget target)
+        {
+            if (AndroidScrollContainers.Locate(tree, target, exactBounds: false) is not { } holder)
+            {
+                return false;
+            }
+            var byIndex = tree.ToDictionary(entry => entry.Index);
+            for (int? at = node.Parent; at is { } index && byIndex.TryGetValue(index, out var up); at = up.Parent)
+            {
+                if (index == holder.Index)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
@@ -4311,7 +4472,10 @@ public sealed partial class AndroidInteractionExploration
                     .Mark(_inputTiles, frame.Width, frame.Height);
             }
             var list = Scrolled ? ListAreas().Select(area => new AndroidPictureExclusion(area)) : [];
-            return current.Occluders.Select(area => new AndroidPictureExclusion(area)).Concat(bands).Concat(list).ToArray();
+            // A container whose content testing follows changes the picture where it was and where it is.
+            _layoutAreas = [.. LayoutAreas(current.App.Items?.Nodes)];
+            return current.Occluders.Select(area => new AndroidPictureExclusion(area)).Concat(bands).Concat(list)
+                .Concat(_layoutAreas.Select(area => new AndroidPictureExclusion(area))).ToArray();
         }
 
         private static (AndroidNodeBounds Bounds, bool Whole)[] FocusAreas(IEnumerable<AndroidTreeNode> nodes, AndroidNodeBounds window) => nodes
@@ -4461,8 +4625,10 @@ public sealed partial class AndroidInteractionExploration
             foreach (var (identity, box) in _anchors)
             {
                 var (x, y) = Center(box);
-                // A control inside the mapped list moves with it while it is scrolled, which is not a change of screen.
-                if (Motion?.AtPixel(x, y) == true || InList(box))
+                // A control inside the mapped list moves with it while it is scrolled, which is not a change of screen, and
+                // so does one in a container whose content testing follows.
+                if (Motion?.AtPixel(x, y) == true || InList(box) ||
+                    _layoutAreas.Any(area => AndroidInteractionInventory.Intersection(area, box) is not null))
                 {
                     continue;
                 }
@@ -4812,6 +4978,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<AndroidInteractionSnapshot> ListBackAsync(InvestigationViewport viewport, AndroidInteractionSnapshot phase,
         string next, CancellationToken token)
     {
+        phase = await LayoutBackAsync(viewport, phase, next, token).ConfigureAwait(false);
         if (!viewport.Scrolled || viewport.List is not { } list)
         {
             return phase;
@@ -4899,6 +5066,48 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>The most recent input or mode change, named in a stop message.</summary>
     private string? _lastAction;
+
+    /// <summary>
+    /// Before the next pass, touch or the end of testing: when testing followed content that moved to show the item a swipe
+    /// or Tab moved focus to (see <see cref="FocusShown"/>), moves it back to where it was when testing began, as mapping
+    /// does after a change of layout, and checks the screen again. Testing stops when the items first seen are not back
+    /// where they were, because input sent then would not be at the places planned; the stop names the container, so the
+    /// exploration can move it back before placing the phone.
+    /// </summary>
+    private async Task<AndroidInteractionSnapshot> LayoutBackAsync(InvestigationViewport viewport, AndroidInteractionSnapshot phase,
+        string next, CancellationToken token)
+    {
+        if (viewport.Followed is not { } moved || viewport.Start.App.Items?.Nodes is not { } startNodes)
+        {
+            return phase;
+        }
+        phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
+        _lastAction = $"the move of the content back to where it was when testing began, before {next}";
+        var (current, restored, ended, inputs, steps, off) = await RestoreLayoutAsync(phase, startNodes, moved.Target, moved.Axis, token)
+            .ConfigureAwait(false);
+        var sent = inputs == 1 ? "1 setup input" : $"{inputs} setup inputs";
+        // Back exactly: no item first seen more than a pixel or two from where it was, as the movement check allows.
+        if (!restored || off is > 2 || current.App.Items is not { } now ||
+            AndroidScrollContainers.Locate(now.Nodes, moved.Target, exactBounds: false) is null ||
+            AndroidScrollMovement.Compare(startNodes, now.Nodes, moved.Target).Shifted)
+        {
+            var near = off is { } pixels ? $"; the drags landed them {(pixels == 1 ? "1 pixel" : $"{pixels} pixels")} from where they were " +
+                "at the closest" : "";
+            throw new ScopeStop($"Testing followed the content of a container that moved to show the item focus moved to, and after " +
+                $"{sent} to move it back the items shown when testing began were not where they were (observation from the tree)" +
+                $"{near}{(ended is null ? "" : $"; {ended}")}, so input planned on the screen as testing began would not land where " +
+                $"planned. Remaining input was not sent.{StepsSent(steps)}", false, false, phase.Cursor)
+            {
+                Moved = moved
+            };
+        }
+        viewport.PutBack(inputs == 0 ?
+            $"Before {next}, the items shown when testing began were back where they were, so no input was sent to move the content back " +
+                "(observation from the tree)." :
+            $"Before {next}, the recorder moved the content back with {sent}, and the items shown when testing began were where they " +
+                $"were (observation from the tree). This input is setup, not test evidence.{StepsSent(steps)}");
+        return await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// The way the last input moves through the screen's items, with the input it is for: 1 to the next item, as a

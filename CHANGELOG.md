@@ -28,6 +28,20 @@ Changes on `main` since 1.1.0, not yet released.
   again by its route.
 - Back that leaves the phone on the place it was sent on is reported as
   leaving it there, not as going to it.
+- A swipe or Tab key that moves focus to an item inside a panel, when
+  the app then moves the panel's content to show that item with no
+  scroll event, no longer stops testing. The app does this for anyone
+  who moves focus there, as bottom sheets do, so the pass goes on with
+  the content where the app put it. The panel's area is left out of the
+  picture checks, and the recorder moves the content back before the
+  next method, as setup input, and stops if the screen is not as it was
+  when testing began. A focus event from that input is needed: content
+  that moves with no focus moved into it is still a stop at the input.
+  The report says what moved, which focus event and tree show it, and
+  how the content was put back. Stops reached in the moved content are
+  placed for the focus order check where the screen showed them when
+  testing began, or are left out of it when the screen did not show
+  them then.
 
 ### Exploration: one exploration across a project's recordings
 

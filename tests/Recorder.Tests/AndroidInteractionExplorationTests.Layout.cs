@@ -661,7 +661,7 @@ public sealed partial class AndroidInteractionExplorationTests
         configure?.Invoke(service);
         int swipes = 0, tabs = 0, taps = 0;
         var at = Started;
-        var modes = new ModeRig { OnTab = () => { tabs++; tab?.Invoke(tabs); }, Switched = on => switched?.Invoke(on, panel.Rig.Markers) };
+        var modes = new ModeRig { OnTab = () => { tabs++; panel.Now = at; tab?.Invoke(tabs); }, Switched = on => switched?.Invoke(on, panel.Rig.Markers) };
         service.ConfigureInvestigation((_, _, kind, _) =>
             {
                 at += 2_000_000_000;
@@ -679,6 +679,7 @@ public sealed partial class AndroidInteractionExplorationTests
             (_, _, _) =>
             {
                 at += 2_000_000_000;
+                panel.Now = at;
                 swipe(++swipes);
                 return Task.FromResult(new CompanionNavigationReply(1, "dispatched", at));
             }, settleMotion: _ => Task.CompletedTask);
@@ -867,6 +868,29 @@ public sealed partial class AndroidInteractionExplorationTests
         private bool _headingFocused;
         private long _treeAt = Started - 30_000_000;
 
+        /// <summary>The phone time of the latest input, set by the run before each swipe or Tab key is answered.</summary>
+        internal long Now { get; set; } = Started;
+
+        /// <summary>The words of the panel's row that has focus, TalkBack's or, with <see cref="_inputFocus"/>, input focus.</summary>
+        private string? _focusedRow;
+        private bool _inputFocus;
+
+        /// <summary>
+        /// Gives the panel's row with <paramref name="words"/> TalkBack's focus, or input focus when <paramref name="input"/>,
+        /// with the focus event and a tree read after it, as a swipe or a Tab key does; the row must be in view.
+        /// </summary>
+        internal void FocusRow(string words, bool input = false)
+        {
+            (_focusedRow, _inputFocus, _treeAt) = (words, input, Now + 70_000_000);
+            // TalkBack's focus is on one view at a time.
+            _headingFocused &= input;
+            Show();
+            Rig.Event(input ? AndroidInteractionExploration.InputFocus : AndroidTalkBackSignals.Focus, _rows[words], Now);
+            Show();
+        }
+
+        private readonly Dictionary<string, AndroidTreeNode> _rows = [];
+
         private AndroidTreeNode HeadingNode() => Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with
         {
             Parent = 3, Text = Heading, Heading = true, AccessibilityFocused = _headingFocused
@@ -1031,7 +1055,15 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 var top = Top + 40 + row * 50;
                 var box = new AndroidNodeBounds(0, top, 300, Math.Min(Bottom, top + 50));
-                nodes.Add(Node(nodes.Count, box) with { Parent = 3, Text = $"Stop {row + 1}", Clickable = true });
+                var words = $"Stop {row + 1}";
+                var focused = words == _focusedRow;
+                var rowNode = Node(nodes.Count, box) with
+                {
+                    Parent = 3, Text = words, Clickable = true, Focusable = true, AccessibilityFocused = focused && !_inputFocus,
+                    Focused = focused && _inputFocus
+                };
+                _rows[words] = rowNode;
+                nodes.Add(rowNode);
                 var shade = (byte)(40 + row * 37 % 200);
                 Colour(picture, box, shade, (byte)(255 - shade), 128);
                 Colour(picture, new(0, top, 300, Math.Min(Bottom, top + 2)), 0, 0, 0);
