@@ -50,9 +50,10 @@ Changes on `main` since 1.1.0, not yet released.
   is now saved as the collection it shows and read back as the same
   kind of view over it, comparing as before. The fake phone's tests
   never saved a screen that scrolls; one now does.
-- Commits `ebdb9db`, `ce98c56` and `91c2c85`. Checked offline only: the
-  test suite passed apart from 181 known database, browser and worker
-  failures outside this change. Not yet checked on a phone.
+- Commits `ebdb9db`, `ce98c56`, `91c2c85` and `ab23f6a`. Checked
+  offline only: the test suite passed apart from 181 known database,
+  browser and worker failures outside this change. Not yet checked on
+  a phone.
 
 ### Exploration: loading and transitions are states of a found place
 
