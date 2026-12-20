@@ -42,6 +42,15 @@ Changes on `main` since 1.1.0, not yet released.
   placed for the focus order check where the screen showed them when
   testing began, or are left out of it when the screen did not show
   them then.
+- A swipe, Tab or Explore by Touch stop on an item now reaches the
+  targets it holds that have no stop of their own. Before, a target was
+  reached only when its Android match was the stop's own node, so when
+  the match was a row's text, or an icon drawn as a part of a button,
+  and TalkBack or Tab focused the row or the button as one item, the
+  target was reported as not reached though the stop was on it. A part
+  that can be focused or tapped on its own is a stop of its own and is
+  still reached only on its own stop. The target's details name the
+  item that held it.
 
 ### Exploration: one exploration across a project's recordings
 

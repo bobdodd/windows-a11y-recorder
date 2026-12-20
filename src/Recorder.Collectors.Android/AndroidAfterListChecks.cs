@@ -181,14 +181,15 @@ public sealed partial class AndroidInteractionExploration
                 ended = $"Shift+Tab {keys} went back to {label}, a stop these keys had reached already";
                 break;
             }
-            foreach (var target in FocusTargets(rows, original, at.Node, proposalsOnly, viewport, nodes)
+            var heldBy = new HashSet<Finding>();
+            foreach (var target in FocusTargets(rows, original, at.Node, proposalsOnly, viewport, nodes, heldBy)
                 .Where(row => due.Contains(row) && !row.TabReached))
             {
                 target.Tabbed();
                 target.Tab.Add($"Checked after the pass, as {gap}: {(proposalsOnly ? "the matched Android node was reached" : "reached")} " +
                     $"on Shift+Tab {keys}, one of the {Sweep}; " +
                     (at.Selection ? $"selected in the list that had input focus (event {at.Event}, tree {at.Tree})." :
-                        $"input focus (event {at.Event}, tree {at.Tree})."));
+                        $"input focus (event {at.Event}, tree {at.Tree}).") + HeldNote(heldBy.Contains(target), at.Node));
             }
             var inList = viewport.InMappedList(at.Node, nodes);
             var index = forward.IndexOf(key);

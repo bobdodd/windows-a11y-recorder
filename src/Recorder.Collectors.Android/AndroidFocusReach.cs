@@ -171,6 +171,37 @@ public static class AndroidFocusReach
     }
 
     /// <summary>
+    /// The nodes a stop on <paramref name="stop"/> holds as its own: itself and the nodes under it, down to any node a person
+    /// can focus or tap, which is a stop of its own, and the nodes under that one. A node with no stop of its own is reached
+    /// with the stop that holds it, as an item's text, or an icon with no action, is when a row is focused as one item.
+    /// Unlike <see cref="Reads"/>, these need no words: a stop reaches a control drawn as one of its parts even when the
+    /// part has nothing to say.
+    /// </summary>
+    public static IReadOnlyList<AndroidTreeNode> Holds(AndroidTreeNode stop, IReadOnlyList<AndroidTreeNode> tree)
+    {
+        ArgumentNullException.ThrowIfNull(stop);
+        ArgumentNullException.ThrowIfNull(tree);
+        var result = new List<AndroidTreeNode> { stop };
+        var children = tree.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
+        var seen = new HashSet<int> { stop.Index };
+        var queue = new Queue<AndroidTreeNode>(children[stop.Index]);
+        while (queue.Count > 0)
+        {
+            var node = queue.Dequeue();
+            if (!seen.Add(node.Index) || node.Focusable || node.ScreenReaderFocusable || node.Clickable)
+            {
+                continue;
+            }
+            result.Add(node);
+            foreach (var child in children[node.Index])
+            {
+                queue.Enqueue(child);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
     /// The texts of <paramref name="candidates"/>, the visible nodes with words on the screen as a complete swipe pass
     /// began that the pass should have reached, that it did not: no stop read the node (see <see cref="Reads"/>), and no
     /// utterance TalkBack spoke during the pass holds its words. <paramref name="read"/> tells whether a stop read a node.

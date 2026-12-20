@@ -151,7 +151,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 observed++;
                 viewport.NoteBehind("TalkBack swipe", $"Swipe {step} ({(useRight ? "right" : "left")})", focus.Node, focus.Event, focus.Tree);
-                var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, after.App.Items!.Nodes);
+                var heldBy = new HashSet<Finding>();
+                var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, after.App.Items!.Nodes, heldBy);
                 if (targets.Count > 0)
                 {
                     matched++;
@@ -160,7 +161,8 @@ public sealed partial class AndroidInteractionExploration
                         target.Swiped();
                         target.Swipe.Add($"{(proposalsOnly ? "Matched Android node reached" : "Reached")} " +
                             $"on swipe {step} ({(useRight ? "right" : "left")}); " +
-                            $"accessibility focus (event {focus.Event}, tree {focus.Tree}).{MovedNote(focus.Moved)}");
+                            $"accessibility focus (event {focus.Event}, tree {focus.Tree}).{MovedNote(focus.Moved)}" +
+                            HeldNote(heldBy.Contains(target), focus.Node));
                     }
                 }
                 var stop = viewport.StopKey(focus.Node, after.App.Items!.Nodes);
@@ -395,14 +397,15 @@ public sealed partial class AndroidInteractionExploration
                 var where = $"the swipe right after the pass from {firstLabel}, the first stop the left swipes reached";
                 viewport.NoteBehind("TalkBack swipe", char.ToUpperInvariant(where[0]) + where[1..], hit.Node, hit.Event, hit.Tree);
                 viewport.NoteStop(AndroidInvestigationPasses.Swipe, hit.Node, nodes, where, hit.Event, hit.Tree, shown: true);
-                var targets = FocusTargets(findings, original, hit.Node, proposalsOnly, viewport, nodes);
+                var heldBy = new HashSet<Finding>();
+                var targets = FocusTargets(findings, original, hit.Node, proposalsOnly, viewport, nodes, heldBy);
                 matched += targets.Count > 0 ? 1 : 0;
                 foreach (var target in targets)
                 {
                     target.Swiped();
                     target.Swipe.Add($"{(proposalsOnly ? "Matched Android node reached" : "Reached")} on {where}; accessibility " +
                         $"focus (event {hit.Event}, tree {hit.Tree}). The touch that put the focus there is not counted as reaching " +
-                        $"any item by swipe.{MovedNote(hit.Moved)}");
+                        $"any item by swipe.{MovedNote(hit.Moved)}{HeldNote(heldBy.Contains(target), hit.Node)}");
                 }
                 return (step.Current, $"{how} and a swipe right from there moved it to {startLabel}, the starting focus (event {hit.Event}, " +
                     $"tree {hit.Tree}), so a swipe reached it; the touch is not counted as reaching any item by swipe (observation from " +
@@ -549,13 +552,15 @@ public sealed partial class AndroidInteractionExploration
             viewport.NoteStop(AndroidInvestigationPasses.Swipe, focus.Node, tree, how, focus.Event, focus.Tree, shown: true);
             viewport.NoteOrder(AndroidInvestigationPasses.Swipe, focus.Node, tree, viewport.StopKey(focus.Node, tree), forward: true,
                 notCompared: "reached by a sweep from the other end of the screen after content that changes by itself stopped the swipes");
-            var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, tree);
+            var heldBy = new HashSet<Finding>();
+            var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, tree, heldBy);
             matched += targets.Count > 0 ? 1 : 0;
             foreach (var target in targets)
             {
                 target.Swiped();
                 target.Swipe.Add($"{(proposalsOnly ? "Matched Android node reached" : "Reached")} on {how}; " +
-                    $"accessibility focus (event {focus.Event}, tree {focus.Tree}).{MovedNote(focus.Moved)}");
+                    $"accessibility focus (event {focus.Event}, tree {focus.Tree}).{MovedNote(focus.Moved)}" +
+                    HeldNote(heldBy.Contains(target), focus.Node));
             }
         }
         string Totals() => $"{swipes} {(swipes == 1 ? "swipe" : "swipes")}, {stops} focus {(stops == 1 ? "stop" : "stops")}, " +

@@ -606,7 +606,8 @@ public sealed partial class AndroidInteractionExploration
                             new(point.X, point.Y, point.X + 1, point.Y + 1)))
                         {
                             viewport.NoteBehind("Explore by Touch", $"Explore by Touch at ({point.X}, {point.Y})", hit.Node, hit.Event, hit.Tree);
-                            var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly, viewport, phase.App.Items!.Nodes);
+                            var heldBy = new HashSet<Finding>();
+                            var matched = FocusTargets(rows, original, hit.Node, modelProposalsOnly, viewport, phase.App.Items!.Nodes, heldBy);
                             if (modelProposalsOnly)
                             {
                                 matched = matched.Intersect(targets).ToArray();
@@ -618,7 +619,8 @@ public sealed partial class AndroidInteractionExploration
                                 {
                                     target.Explored(AndroidReachOutcome.Reached);
                                     target.Explore.Add(modelProposalsOnly
-                                        ? $"Matched Android node reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}."
+                                        ? $"Matched Android node reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}." +
+                                            HeldNote(heldBy.Contains(target), hit.Node)
                                         : $"Reached at ({point.X}, {point.Y}); event {hit.Event}, tree {hit.Tree}.");
                                 }
                             }
@@ -896,12 +898,14 @@ public sealed partial class AndroidInteractionExploration
                                 viewport.StopKey(stop.Node, phase.App.Items!.Nodes), forward: true,
                                 recovered: tabRecovered.Count != tabOrderRecovered);
                             tabOrderRecovered = tabRecovered.Count;
-                            foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly, viewport, phase.App.Items!.Nodes))
+                            var heldBy = new HashSet<Finding>();
+                            foreach (var matched in FocusTargets(rows, original, stop.Node, modelProposalsOnly, viewport, phase.App.Items!.Nodes, heldBy))
                             {
                                 matched.Tabbed();
                                 matched.Tab.Add($"{(modelProposalsOnly ? "Matched Android node reached" : "Reached")} on Tab {step}; " +
                                     (stop.Selection ? $"selected in the list that had input focus (event {stop.Event}, tree {stop.Tree})."
-                                        : $"input focus (event {stop.Event}, tree {stop.Tree}).{MovedNote(stop.Moved)}"));
+                                        : $"input focus (event {stop.Event}, tree {stop.Tree}).{MovedNote(stop.Moved)}") +
+                                    HeldNote(heldBy.Contains(matched), stop.Node));
                             }
                         }
                         var nodes = phase.App.Items!.Nodes;
@@ -3000,8 +3004,15 @@ public sealed partial class AndroidInteractionExploration
     internal static bool Earlier(AndroidNodeBounds box, AndroidNodeBounds other) =>
         box.Bottom <= other.Top || (box.Right <= other.Left && box.Top < other.Bottom && box.Bottom > other.Top);
 
+    /// <summary>
+    /// The targets a stop on <paramref name="focused"/> reaches. With the model's proposals, the stop's node is found in the
+    /// starting tree, and a target is reached when its Android match is that node or a node it holds with no stop of its
+    /// own (see <see cref="AndroidFocusReach.Holds"/>), as a row's text is when TalkBack focuses the row as one item. Those
+    /// reached through the node that holds them are added to <paramref name="held"/>, for <see cref="HeldNote"/>.
+    /// </summary>
     private static IReadOnlyList<Finding> FocusTargets(List<Finding> findings, AndroidLiveTreeItems original,
-        AndroidTreeNode focused, bool proposalsOnly, InvestigationViewport? viewport = null, IReadOnlyList<AndroidTreeNode>? tree = null)
+        AndroidTreeNode focused, bool proposalsOnly, InvestigationViewport? viewport = null, IReadOnlyList<AndroidTreeNode>? tree = null,
+        ISet<Finding>? held = null)
     {
         if (!proposalsOnly)
         {
@@ -3010,8 +3021,7 @@ public sealed partial class AndroidInteractionExploration
         if (ByItemPosition(focused, tree, original.Nodes, viewport?.List) is { Decided: true } positioned)
         {
             // Android's item positions say which item of the starting tree it is, or that it is none of them.
-            return positioned.Node is not { } same || !same.VisibleToUser ? [] : findings.Where(finding =>
-                finding.Candidate.Item.NodeIndex == same.Index && finding.Candidate.Item.Role != "Inline link").ToArray();
+            return positioned.Node is not { } same || !same.VisibleToUser ? [] : Reached(same);
         }
         Func<AndroidAccessibilityNode, NodeKey> keyOf = viewport is null ? NodeKey.Of : viewport.Key;
         // In a scrolling container whose content has moved since the starting tree, a place says nothing of which item
@@ -3031,9 +3041,28 @@ public sealed partial class AndroidInteractionExploration
             var place = AndroidQuietWatch.PlaceOf(focused);
             nodes = original.Nodes.Where(node => node.VisibleToUser && AndroidQuietWatch.PlaceOf(node) == place).Take(2).ToArray();
         }
-        return nodes.Length != 1 ? [] : findings.Where(finding => finding.Candidate.Item.NodeIndex == nodes[0].Index &&
-            finding.Candidate.Item.Role != "Inline link").ToArray();
+        return nodes.Length != 1 ? [] : Reached(nodes[0]);
+
+        Finding[] Reached(AndroidTreeNode stop)
+        {
+            var holds = AndroidFocusReach.Holds(stop, original.Nodes).Where(node => node.VisibleToUser).Select(node => node.Index).ToHashSet();
+            var result = findings.Where(finding => finding.Candidate.Item.NodeIndex is { } index && holds.Contains(index) &&
+                finding.Candidate.Item.Role != "Inline link").ToArray();
+            foreach (var finding in result.Where(finding => finding.Candidate.Item.NodeIndex != stop.Index))
+            {
+                held?.Add(finding);
+            }
+            return result;
+        }
     }
+
+    /// <summary>
+    /// For a target reached through the stop that holds its Android match (see <see cref="FocusTargets"/>), says so: the
+    /// stop, and that the match has no stop of its own. Empty for a target whose match is the stop's own node.
+    /// </summary>
+    internal static string HeldNote(bool held, AndroidTreeNode stop) => !held ? "" :
+        $" The focus was on {AndroidTalkBackExploration.ItemLabel(stop)}, which holds the matched node, and the matched node " +
+        "can be neither focused nor tapped on its own, so it is reached with the item that holds it (measurement from the tree).";
 
     /// <summary>
     /// True when <paramref name="focused"/> is inside a scrolling container in <paramref name="tree"/> whose content may
