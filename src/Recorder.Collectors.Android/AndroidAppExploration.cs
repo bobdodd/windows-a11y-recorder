@@ -33,6 +33,12 @@ internal interface IAndroidNavigationHost
     bool Places { get; }
 
     /// <summary>
+    /// Whether the screen under test is an overlay, drawn in the window of the screen it is over, so a return to that
+    /// window does not by itself show which of the two is on screen.
+    /// </summary>
+    bool SharesWindowBelow { get; }
+
+    /// <summary>
     /// After a return in the same window: null when the placement host places the phone on the screen under test with the
     /// same tabs selected as at <paramref name="start"/>, else what it found, in words.
     /// </summary>
@@ -2375,6 +2381,8 @@ public sealed partial class AndroidInteractionExploration
         }
 
         public bool Places => owner._places?.PlaceOf(AndroidNavigationGraph.Shown(screen)) is not null;
+
+        public bool SharesWindowBelow => screen.Relation == AndroidScreenRelation.Overlay;
 
         public async Task<string?> ReturnedAsync(AndroidInteractionSnapshot start, AndroidInteractionSnapshot current, CancellationToken token)
         {

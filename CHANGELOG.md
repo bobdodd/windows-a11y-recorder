@@ -26,6 +26,18 @@ Changes on `main` since 1.1.0, not yet released.
   for another change of layout and stopped the pass. It now counts only
   if its own box stayed where it was, as is already done after the
   mapped list has scrolled.
+- Back from a place in another window, opened by an item of an overlay
+  such as a navigation drawer, is placed before the overlay is taken
+  to be on screen again. An overlay shares its window with the screen
+  it is over, so coming back to that window does not show which of the
+  two is on screen. When the app closed the drawer as its item opened
+  the page, the return was checked only on the window and then on the
+  picture, so it stopped the overlay's testing as a change of picture,
+  or, with no picture change to see, took the screen under the drawer
+  for the drawer. The return is now placed, as a return in the same
+  window is: Back to the screen the overlay is over is recorded as
+  where it should go, and the overlay's remaining taps are sent on a
+  later visit that opens it again by its route.
 
 ### Exploration: fixes from the first reports across recordings
 

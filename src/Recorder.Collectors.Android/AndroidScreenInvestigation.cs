@@ -1811,7 +1811,10 @@ public sealed partial class AndroidInteractionExploration
         string? mismatch = null;
         AndroidInteractionSnapshot? current = null;
         // During exploration the placement host checks a return in the same window; the tree's shape is checked otherwise.
-        var placed = inWindow && host is { Places: true };
+        // An overlay shares its window with the screen it is over, so after a tap that opened another window, coming back
+        // to that window does not show which of the two is on screen, as when a drawer closed as its item opened a page:
+        // the placement host checks that return too.
+        var placed = (inWindow || host is { SharesWindowBelow: true }) && host is { Places: true };
         for (var attempt = 0; attempt < 3; attempt++)
         {
             current = Capture();

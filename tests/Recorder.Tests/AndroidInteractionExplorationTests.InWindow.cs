@@ -126,6 +126,56 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A drawer item opens a page in another window of the app, and the app closes the drawer as it does. Back on the page
+    /// comes back to the window the drawer was in, but with the drawer closed, so the check of the return fails on what
+    /// the window shows rather than on its window. That is still Back to the screen the drawer is over, where it should
+    /// go: the drawer is opened again by its route for the taps left, and no Back is reported as going astray.
+    /// </summary>
+    [Fact]
+    public async Task ADrawerItemThatOpensAPageInAnotherWindowIsFollowedByBackToTheScreenBelowTheDrawerWhichIsNotAstray()
+    {
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var menu = app.Button(1, "menu", "Fixture menu", new(10, 20, 290, 70));
+        var drawer = Node(2, new(0, 0, 250, 500)) with
+        {
+            WindowId = 11, Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "fixture:id/drawer",
+            Actions = [new(0x00100000, null)]
+        };
+        var go = app.Button(3, "go", "Fixture go to page", new(10, 100, 240, 150)) with { Parent = 2 };
+        var stay = app.Button(4, "stay", "Fixture stay in menu", new(10, 200, 240, 250)) with { Parent = 2 };
+        var title = Node(5, new(10, 20, 290, 70)) with { WindowId = 11, Text = "Fixture page title", Heading = true };
+        var item = app.Button(6, "item", "Fixture page item", new(10, 100, 290, 150));
+        app.Add("home", null, menu);
+        app.Add("drawer", "home", menu, drawer, go, stay);
+        app.Add("page", "home", title, item);
+        app.InWindow("page", 12);
+        app.Opens("home", "menu", "drawer");
+        app.Opens("drawer", "go", "page");
+        app.Show("home");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var asked = 0;
+        var report = await app.ExploreAsync(modes, () => asked++);
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe()) + " | " + string.Join(" | ", rig.Markers);
+        Assert.True(asked == 0, status);
+        var overlay = Assert.Single(graph.Screens, screen => screen.Relation == AndroidScreenRelation.Overlay);
+        var page = graph.Screens.Single(screen => screen.Signature.Nodes.Any(node => node.Text == "Fixture page title"));
+        Assert.DoesNotContain(graph.Describe(), line => line.Contains("as expected.", StringComparison.Ordinal));
+        Assert.DoesNotContain(graph.Edges, edge => edge.Unexpected);
+        Assert.True(graph.Edges.Any(edge => edge.Method == AndroidNavigationMethod.Back && ReferenceEquals(edge.From, page) &&
+            ReferenceEquals(edge.To, graph.Home) && ReferenceEquals(edge.Expected, graph.Home)), status + " | " +
+            string.Join(" | ", report.Screens.Select(entry => entry.Input?.Status)));
+        Assert.True(overlay.Progress == AndroidScreenProgress.Investigated, status);
+        Assert.True(overlay.Visits >= 2, status);
+        var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, overlay));
+        Assert.DoesNotContain("Remaining input was not sent", visit.Input!.Status, StringComparison.Ordinal);
+        Assert.Contains(rig.Markers, marker => marker.Contains($"returned to {graph.Home.Name}, which {overlay.Name} is over",
+            StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// A drawer item that only closes the drawer, back onto the screen it is over, is counted as closing its panel, as
     /// before, whether or not the placement names that screen.
     /// </summary>
@@ -507,6 +557,11 @@ public sealed partial class AndroidInteractionExplorationTests
 
         public void Add(string name, string? below, params AndroidTreeNode[] nodes) => _states[name] = (below, nodes);
 
+        private readonly Dictionary<string, int> _windows = [];
+
+        /// <summary>Shows the state in an Android window of its own, as a page an app opens as another activity.</summary>
+        public void InWindow(string state, int window) => _windows[state] = window;
+
         public void Opens(string state, string button, string to) => _opens[(state, button)] = to;
 
         public void OutsideCloses(string state, AndroidNodeBounds panel) => _outside[state] = panel;
@@ -532,11 +587,12 @@ public sealed partial class AndroidInteractionExplorationTests
         public void Show(string name)
         {
             Current = name;
+            var window = _windows.GetValueOrDefault(name, 11);
             rig.PublishWindows(++_index, [App with
             {
-                Id = 11, Bounds = Viewport, Layer = 0, Active = true, Focused = true, AccessibilityFocused = true,
+                Id = window, Bounds = Viewport, Layer = 0, Active = true, Focused = true, AccessibilityFocused = true,
                 TransitionTimeMilliseconds = 1,
-                Items = [Node(0, Viewport) with { WindowId = 11 }, .. _states[name].Nodes]
+                Items = [Node(0, Viewport) with { WindowId = window }, .. _states[name].Nodes.Select(node => node with { WindowId = window })]
             }]);
             Shown?.Invoke(name);
         }
