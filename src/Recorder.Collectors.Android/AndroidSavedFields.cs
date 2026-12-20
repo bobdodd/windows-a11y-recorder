@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -12,8 +13,8 @@ namespace Recorder.Collectors.Android;
 /// every object reached is written, public or not, so a property added to a screen, an edge or a place is saved without
 /// a change here. Screens, edges, places and pictures are written once each and referred to by number, so what refers
 /// to the same one still does when read back; a picture's pixels go to a PNG file beside the state. Only the recorder's
-/// own types, the collections, tuples and plain values are walked: anything else, such as a delegate or a stream, cannot
-/// be saved and stops the save with its place named.
+/// own types, the collections, the read-only views over them, tuples and plain values are walked: anything else, such as
+/// a delegate or a stream, cannot be saved and stops the save with its place named.
 /// </summary>
 internal static class AndroidSavedFields
 {
@@ -21,6 +22,24 @@ internal static class AndroidSavedFields
     internal static readonly Type[] Shared =
         [typeof(AndroidLivePreviewFrame), typeof(AndroidScreenNode), typeof(AndroidPlace), typeof(AndroidNavigationEdge),
             typeof(AndroidInteractionExploration.SlideShowRun)];
+
+    /// <summary>
+    /// The read-only views over a collection, as List.AsReadOnly makes one: each is saved as the collection it shows, by
+    /// the property that gives it, and made again over that collection when read, so what the view compares by is kept.
+    /// </summary>
+    private static readonly Dictionary<Type, (Type Shows, string Property)> Views = new()
+    {
+        [typeof(ReadOnlyCollection<>)] = (typeof(IList<>), "Items"),
+        [typeof(ReadOnlyDictionary<,>)] = (typeof(IDictionary<,>), "Dictionary"),
+        [typeof(ReadOnlySet<>)] = (typeof(ISet<>), "Set"),
+    };
+
+    /// <summary>The type of the collection a read-only view shows, and the property that gives it.</summary>
+    private static (Type Shows, PropertyInfo Property)? View(Type type) =>
+        type.IsGenericType && Views.TryGetValue(type.GetGenericTypeDefinition(), out var view) ?
+            (view.Shows.MakeGenericType(type.GetGenericArguments()),
+                type.GetProperty(view.Property, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) ??
+                    throw new NotSupportedException($"{type.Name} does not give the collection it shows")) : null;
 
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
@@ -178,6 +197,10 @@ internal static class AndroidSavedFields
                     }
                     return Compared(pairs, type.GetProperty("Comparer")!.GetValue(value)!, arguments[0], where);
                 }
+            }
+            if (View(type) is ({ } shows, { } property))
+            {
+                return new JsonObject { ["shows"] = Value(property.GetValue(value), shows, $"{where}, what it shows") };
             }
             if (typeof(Delegate).IsAssignableFrom(type))
             {
@@ -387,6 +410,12 @@ internal static class AndroidSavedFields
                     add.Invoke(collection, [item]);
                 }
                 return collection;
+            }
+            if (View(type) is ({ } shows, _))
+            {
+                var shown = Value(Object(node, where)["shows"], shows, $"{where}, what it shows") ??
+                    throw new AndroidSavedStateException($"{where} shows nothing in the saved state");
+                return Activator.CreateInstance(type, shown)!;
             }
             if (!Walked(type) || type.IsAbstract || type.IsInterface)
             {

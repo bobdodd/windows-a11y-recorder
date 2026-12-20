@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -89,6 +90,52 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Same(loaded.Places[0].Picture, loaded.Places[1].Picture);
         Assert.Same(loaded.ValueControls.Comparer, StringComparer.OrdinalIgnoreCase);
         Assert.Equal([detail.Number], loaded.TestedAgain().Select(node => node.Number));
+    }
+
+    private sealed record ReadOnlyViews(IReadOnlyList<string> List, IReadOnlyDictionary<string, int> Map, IReadOnlySet<string> Set);
+
+    [Fact]
+    public void ReadOnlyViewsOverCollectionsReadBackAsTheyWere()
+    {
+        // A read-only view, as List.AsReadOnly makes, is saved as what it shows and read back as the same kind of view,
+        // comparing as the collection it showed did.
+        var held = new ReadOnlyViews(new List<string> { "Fixture first", "Fixture second" }.AsReadOnly(),
+            new ReadOnlyDictionary<string, int>(new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Fixture key"] = 3 }),
+            new ReadOnlySet<string>(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Fixture member" }));
+        var written = new AndroidSavedFields.Writer(_ => throw new InvalidOperationException("no pictures")).Write(held);
+        var saved = JsonNode.Parse(written.ToJsonString())!.AsObject();
+        var loaded = new AndroidSavedFields.Reader(saved, _ => throw new InvalidOperationException("no pictures")).Read<ReadOnlyViews>();
+
+        Same(held, loaded, "views", new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
+        Assert.IsType<ReadOnlyCollection<string>>(loaded.List);
+        Assert.IsType<ReadOnlyDictionary<string, int>>(loaded.Map);
+        Assert.IsType<ReadOnlySet<string>>(loaded.Set);
+        Assert.Equal(3, loaded.Map["FIXTURE KEY"]);
+        Assert.Contains("FIXTURE MEMBER", loaded.Set);
+    }
+
+    [Fact]
+    public async Task AScreenThatScrollsSavesItsStateAndTheStateReadsBack()
+    {
+        // Mapping a screen keeps each scroll step's tree as the live feed gave it, in read-only views; the state still
+        // saves and reads back whole, as the explorer's state does for a screen that does not scroll.
+        var list = new ScrollingList(items: 30) { Offset = 380 };
+        var service = list.Build();
+        var modes = new ModeRig();
+        service.ConfigureInvestigation((_, _, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started)),
+            () => modes, _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
+        var recording = RecordingFolder();
+
+        var report = await service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
+            (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(null), (_, _) => Task.FromResult(false), list.Rig.Marker, null,
+            TestContext.Current.CancellationToken, saveIn: recording);
+
+        var map = Assert.IsType<AndroidScreenMap>(Assert.Single(report.Screens).Map);
+        Assert.Contains(map.Pieces, piece => piece.Shot?.Tree.Windows is ReadOnlyCollection<AndroidLiveWindowSnapshot>);
+        Assert.True(AndroidSavedExploration.IsSavedIn(recording), report.Status);
+        Assert.Contains("saved", report.Status, StringComparison.Ordinal);
+        var loaded = AndroidSavedExploration.Load(recording);
+        Same(service.Saved!, loaded, "state", new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
     }
 
     [Fact]

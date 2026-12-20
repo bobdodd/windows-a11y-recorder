@@ -42,6 +42,14 @@ Changes on `main` since 1.1.0, not yet released.
 - A state that cannot be read whole is refused with the reason, never
   repaired, as is one with work left on a screen it holds no visit of.
   States saved by `ebdb9db` hold no visits and are refused.
+- A run that mapped a scrolling screen now saves its state. The save
+  failed on the phone with "holds a ReadOnlyCollection`1, which the
+  saved state cannot hold", because mapping keeps each scroll step's
+  tree as the live feed gives it, in a read-only view, and the save did
+  not know read-only views. A read-only collection, dictionary or set
+  is now saved as the collection it shows and read back as the same
+  kind of view over it, comparing as before. The fake phone's tests
+  never saved a screen that scrolls; one now does.
 - Commits `ebdb9db`, `ce98c56` and `91c2c85`. Checked offline only: the
   test suite passed apart from 181 known database, browser and worker
   failures outside this change. Not yet checked on a phone.
