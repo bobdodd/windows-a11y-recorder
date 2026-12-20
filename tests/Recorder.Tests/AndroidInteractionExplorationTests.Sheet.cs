@@ -150,6 +150,45 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(AndroidScreenProgress.Investigated, run.Report.Graph!.Home!.Progress);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AContainerInsideTheFollowedPanelThatMovesWithItIsNotTakenForAnotherChangeOfLayout(bool tab)
+    {
+        // The panel holds a sideways row of its own, which slides with the panel's content when the app moves the panel to
+        // show the focused row. The row's own box moved with the content testing follows, so it is not a change of layout.
+        var panel = new SlidingPanel { InnerRow = true };
+        void Moved()
+        {
+            panel.Slide(SlidingPanel.Full);
+            panel.FocusRow("Stop 4", input: tab);
+        }
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (!tab && number == 1)
+            {
+                Moved();
+            }
+        }, tab: number =>
+        {
+            if (tab && number == 1)
+            {
+                Moved();
+            }
+        });
+
+        var input = run.Report.Screens[0].Input!;
+        Assert.DoesNotContain("layout changed with no scroll event", input.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remaining input was not sent", input.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain("view id chips", input.Status, StringComparison.Ordinal);
+        Assert.True(tab ? run.Tabs > 1 : run.Swipes > 1);
+        Assert.Contains(input.ListScrolling, line => line.Contains(" to Stop 4 (item) (event ", StringComparison.Ordinal) &&
+            line.Contains("the content of the FrameLayout (view id panel)", StringComparison.Ordinal));
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Equal(AndroidScreenProgress.Investigated, run.Report.Graph!.Home!.Progress);
+    }
+
     [Fact]
     public async Task ASwipeWhoseFocusComesAfterTalkBackScrolledTheContainerIsFollowedOnceTheFocusEventArrives()
     {

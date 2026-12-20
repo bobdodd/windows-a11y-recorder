@@ -3557,7 +3557,9 @@ public sealed partial class AndroidInteractionExploration
         /// own box stayed where it was count, as the list's scrolling can carry others along, as a row of chips in a header
         /// that collapses when the list below it scrolls. Left out are the mapped list and the containers inside it or
         /// holding it, whose movement the mapped-list checks judge, and containers mostly inside an area the quiet watch saw
-        /// changing by itself, and the container whose content testing follows (see <see cref="Follow"/>). Null when none moved.
+        /// changing by itself, and the container whose content testing follows (see <see cref="Follow"/>). A container inside the
+        /// followed one moves with its content, so it is judged as after the mapped list scrolled: only by its own box staying
+        /// where it was. Null when none moved.
         /// </summary>
         public AndroidContentMove? LayoutMoved(AndroidLiveTreeItems? items)
         {
@@ -3595,7 +3597,10 @@ public sealed partial class AndroidInteractionExploration
                 {
                     return false;
                 }
-                return !_listEverScrolled ||
+                // A container inside the one testing follows is carried by that one's movement, as a list is carried by
+                // the page it sits in, so it counts only if its own box stayed put, as after the mapped list scrolled.
+                var carried = followedNode is { } outer && Within(container.Node, outer);
+                return !(_listEverScrolled || carried) ||
                     Math.Abs(now.Bounds.Left - was.Bounds.Left) <= 2 && Math.Abs(now.Bounds.Top - was.Bounds.Top) <= 2;
             }
             return _layoutMove = AndroidScrollMovement.Moving(start, items.Nodes, Counted);

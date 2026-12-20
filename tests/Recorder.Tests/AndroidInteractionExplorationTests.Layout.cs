@@ -852,6 +852,12 @@ public sealed partial class AndroidInteractionExplorationTests
         internal string Heading { get; set; } = "Nearby stops";
 
         /// <summary>
+        /// When true, the panel holds a sideways row of its own under its heading, a scroll container with two chips that
+        /// the recorder's scroll actions do not move, carried with the panel's content as a list inside a page is.
+        /// </summary>
+        internal bool InnerRow { get; init; }
+
+        /// <summary>
         /// Gives the panel's heading TalkBack's focus by Explore by Touch at phone time <paramref name="at"/>, with the
         /// gesture's events, the focus event and a tree read after them, as TalkBack does.
         /// </summary>
@@ -939,6 +945,10 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             token.ThrowIfCancellationRequested();
             Inputs.Add($"scroll {action}");
+            if (target.ViewId == "org.example:id/chips")
+            {
+                return Reply("refused");
+            }
             if (Fixed)
             {
                 Show();
@@ -1051,9 +1061,28 @@ public sealed partial class AndroidInteractionExplorationTests
             var picture = Paint(new(0, 60, 300, Bottom), 200, 220, 200);
             Colour(picture, new(0, Top, 300, Bottom), 250, 250, 250);
             Colour(picture, new(0, Top, 300, Math.Min(Bottom, Top + 4)), 0, 0, 0);
-            for (var row = 0; Top + 40 + row * 50 < Bottom; row++)
+            var first = Top + 40;
+            if (InnerRow && Top + 40 < Bottom)
             {
-                var top = Top + 40 + row * 50;
+                var strip = new AndroidNodeBounds(0, Top + 40, 300, Math.Min(Bottom, Top + 90));
+                var row = nodes.Count;
+                nodes.Add(Node(row, strip) with
+                {
+                    Parent = 3, ClassName = "androidx.recyclerview.widget.RecyclerView", ViewId = "org.example:id/chips", Scrollable = true
+                });
+                foreach (var (chip, left) in new[] { ("Bus", 0), ("Metro", 150) })
+                {
+                    nodes.Add(Node(nodes.Count, new(left, strip.Top, left + 150, strip.Bottom)) with
+                    {
+                        Parent = row, Text = chip, Clickable = true, Focusable = true
+                    });
+                    Colour(picture, new(left, strip.Top, left + 150, strip.Bottom), (byte)(left == 0 ? 90 : 160), 60, 200);
+                }
+                first = Top + 90;
+            }
+            for (var row = 0; first + row * 50 < Bottom; row++)
+            {
+                var top = first + row * 50;
                 var box = new AndroidNodeBounds(0, top, 300, Math.Min(Bottom, top + 50));
                 var words = $"Stop {row + 1}";
                 var focused = words == _focusedRow;

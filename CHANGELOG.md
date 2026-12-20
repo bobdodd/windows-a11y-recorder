@@ -20,6 +20,12 @@ Changes on `main` since 1.1.0, not yet released.
   again over the rounds a fresh read is given, and follows the move once
   the focus is inside that container. With no focus moved into it by
   then, the move is still a stop at the swipe.
+- A scroll container inside the container whose content testing follows
+  is judged by how far that container moved. Its own box slides with
+  the followed content, as a list inside a page does, so it was taken
+  for another change of layout and stopped the pass. It now counts only
+  if its own box stayed where it was, as is already done after the
+  mapped list has scrolled.
 
 ### Exploration: fixes from the first reports across recordings
 
