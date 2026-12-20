@@ -819,10 +819,11 @@ public sealed partial class AndroidInteractionExploration
         var left = AndroidSegmentRuns.MethodsLeft(resume, later, report.PassesLeft, unroutable);
         // A manual stop keeps every result this visit got; the methods and taps it did not reach are left for a later
         // visit, in this run or in the next recording of the exploration (see LeftAtStop).
+        // The methods this visit was to run: those left, the direct touch whose taps were left, or all of them.
+        var requested = methods ? later : resume ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.All;
         var stopped = token.IsCancellationRequested && !finished && !unroutable && navigator.Closed is null;
         if (stopped)
         {
-            var requested = methods ? later : resume ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.All;
             var (taps, passes) = AndroidSegmentRuns.LeftAtStop(tapsOnly, requested, report.PassesBegun,
                 tapsOnly ? screen.Pending : planned, sent);
             pending = [.. taps];
@@ -836,10 +837,19 @@ public sealed partial class AndroidInteractionExploration
         {
             screen.LaterMethods.Add((report.PassesBegun & later, stoppedNote is not null));
         }
-        // A visit that runs the methods left follows visits that each stopped; a method begun on one of them was cut short and
-        // is not run again, so the screen stays partly tested. When none had begun, nothing was cut short, and the screen is
-        // tested in full once the methods left have all run.
-        var cut = methods && (visit.Input?.PassesBegun ?? AndroidInvestigationPasses.None) != AndroidInvestigationPasses.None;
+        // A visit that runs the methods left follows visits that each stopped; a method cut short on one of them is not run
+        // again, so the screen stays partly tested (see CutShort). When none was, the screen is tested in full once the
+        // methods left have all run.
+        var cut = methods && screen.CutShort;
+        // What this visit lost for good: the method that was running when testing stopped, unless it was direct touch and
+        // the taps it had not sent were left for later; the taps it was to send that were neither sent nor left; and the
+        // methods it was to run that neither began nor were left.
+        var running = Running(report.PassesBegun);
+        var lost = !finished && running is AndroidInvestigationPasses.ExploreByTouch or AndroidInvestigationPasses.Swipe or
+                AndroidInvestigationPasses.Tab && !report.PassesCompleted.HasFlag(running) ||
+            requested.HasFlag(AndroidInvestigationPasses.DirectTouch) && (tapsOnly || report.PassesBegun.HasFlag(AndroidInvestigationPasses.DirectTouch)) &&
+                planned.Except(sent).Except(unroutable ? [] : pending).Any() ||
+            !finished && (requested & ~report.PassesBegun & ~left) != AndroidInvestigationPasses.None;
         // Every later visit that began a method is named, with what it began, so the note does not speak only of the last.
         var history = LaterHistory(screen.LaterMethods);
         var ran = history is null ? "" : $"the methods that had not begun then ran on " +
@@ -857,7 +867,7 @@ public sealed partial class AndroidInteractionExploration
             null;
         graph.Finish(screen, partly: methods && (cut || methodsStalled) || !finished && !navigated || navigated && planned.Except(sent).Any(),
             unroutable ? [] : pending,
-            passes: left,
+            passes: left, lost: lost,
             note: methodsNote ?? (stoppedNote is not null ? stoppedNote + (!stopped && tapsOnly && planned.Except(sent).Any() ?
                     "; the taps left for it that this visit did not send were not tried" : "") :
                 closed && planned.Except(sent).Any() ? "it was open when exploration started and has closed; a dialog cannot be " +
@@ -870,6 +880,14 @@ public sealed partial class AndroidInteractionExploration
         return visit with { Input = resume && visit.Input is { } first ?
             Merge(first, report, methods ? later : AndroidInvestigationPasses.DirectTouch, LaterIn(visit)) : report };
     }
+
+    /// <summary>
+    /// The method a visit was running when its testing ended: the last it began, in the order the methods run (Explore by
+    /// Touch, swipe, Tab, direct touch), since each begins only once the one before has ended.
+    /// </summary>
+    internal static AndroidInvestigationPasses Running(AndroidInvestigationPasses begun) =>
+        new[] { AndroidInvestigationPasses.DirectTouch, AndroidInvestigationPasses.Tab, AndroidInvestigationPasses.Swipe,
+            AndroidInvestigationPasses.ExploreByTouch }.FirstOrDefault(pass => begun.HasFlag(pass));
 
     /// <summary>
     /// What a manual stop left for a later visit, in words: the taps with no result, not sent or sent as Stop was pressed,

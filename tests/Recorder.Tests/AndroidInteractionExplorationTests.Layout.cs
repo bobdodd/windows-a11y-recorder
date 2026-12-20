@@ -539,6 +539,71 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(input.Status, "Later visit:").Count);
     }
 
+    [Fact]
+    public async Task AScreenWhoseSwipesWereCutShortStaysPartlyTestedWhenTheTapsLeftAtAStopAreSentInTheNextRecording()
+    {
+        // The first swipe slides the panel closed, so testing stops with the swipes cut short; a later visit runs Tab and
+        // direct touch, and Stop is pressed as its tap is sent, so the tap is left. The next recording sends that tap and
+        // finishes, but the swipes cut short are not run again, so the screen stays partly tested, and its note no longer
+        // says the tap continues on a later visit.
+        var token = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var first = RecordingFolder();
+        var panel = new SlidingPanel();
+        var stopped = await ExploreStoppedAsync(panel, swipe: number => { if (number == 1) panel.Slide(SlidingPanel.Closed); },
+            tap: _ => stop.Cancel(), stop: stop.Token, saveIn: first);
+
+        Assert.Equal(1, stopped.Taps);
+        var state = AndroidSavedExploration.Load(first);
+        var home = state.Graph.Home;
+        Assert.Equal(AndroidScreenProgress.PartlyInvestigated, home.Progress);
+        Assert.True(home.CutShort);
+        Assert.Single(home.Pending);
+        Assert.Contains("continue on a later visit", home.Note, StringComparison.Ordinal);
+
+        // The panel is shown again before the run, as the phone sends its tree once more after the recorder connects; the
+        // first tree a recording reads may have missed an earlier update, and testing does not begin on it.
+        var again = new SlidingPanel();
+        var continued = await ExploreStoppedAsync(again, swipe: _ => { }, continuing: state, saveIn: RecordingFolder(),
+            configure: _ => again.Slide(again.Top));
+
+        Assert.Equal(0, continued.Swipes);
+        Assert.Equal(0, continued.Tabs);
+        Assert.Equal(1, continued.Taps);
+        Assert.Contains(continued.Markers, marker => marker.EndsWith("investigating Screen 1, remaining taps only.", StringComparison.Ordinal));
+        var screen = continued.Report.Graph!.Home;
+        Assert.EndsWith("Investigation finished on the selected viewport.", continued.Report.Screens[0].Input!.Status, StringComparison.Ordinal);
+        Assert.Equal(AndroidScreenProgress.PartlyInvestigated, screen.Progress);
+        Assert.Empty(screen.Pending);
+        Assert.Equal(AndroidNavigationGraph.CutShortNote, screen.Note);
+        Assert.Contains("1 partly investigated", string.Join(" ", continued.Report.Graph.Describe()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheTapsLeftAtAStopDuringDirectTouchFinishTheScreenWhenNothingWasCutShort()
+    {
+        // Every method ran to its end before direct touch; Stop is pressed as the tap is sent, so only the tap is left. The
+        // next recording sends it, and with nothing cut short the screen is investigated, its note no longer promising more.
+        var token = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var first = RecordingFolder();
+        var stopped = await ExploreStoppedAsync(new SlidingPanel(), swipe: _ => { }, tap: _ => stop.Cancel(), stop: stop.Token, saveIn: first);
+
+        var state = AndroidSavedExploration.Load(first);
+        Assert.Equal(1, stopped.Taps);
+        Assert.False(state.Graph.Home.CutShort);
+        Assert.Single(state.Graph.Home.Pending);
+
+        var again = new SlidingPanel();
+        var continued = await ExploreStoppedAsync(again, swipe: _ => { }, continuing: state, saveIn: RecordingFolder(),
+            configure: _ => again.Slide(again.Top));
+
+        var screen = continued.Report.Graph!.Home;
+        Assert.Equal(1, continued.Taps);
+        Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress);
+        Assert.Null(screen.Note);
+    }
+
     [Fact(Timeout = 120_000)]
     public async Task ALaterVisitThatBeginsNoneOfTheMethodsLeftEndsTheScreenWithThemUntried()
     {
@@ -582,12 +647,15 @@ public sealed partial class AndroidInteractionExplorationTests
     /// <summary>
     /// Explores the panel's screen, with <paramref name="swipe"/> run at each TalkBack swipe, given its number,
     /// <paramref name="tab"/> at each Tab key, given its number, and <paramref name="switched"/> at each TalkBack switch,
-    /// given the markers so far, with <paramref name="configure"/> run on the service before exploring; the tester's
-    /// requests are answered with Stop. Returns the exploration, the requests, the markers and how many swipes, Tab keys and taps were sent.
+    /// given the markers so far, <paramref name="tap"/> at each direct tap, given its number, with <paramref name="configure"/>
+    /// run on the service before exploring; the tester's requests are answered with Stop. The run carries on
+    /// <paramref name="continuing"/> when given, ends at <paramref name="stop"/>, and saves its state in <paramref name="saveIn"/>.
+    /// Returns the exploration, the requests, the markers and how many swipes, Tab keys and taps were sent.
     /// </summary>
     private static async Task<(AndroidAppExplorationReport Report, List<string> Asked, IReadOnlyList<string> Markers, int Swipes, int Tabs,
         int Taps)> ExploreStoppedAsync(SlidingPanel panel, Action<int> swipe, Action<bool, IReadOnlyList<string>>? switched = null,
-        Action<int>? tab = null, Action<AndroidInteractionExploration>? configure = null)
+        Action<int>? tab = null, Action<AndroidInteractionExploration>? configure = null, Action<int>? tap = null,
+        CancellationToken? stop = null, AndroidSavedExploration? continuing = null, string? saveIn = null)
     {
         var service = panel.Build();
         configure?.Invoke(service);
@@ -597,7 +665,11 @@ public sealed partial class AndroidInteractionExplorationTests
         service.ConfigureInvestigation((_, _, kind, _) =>
             {
                 at += 2_000_000_000;
-                taps += kind == AndroidInvestigationInput.Tap ? 1 : 0;
+                if (kind == AndroidInvestigationInput.Tap)
+                {
+                    taps++;
+                    tap?.Invoke(taps);
+                }
                 if (kind == AndroidInvestigationInput.Explore)
                 {
                     panel.FocusHeading(at);
@@ -623,7 +695,7 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 asked.Add(message);
                 return Task.FromResult(false);
-            }, panel.Rig.Marker, null, TestContext.Current.CancellationToken);
+            }, panel.Rig.Marker, null, stop ?? TestContext.Current.CancellationToken, continuing, saveIn);
         return (report, asked, panel.Rig.Markers, swipes, tabs, taps);
     }
 

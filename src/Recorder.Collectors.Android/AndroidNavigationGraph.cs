@@ -81,6 +81,13 @@ public sealed class AndroidScreenNode
     /// <summary>True when the screen is partly investigated only because segments further down are still to be tested.</summary>
     internal bool PartlyForSegments { get; set; }
 
+    /// <summary>
+    /// True once testing of this screen lost work no later visit will do: a method stopped before its end, taps neither
+    /// sent nor left for later, or methods left that were then not run. The screen stays partly investigated, however
+    /// its later visits end, until it is tested again from the start.
+    /// </summary>
+    public bool CutShort { get; internal set; }
+
     /// <summary>How many times this screen was investigated, including later visits.</summary>
     public int Visits { get; internal set; }
 
@@ -482,6 +489,7 @@ public sealed class AndroidNavigationGraph
         screen.PendingPasses = AndroidInvestigationPasses.None;
         screen.SegmentsPending = false;
         screen.PartlyForSegments = false;
+        screen.CutShort = false;
         screen.LaterMethods.Clear();
         screen.Restarting = false;
         screen.Note = null;
@@ -889,19 +897,29 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>
     /// Marks a screen investigated, or partly investigated. Pending taps, or methods that had not begun when testing
-    /// stopped, make a partly investigated screen a route target again, until a later visit has run them.
+    /// stopped, make a partly investigated screen a route target again, until a later visit has run them. Work this visit
+    /// lost for good, <paramref name="lost"/>, keeps the screen partly investigated on every later visit; when not given,
+    /// a partly investigated screen with nothing left for later lost it. A note that spoke of work left for a later visit
+    /// is out of date once none is left, so it gives way to this visit's note, or to one saying what was cut short.
     /// </summary>
     public void Finish(AndroidScreenNode screen, bool partly = false, IEnumerable<int>? pending = null, string? note = null,
-        AndroidInvestigationPasses passes = AndroidInvestigationPasses.None)
+        AndroidInvestigationPasses passes = AndroidInvestigationPasses.None, bool? lost = null)
     {
         var left = pending?.ToHashSet() ?? [];
+        var waited = screen.Pending.Count > 0 || screen.PendingPasses != AndroidInvestigationPasses.None;
+        var nothingLeft = left.Count == 0 && passes == AndroidInvestigationPasses.None;
         screen.Pending = left;
         screen.PendingPasses = passes;
         screen.Visits++;
-        screen.Progress = partly || left.Count > 0 || passes != AndroidInvestigationPasses.None ?
+        screen.CutShort |= lost ?? partly && nothingLeft;
+        screen.Progress = partly || screen.CutShort || !nothingLeft ?
             AndroidScreenProgress.PartlyInvestigated : AndroidScreenProgress.Investigated;
-        screen.Note = note ?? screen.Note;
+        screen.Note = note ?? (waited && nothingLeft ? screen.CutShort ? CutShortNote : null : screen.Note);
     }
+
+    /// <summary>The note of a screen whose later visits did all that was left for them, after earlier testing was cut short.</summary>
+    internal const string CutShortNote = "testing stopped early on an earlier visit, and what it cut short is not tested again; " +
+        "see its section; what was left for a later visit has been tested";
 
     /// <summary>
     /// A window that appeared without input interrupted the screen's testing: it is investigated again from the
@@ -918,6 +936,7 @@ public sealed class AndroidNavigationGraph
         screen.Restarting = true;
         screen.Pending = new HashSet<int>();
         screen.PendingPasses = AndroidInvestigationPasses.None;
+        screen.CutShort = false;
         screen.LaterMethods.Clear();
         screen.Progress = AndroidScreenProgress.NotInvestigated;
         return true;

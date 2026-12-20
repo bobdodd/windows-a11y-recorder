@@ -16,10 +16,16 @@ namespace Recorder.Collectors.Android;
 public sealed class AndroidSavedExploration
 {
     /// <summary>The saved form; a state saved in another form is refused.</summary>
-    public const int Format = 2;
+    public const int Format = 3;
 
     /// <summary>The form before visits were saved, refused with its own reason.</summary>
     private const int FormWithoutVisits = 1;
+
+    /// <summary>
+    /// The form before each screen kept whether its testing was cut short, refused with its own reason: without it, a later
+    /// visit that did the work left could mark investigated a screen that a stopped method left partly tested.
+    /// </summary>
+    private const int FormWithoutCutShort = 2;
 
     /// <summary>The folder in a recording's folder that holds its saved state.</summary>
     public const string FolderName = "exploration-state";
@@ -223,6 +229,12 @@ public sealed class AndroidSavedExploration
         {
             throw new AndroidSavedStateException($"the state was saved in form {FormWithoutVisits}, by a recorder that kept no screen's results, " +
                 "so an exploration carried on from it could not report the screens already tested; start a new exploration instead");
+        }
+        if (saved["format"] is JsonValue before && before.TryGetValue<int>(out var kept) && kept == FormWithoutCutShort)
+        {
+            throw new AndroidSavedStateException($"the state was saved in form {FormWithoutCutShort}, by a recorder that did not keep which " +
+                "screens had testing cut short, so an exploration carried on from it could mark such a screen investigated; start a new " +
+                "exploration instead");
         }
         if (saved["format"] is not JsonValue format || format.GetValue<int>() != Format)
         {

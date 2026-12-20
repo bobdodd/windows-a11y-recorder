@@ -582,7 +582,7 @@ public sealed partial class AndroidInteractionExploration
         else if (!waiting && screen.PartlyForSegments)
         {
             screen.PartlyForSegments = false;
-            if (screen.Pending.Count == 0 && screen.PendingPasses == AndroidInvestigationPasses.None)
+            if (screen.Pending.Count == 0 && screen.PendingPasses == AndroidInvestigationPasses.None && !screen.CutShort)
             {
                 screen.Progress = AndroidScreenProgress.Investigated;
             }

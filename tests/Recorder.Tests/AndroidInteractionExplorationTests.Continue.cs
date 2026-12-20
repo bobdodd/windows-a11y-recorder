@@ -251,6 +251,11 @@ public sealed partial class AndroidInteractionExplorationTests
         File.WriteAllText(state, other.ToJsonString());
         Assert.Contains("kept no screen's results", Refused(recording), StringComparison.Ordinal);
 
+        // So is one saved before screens kept whether their testing was cut short, so none is marked investigated wrongly.
+        other["format"] = 2;
+        File.WriteAllText(state, other.ToJsonString());
+        Assert.Contains("did not keep which screens had testing cut short", Refused(recording), StringComparison.Ordinal);
+
         File.WriteAllText(state, text.Replace("\"Investigated\"", "\"Fixture progress\"", StringComparison.Ordinal));
         Assert.Contains("Fixture progress", Refused(recording), StringComparison.Ordinal);
 

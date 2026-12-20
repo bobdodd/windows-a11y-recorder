@@ -29,6 +29,26 @@ Changes on `main` since 1.1.0, not yet released.
   where that screen is tested again from the start.
 - A visit that runs the methods left marks its screen partly tested
   only when a method had begun on an earlier visit and was cut short.
+- A screen whose testing was cut short stays partly tested however its
+  later visits end. Before, a later visit that only sent the taps left
+  at a Stop marked the screen investigated when it finished, though
+  swipes or Tab keys cut short on an earlier visit were never run
+  again, and the note still said the taps continued on a later visit.
+  The graph now keeps, for each screen, whether work was lost for good:
+  the method running when testing stopped, unless it was direct touch
+  with its taps left for later; taps neither sent nor left; or methods
+  left that were then not run. Once a later visit has done all that was
+  left, the note says so and that what was cut short is not tested
+  again. Seen in a phone run's report, where a home screen whose swipes
+  and Tab keys were cut short was marked investigated once the next
+  recording sent its taps left. When testing stops just after Explore by
+  Touch ends and before swipes begin, Explore by Touch is counted as cut
+  short, since the visit keeps no record of its end; this errs towards
+  partly tested.
+- The saved state is now in form 3, which keeps that mark. A state in
+  form 2 is refused, as it cannot say which screens had testing cut
+  short, so carrying on from it could mark one investigated; start a
+  new exploration instead.
 - Each report covers the whole exploration so far. Each screen section
   names the recording of its first visit, and a later visit in another
   recording names it, as do focus order lines.
