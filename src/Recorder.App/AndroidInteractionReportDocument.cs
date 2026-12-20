@@ -81,8 +81,12 @@ internal static class AndroidInteractionReportDocument
     /// The exploration report: a summary of each screen's targets that need manual review, the navigation the
     /// exploration found, then one section per screen with the same content as a screen investigation report.
     /// </summary>
+    /// <param name="lookup">
+    /// How the run started, in words: what Explore app found when it looked for the project's saved exploration, or that
+    /// the tester chose New exploration; null when not known.
+    /// </param>
     public static InvestigationReport ComposeExploration(AndroidAppExplorationReport exploration, DateTimeOffset created,
-        ProjectDescription? description = null)
+        ProjectDescription? description = null, string? lookup = null)
     {
         var blocks = new InvestigationReport();
         blocks.Heading(1, ExplorationTitle);
@@ -91,6 +95,10 @@ internal static class AndroidInteractionReportDocument
         blocks.Paragraph($"Created {created:yyyy-MM-dd HH:mm} (UTC{created:zzz})." +
             (model is null ? "" : $" Complex vision model: {model}.") +
             " The screen the app was on when the exploration started is taken as home.");
+        if (lookup is not null)
+        {
+            blocks.Paragraph($"How this run started: {lookup}");
+        }
         if (exploration.Screens.Any(visit => visit.Screen.UnderstandingAsked))
         {
             blocks.Paragraph(AndroidScreenUnderstandingReport.NamesNote);

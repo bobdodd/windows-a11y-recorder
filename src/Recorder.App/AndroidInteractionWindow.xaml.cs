@@ -26,7 +26,7 @@ public partial class AndroidInteractionWindow : Window
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> vision,
         Func<CancellationToken, Task<ProjectDescription?>> description,
         Func<string, bool> marker, Action<Task> track, bool exploreApp = false, AndroidSavedExploration? continuing = null,
-        string? saveIn = null)
+        string? saveIn = null, string? lookup = null)
     {
         InitializeComponent();
         _exploreApp = exploreApp;
@@ -262,7 +262,7 @@ public partial class AndroidInteractionWindow : Window
                 if (!_isClosed)
                 {
                     var created = DateTimeOffset.Now;
-                    var composed = AndroidInteractionReportDocument.ComposeExploration(result, created, described);
+                    var composed = AndroidInteractionReportDocument.ComposeExploration(result, created, described, lookup);
                     Report.Document = AndroidInteractionReportDocument.Render(composed);
                     _saved = composed;
                     _savedTitle = AndroidInteractionReportDocument.ExplorationTitle;

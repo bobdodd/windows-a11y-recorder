@@ -136,6 +136,31 @@ public sealed class AndroidSavedExploration
         recordings.SkipWhile(recording => !string.Equals(recording, newest, StringComparison.Ordinal)).Skip(1)
             .Count(recording => IsSavedIn(recording) && IsRemoved(recording));
 
+    /// <summary>
+    /// What Explore app found when it looked for the project's saved exploration, in words, for the Explorer lane and the
+    /// report: the project, each of its recordings in the order they were made, and for each whether its folder holds a
+    /// saved state and whether that state was removed from the exploration. The recording in progress,
+    /// <paramref name="current"/>, is named as left out, as a run carries on only from an earlier one.
+    /// </summary>
+    public static string Lookup(string? project, IReadOnlyList<string> recordings, string? current)
+    {
+        static string Name(string folder) => Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+        bool Current(string folder) => current is not null && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(current)), StringComparison.OrdinalIgnoreCase);
+        string Found(string folder) => Current(folder) ? "the recording in progress, left out" :
+            !Directory.Exists(folder) ? "its folder is not in the recordings folder, so it could not be looked in" :
+            !IsSavedIn(folder) ? "no saved exploration state" :
+            IsRemoved(folder) ? "a saved state, removed from the exploration" : "a saved state";
+        var named = project is null ? "this project" : $"project \"{project}\"";
+        if (recordings.Count == 0)
+        {
+            return $"Explore app looked for a saved exploration in {named}, whose catalog lists no recordings.";
+        }
+        return $"Explore app looked for a saved exploration in {named}, whose catalog lists " +
+            (recordings.Count == 1 ? "1 recording" : $"{recordings.Count} recordings") + ", in the order they were made: " +
+            string.Join("; ", recordings.Select(folder => $"{Name(folder)}: {Found(folder)}")) + ".";
+    }
+
     /// <summary>Whether a recording was removed from its project's exploration.</summary>
     public static bool IsRemoved(string recording) => File.Exists(Path.Combine(FolderOf(recording), RemovedFile));
 

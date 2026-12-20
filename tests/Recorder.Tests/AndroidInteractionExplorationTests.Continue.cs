@@ -314,6 +314,32 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Null(AndroidSavedExploration.NewestIn([]));
     }
 
+    [Fact]
+    public void TheLookupNamesTheProjectAndWhatEachRecordingHeld()
+    {
+        var saved = SavedTwoScreens();
+        var removed = SavedTwoScreens();
+        AndroidSavedExploration.Remove(removed, DateTimeOffset.UnixEpoch);
+        var unsaved = RecordingFolder();
+        var missing = Path.Combine(Path.GetTempPath(), "recorder-continue-" + Guid.NewGuid().ToString("N"));
+        var current = RecordingFolder();
+        static string Name(string folder) => Path.GetFileName(folder);
+
+        var lookup = AndroidSavedExploration.Lookup("Fixture project", [saved, removed, unsaved, missing, current], current);
+
+        Assert.StartsWith("Explore app looked for a saved exploration in project \"Fixture project\", whose catalog lists 5 recordings, " +
+            "in the order they were made: ", lookup, StringComparison.Ordinal);
+        Assert.Contains($"{Name(saved)}: a saved state;", lookup, StringComparison.Ordinal);
+        Assert.Contains($"{Name(removed)}: a saved state, removed from the exploration;", lookup, StringComparison.Ordinal);
+        Assert.Contains($"{Name(unsaved)}: no saved exploration state;", lookup, StringComparison.Ordinal);
+        Assert.Contains($"{Name(missing)}: its folder is not in the recordings folder, so it could not be looked in;", lookup,
+            StringComparison.Ordinal);
+        Assert.EndsWith($"{Name(current)}: the recording in progress, left out.", lookup, StringComparison.Ordinal);
+        Assert.Equal("Explore app looked for a saved exploration in this project, whose catalog lists no recordings.",
+            AndroidSavedExploration.Lookup(null, [], current));
+        Assert.Contains("lists 1 recording, in", AndroidSavedExploration.Lookup(null, [saved], null), StringComparison.Ordinal);
+    }
+
     private static string Refused(string recording) =>
         Assert.Throws<AndroidSavedStateException>(() => AndroidSavedExploration.Load(recording)).Message;
 

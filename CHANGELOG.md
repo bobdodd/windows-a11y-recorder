@@ -38,6 +38,15 @@ Changes on `main` since 1.1.0, not yet released.
   window is: Back to the screen the overlay is over is recorded as
   where it should go, and the overlay's remaining taps are sent on a
   later visit that opens it again by its route.
+- Explore app says what it looked in when it starts. The project, each
+  of its recordings in the order they were made, and for each whether
+  its folder holds a saved state, whether that state was removed, or
+  that the folder could not be looked in, are written to the Explorer
+  lane and to the report's opening, with the recording carried on from,
+  or the reason none was. With no earlier recording holding a state
+  that was not removed, it asks before starting from nothing, as a run
+  expected to carry on may not have, instead of starting at once. New
+  exploration is recorded as the tester's choice in the same places.
 
 ### Exploration: fixes from the first reports across recordings
 

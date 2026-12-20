@@ -120,34 +120,34 @@ public partial class MainWindow
     /// recordings' folder, which holds the recording in progress. A recording outside a project, or a catalog that cannot
     /// be read, gives the reason instead, so nothing is carried on by guess.
     /// </summary>
-    private async Task<(IReadOnlyList<string> Recordings, string? Problem)> InvestigationRecordingsAsync(string? recording,
+    private async Task<(IReadOnlyList<string> Recordings, string? Problem, string? Project)> InvestigationRecordingsAsync(string? recording,
         CancellationToken cancellation)
     {
         var project = _androidInvestigationProject;
         var catalog = AnalysisCatalogOrNull;
         if (project is not { } id)
         {
-            return ([], "this recording is not in a project, so there is no project exploration to carry on");
+            return ([], "this recording is not in a project, so there is no project exploration to carry on", null);
         }
         if (catalog is null)
         {
-            return ([], "the recordings catalog is not available");
+            return ([], "the recordings catalog is not available", null);
         }
         if (recording is null || System.IO.Path.GetDirectoryName(System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(recording)))
             is not { } folder)
         {
-            return ([], "no recording is in progress");
+            return ([], "no recording is in progress", null);
         }
         try
         {
             return await catalog.ProjectAsync(id, cancellation).ConfigureAwait(false) is { } found
-                ? (found.Recordings.Select(entry => System.IO.Path.Combine(folder, entry.SessionKey)).ToArray(), null)
-                : ([], "the project is not in the catalog");
+                ? (found.Recordings.Select(entry => System.IO.Path.Combine(folder, entry.SessionKey)).ToArray(), null, found.Name)
+                : ([], "the project is not in the catalog", null);
         }
         catch (Exception ex) when (!cancellation.IsCancellationRequested &&
             ex is Npgsql.NpgsqlException or System.IO.IOException or InvalidOperationException or TimeoutException)
         {
-            return ([], $"the catalog could not be read ({ex.GetType().Name})");
+            return ([], $"the catalog could not be read ({ex.GetType().Name})", null);
         }
     }
 

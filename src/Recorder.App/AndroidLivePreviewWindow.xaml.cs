@@ -24,7 +24,7 @@ public partial class AndroidLivePreviewWindow : Window
     private readonly Func<string, bool> _recordMarker;
     private readonly Action<Task> _trackExploration;
     private readonly Func<string?> _recordingFolder;
-    private readonly Func<CancellationToken, Task<(IReadOnlyList<string> Recordings, string? Problem)>> _projectRecordings;
+    private readonly Func<CancellationToken, Task<(IReadOnlyList<string> Recordings, string? Problem, string? Project)>> _projectRecordings;
     private readonly DispatcherTimer _timer;
     private AndroidLiveTreeWindow? _treeWindow;
     private AndroidInteractionWindow? _interactionsWindow;
@@ -39,7 +39,7 @@ public partial class AndroidLivePreviewWindow : Window
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> visionProfile,
         Func<CancellationToken, Task<ProjectDescription?>> description,
         Func<string, bool> recordMarker, Func<string?> recordingFolder,
-        Func<CancellationToken, Task<(IReadOnlyList<string> Recordings, string? Problem)>> projectRecordings, Action<Task> trackExploration)
+        Func<CancellationToken, Task<(IReadOnlyList<string> Recordings, string? Problem, string? Project)>> projectRecordings, Action<Task> trackExploration)
     {
         _recordingFolder = recordingFolder;
         _projectRecordings = projectRecordings;
@@ -187,8 +187,10 @@ public partial class AndroidLivePreviewWindow : Window
 
     /// <summary>
     /// Explores the app as the project's one exploration: it carries on from the state saved at the end of the newest of
-    /// the project's earlier recordings that saved one, and says which before any input is sent. With none saved it starts
-    /// from nothing. A state that cannot be read is refused with the reason and nothing is sent; it is never repaired.
+    /// the project's earlier recordings that saved one, and says which before any input is sent. With none saved it asks
+    /// before starting from nothing. A state that cannot be read is refused with the reason and nothing is sent; it is never
+    /// repaired. What it looked in, the project and each of its recordings with what each held, is written to the Explorer
+    /// lane and, for a run it starts, to the report.
     /// </summary>
     private async void ExploreButton_Click(object sender, RoutedEventArgs e)
     {
@@ -201,18 +203,33 @@ public partial class AndroidLivePreviewWindow : Window
         try
         {
             var current = _recordingFolder();
-            var (recordings, problem) = await _projectRecordings(CancellationToken.None);
+            var (recordings, problem, project) = await _projectRecordings(CancellationToken.None);
             if (problem is not null)
             {
                 PreviewStatus.Text = $"Explore app could not look for this project's saved exploration: {problem}. Nothing was sent to the " +
                     "phone. Choose New exploration to start one from nothing.";
+                _recordMarker($"Recorder Explore app start: the project's saved exploration could not be looked for: {problem}. Nothing was sent to the phone.");
                 return;
             }
+            // What was looked in goes to the Explorer lane and the report, so a run that did not carry on can be read later.
+            var lookup = AndroidSavedExploration.Lookup(project, recordings, current);
             var earlier = recordings.Where(folder => current is null || !SameFolder(folder, current));
             if (AndroidSavedExploration.NewestIn(earlier) is not { } newest)
             {
+                // Starting from nothing in a project with recordings is asked, as a run expected to carry on may not.
+                if (MessageBox.Show(this, $"No earlier recording in this project holds an exploration that was not removed. {lookup} " +
+                        "Start a new exploration from nothing?", "Explore app", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                        MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    PreviewStatus.Text = $"No exploration was started, and nothing was sent to the phone. {lookup}";
+                    _recordMarker($"Recorder Explore app start: {lookup} No earlier recording holds an exploration that was not removed; " +
+                        "the tester chose not to start from nothing, so nothing was sent to the phone.");
+                    return;
+                }
+                var fresh = $"{lookup} No earlier recording holds an exploration that was not removed; the tester chose to start from nothing.";
                 PreviewStatus.Text = "No earlier recording in this project holds an exploration that was not removed, so this one starts from nothing.";
-                OpenInvestigation(exploreApp: true);
+                _recordMarker($"Recorder Explore app start: {fresh}");
+                OpenInvestigation(exploreApp: true, lookup: fresh);
                 return;
             }
             AndroidSavedExploration state;
@@ -225,6 +242,8 @@ public partial class AndroidLivePreviewWindow : Window
                 PreviewStatus.Text = $"The exploration cannot carry on from recording {Path.GetFileName(Path.TrimEndingDirectorySeparator(newest))}, " +
                     $"the newest in this project that saved one: {ex.Message}. Nothing was sent to the phone. Choose New exploration to start one " +
                     "from nothing.";
+                _recordMarker($"Recorder Explore app start: {lookup} The newest saved state, in recording " +
+                    $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(newest))}, was refused: {ex.Message}. Nothing was sent to the phone.");
                 return;
             }
             // A later recording of the project whose folder is not where the recordings are cannot be looked in, so it is said.
@@ -236,7 +255,9 @@ public partial class AndroidLivePreviewWindow : Window
                     $"exploration, so {(removed == 1 ? "its" : "their")} results are left out.") +
                 (unseen == 0 ? "" : $" {(unseen == 1 ? "1 later recording" : $"{unseen} later recordings")} of the project " +
                     $"{(unseen == 1 ? "is" : "are")} not in the recordings folder, so {(unseen == 1 ? "its" : "their")} saved state could not be looked for.");
-            OpenInvestigation(exploreApp: true, state);
+            var carrying = $"{lookup} It carries on from the state saved at the end of recording {state.Recording}.";
+            _recordMarker($"Recorder Explore app start: {carrying}");
+            OpenInvestigation(exploreApp: true, state, carrying);
         }
         finally
         {
@@ -247,11 +268,13 @@ public partial class AndroidLivePreviewWindow : Window
     /// <summary>Starts an exploration from nothing, whatever the project's recordings saved.</summary>
     private void NewExplorationButton_Click(object sender, RoutedEventArgs e)
     {
+        const string chosen = "The tester chose New exploration, so this exploration started from nothing and no saved state was looked for.";
         if (_interactionsWindow is null)
         {
             PreviewStatus.Text = "Starting a new exploration from nothing; no saved state is carried on.";
+            _recordMarker($"Recorder Explore app start: {chosen}");
         }
-        OpenInvestigation(exploreApp: true);
+        OpenInvestigation(exploreApp: true, lookup: chosen);
     }
 
     /// <summary>
@@ -270,7 +293,7 @@ public partial class AndroidLivePreviewWindow : Window
         try
         {
             var current = _recordingFolder();
-            var (recordings, problem) = await _projectRecordings(CancellationToken.None);
+            var (recordings, problem, _) = await _projectRecordings(CancellationToken.None);
             if (problem is not null)
             {
                 PreviewStatus.Text = $"The last recording could not be found: {problem}. Nothing was changed.";
@@ -317,7 +340,7 @@ public partial class AndroidLivePreviewWindow : Window
             StringComparison.OrdinalIgnoreCase);
 
     // One investigation or exploration at a time: both send phone input through the same exploration service.
-    private void OpenInvestigation(bool exploreApp, AndroidSavedExploration? continuing = null)
+    private void OpenInvestigation(bool exploreApp, AndroidSavedExploration? continuing = null, string? lookup = null)
     {
         if (_interactionsWindow is { } open)
         {
@@ -335,7 +358,7 @@ public partial class AndroidLivePreviewWindow : Window
         var tree = start?.Tree ?? _liveTree.Current;
         var window = new AndroidInteractionWindow(picture, tree, _display, _exploration, start,
             _visionProfile, _description, _recordMarker, _trackExploration, exploreApp, continuing,
-            exploreApp ? _recordingFolder() : null) { Owner = this };
+            exploreApp ? _recordingFolder() : null, lookup) { Owner = this };
         PlaceTreeWindow(window);
         _interactionsWindow = window;
         window.Closed += (_, _) =>
