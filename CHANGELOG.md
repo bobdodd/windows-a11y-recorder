@@ -8,6 +8,44 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: one exploration across a project's recordings
+
+- Every run saves its state at its end, however it ends, in its
+  recording's folder as `exploration-state`: the graph, places, route
+  failures, values put back, slide shows' runs and notes, and every
+  screen's visits with their results, with each picture once as a PNG.
+  A completeness test names every field as saved, given again by the
+  next run, or that run's own.
+- An exploration is one piece of work over several recordings of a
+  project. Each recording starts on Screen 1. Explore app carries on
+  from the newest recording in the project whose state was saved and
+  not removed, and says which before any input is sent. Finished work
+  is not done again, and a screen with work left does only that, on a
+  later visit. New exploration starts from nothing. "Continue from a
+  recording" is gone.
+- Stop keeps every result of the screen under test, and leaves its taps
+  with no result and the methods that had not begun for a later visit.
+  The method running at Stop is not run again. An error is the one case
+  where that screen is tested again from the start.
+- A visit that runs the methods left marks its screen partly tested
+  only when a method had begun on an earlier visit and was cut short.
+- Each report covers the whole exploration so far. Each screen section
+  names the recording of its first visit, and a later visit in another
+  recording names it, as do focus order lines.
+- Remove last recording, in the live preview window, takes the last
+  recording of the exploration out of it, after asking, so the next one
+  carries on from the recording before it. The recording and its state
+  are kept, with a `removed.json` note; its state is refused and
+  Explore app skips it. Only the last can be removed, and removing
+  again steps back one more. It waits until the investigation window is
+  closed.
+- A state that cannot be read whole is refused with the reason, never
+  repaired, as is one with work left on a screen it holds no visit of.
+  States saved by `ebdb9db` hold no visits and are refused.
+- Commits `ebdb9db`, `ce98c56` and `91c2c85`. Checked offline only: the
+  test suite passed apart from 181 known database, browser and worker
+  failures outside this change. Not yet checked on a phone.
+
 ### Exploration: loading and transitions are states of a found place
 
 - Placement no longer answers "loading" in place of a place. The model
