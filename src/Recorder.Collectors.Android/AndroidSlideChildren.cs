@@ -12,7 +12,7 @@ namespace Recorder.Collectors.Android;
 public sealed partial class AndroidInteractionExploration
 {
     /// <summary>A slide show of a screen whose slides are investigated as children.</summary>
-    private sealed class SlideShowRun(int number, AndroidSelfChange item, AndroidSlideShowReport show, AndroidNodeBounds region,
+    internal sealed class SlideShowRun(int number, AndroidSelfChange item, AndroidSlideShowReport show, AndroidNodeBounds region,
         AndroidQuietWatch? watch = null, string parent = "")
     {
         /// <summary>The parent screen's quiet watch, which each slide takes instead of watching again.</summary>

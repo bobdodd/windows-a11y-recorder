@@ -8,9 +8,10 @@ using Recorder.Contracts;
 namespace Recorder.Tests;
 
 /// <summary>
-/// The state an exploration saves at its end, however it ends, reads back with every field it held; a state that cannot be
-/// read whole is refused with the reason; and a run that continues from it tests no finished screen again and goes on with
-/// the unfinished ones.
+/// The state an exploration saves at its end, however it ends, reads back with every field it held, its visits too; a
+/// state that cannot be read whole is refused with the reason; and a run in a later recording carries the same
+/// exploration on: it does no finished work again, a stopped screen does only what it had not reached, and the report
+/// holds every recording's results, each later visit naming its recording.
 /// </summary>
 public sealed partial class AndroidInteractionExplorationTests
 {
@@ -48,6 +49,11 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(Path.GetFileName(recording), loaded.Recording);
         Same(held, loaded, "state", new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
         Assert.Empty(loaded.TestedAgain());
+        // Every visit is saved, in the report's order, each naming the recording it was made in.
+        Assert.Equal(report.Screens.Select(visit => visit.Screen.Number), loaded.Order.Select(node => node.Number));
+        Assert.All(loaded.Visits.Values, visit => Assert.Equal(Path.GetFileName(recording), visit.Recording));
+        Assert.All(loaded.Visits.Values, visit => Assert.NotNull(visit.Input));
+        Assert.Equal([Path.GetFileName(recording)], loaded.Recordings);
     }
 
     [Fact]
@@ -63,7 +69,8 @@ public sealed partial class AndroidInteractionExplorationTests
         var second = new AndroidPlace { Number = 2, Kind = AndroidPlaceKind.Screen, KindReason = "Fixture reason", Picture = picture };
         var held = new AndroidSavedExploration
         {
-            Package = "fixture.app", Recording = "fixture-recording", Ended = "stopped", Graph = graph, Interrupted = detail,
+            Package = "fixture.app", Recording = "fixture-recording", Recordings = ["fixture-earlier", "fixture-recording"], Ended = "stopped",
+            Graph = graph, Interrupted = detail,
             Failures = new() { [detail] = 2 }, Places = [place, second], LastScreen = second,
             PlaceNodes = new() { [place] = (graph.Home, null), [second] = (detail, "Fixture tab") },
             PlaceTabs = new() { [(second, "Fixture tab")] = detail },
@@ -120,6 +127,40 @@ public sealed partial class AndroidInteractionExplorationTests
         ]);
     }
 
+    [Fact]
+    public void EveryFieldOfTheExplorerThatOutlivesAScreenIsSavedOrNamedAsLeftOut()
+    {
+        // A field added to the explorer must be saved with the state, given again by the run that carries the exploration
+        // on, or named here as that run's own, on purpose; a field kept across screens and not saved would be lost.
+        AssertFields(typeof(AndroidInteractionExploration),
+        [
+            // Saved: values put back or not, value controls, slide shows' runs and notes, and the places (above).
+            "_putBack", "_putBackFailed", "_valueControls", "_slideRuns", "_noted", "_places",
+            // Given again by the run that carries on: the phone, the model's questions, the timeline and the settings.
+            "_exploreModes", "_judgeFocusWith", "_judgeMovingWith", "_judgePickerWith", "_placeWith", "_placementSettings",
+            "_placementWait", "_findControlWith", "_explorerNow", "_explorerWrite", "_requestTrees", "_preview", "_tree",
+            "_signals", "_ready", "_input", "_displayAt", "_dispatch", "_settle", "_investigationDispatch", "_investigationSwipe",
+            "_investigationModes", "_investigationSupported", "_modeSettle", "_motionSettle", "_quietWatch", "_watchWait",
+            "_toastWait", "_messageTimeout", "_toastWaitCap", "_speech", "_talkBackActions", "_scroll", "_drag", "_askList",
+            "_readTouch", "_understand", "_unknownGate", "_placementSkew",
+            // That run's own: whether a run is going, the state it saved, its recording's name and timeline, and what it
+            // tells the tester first, given again when a new recording starts on the first screen.
+            "_exploring", "<Saved>k__BackingField", "_recordingName", "_explorerSteps", "_explorerPlace", "_unknownActivity",
+            "_setupWindow",
+            // That run's own: the phone's touch timing, read again once by each run.
+            "_touch", "_touchRead",
+            // Each investigation's own, cleared as it begins: its taps, TalkBack spans, input times, values and keyboard.
+            "_probing", "_investigating", "_activating", "_lastInputAt", "_pass", "_talkBackOn", "_taps", "_tapControls",
+            "_lastTap", "_tapBeforeStop", "_inputTimes", "_lastAction", "_lastWay", "_values", "_recheckedTree",
+            "_keyboardModes", "_keyboardWindows", "_keyboardAtStart", "_keyboardNotes", "_keyboardHandled",
+            // Each mapping's own: its steps, panels, drags and the screen shown as it began.
+            "_layoutCheck", "_parts", "_unlisted", "_panelCheck", "_stepBefore", "_lastRead", "_openedPanel", "_firstSeen",
+            "_panelAxis", "_heldDrags", "_listReturnSteps", "_setupStep", "_shownAtStart", "_dragsOff", "_measuredOff",
+            // Each put back's or slide show visit's own: the value being put back and the parent's watch.
+            "_puttingBack", "_valueRestored", "_lastWatch"
+        ]);
+    }
+
     private static void AssertFields(Type type, string[] known)
     {
         var names = AndroidSavedFields.Fields(type).Select(field => field.Name).Order(StringComparer.Ordinal);
@@ -156,7 +197,12 @@ public sealed partial class AndroidInteractionExplorationTests
         var other = JsonNode.Parse(text)!.AsObject();
         other["format"] = AndroidSavedExploration.Format + 1;
         File.WriteAllText(state, other.ToJsonString());
-        Assert.Contains("form 2", Refused(recording), StringComparison.Ordinal);
+        Assert.Contains($"form {AndroidSavedExploration.Format + 1}", Refused(recording), StringComparison.Ordinal);
+
+        // A state saved before visits were kept is refused with that reason, so its screens are not reported as untested.
+        other["format"] = 1;
+        File.WriteAllText(state, other.ToJsonString());
+        Assert.Contains("kept no screen's results", Refused(recording), StringComparison.Ordinal);
 
         File.WriteAllText(state, text.Replace("\"Investigated\"", "\"Fixture progress\"", StringComparison.Ordinal));
         Assert.Contains("Fixture progress", Refused(recording), StringComparison.Ordinal);
@@ -176,26 +222,61 @@ public sealed partial class AndroidInteractionExplorationTests
         var recording = RecordingFolder();
         AndroidSavedExploration.Save(recording, new()
         {
-            Package = "fixture.app", Recording = Path.GetFileName(recording), Ended = "finished", Graph = graph,
+            Package = "fixture.app", Recording = Path.GetFileName(recording), Recordings = [Path.GetFileName(recording)], Ended = "finished",
+            Graph = graph,
             Places = [new AndroidPlace { Number = 1, Kind = AndroidPlaceKind.Screen, KindReason = "Fixture reason", Picture = picture }]
         });
         return recording;
+    }
+
+    [Fact]
+    public void AStateWithTestingLeftOnAScreenWhoseVisitItLacksIsRefused()
+    {
+        var graph = new AndroidNavigationGraph(Signature("home"), "Fixture home");
+        var detail = graph.Make(Signature("detail"), "Fixture detail");
+        detail.Progress = AndroidScreenProgress.PartlyInvestigated;
+        detail.Pending = new HashSet<int> { 1 };
+        var recording = RecordingFolder();
+        AndroidSavedExploration.Save(recording, new()
+        {
+            Package = "fixture.app", Recording = Path.GetFileName(recording), Recordings = [Path.GetFileName(recording)], Ended = "stopped",
+            Graph = graph
+        });
+
+        var reason = Refused(recording);
+        Assert.Contains("not whole", reason, StringComparison.Ordinal);
+        Assert.Contains(detail.Name, reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheNewestRecordingThatSavedAStateIsTheOneCarriedOn()
+    {
+        var oldest = SavedTwoScreens();
+        var newer = SavedTwoScreens();
+        var unsaved = RecordingFolder();
+        var missing = Path.Combine(Path.GetTempPath(), "recorder-continue-" + Guid.NewGuid().ToString("N"));
+
+        Assert.Equal(newer, AndroidSavedExploration.NewestIn([oldest, newer, unsaved, missing]));
+        Assert.Equal(oldest, AndroidSavedExploration.NewestIn([newer, oldest]));
+        Assert.Null(AndroidSavedExploration.NewestIn([unsaved, missing]));
+        Assert.Null(AndroidSavedExploration.NewestIn([]));
     }
 
     private static string Refused(string recording) =>
         Assert.Throws<AndroidSavedStateException>(() => AndroidSavedExploration.Load(recording)).Message;
 
     [Fact]
-    public async Task AStoppedRunSavesItsStateWithTheScreenUnderTestAndTheContinuedRunTestsOnlyWhatWasLeft()
+    public async Task AStoppedScreenKeepsWhatItTestedAndTheNextRecordingDoesOnlyWhatWasLeft()
     {
         var token = TestContext.Current.CancellationToken;
-        var (rig, app, service, _) = ExplorationRig();
+        var (_, app, service, _) = ExplorationRig();
         ThreeScreens(app);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        // Stop is pressed while the second screen is under test, before the third is reached.
+        // Stop is pressed as the second screen's second tap is sent, after its first tap's result and before the third
+        // screen is reached, so the second tap has no result.
         app.Tapped = label =>
         {
-            if (label == "Fixture detail stays")
+            if (label == "Fixture return home")
             {
                 stop.Cancel();
             }
@@ -204,30 +285,113 @@ public sealed partial class AndroidInteractionExplorationTests
         var stopped = await app.ExploreAsync(service, stop.Token, saveIn: first);
 
         Assert.Contains("saved", stopped.Status, StringComparison.Ordinal);
+        Assert.Contains("keeps what it tested", stopped.Status, StringComparison.Ordinal);
         var state = AndroidSavedExploration.Load(first);
-        Assert.Equal("Screen 2", state.Interrupted?.Name);
+        Assert.Null(state.Interrupted);
+        Assert.Empty(state.TestedAgain());
+        var detail = state.Graph.Screens.Single(node => node.Name == "Screen 2");
         Assert.Equal(AndroidScreenProgress.Investigated, state.Graph.Home.Progress);
-        Assert.Equal(["Screen 2"], state.TestedAgain().Select(node => node.Name));
+        Assert.Equal(AndroidScreenProgress.PartlyInvestigated, detail.Progress);
+        // Its tap with no result is left, and every method had begun, so none is left.
+        Assert.Equal([1], detail.Pending);
+        Assert.Equal(AndroidInvestigationPasses.None, detail.PendingPasses);
+        Assert.Contains("the 1 tap with no result continue on a later visit", detail.Note, StringComparison.Ordinal);
+        Assert.Equal(["Screen 1", "Screen 2"], state.Order.Select(node => node.Name));
+        var kept = state.Visits[detail].Input!;
+        Assert.Contains(kept.Findings, finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun);
+        var keptHome = state.Visits[state.Graph.Home].Input!;
 
-        // A new recording, with the phone on the app's home, continues from the state.
+        // A new recording, with the phone on the app's first screen, carries the exploration on.
         var (rig2, app2, service2, _) = ExplorationRig();
         ThreeScreens(app2);
+        var tapped = new List<string>();
+        app2.Tapped = tapped.Add;
         var second = RecordingFolder();
         var continued = await app2.ExploreAsync(service2, token, state, second);
 
         Assert.StartsWith("Exploration finished", continued.Status, StringComparison.Ordinal);
         Assert.Equal(Path.GetFileName(first), continued.ContinuedFrom);
-        Assert.Equal(["Screen 2", "Screen 3"], continued.Screens.Select(visit => visit.Screen.Name));
-        Assert.Equal(["Screen 1", "Screen 2", "Screen 3"], continued.Graph!.Screens.Select(screen => screen.Name));
-        Assert.All(continued.Graph.Screens, screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        Assert.Equal([Path.GetFileName(first), Path.GetFileName(second)], continued.Recordings);
+        // One report: every screen, the first recording's too, each naming the recording its first visit was made in.
+        Assert.Equal(["Screen 1", "Screen 2", "Screen 3"], continued.Screens.Select(visit => visit.Screen.Name));
+        Assert.Equal([Path.GetFileName(first), Path.GetFileName(first), Path.GetFileName(second)],
+            continued.Screens.Select(visit => visit.Recording));
+        Assert.All(continued.Graph!.Screens, screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        // No finished work is done again: the first screen's results are as they were, and the stopped screen only sends the
+        // tap it had not sent, on a later visit that names this recording.
+        Assert.Equal(keptHome.Status, continued.Screens[0].Input!.Status);
+        Assert.Equal(keptHome.DirectTouch, continued.Screens[0].Input!.DirectTouch);
+        Assert.DoesNotContain("Fixture detail stays", tapped);
+        Assert.Contains("Fixture return home", tapped);
+        Assert.Contains(rig2.Markers, marker => marker.EndsWith("investigating Screen 2, remaining taps only.", StringComparison.Ordinal));
+        Assert.DoesNotContain(rig2.Markers, marker => marker.EndsWith("investigating Screen 1.", StringComparison.Ordinal));
+        var merged = continued.Screens[1].Input!;
+        Assert.StartsWith(kept.Status, merged.Status, StringComparison.Ordinal);
+        Assert.Contains($"Later visit, in recording {Path.GetFileName(second)}: ", merged.Status, StringComparison.Ordinal);
+        Assert.Contains(merged.Findings, finding => finding.DirectTouch.Any(line =>
+            line.StartsWith($"Later visit, in recording {Path.GetFileName(second)}. ", StringComparison.Ordinal)));
         Assert.Contains(rig2.Markers, marker => marker.Contains(Path.GetFileName(first), StringComparison.Ordinal));
         Assert.All(rig2.Markers, marker => Assert.DoesNotContain("Fixture", marker));
-        Assert.Equal(Path.GetFileName(first), AndroidSavedExploration.Load(second).ContinuedFrom);
-        _ = rig;
+        var saved = AndroidSavedExploration.Load(second);
+        Assert.Equal(Path.GetFileName(first), saved.ContinuedFrom);
+        Assert.Equal([Path.GetFileName(first), Path.GetFileName(second)], saved.Recordings);
+        Assert.Equal(["Screen 1", "Screen 2", "Screen 3"], saved.Order.Select(node => node.Name));
     }
 
     [Fact]
-    public async Task ARunThatEndsInAnErrorSavesItsStateWithTheScreenUnderTest()
+    public async Task AStopBeforeAnyMethodBeganLeavesEveryMethodForTheNextRecording()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (_, app, service, _) = ExplorationRig();
+        ThreeScreens(app);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        // Stop is pressed while the model reads the second screen, so its testing has not begun when the reading returns.
+        app.Fails = screen =>
+        {
+            if (screen == "detail")
+            {
+                stop.Cancel();
+            }
+            return null;
+        };
+        var first = RecordingFolder();
+        await app.ExploreAsync(service, stop.Token, saveIn: first);
+
+        var state = AndroidSavedExploration.Load(first);
+        var detail = state.Graph.Screens.Single(node => node.Name == "Screen 2");
+        Assert.Null(state.Interrupted);
+        Assert.True(state.Visits.ContainsKey(detail));
+        Assert.Equal(AndroidInvestigationPasses.None, state.Visits[detail].Input!.PassesBegun);
+        // Direct touch had not begun, so it is among the methods left, and no tap is kept apart from it.
+        Assert.Equal(AndroidInvestigationPasses.All, detail.PendingPasses);
+        Assert.Empty(detail.Pending);
+
+        var (rig2, app2, service2, _) = ExplorationRig();
+        ThreeScreens(app2);
+        var asked = 0;
+        app2.Fails = _ =>
+        {
+            asked++;
+            return null;
+        };
+        var tapped = new List<string>();
+        app2.Tapped = tapped.Add;
+        var continued = await app2.ExploreAsync(service2, token, state, RecordingFolder());
+
+        Assert.StartsWith("Exploration finished", continued.Status, StringComparison.Ordinal);
+        Assert.Contains(rig2.Markers, marker => marker.EndsWith("investigating Screen 2, remaining methods only.", StringComparison.Ordinal));
+        // The model read the second screen in the first recording; only the third screen is read in this one.
+        Assert.Equal(1, asked);
+        Assert.Contains("Fixture detail stays", tapped);
+        Assert.Equal(["Screen 1", "Screen 2", "Screen 3"], continued.Screens.Select(visit => visit.Screen.Name));
+        // Nothing was cut short by the stop, so the second screen is tested in full once every method has run.
+        Assert.All(continued.Graph!.Screens, screen => Assert.Equal(AndroidScreenProgress.Investigated, screen.Progress));
+        Assert.StartsWith("testing was stopped before any method began; the methods that had not begun then ran on a later visit",
+            continued.Graph.Screens.Single(node => node.Name == "Screen 2").Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARunThatEndsInAnErrorSavesItsStateWithTheScreenUnderTestToBeTestedAgain()
     {
         var (_, app, service, _) = ExplorationRig();
         ThreeScreens(app);
@@ -236,7 +400,15 @@ public sealed partial class AndroidInteractionExplorationTests
         var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken, saveIn: recording);
 
         Assert.Contains("saved", report.Status, StringComparison.Ordinal);
-        Assert.Equal("Screen 2", AndroidSavedExploration.Load(recording).Interrupted?.Name);
+        Assert.Contains("tested again from the start", report.Status, StringComparison.Ordinal);
+        var state = AndroidSavedExploration.Load(recording);
+        Assert.Equal("Screen 2", state.Interrupted?.Name);
+        // The error came as the model read the screen, before its testing began, so there is nothing to test again: it is
+        // tested in full on the next run, as an untested screen is.
+        Assert.Equal(AndroidScreenProgress.NotInvestigated, state.Interrupted!.Progress);
+        Assert.Empty(state.TestedAgain());
+        Assert.DoesNotContain(state.Interrupted!, state.Visits.Keys);
+        Assert.Equal(["Screen 1"], state.Order.Select(node => node.Name));
     }
 
     [Fact]

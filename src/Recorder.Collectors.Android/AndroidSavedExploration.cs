@@ -4,17 +4,22 @@ using System.Text.Json.Nodes;
 namespace Recorder.Collectors.Android;
 
 /// <summary>
-/// What an exploration knew when it ended, saved in the recording's folder so a run in a later recording continues from
-/// there, for developing the recorder in short runs. It holds the graph, with its screens, edges and the decisions made
-/// on them; the places, with their reference trees, pictures, names and descriptions; the route failures; and the values
-/// put back and the controls learnt to hold a value. A run's visits, which its report is made from, are not held: the
-/// continued run reports the screens it tests. So the screen being tested when the run ended, and every screen left with
-/// taps, methods or segments to test, are tested again from the start in the continued run; a screen finished is not.
+/// What an exploration knew when it ended, saved in the recording's folder so the project's next recording carries the
+/// same exploration on: one exploration split over several recordings, with one report that grows with each. It holds
+/// the graph, with its screens, edges and the decisions made on them; every screen's visits, with their proposals,
+/// pictures, maps and results, and the order the report gives them in; the slide shows' runs; the places, with their
+/// reference trees, pictures, names and descriptions; the route failures; and the values put back and the controls learnt
+/// to hold a value. So a later recording goes on as one long run would: finished work is not done again, and a screen
+/// with work left does only that, on a later visit. Only the screen whose testing ended without its results kept, at an
+/// error or a stop before its testing began, is tested again from the start.
 /// </summary>
 public sealed class AndroidSavedExploration
 {
     /// <summary>The saved form; a state saved in another form is refused.</summary>
-    public const int Format = 1;
+    public const int Format = 2;
+
+    /// <summary>The form before visits were saved, refused with its own reason.</summary>
+    private const int FormWithoutVisits = 1;
 
     /// <summary>The folder in a recording's folder that holds its saved state.</summary>
     public const string FolderName = "exploration-state";
@@ -31,13 +36,32 @@ public sealed class AndroidSavedExploration
     /// <summary>The recording the run that saved this continued from, or null for a run that began anew.</summary>
     public string? ContinuedFrom { get; init; }
 
+    /// <summary>The recordings the exploration has run over, in the order they were made, the one that saved this last.</summary>
+    public IReadOnlyList<string> Recordings { get; init; } = [];
+
     /// <summary>How the run that saved this ended, in its report's words.</summary>
     public required string Ended { get; init; }
 
     internal AndroidNavigationGraph Graph { get; init; } = null!;
 
-    /// <summary>The screen being tested when the run ended, or null when it ended between screens.</summary>
+    /// <summary>
+    /// The screen being tested when the run ended whose results could not be kept, so it is tested again from the start;
+    /// null when the run ended between screens, or the screen under test kept its visit.
+    /// </summary>
     internal AndroidScreenNode? Interrupted { get; init; }
+
+    /// <summary>Every screen's visit, its first visit's results with later visits' merged in, each naming the recording it was made in.</summary>
+    internal Dictionary<AndroidScreenNode, AndroidScreenVisit> Visits { get; init; } = [];
+
+    /// <summary>The screens with visits, in the order the report gives them.</summary>
+    internal List<AndroidScreenNode> Order { get; init; } = [];
+
+    /// <summary>The slide show run each slide is shown with, so a later visit can show the slide again.</summary>
+    internal Dictionary<AndroidScreenNode, AndroidInteractionExploration.SlideShowRun> SlideRuns { get; init; } = [];
+
+    /// <summary>The slide shows whose notes are written again from their runs when the exploration ends.</summary>
+    internal List<(AndroidScreenNode Parent, AndroidInteractionExploration.SlideShowRun Run, AndroidScreenNode[] Slides, AndroidInvestigationReport Input)> Noted
+    { get; init; } = [];
 
     /// <summary>How many times a route to each screen went astray, so a route that keeps failing is not followed without end.</summary>
     internal Dictionary<AndroidScreenNode, int> Failures { get; init; } = [];
@@ -58,13 +82,44 @@ public sealed class AndroidSavedExploration
 
     internal HashSet<string> ValueControls { get; init; } = [];
 
+    /// <summary>The screen the continued run tests again from the start: the one whose testing ended without its results kept.</summary>
+    internal IReadOnlyList<AndroidScreenNode> TestedAgain() => Interrupted is { Kind: not AndroidScreenKind.OutsideApp } screen &&
+        screen.Progress != AndroidScreenProgress.NotInvestigated ? [screen] : [];
+
     /// <summary>
-    /// The screens the continued run tests again from the start: the one being tested when the run ended, and those left
-    /// with taps, methods or segments to test, whose visits are not saved.
+    /// Why the state cannot be carried on, or null when it can: every screen left with taps, methods, segments or a tap
+    /// outside its panel to test must have its visit, which the later visit goes on from, and every screen in the report's
+    /// order must have its visit. Nothing missing is filled in.
     /// </summary>
-    internal IReadOnlyList<AndroidScreenNode> TestedAgain() => Graph.Screens.Where(node => node.Kind != AndroidScreenKind.OutsideApp &&
-        (ReferenceEquals(node, Interrupted) && node.Progress != AndroidScreenProgress.NotInvestigated ||
-            node.Pending.Count > 0 || node.PendingPasses != AndroidInvestigationPasses.None || node.SegmentsPending)).ToArray();
+    internal string? Incomplete()
+    {
+        foreach (var node in Graph.Screens.Where(node => !ReferenceEquals(node, Interrupted) && !Visits.ContainsKey(node)))
+        {
+            if (node.Pending.Count > 0 || node.PendingPasses != AndroidInvestigationPasses.None || node.SegmentsPending || node.OutsidePending)
+            {
+                return $"{node.Name} has testing left but the state holds no visit of it to go on from";
+            }
+        }
+        if (Order.FirstOrDefault(node => !Visits.ContainsKey(node)) is { } unvisited)
+        {
+            return $"the report's order names {unvisited.Name}, whose visit the state does not hold";
+        }
+        if (Visits.Keys.FirstOrDefault(node => !Order.Contains(node)) is { } unordered)
+        {
+            return $"the state holds a visit of {unordered.Name} that the report's order does not name";
+        }
+        if (Recordings.Count == 0 || Recordings[^1] != Recording)
+        {
+            return "the state's list of recordings does not end with the recording it was saved in";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The newest of a project's recordings that holds a saved state, from their folders in the order they were made,
+    /// or null when none does. The recording in progress is left out by the caller.
+    /// </summary>
+    public static string? NewestIn(IEnumerable<string> recordings) => recordings.LastOrDefault(IsSavedIn);
 
     /// <summary>The folder of a recording's saved state.</summary>
     public static string FolderOf(string recording) => Path.Combine(recording, FolderName);
@@ -132,6 +187,11 @@ public sealed class AndroidSavedExploration
         {
             throw new AndroidSavedStateException($"the saved state could not be read: {ex.Message}");
         }
+        if (saved["format"] is JsonValue earlier && earlier.TryGetValue<int>(out var form) && form == FormWithoutVisits)
+        {
+            throw new AndroidSavedStateException($"the state was saved in form {FormWithoutVisits}, by a recorder that kept no screen's results, " +
+                "so an exploration carried on from it could not report the screens already tested; start a new exploration instead");
+        }
         if (saved["format"] is not JsonValue format || format.GetValue<int>() != Format)
         {
             throw new AndroidSavedStateException($"the state was saved in form {saved["format"]?.ToJsonString() ?? "unknown"}, and this recorder reads form {Format}");
@@ -154,6 +214,10 @@ public sealed class AndroidSavedExploration
                 }
             });
         var state = reader.Read<AndroidSavedExploration>();
+        if (state.Incomplete() is { } missing)
+        {
+            throw new AndroidSavedStateException($"the saved state is not whole: {missing}");
+        }
         foreach (var frame in reader.All<AndroidLivePreviewFrame>())
         {
             if (frame.Rgb.Length != (long)frame.Width * frame.Height * 3)

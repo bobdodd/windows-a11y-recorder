@@ -110,6 +110,12 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
     /// the model's list, with that segment in words: they are tested there, not here.
     /// </summary>
     public IReadOnlyDictionary<int, string> Elsewhere { get; init; } = new Dictionary<int, string>();
+
+    /// <summary>
+    /// The name of the recording the screen's first visit was made in; null while the run that made it has not yet ended.
+    /// An exploration carried on over several recordings keeps every visit, so the report names where each was made.
+    /// </summary>
+    public string? Recording { get; init; }
 }
 
 public sealed record AndroidAppExplorationReport(string Status, AndroidNavigationGraph? Graph,
@@ -123,6 +129,12 @@ public sealed record AndroidAppExplorationReport(string Status, AndroidNavigatio
 
     /// <summary>The recording whose saved state the run continued from, or null for a run that began anew.</summary>
     public string? ContinuedFrom { get; init; }
+
+    /// <summary>
+    /// The recordings the exploration has run over, in the order they were made, this one last; empty when the run saves
+    /// no state. The report's screens are every screen tested in any of them.
+    /// </summary>
+    public IReadOnlyList<string> Recordings { get; init; } = [];
 
     /// <summary>The report's sentence on <see cref="InputsWithoutActivity"/>, or null when there were none.</summary>
     public string? InputsWithoutActivityWords => InputsWithoutActivity.Count == 0 ? null :
@@ -177,19 +189,34 @@ public sealed partial class AndroidInteractionExploration
         BeginExplorerLog();
         _slideRuns.Clear();
         _noted.Clear();
+        _recordingName = saveIn is null ? null : RecordingName(saveIn);
         var graph = continuing?.Graph ?? new AndroidNavigationGraph(Sign(home, package), AndroidScreenSignature.LabelOf(home.App));
-        // A run that continues tests again from the start the screens whose visits it does not have (AndroidSavedExploration).
+        // A run that carries on keeps every visit the exploration's earlier recordings made, so it goes on as one long run
+        // would: finished work is not done again, and a screen with work left does only that on a later visit. Only the
+        // screen whose testing ended without its results kept is tested again from the start (AndroidSavedExploration).
         var again = continuing?.TestedAgain() ?? [];
         foreach (var node in again)
         {
             graph.Unfinish(node);
         }
-        var visits = new Dictionary<AndroidScreenNode, AndroidScreenVisit>();
-        var order = new List<AndroidScreenNode>();
+        var visits = continuing is null ? new Dictionary<AndroidScreenNode, AndroidScreenVisit>() :
+            new Dictionary<AndroidScreenNode, AndroidScreenVisit>(continuing.Visits);
+        var order = continuing is null ? new List<AndroidScreenNode>() : [.. continuing.Order];
+        if (continuing is not null)
+        {
+            foreach (var (slide, run) in continuing.SlideRuns)
+            {
+                _slideRuns[slide] = run;
+            }
+            _noted.AddRange(continuing.Noted);
+        }
+        var recordings = _recordingName is null ? [] : (continuing?.Recordings ?? []).Append(_recordingName).ToArray();
         var stack = new List<AndroidScreenNode> { graph.Home };
         var failures = continuing is null ? new Dictionary<AndroidScreenNode, int>() : new Dictionary<AndroidScreenNode, int>(continuing.Failures);
-        // The screen under test, from the start of its visit to its end, so a run that ends during it saves it to be tested again.
+        // The screen under test, from the start of its visit to its end, so a run that ends during it saves what it keeps.
         AndroidScreenNode? testing = null;
+        // Set when the run ended at an error rather than the tester's stop: the screen under test then keeps no results.
+        var failed = false;
         var modes = Recorded(_investigationModes?.Invoke());
         _exploreModes = modes;
         var tag = Guid.NewGuid().ToString("N")[..8];
@@ -199,8 +226,9 @@ public sealed partial class AndroidInteractionExploration
         var began = marker(continuing is null ? $"Recorder app exploration {tag}: started on {graph.Home.Name}; window {home.App.Window.Id}, " +
             $"tree {home.App.Items.SnapshotIndex}." :
             $"Recorder app exploration {tag}: continued from the state saved in recording {continuing.Recording}, with " +
-            $"{graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp && node.StateOf is null)} app screens and dialogs known" +
-            (again.Count == 0 ? "" : $", {again.Count} of them tested again from the start") +
+            $"{graph.Screens.Count(node => node.Kind != AndroidScreenKind.OutsideApp && node.StateOf is null)} app screens and dialogs known " +
+            $"and {order.Count} visits kept" +
+            (again.Count == 0 ? "" : $", {again.Count} of the screens tested again from the start") +
             $"; window {home.App.Window.Id}, tree {home.App.Items.SnapshotIndex}.");
         if (!began)
         {
@@ -214,6 +242,12 @@ public sealed partial class AndroidInteractionExploration
                 throw new InvestigationStop("Input controls were unavailable. No input was sent.");
             }
             await BeginPlacesAsync(graph, home, marker, progress, tag, token, continuing).ConfigureAwait(false);
+            // A kept visit whose screen has no work left gets the focus judgement a stop cut off before it was asked; one with
+            // work left gets it after its later visit, as in one long run.
+            foreach (var node in order.Where(node => visits.ContainsKey(node) && !WorkLeft(node)))
+            {
+                await JudgeFocusAsync(node, visits[node].Input, marker, progress, tag, token).ConfigureAwait(false);
+            }
             var current = home;
             var screen = graph.Home;
             // A run that continues first finds where the phone is, then routes to the next screen left to test.
@@ -257,6 +291,8 @@ public sealed partial class AndroidInteractionExploration
                         var (segmentVisit, segmentAppeared) = await SegmentsAsync(screen, held, navigator, modes, rematch, package, marker, progress,
                             tag, () => modesTouched = true, token).ConfigureAwait(false);
                         visits[screen] = segmentVisit;
+                        // A stop keeps what the visit got; nothing more is sent.
+                        token.ThrowIfCancellationRequested();
                         if (segmentAppeared is { } appeared && navigator.Unconfirmed is null)
                         {
                             var there = await SettledAsync(token).ConfigureAwait(false);
@@ -279,6 +315,9 @@ public sealed partial class AndroidInteractionExploration
                             order.Add(screen);
                         }
                         visits[screen] = visit;
+                        // A stop keeps what the visit got; nothing more is sent or asked, and the focus judgement comes after the
+                        // later visit that does the rest.
+                        token.ThrowIfCancellationRequested();
                         // Departures from the visual order get the model's judgement once the screen's passes are measured.
                         await JudgeFocusAsync(screen, visit.Input, marker, progress, tag, token).ConfigureAwait(false);
                         layoutStop = visit.Input?.LayoutMoved;
@@ -293,6 +332,7 @@ public sealed partial class AndroidInteractionExploration
                             (visit, segmentAppeared) = await SegmentsAsync(screen, visit, navigator, modes, rematch, package, marker, progress, tag,
                                 () => modesTouched = true, token).ConfigureAwait(false);
                             visits[screen] = visit;
+                            token.ThrowIfCancellationRequested();
                         }
                         // Every slide of the screen's slide shows is a child screen, investigated once, after the screen itself.
                         var slideAppeared = (AndroidWindowAppearance?)null;
@@ -398,6 +438,7 @@ public sealed partial class AndroidInteractionExploration
         catch (InvestigationStop exception)
         {
             status = exception.Message;
+            failed = true;
         }
         catch (OperationCanceledException)
         {
@@ -406,9 +447,11 @@ public sealed partial class AndroidInteractionExploration
         catch (Exception ex) when (ex is IOException or CompanionUnavailableException or ObjectDisposedException)
         {
             status = "The phone evidence or command connection was interrupted. No further input was requested.";
+            failed = true;
         }
         catch (Exception ex)
         {
+            failed = true;
             // Any other error ends the run, as the others do, and what was found until then is still reported. The recording
             // says what the error was and where in the recorder it was raised.
             marker($"Recorder app exploration {tag}: stopped by an error in the recorder: {FailureWords(ex)}");
@@ -444,17 +487,19 @@ public sealed partial class AndroidInteractionExploration
             {
                 if (saveIn is not null)
                 {
-                    status += " " + SaveState(saveIn, graph, testing, failures, status, continuing, marker, tag);
+                    status += " " + SaveState(saveIn, graph, testing, visits, order, failures, status, continuing, recordings,
+                        stopped: cancellation.IsCancellationRequested && !failed, marker, tag);
                 }
                 _places = null;
                 Volatile.Write(ref _exploring, 0);
             }
         }
         // A screen whose testing an error ended before its visit was kept is left to the navigation section.
-        return new(status, graph, order.Where(visits.ContainsKey).Select(node => Credited(visits[node])).ToArray(), restoration)
+        return new(status, graph, order.Where(visits.ContainsKey).Select(node => Credited(Stamped(visits[node]))).ToArray(), restoration)
         {
             InputsWithoutActivity = InputsWithoutActivity(),
-            ContinuedFrom = continuing?.Recording
+            ContinuedFrom = continuing?.Recording,
+            Recordings = recordings
         };
     }
 
@@ -466,20 +511,33 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>The state the last run saved, as it was held when saved.</summary>
     internal AndroidSavedExploration? Saved { get; private set; }
 
-    private string SaveState(string recording, AndroidNavigationGraph graph, AndroidScreenNode? testing, Dictionary<AndroidScreenNode, int> failures,
-        string status, AndroidSavedExploration? continuing, Func<string, bool> marker, string tag)
+    private string SaveState(string recording, AndroidNavigationGraph graph, AndroidScreenNode? testing,
+        Dictionary<AndroidScreenNode, AndroidScreenVisit> visits, List<AndroidScreenNode> order, Dictionary<AndroidScreenNode, int> failures,
+        string status, AndroidSavedExploration? continuing, IReadOnlyList<string> recordings, bool stopped, Func<string, bool> marker, string tag)
     {
+        // The screen under test when the run ended keeps its visit when the tester stopped it and the visit holds its
+        // results, or the screen was finished whole; its methods and taps not reached are left for a later visit. After an
+        // error, or a stop before testing began, as during mapping or the model's reading, its results cannot be kept, so it
+        // is tested again from the start.
+        var kept = testing is not null && stopped && visits.TryGetValue(testing, out var held) &&
+            (held.Input is not null || testing.Progress == AndroidScreenProgress.Investigated);
+        var again = testing is not null && !kept ? testing : null;
         try
         {
             var bindings = _places?.Bindings();
             AndroidSavedExploration.Save(recording, Saved = new()
             {
                 Package = graph.Home.Signature.PackageName,
-                Recording = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(recording))),
+                Recording = RecordingName(recording),
                 ContinuedFrom = continuing?.Recording,
+                Recordings = [.. recordings],
                 Ended = status,
                 Graph = graph,
-                Interrupted = testing,
+                Interrupted = again,
+                Visits = visits.Where(pair => !ReferenceEquals(pair.Key, again)).ToDictionary(pair => pair.Key, pair => Stamped(pair.Value)),
+                Order = [.. order.Where(node => !ReferenceEquals(node, again) && visits.ContainsKey(node))],
+                SlideRuns = new(_slideRuns),
+                Noted = [.. _noted],
                 Failures = failures,
                 Places = [.. _places?.Host.Places ?? []],
                 LastScreen = _places?.Host.Resolver.LastScreen,
@@ -490,10 +548,13 @@ public sealed partial class AndroidInteractionExploration
                 PutBackFailed = [.. _putBackFailed],
                 ValueControls = [.. _valueControls]
             });
-            marker($"Recorder app exploration {tag}: its state was saved in the recording's folder, to continue from" +
-                (testing is null ? "." : $"; {testing.Name}, being tested when it ended, is tested again from the start there."));
-            return "The state at the end was saved in this recording's folder, so a later run can continue from this recording" +
-                (testing is null ? "." : $"; {testing.Name}, being tested when the run ended, is tested again from the start then.");
+            var then = again is not null ? $"; {again.Name}, being tested when the run ended, is tested again from the start then" :
+                kept ? $"; {testing!.Name}, being tested when the run was stopped, keeps what it tested, and what it did not reach is " +
+                    "tested on a later visit then" : "";
+            marker($"Recorder app exploration {tag}: its state was saved in the recording's folder, with every visit, to carry on from" +
+                then + ".");
+            return "The state at the end was saved in this recording's folder, with every screen's results, so the project's next " +
+                "exploration carries on from it" + then + ".";
         }
         catch (Exception ex)
         {
@@ -501,6 +562,19 @@ public sealed partial class AndroidInteractionExploration
             return $"The state at the end could not be saved, so no later run can continue from this recording ({ex.GetType().Name}: {ex.Message}).";
         }
     }
+
+    /// <summary>The name of the recording this run saves its state in, from its folder; null when it saves none.</summary>
+    private string? _recordingName;
+
+    private static string RecordingName(string folder) => Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)));
+
+    /// <summary>A visit with the recording its first visit was made in: this run's, when it was made here.</summary>
+    private AndroidScreenVisit Stamped(AndroidScreenVisit visit) =>
+        visit.Recording is not null || _recordingName is null ? visit : visit with { Recording = _recordingName };
+
+    /// <summary>Whether a screen still has taps, methods, segments or a tap outside its panel left to test.</summary>
+    private static bool WorkLeft(AndroidScreenNode screen) => screen.Pending.Count > 0 ||
+        screen.PendingPasses != AndroidInvestigationPasses.None || screen.SegmentsPending || screen.OutsidePending;
 
     /// <summary>
     /// An error in words for the recording: its type, its message, and where in the recorder it was raised, as the names
@@ -743,17 +817,34 @@ public sealed partial class AndroidInteractionExploration
         // one that sends none of its taps finishes the screen with them untried.
         var tapsOnly = resume && !methods;
         var left = AndroidSegmentRuns.MethodsLeft(resume, later, report.PassesLeft, unroutable);
-        var stoppedNote = !finished && !navigated ? token.IsCancellationRequested ? "testing was stopped manually; see its section" :
+        // A manual stop keeps every result this visit got; the methods and taps it did not reach are left for a later
+        // visit, in this run or in the next recording of the exploration (see LeftAtStop).
+        var stopped = token.IsCancellationRequested && !finished && !unroutable && navigator.Closed is null;
+        if (stopped)
+        {
+            var requested = methods ? later : resume ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.All;
+            var (taps, passes) = AndroidSegmentRuns.LeftAtStop(tapsOnly, requested, report.PassesBegun,
+                tapsOnly ? screen.Pending : planned, sent);
+            pending = [.. taps];
+            left = passes;
+        }
+        var stoppedNote = !finished && !navigated ? token.IsCancellationRequested ? "testing was stopped manually; see its section" +
+                (stopped && (pending.Length > 0 || left != AndroidInvestigationPasses.None) ?
+                    $"; {StopLeftWords(pending.Length, left)} continue on a later visit" : "") :
             "testing stopped early; see its section" : null;
         if (methods)
         {
             screen.LaterMethods.Add((report.PassesBegun & later, stoppedNote is not null));
         }
+        // A visit that runs the methods left follows visits that each stopped; a method begun on one of them was cut short and
+        // is not run again, so the screen stays partly tested. When none had begun, nothing was cut short, and the screen is
+        // tested in full once the methods left have all run.
+        var cut = methods && (visit.Input?.PassesBegun ?? AndroidInvestigationPasses.None) != AndroidInvestigationPasses.None;
         // Every later visit that began a method is named, with what it began, so the note does not speak only of the last.
         var history = LaterHistory(screen.LaterMethods);
         var ran = history is null ? "" : $"the methods that had not begun then ran on " +
             $"{(screen.LaterMethods.Count(entry => entry.Begun != AndroidInvestigationPasses.None) == 1 ? "a later visit" : "later visits")}: {history}";
-        var methodsNote = left != AndroidInvestigationPasses.None ?
+        var methodsNote = stopped ? null : left != AndroidInvestigationPasses.None ?
                 $"testing stopped early; see its section; {(methods && history is not null ? ran + "; " : "")}the methods that had not " +
                     $"begun, {PassWords(left)}, continue on a later visit once the screen is found again" :
             !methods && unroutable && report.PassesLeft != AndroidInvestigationPasses.None ?
@@ -761,11 +852,13 @@ public sealed partial class AndroidInteractionExploration
                     $"that had not begun, {PassWords(report.PassesLeft)}" :
             methodsStalled ? $"testing stopped early; see its section; {(history is null ? "" : ran + "; ")}a later visit to run the " +
                 $"methods left then, {PassWords(later)}, began none of them, so they were not run" :
-            methods ? $"testing stopped early; see its section; {ran}" :
+            methods && cut ? $"testing stopped early; see its section; {ran}" :
+            methods ? $"testing was stopped before any method began; {ran}" :
             null;
-        graph.Finish(screen, partly: methods || !finished && !navigated || navigated && planned.Except(sent).Any(), unroutable ? [] : pending,
+        graph.Finish(screen, partly: methods && (cut || methodsStalled) || !finished && !navigated || navigated && planned.Except(sent).Any(),
+            unroutable ? [] : pending,
             passes: left,
-            note: methodsNote ?? (stoppedNote is not null ? stoppedNote + (tapsOnly && planned.Except(sent).Any() ?
+            note: methodsNote ?? (stoppedNote is not null ? stoppedNote + (!stopped && tapsOnly && planned.Except(sent).Any() ?
                     "; the taps left for it that this visit did not send were not tried" : "") :
                 closed && planned.Except(sent).Any() ? "it was open when exploration started and has closed; a dialog cannot be " +
                     "brought back on request, so its remaining taps were not sent" :
@@ -775,8 +868,26 @@ public sealed partial class AndroidInteractionExploration
                 navigated && stalled && planned.Except(sent).Any() ? "a visit sent none of the taps left for it, so they were not tried" :
                     null));
         return visit with { Input = resume && visit.Input is { } first ?
-            Merge(first, report, methods ? later : AndroidInvestigationPasses.DirectTouch) : report };
+            Merge(first, report, methods ? later : AndroidInvestigationPasses.DirectTouch, LaterIn(visit)) : report };
     }
+
+    /// <summary>
+    /// What a manual stop left for a later visit, in words: the taps with no result, not sent or sent as Stop was pressed,
+    /// and the methods not begun.
+    /// </summary>
+    private static string StopLeftWords(int taps, AndroidInvestigationPasses passes)
+    {
+        var tapWords = taps == 1 ? "the 1 tap with no result" : $"the {taps} taps with no result";
+        return passes == AndroidInvestigationPasses.None ? tapWords :
+            $"the methods that had not begun, {PassWords(passes)}," + (taps == 0 ? "" : " and " + tapWords);
+    }
+
+    /// <summary>
+    /// The recording a later visit to a screen is made in, to name in its results, when it is another than the one the
+    /// screen's first visit was made in; null when both are this run's, or the run saves no state.
+    /// </summary>
+    private string? LaterIn(AndroidScreenVisit visit) =>
+        _recordingName is { } now && visit.Recording is { } first && !string.Equals(first, now, StringComparison.Ordinal) ? now : null;
 
     /// <summary>
     /// After a panel drawn over another screen was investigated, and while it is still open, taps once outside it, at a
@@ -1049,8 +1160,11 @@ public sealed partial class AndroidInteractionExploration
     /// say which visit ran what.
     /// </summary>
     internal static AndroidInvestigationReport Merge(AndroidInvestigationReport first, AndroidInvestigationReport later,
-        AndroidInvestigationPasses ran = AndroidInvestigationPasses.DirectTouch)
+        AndroidInvestigationPasses ran = AndroidInvestigationPasses.DirectTouch, string? recording = null)
     {
+        // A later visit made in another recording than the first names it, as its frames, trees and events are that recording's.
+        var label = recording is null ? "Later visit" : $"Later visit, in recording {recording}";
+        var where = recording is null ? "later visit, " : $"later visit in recording {recording}, ";
         static Dictionary<int, AndroidInvestigationFinding> By(IEnumerable<AndroidInvestigationFinding> findings) => findings
             .Where(finding => finding.ProposalIndex is not null).GroupBy(finding => finding.ProposalIndex!.Value)
             .ToDictionary(group => group.Key, group => group.First());
@@ -1058,7 +1172,7 @@ public sealed partial class AndroidInteractionExploration
         // a placeholder line for it, which the later visit's lines replace.
         var methods = ran != AndroidInvestigationPasses.DirectTouch;
         IReadOnlyList<string> Later(IReadOnlyList<string> before, bool notRun, IReadOnlyList<string> after) =>
-            [.. methods && notRun ? [] : before, .. after.Select(line => "Later visit. " + line)];
+            [.. methods && notRun ? [] : before, .. after.Select(line => $"{label}. " + line)];
         var tapped = By(later.Findings.Where(finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun));
         var explored = ran.HasFlag(AndroidInvestigationPasses.ExploreByTouch) ?
             By(later.Findings.Where(finding => finding.ExploreOutcome != AndroidReachOutcome.NotRun)) : [];
@@ -1113,13 +1227,13 @@ public sealed partial class AndroidInteractionExploration
         var begun = later.PassesBegun & ran;
         var merged = first with
         {
-            Status = $"{first.Status} Later visit: {later.Status}",
-            DirectTouch = begun.HasFlag(AndroidInvestigationPasses.DirectTouch) ? $"{first.DirectTouch} Later visit: {later.DirectTouch}" :
+            Status = $"{first.Status} {label}: {later.Status}",
+            DirectTouch = begun.HasFlag(AndroidInvestigationPasses.DirectTouch) ? $"{first.DirectTouch} {label}: {later.DirectTouch}" :
                 first.DirectTouch,
             Findings = findings,
             Restoration = later.Restoration ?? first.Restoration,
-            Keyboard = [.. first.Keyboard, .. later.Keyboard.Select(line => "Later visit. " + line)],
-            Values = [.. first.Values, .. later.Values.Select(value => value with { Detail = "Later visit. " + value.Detail })],
+            Keyboard = [.. first.Keyboard, .. later.Keyboard.Select(line => $"{label}. " + line)],
+            Values = [.. first.Values, .. later.Values.Select(value => value with { Detail = $"{label}. " + value.Detail })],
             PassesBegun = first.PassesBegun | begun
         };
         if (!methods)
@@ -1129,21 +1243,21 @@ public sealed partial class AndroidInteractionExploration
         // A later visit that ran methods other than direct touch also adds what those methods reached and saw.
         return merged with
         {
-            TalkBack = begun.HasFlag(AndroidInvestigationPasses.ExploreByTouch) ? $"{first.TalkBack} Later visit: {later.TalkBack}" : first.TalkBack,
-            Swipe = begun.HasFlag(AndroidInvestigationPasses.Swipe) ? $"{first.Swipe} Later visit: {later.Swipe}" : first.Swipe,
-            Tab = begun.HasFlag(AndroidInvestigationPasses.Tab) ? $"{first.Tab} Later visit: {later.Tab}" : first.Tab,
-            HiddenStops = [.. first.HiddenStops, .. later.HiddenStops.Select(line => "Later visit. " + line)],
-            BehindPanel = [.. first.BehindPanel, .. later.BehindPanel.Select(line => "Later visit. " + line)],
+            TalkBack = begun.HasFlag(AndroidInvestigationPasses.ExploreByTouch) ? $"{first.TalkBack} {label}: {later.TalkBack}" : first.TalkBack,
+            Swipe = begun.HasFlag(AndroidInvestigationPasses.Swipe) ? $"{first.Swipe} {label}: {later.Swipe}" : first.Swipe,
+            Tab = begun.HasFlag(AndroidInvestigationPasses.Tab) ? $"{first.Tab} {label}: {later.Tab}" : first.Tab,
+            HiddenStops = [.. first.HiddenStops, .. later.HiddenStops.Select(line => $"{label}. " + line)],
+            BehindPanel = [.. first.BehindPanel, .. later.BehindPanel.Select(line => $"{label}. " + line)],
             BehindMethods = first.BehindMethods.Union(later.BehindMethods).ToArray(),
-            ListScrolling = [.. first.ListScrolling, .. later.ListScrolling.Select(line => "Later visit. " + line)],
-            ListRanOn = [.. first.ListRanOn, .. later.ListRanOn.Select(line => "Later visit. " + line)],
+            ListScrolling = [.. first.ListScrolling, .. later.ListScrolling.Select(line => $"{label}. " + line)],
+            ListRanOn = [.. first.ListRanOn, .. later.ListRanOn.Select(line => $"{label}. " + line)],
             ListSeen = first.ListSeen.Union(later.ListSeen).ToHashSet(),
             ListStops = [.. first.ListStops, .. later.ListStops.Where(stop => ran.HasFlag(stop.Method))
-                .Select(stop => stop with { Where = "later visit, " + stop.Where })],
+                .Select(stop => stop with { Where = where + stop.Where })],
             ListPlaces = first.ListPlaces.Count > 0 ? first.ListPlaces : later.ListPlaces,
             FocusOrders = [.. first.FocusOrders, .. later.FocusOrders
                 .Where(order => ran.HasFlag(order.Method == "Tab" ? AndroidInvestigationPasses.Tab : AndroidInvestigationPasses.Swipe))
-                .Select(order => order with { Later = true })],
+                .Select(order => order with { Later = true, LaterIn = recording })],
             PassesCompleted = first.PassesCompleted | (later.PassesCompleted & ran),
             MotionNotice = first.MotionNotice ?? later.MotionNotice,
             SpeechOutputNotice = first.SpeechOutputNotice ?? later.SpeechOutputNotice,

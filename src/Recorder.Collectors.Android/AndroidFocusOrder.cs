@@ -33,6 +33,9 @@ public sealed record AndroidFocusOrderResult(string Method, IReadOnlyList<Androi
     /// <summary>True for an order a later visit to the screen measured.</summary>
     public bool Later { get; init; }
 
+    /// <summary>The recording a later visit measured this order in, when it is another than the screen's first visit's; null otherwise.</summary>
+    public string? LaterIn { get; init; }
+
     /// <summary>The screen as the pass's testing began, for the model's question; null when no picture was kept.</summary>
     public AndroidFocusPicture? Picture { get; init; }
 
@@ -84,7 +87,7 @@ public sealed record AndroidFocusOrderResult(string Method, IReadOnlyList<Androi
     public string Direction => RightToLeft ? "top to bottom, right to left" : "top to bottom, left to right";
 
     /// <summary>The result in one paragraph, with its evidence status.</summary>
-    public string Summary => (Later ? "Later visit. " : "") + Measured;
+    public string Summary => (!Later ? "" : LaterIn is null ? "Later visit. " : $"Later visit, in recording {LaterIn}. ") + Measured;
 
     private string Measured
     {

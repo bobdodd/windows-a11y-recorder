@@ -15,7 +15,7 @@ public static class AndroidFocusOrderReport
     public static string Heading(AndroidFocusOrderResult order)
     {
         ArgumentNullException.ThrowIfNull(order);
-        return (order.Method == "Tab" ? "Keyboard Tab" : "TalkBack swipe") + (order.Later ? ", later visit" : "");
+        return (order.Method == "Tab" ? "Keyboard Tab" : "TalkBack swipe") + (!order.Later ? "" : order.LaterIn is null ? ", later visit" : $", later visit in recording {order.LaterIn}");
     }
 
     /// <summary>The order focus took, one stop a line, each with where it lies or why it was not compared.</summary>

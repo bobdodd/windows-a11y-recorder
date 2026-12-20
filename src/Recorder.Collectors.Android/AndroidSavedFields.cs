@@ -19,7 +19,8 @@ internal static class AndroidSavedFields
 {
     /// <summary>The types written once and referred to by number, in the order they are made when read back.</summary>
     internal static readonly Type[] Shared =
-        [typeof(AndroidLivePreviewFrame), typeof(AndroidScreenNode), typeof(AndroidPlace), typeof(AndroidNavigationEdge)];
+        [typeof(AndroidLivePreviewFrame), typeof(AndroidScreenNode), typeof(AndroidPlace), typeof(AndroidNavigationEdge),
+            typeof(AndroidInteractionExploration.SlideShowRun)];
 
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 

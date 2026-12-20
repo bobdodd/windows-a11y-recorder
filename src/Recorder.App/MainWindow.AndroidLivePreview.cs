@@ -65,7 +65,8 @@ public partial class MainWindow
         var window = new AndroidLivePreviewWindow(preview, tree, _androidLiveDisplay, _androidInteractionExploration,
             InvestigationVisionProfileAsync, InvestigationDescriptionAsync,
             // The explorer's notes go on its own channel, so the Markers lane keeps the tester's markers only.
-            coordinator.AddExplorerNote, () => coordinator.GetStatus().SessionDirectory, task =>
+            coordinator.AddExplorerNote, () => coordinator.GetStatus().SessionDirectory,
+            cancellation => InvestigationRecordingsAsync(coordinator.GetStatus().SessionDirectory, cancellation), task =>
         {
             // If the preview was just reopened, keep waiting for any previous
             // scan's cancellation and end marker as well.
@@ -110,6 +111,43 @@ public partial class MainWindow
             ex is Npgsql.NpgsqlException or System.IO.IOException or InvalidOperationException or TimeoutException)
         {
             return TimeSpan.FromSeconds(ProjectModels.DefaultLiveToastWaitCap);
+        }
+    }
+
+    /// <summary>
+    /// The folders of the investigation project's recordings, in the order they were made, for Explore app to carry the
+    /// project's exploration on from the newest that saved one. Each recording's folder is named by its session key in the
+    /// recordings' folder, which holds the recording in progress. A recording outside a project, or a catalog that cannot
+    /// be read, gives the reason instead, so nothing is carried on by guess.
+    /// </summary>
+    private async Task<(IReadOnlyList<string> Recordings, string? Problem)> InvestigationRecordingsAsync(string? recording,
+        CancellationToken cancellation)
+    {
+        var project = _androidInvestigationProject;
+        var catalog = AnalysisCatalogOrNull;
+        if (project is not { } id)
+        {
+            return ([], "this recording is not in a project, so there is no project exploration to carry on");
+        }
+        if (catalog is null)
+        {
+            return ([], "the recordings catalog is not available");
+        }
+        if (recording is null || System.IO.Path.GetDirectoryName(System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(recording)))
+            is not { } folder)
+        {
+            return ([], "no recording is in progress");
+        }
+        try
+        {
+            return await catalog.ProjectAsync(id, cancellation).ConfigureAwait(false) is { } found
+                ? (found.Recordings.Select(entry => System.IO.Path.Combine(folder, entry.SessionKey)).ToArray(), null)
+                : ([], "the project is not in the catalog");
+        }
+        catch (Exception ex) when (!cancellation.IsCancellationRequested &&
+            ex is Npgsql.NpgsqlException or System.IO.IOException or InvalidOperationException or TimeoutException)
+        {
+            return ([], $"the catalog could not be read ({ex.GetType().Name})");
         }
     }
 

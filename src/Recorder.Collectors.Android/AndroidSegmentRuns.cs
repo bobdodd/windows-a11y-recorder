@@ -59,6 +59,26 @@ public static class AndroidSegmentRuns
         AndroidInvestigationPasses reported, bool dropped) =>
         dropped || resumed && (pending == AndroidInvestigationPasses.None || reported == pending) ? AndroidInvestigationPasses.None : reported;
 
+    /// <summary>
+    /// What a manual stop leaves for a later visit, which is made in this run or, when the run ended there, in the next
+    /// recording of the exploration: the stop keeps every result the visit got, and only what it did not reach is left.
+    /// A visit that only sends taps left leaves the ones of <paramref name="wanted"/> it did not send. Any other leaves
+    /// the methods it was asked to run, <paramref name="requested"/>, that had not begun; the method that was running is
+    /// not run again. When direct touch had begun, the taps it had not sent are left; when it had not, it is among the
+    /// methods left, and the later visit sends every tap. There is no limit here: each stop is the tester's.
+    /// </summary>
+    internal static (HashSet<int> Taps, AndroidInvestigationPasses Passes) LeftAtStop(bool tapsOnly, AndroidInvestigationPasses requested,
+        AndroidInvestigationPasses begun, IEnumerable<int> wanted, IEnumerable<int> sent)
+    {
+        var untried = wanted.Except(sent).ToHashSet();
+        if (tapsOnly)
+        {
+            return (untried, AndroidInvestigationPasses.None);
+        }
+        var notBegun = requested & ~begun;
+        return notBegun.HasFlag(AndroidInvestigationPasses.DirectTouch) ? ([], notBegun) : (untried, notBegun);
+    }
+
     /// <summary>The place a segment's testing begins at, in the words of the setup steps that scroll the list there.</summary>
     internal static string Place(int segment) => $"where mapping read segment {segment}";
 
@@ -355,142 +375,163 @@ public sealed partial class AndroidInteractionExploration
         // The words mapping saw in the list on each segment, for the way to a segment where Android gives no item positions.
         var segmentWords = map.Pieces.Select(piece => AndroidScrollMovement.Words(piece.Nodes, piece.Target)).ToArray();
         list = list with { SegmentWords = segmentWords };
-        for (var at = 0; at < segments.Count && !left; at++)
+        try
         {
-            var segment = segments[at];
-            if (segment.Done || segment.Shot is not { } shot || segment.Discovery.Proposals is not { } proposals)
+            for (var at = 0; at < segments.Count && !left; at++)
             {
-                continue;
-            }
-            var (here, onScreen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
-            if (here is null || !ReferenceEquals(onScreen, screen))
-            {
-                left = true;
-                break;
-            }
-            touched();
-            if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
-            {
-                segments[at] = segment with { Done = true, InputUnavailable = "The recorder could not scroll the list to this segment, " +
-                    $"because TalkBack could not be turned off for the drags that bring it there: {off}" };
-                advanced = true;
-                continue;
-            }
-            await _modeSettle(token).ConfigureAwait(false);
-            var number = segment.Number;
-            progress?.Report($"Scrolling {screen.Name} to segment {number}, where mapping read it. Leave the phone untouched.");
-            marker($"Recorder app exploration {tag}: scrolling {screen.Name} to segment {number}; this input is setup, not test evidence.");
-            AndroidInteractionSnapshot placed;
-            try
-            {
-                if (Capture() is not { App.Items: not null } now)
+                var segment = segments[at];
+                if (segment.Done || segment.Shot is not { } shot || segment.Discovery.Proposals is not { } proposals)
+                {
+                    continue;
+                }
+                var (here, onScreen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+                if (here is null || !ReferenceEquals(onScreen, screen))
                 {
                     left = true;
                     break;
                 }
-                var place = await ListToStartAsync(now, now, target, map.Axis, token, shot, AndroidSegmentRuns.Place(number),
-                    words => AndroidSegmentRuns.Way(segmentWords, number, words)).ConfigureAwait(false);
-                var inputs = place.Inputs == 1 ? "1 setup input" : $"{place.Inputs} setup inputs";
-                if (!place.AtStart)
+                touched();
+                if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
                 {
-                    segments[at] = segment with
-                    {
-                        Done = true, Placing = [.. segment.Placing, $"After {inputs}, the items mapping read on segment {number} were not where " +
-                            "they were then (observation from the tree and picture)" +
-                            (place.Turned ? "; the steps went past it, as each step moves the list a whole step, so the way turned" : "") +
-                            (place.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
-                            $".{StepsSent(place.Steps)}"],
-                        InputUnavailable = "The recorder could not scroll the list back to where mapping read this segment, so its targets " +
-                            "were not tested: input sent there would not be at the places the model saw."
-                    };
+                    segments[at] = segment with { Done = true, InputUnavailable = "The recorder could not scroll the list to this segment, " +
+                        $"because TalkBack could not be turned off for the drags that bring it there: {off}" };
                     advanced = true;
                     continue;
                 }
-                placed = place.Current;
+                await _modeSettle(token).ConfigureAwait(false);
+                var number = segment.Number;
+                progress?.Report($"Scrolling {screen.Name} to segment {number}, where mapping read it. Leave the phone untouched.");
+                marker($"Recorder app exploration {tag}: scrolling {screen.Name} to segment {number}; this input is setup, not test evidence.");
+                AndroidInteractionSnapshot placed;
+                try
+                {
+                    if (Capture() is not { App.Items: not null } now)
+                    {
+                        left = true;
+                        break;
+                    }
+                    var place = await ListToStartAsync(now, now, target, map.Axis, token, shot, AndroidSegmentRuns.Place(number),
+                        words => AndroidSegmentRuns.Way(segmentWords, number, words)).ConfigureAwait(false);
+                    var inputs = place.Inputs == 1 ? "1 setup input" : $"{place.Inputs} setup inputs";
+                    if (!place.AtStart)
+                    {
+                        segments[at] = segment with
+                        {
+                            Done = true, Placing = [.. segment.Placing, $"After {inputs}, the items mapping read on segment {number} were not where " +
+                                "they were then (observation from the tree and picture)" +
+                                (place.Turned ? "; the steps went past it, as each step moves the list a whole step, so the way turned" : "") +
+                                (place.WrongWay is { } wrong ? $"; the last step moved the list the other way: {wrong}" : "") +
+                                $".{StepsSent(place.Steps)}"],
+                            InputUnavailable = "The recorder could not scroll the list back to where mapping read this segment, so its targets " +
+                                "were not tested: input sent there would not be at the places the model saw."
+                        };
+                        advanced = true;
+                        continue;
+                    }
+                    placed = place.Current;
+                    segments[at] = segment = segment with
+                    {
+                        Placing = [.. segment.Placing, place.Inputs == 0 ? $"The items mapping read on segment {number} were already where they " +
+                            "were then, so no input was sent to scroll the list (observation from the tree and picture)." :
+                            $"The recorder scrolled the list to segment {number} with {inputs}, and the items mapping read there were where " +
+                            $"they were then (observation from the tree and picture). This input is setup, not test evidence.{StepsSent(place.Steps)}"]
+                    };
+                    if (place.RanOn is { } ranOn)
+                    {
+                        segments[at] = segment = segment with { Placing = [.. segment.Placing, ranOn] };
+                    }
+                }
+                catch (MapStop stop)
+                {
+                    segments[at] = segment with
+                    {
+                        Placing = [.. segment.Placing, "The scroll to this segment stopped: " + stop.End switch
+                        {
+                            AndroidMapEnd.PhysicalInput => "physical phone input was detected.",
+                            AndroidMapEnd.LeftScreen => "the active Android app or window changed.",
+                            AndroidMapEnd.LongPressed => $"a scroll step was taken as a long press ({stop.Detail ?? "no detail"}).",
+                            _ => $"the phone app could not scroll the list ({stop.Detail ?? "no answer"}).",
+                        } + StepsSent(_listReturnSteps)]
+                    };
+                    left = true;
+                    break;
+                }
+                var tree = await rematch(placed, proposals, token).ConfigureAwait(false);
+                if (tree is null)
+                {
+                    segments[at] = segment with { Done = true, InputUnavailable = "The model's proposals for this segment could not be matched " +
+                        "to the tree read once the list was back there, so they were not tested." };
+                    advanced = true;
+                    continue;
+                }
+                var firstRun = segment.Input is null;
+                var passes = firstRun ? AndroidInvestigationPasses.ExploreByTouch | AndroidInvestigationPasses.DirectTouch :
+                    segment.PendingPasses != AndroidInvestigationPasses.None ? segment.PendingPasses : AndroidInvestigationPasses.DirectTouch;
+                var wanted = firstRun || segment.PendingPasses != AndroidInvestigationPasses.None ? segment.Kept : segment.Pending;
+                var full = AndroidProposalInputPlan.Build(placed, proposals, tree) with { ProposalFrame = segment.Discovery.Frame };
+                var plan = full with
+                {
+                    Candidates = full.Candidates.Where(candidate => candidate.ProposalIndex is { } index && wanted.Contains(index) &&
+                        (passes != AndroidInvestigationPasses.DirectTouch || candidate.Tap)).ToArray()
+                };
+                if (plan.Candidates.Count == 0)
+                {
+                    segments[at] = segment with { Done = true, InputUnavailable = firstRun ? plan.Coverage + " No phone input was sent here." :
+                        "The remaining taps here could not be matched to the screen again." };
+                    advanced = true;
+                    continue;
+                }
+                var report = await InvestigateFromAsync(placed, (_, _) => Task.FromResult(plan), marker, progress, token, passes: passes,
+                    host: navigator, list: list with { Segment = number }).ConfigureAwait(false);
+                advanced = true;
+                if (report.ListViews.Count > 0 && screenMap is { Pieces.Count: > 0, LayoutStep: null })
+                {
+                    IReadOnlyList<AndroidListView> views = [.. screenMap.Tested, .. report.ListViews];
+                    screenMap = screenMap with { Tested = views, Stitch = AndroidScreenStitch.Build(screenMap.Pieces, screenMap.Axis, views) };
+                }
+                var planned = plan.Candidates.Where(candidate => candidate.Tap && candidate.Item.Enabled != false)
+                    .Select(candidate => candidate.ProposalIndex).OfType<int>().ToHashSet();
+                var sent = report.Findings.Where(finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun)
+                    .Select(finding => finding.ProposalIndex).OfType<int>();
+                var navigated = navigator.ResumesLater || navigator.Unconfirmed is not null;
+                // As on the first segment: a visit that sent none of the taps planned made no progress, so they are left untried.
+                var stalled = !planned.Intersect(sent).Any();
+                var pending = navigated && !stalled ? planned.Except(sent).ToHashSet() : [];
+                // As on the first segment (see MethodsLeft).
+                var passesLeft = AndroidSegmentRuns.MethodsLeft(!firstRun, segment.PendingPasses, report.PassesLeft, appeared is not null);
+                // A manual stop keeps what this segment got and leaves the rest for a later visit (see LeftAtStop).
+                var stopped = token.IsCancellationRequested && report.Appeared is null && appeared is null;
+                if (stopped)
+                {
+                    var tapsOnly = !firstRun && segment.PendingPasses == AndroidInvestigationPasses.None;
+                    (pending, passesLeft) = AndroidSegmentRuns.LeftAtStop(tapsOnly, passes, report.PassesBegun,
+                        tapsOnly ? segment.Pending : planned, sent);
+                }
                 segments[at] = segment = segment with
                 {
-                    Placing = [.. segment.Placing, place.Inputs == 0 ? $"The items mapping read on segment {number} were already where they " +
-                        "were then, so no input was sent to scroll the list (observation from the tree and picture)." :
-                        $"The recorder scrolled the list to segment {number} with {inputs}, and the items mapping read there were where " +
-                        $"they were then (observation from the tree and picture). This input is setup, not test evidence.{StepsSent(place.Steps)}"]
+                    Input = firstRun ? report : Merge(segment.Input!, report, passes, LaterIn(visit)),
+                    Rematch = segment.Rematch ?? tree,
+                    Pending = pending,
+                    PendingPasses = passesLeft,
+                    Done = pending.Count == 0 && passesLeft == AndroidInvestigationPasses.None
                 };
-                if (place.RanOn is { } ranOn)
+                if (report.Appeared is not null)
                 {
-                    segments[at] = segment = segment with { Placing = [.. segment.Placing, ranOn] };
+                    appeared = report.Appeared;
+                    left = true;
+                }
+                left |= navigated;
+                if (stopped)
+                {
+                    // Nothing more is sent once the tester stops; the segments not reached are left as they were.
+                    left = true;
                 }
             }
-            catch (MapStop stop)
-            {
-                segments[at] = segment with
-                {
-                    Placing = [.. segment.Placing, "The scroll to this segment stopped: " + stop.End switch
-                    {
-                        AndroidMapEnd.PhysicalInput => "physical phone input was detected.",
-                        AndroidMapEnd.LeftScreen => "the active Android app or window changed.",
-                        AndroidMapEnd.LongPressed => $"a scroll step was taken as a long press ({stop.Detail ?? "no detail"}).",
-                        _ => $"the phone app could not scroll the list ({stop.Detail ?? "no answer"}).",
-                    } + StepsSent(_listReturnSteps)]
-                };
-                left = true;
-                break;
-            }
-            var tree = await rematch(placed, proposals, token).ConfigureAwait(false);
-            if (tree is null)
-            {
-                segments[at] = segment with { Done = true, InputUnavailable = "The model's proposals for this segment could not be matched " +
-                    "to the tree read once the list was back there, so they were not tested." };
-                advanced = true;
-                continue;
-            }
-            var firstRun = segment.Input is null;
-            var passes = firstRun ? AndroidInvestigationPasses.ExploreByTouch | AndroidInvestigationPasses.DirectTouch :
-                segment.PendingPasses != AndroidInvestigationPasses.None ? segment.PendingPasses : AndroidInvestigationPasses.DirectTouch;
-            var wanted = firstRun || segment.PendingPasses != AndroidInvestigationPasses.None ? segment.Kept : segment.Pending;
-            var full = AndroidProposalInputPlan.Build(placed, proposals, tree) with { ProposalFrame = segment.Discovery.Frame };
-            var plan = full with
-            {
-                Candidates = full.Candidates.Where(candidate => candidate.ProposalIndex is { } index && wanted.Contains(index) &&
-                    (passes != AndroidInvestigationPasses.DirectTouch || candidate.Tap)).ToArray()
-            };
-            if (plan.Candidates.Count == 0)
-            {
-                segments[at] = segment with { Done = true, InputUnavailable = firstRun ? plan.Coverage + " No phone input was sent here." :
-                    "The remaining taps here could not be matched to the screen again." };
-                advanced = true;
-                continue;
-            }
-            var report = await InvestigateFromAsync(placed, (_, _) => Task.FromResult(plan), marker, progress, token, passes: passes,
-                host: navigator, list: list with { Segment = number }).ConfigureAwait(false);
-            advanced = true;
-            if (report.ListViews.Count > 0 && screenMap is { Pieces.Count: > 0, LayoutStep: null })
-            {
-                IReadOnlyList<AndroidListView> views = [.. screenMap.Tested, .. report.ListViews];
-                screenMap = screenMap with { Tested = views, Stitch = AndroidScreenStitch.Build(screenMap.Pieces, screenMap.Axis, views) };
-            }
-            var planned = plan.Candidates.Where(candidate => candidate.Tap && candidate.Item.Enabled != false)
-                .Select(candidate => candidate.ProposalIndex).OfType<int>().ToHashSet();
-            var sent = report.Findings.Where(finding => finding.TouchOutcome != AndroidTouchOutcome.NotRun)
-                .Select(finding => finding.ProposalIndex).OfType<int>();
-            var navigated = navigator.ResumesLater || navigator.Unconfirmed is not null;
-            // As on the first segment: a visit that sent none of the taps planned made no progress, so they are left untried.
-            var stalled = !planned.Intersect(sent).Any();
-            var pending = navigated && !stalled ? planned.Except(sent).ToHashSet() : [];
-            // As on the first segment (see MethodsLeft).
-            var passesLeft = AndroidSegmentRuns.MethodsLeft(!firstRun, segment.PendingPasses, report.PassesLeft, appeared is not null);
-            segments[at] = segment = segment with
-            {
-                Input = firstRun ? report : Merge(segment.Input!, report, passes),
-                Rematch = segment.Rematch ?? tree,
-                Pending = pending,
-                PendingPasses = passesLeft,
-                Done = pending.Count == 0 && passesLeft == AndroidInvestigationPasses.None
-            };
-            if (report.Appeared is not null)
-            {
-                appeared = report.Appeared;
-                left = true;
-            }
-            left |= navigated;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // A stop between segments, or while scrolling to one, keeps what the segments before it got.
+            left = true;
         }
         if (!left)
         {

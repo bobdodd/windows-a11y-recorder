@@ -143,11 +143,15 @@ internal static class AndroidInteractionReportDocument
         if (exploration.Graph is { } graph)
         {
             blocks.Heading(2, "App navigation");
-            if (exploration.ContinuedFrom is { } earlier)
+            if (exploration.Recordings.Count > 1)
             {
-                blocks.Paragraph($"This run continued from the state saved at the end of recording {earlier}. The navigation " +
-                    "below lists every screen found since the first run it continues, and the screen sections cover only the " +
-                    "screens tested in this run. A screen being tested when the earlier run ended was tested again from the start.");
+                blocks.Paragraph($"This exploration has run over {exploration.Recordings.Count} recordings, in this order: " +
+                    $"{string.Join(", ", exploration.Recordings)}. Each carried on from the state the one before saved when it ended, " +
+                    "so the navigation below and the screen sections cover every screen found and tested in any of them. Each " +
+                    "section names the recording its screen's first visit was made in, and each later visit made in another " +
+                    "recording names that one: the recording frames, trees and events a line names are from the recording it " +
+                    "was made in. A screen being tested when a recording was stopped kept what it had tested, and the rest was " +
+                    "tested on a later visit; one whose testing an error ended was tested again from the start.");
             }
             blocks.Paragraph("Screens are told apart by their window and the shape of their Android tree, not by their words, so " +
                 "two screens with the same shape are taken to be one: this is inference. On a screen whose quiet watch found a " +
@@ -171,20 +175,25 @@ internal static class AndroidInteractionReportDocument
         // Each slide's section, and each tab state's, sits under the section of the screen it is shown on.
         static AndroidScreenNode? Under(AndroidScreenNode screen) => AndroidNavigationGraph.Under(screen);
         var childVisits = exploration.Screens.Where(visit => Under(visit.Screen) is not null).ToArray();
+        var spans = exploration.Recordings.Count > 1;
         foreach (var visit in exploration.Screens.Where(visit => Under(visit.Screen) is null))
         {
-            ComposeVisit(blocks, visit, 2);
+            ComposeVisit(blocks, visit, 2, spans);
             foreach (var child in childVisits.Where(entry => ReferenceEquals(Under(entry.Screen), visit.Screen)))
             {
-                ComposeVisit(blocks, child, 3);
+                ComposeVisit(blocks, child, 3, spans);
             }
         }
         foreach (var child in childVisits.Where(entry => exploration.Screens.All(visit => !ReferenceEquals(visit.Screen, Under(entry.Screen)))))
         {
-            ComposeVisit(blocks, child, 2);
+            ComposeVisit(blocks, child, 2, spans);
         }
         return blocks;
     }
+
+    /// <summary>The sentence under a screen's heading, in an exploration over several recordings, naming its first visit's.</summary>
+    internal static string RecordingNote(string recording) =>
+        $"Its first visit was made in recording {recording}; lines from a later visit in another recording name that one.";
 
     /// <summary>The project's description as the model was given it, for the report; never the test account's password.</summary>
     private static string DescriptionWords(ProjectDescription? description)
@@ -283,7 +292,7 @@ internal static class AndroidInteractionReportDocument
             $" Segment {segment.Number}: not tested. {segment.InputUnavailable ?? segment.Discovery.Problem ?? (segment.Done ? "" : "Exploration ended before it was tested.")}".TrimEnd()));
 
     /// <summary>One screen's or slide's section in an exploration report, with its heading at the given level.</summary>
-    private static void ComposeVisit(InvestigationReport blocks, AndroidScreenVisit visit, int level)
+    private static void ComposeVisit(InvestigationReport blocks, AndroidScreenVisit visit, int level, bool spans = false)
     {
         {
             if (visit.Screen.Relation == AndroidScreenRelation.Slide && visit.Screen.Parent is { } parent)
@@ -307,6 +316,10 @@ internal static class AndroidInteractionReportDocument
             else
             {
                 blocks.Heading(level, AndroidScreenUnderstandingReport.Heading(visit.Screen));
+            }
+            if (spans && visit.Recording is { } recording)
+            {
+                blocks.Paragraph(RecordingNote(recording));
             }
             ComposeUnderstanding(blocks, visit.Screen, level + 1);
             if (visit.Map is { } map)
