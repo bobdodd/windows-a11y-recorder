@@ -711,6 +711,11 @@ public sealed partial class AndroidInteractionExploration
                     "mapping it stopped early; see its section");
                 return new(screen, new AndroidScreenDiscovery(null, null, map.Summary)) { Map = map, InputUnavailable = map.Summary };
             }
+            (current, var fresher) = await FreshForModelAsync(current, token).ConfigureAwait(false);
+            if (fresher is not null)
+            {
+                marker($"Recorder app exploration {tag}: before the model reads {screen.Name}, {fresher}");
+            }
             var found = await discover(current, token).ConfigureAwait(false);
             visit = new(screen, found with { Frame = current.Frame }) { Map = map };
             if (found.Proposals is not { } proposals || found.Tree is null ||

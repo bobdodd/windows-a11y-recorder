@@ -65,6 +65,44 @@ public sealed partial class AndroidInteractionExploration
         return null;
     }
 
+    /// <summary>
+    /// The longest a screen's tree read may have started before its picture first appeared for the model's reading of the
+    /// picture to be matched to it without a fresh read: 1 second.
+    /// </summary>
+    private const long OldTree = 1_000_000_000;
+
+    /// <summary>
+    /// Before the model's reading of a screen's picture is matched to its tree: when the tree read started more than
+    /// <see cref="OldTree"/> before the picture first appeared, the picture changed after the tree was read, and no read
+    /// came since, as when the app changes what it shows without an event Android passes on. The recorder then asks for
+    /// a fresh read of every window and uses it when it came with the app window's picture unchanged (see
+    /// <see cref="FreshTreeAsync"/>). The note says what was found and done, for the marker; null when no read was needed.
+    /// </summary>
+    private async Task<(AndroidInteractionSnapshot Current, string? Note)> FreshForModelAsync(AndroidInteractionSnapshot current,
+        CancellationToken token)
+    {
+        if (current is not { Frame: { PhoneNanoseconds: { } pictured } frame, App.Items: { StartedPhoneNanoseconds: > 0 } items } ||
+            pictured - items.StartedPhoneNanoseconds <= OldTree)
+        {
+            return (current, null);
+        }
+        var was = $"the screen's Android tree (read {items.SnapshotIndex}) started " +
+            $"{(pictured - items.StartedPhoneNanoseconds) / 1_000_000d:0} ms before its picture (frame {frame.Sequence}) first appeared, " +
+            "so the picture changed after the tree was read (observation from the read and picture times)";
+        if (_requestTrees is null)
+        {
+            return (current, was + "; the phone app could not be asked for a fresh read, so the model's reading is matched to that tree.");
+        }
+        var fresh = Clip(current.App.Window.Bounds, frame) is { } area ? await FreshTreeAsync(area, token).ConfigureAwait(false) : null;
+        if (fresh?.App.Items is not { } read || fresh.App.Window.Id != current.App.Window.Id || fresh.PackageName != current.PackageName)
+        {
+            return (current, was + "; the recorder asked for a fresh read, and none came for the same window with its picture unchanged, " +
+                "so the model's reading is matched to that tree.");
+        }
+        return (fresh, was + $"; the recorder asked for a fresh read, and read {read.SnapshotIndex} came with the window's picture " +
+            $"unchanged, so the model reads frame {fresh.Frame?.Sequence} and its reading is matched to read {read.SnapshotIndex}.");
+    }
+
     /// <summary>The share of an area's sampled points that may differ while it still counts as unchanged.</summary>
     private const double SameArea = 0.05;
 

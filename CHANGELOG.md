@@ -51,6 +51,15 @@ Changes on `main` since 1.1.0, not yet released.
   that can be focused or tapped on its own is a stop of its own and is
   still reached only on its own stop. The target's details name the
   item that held it.
+- Before the model's reading of a newly found screen is matched to the
+  Android tree, the recorder now asks for a fresh tree read when the
+  latest read started more than 1 second before the screen's picture
+  first appeared. Trees are read when Android sends an event, so when an
+  app changes what it shows without one, the latest read could describe
+  the screen as it was tens of seconds earlier, and the model's targets
+  were matched to nodes that were no longer shown. The fresh read is
+  used when it comes for the same window with its picture unchanged;
+  otherwise the older tree is kept and the run's markers say so.
 
 ### Exploration: one exploration across a project's recordings
 
