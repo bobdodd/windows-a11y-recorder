@@ -189,6 +189,50 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(AndroidScreenProgress.Investigated, run.Report.Graph!.Home!.Progress);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AScrollEventOfNoDistanceFromAViewCarriedInsideTheFollowedPanelIsNotTakenAsAScroll(bool distance)
+    {
+        // Tab brings the panel up to show the focused row, and testing follows the panel's content. On the next Tab the
+        // panel's own sideways row, carried with that content, reports a scroll: with no distance and its chips where they
+        // were within its box, it is the followed move; with a distance, it is a scroll of its own and testing stops.
+        var panel = new SlidingPanel { InnerRow = true };
+        var run = await ExploreStoppedAsync(panel, swipe: _ => { }, tab: number =>
+        {
+            if (number == 1)
+            {
+                panel.Slide(SlidingPanel.Full);
+                panel.FocusRow("Stop 4", input: true);
+            }
+            else if (number == 2)
+            {
+                var strip = new AndroidNodeBounds(0, panel.Top + 40, 300, panel.Top + 90);
+                panel.Rig.Event("TYPE_VIEW_SCROLLED", Node(5, strip) with
+                {
+                    Parent = 3, ClassName = "androidx.recyclerview.widget.RecyclerView", ViewId = "org.example:id/chips", Scrollable = true
+                }, panel.Now, itemCount: 2, toIndex: 0, scrollDeltaY: distance ? 40 : 0);
+            }
+        });
+
+        var input = run.Report.Screens[0].Input!;
+        if (distance)
+        {
+            Assert.Contains("Android reported an app view scrolling (event ", input.Status, StringComparison.Ordinal);
+            Assert.Equal(2, run.Tabs);
+            return;
+        }
+        Assert.DoesNotContain("Android reported an app view scrolling", input.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remaining input was not sent", input.Status, StringComparison.Ordinal);
+        Assert.True(run.Tabs > 2);
+        Assert.Contains(input.ListScrolling, line =>
+            line.Contains("came with no scroll distance from the RecyclerView (view id chips) inside the container testing follows",
+                StringComparison.Ordinal) &&
+            line.Contains($"its top from y {SlidingPanel.Half + 40} to y {SlidingPanel.Full + 40}", StringComparison.Ordinal));
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.Equal(AndroidScreenProgress.Investigated, run.Report.Graph!.Home!.Progress);
+    }
+
     [Fact]
     public async Task ASwipeWhoseFocusComesAfterTalkBackScrolledTheContainerIsFollowedOnceTheFocusEventArrives()
     {

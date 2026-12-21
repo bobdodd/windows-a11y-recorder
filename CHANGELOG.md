@@ -27,6 +27,18 @@ Changes on `main` since 1.1.0, not yet released.
   where the focus stayed. A move after TalkBack only brought a view on
   screen, or after a focus event elsewhere, is still a stop at the
   swipe.
+- A scroll event of no distance from a view inside the container whose
+  content testing follows no longer stops the pass. When a swipe or Tab
+  has moved that container's content to show the item focus went to, a
+  view inside it, such as a pager, can report a scroll as its box is
+  carried along. Such an event is now taken as part of the followed move
+  when it reports no scroll distance on either axis, the view is inside
+  the followed container in both the starting tree and the tree now, its
+  box keeps its size, and every item inside it is where it was within
+  its box, by identity. Any scroll distance, or any item that moved
+  within the box, appeared or went, still stops testing as before. The
+  event is described with the layout notes, as observed from the event
+  and the trees.
 
 ### Exploration: fixes from the second reports across recordings
 

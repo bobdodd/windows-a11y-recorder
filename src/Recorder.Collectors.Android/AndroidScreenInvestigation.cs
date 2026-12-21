@@ -2309,11 +2309,20 @@ public sealed partial class AndroidInteractionExploration
             }
             if (entry.EventTypeName == "TYPE_VIEW_SCROLLED")
             {
-                if (!IsStillScroll(entry) || !viewport.ItemsUnmoved(entry.Source!.Bounds, current.App.Items))
+                if (IsStillScroll(entry) && viewport.ItemsUnmoved(entry.Source!.Bounds, current.App.Items))
+                {
+                    viewport.NoteStillScroll(entry.Index);
+                }
+                else if (viewport.CarriedStill(entry, current.App.Items) is { } carried)
+                {
+                    // A view inside the container testing follows, carried with its content, reported a scroll of no
+                    // distance and nothing inside it moved: the followed move, not a scroll of its own.
+                    viewport.NoteCarriedScroll(entry.Index, carried);
+                }
+                else
                 {
                     throw Stop(ScrollReport(entry, current.App.Window.Bounds));
                 }
-                viewport.NoteStillScroll(entry.Index);
             }
             if (entry.EventTypeName == "TYPE_VIEW_TEXT_CHANGED" && viewport.Watched(entry.Source))
             {
@@ -4054,6 +4063,19 @@ public sealed partial class AndroidInteractionExploration
             }
         }
 
+        /// <summary>The scroll events let through as the followed container's move; see <see cref="CarriedStill"/>.</summary>
+        public IReadOnlyList<long> CarriedScrolls => _carriedScrolls;
+        private readonly List<long> _carriedScrolls = [];
+
+        public void NoteCarriedScroll(long index, string note)
+        {
+            if (!_carriedScrolls.Contains(index))
+            {
+                _carriedScrolls.Add(index);
+                LayoutNotes.Add(note);
+            }
+        }
+
         /// <summary>The list the screen's map scrolled, which testing input may scroll; null when the screen was not mapped.</summary>
         public AndroidTestedList? List { get; init; }
 
@@ -4536,6 +4558,80 @@ public sealed partial class AndroidInteractionExploration
             var now = Inside(items.Nodes, scrolled);
             return before.Length > 0 && before.Length == now.Length &&
                 before.ToHashSet().SetEquals(now);
+        }
+
+        /// <summary>
+        /// Words for a scroll event that came, with no scroll distance, from a view inside the container whose content
+        /// testing follows (see <see cref="Follow"/>), when that view's own items are where they were within its box: the
+        /// view's box was carried by the followed content, as a pager inside a page is, and nothing inside it scrolled.
+        /// Null otherwise, as when the event reports any distance, the view is not inside the followed container, it cannot
+        /// be found in both trees, or any item inside it moved within its box, appeared or went.
+        /// </summary>
+        public string? CarriedStill(AndroidAccessibilityEvent entry, AndroidLiveTreeItems? items)
+        {
+            if (Followed is not { } followed || items is null || entry.Source is not { } source ||
+                entry.ScrollDeltaX != 0 || entry.ScrollDeltaY != 0)
+            {
+                return null;
+            }
+            var start = Start.App.Items?.Nodes ?? _originalItems.Nodes;
+            var now = items.Nodes;
+            var sources = now.Where(node => node.Bounds == source.Bounds && node.ClassName == source.ClassName &&
+                node.ViewId == source.ViewId).Take(2).ToArray();
+            if (sources.Length != 1 ||
+                AndroidScrollContainers.Locate(now, followed.Target, exactBounds: false) is not { } outerNow ||
+                AndroidScrollContainers.Locate(start, followed.Target, exactBounds: false) is not { } outerWas)
+            {
+                return null;
+            }
+            var scrolled = sources[0];
+            if (AndroidScrollContainers.Locate(start, AndroidScrollContainers.TargetOf(now, scrolled.Index), exactBounds: false)
+                is not { } was ||
+                !IsInside(now, scrolled, outerNow) || !IsInside(start, was, outerWas) ||
+                was.Bounds.Right - was.Bounds.Left != scrolled.Bounds.Right - scrolled.Bounds.Left ||
+                was.Bounds.Bottom - was.Bounds.Top != scrolled.Bounds.Bottom - scrolled.Bounds.Top)
+            {
+                return null;
+            }
+            // Each item inside the view, by identity, with its bounds taken from the view's own top left corner, so items
+            // carried with the view's box compare equal and an item that moved within the box does not.
+            static NodeKey[] Inside(IEnumerable<AndroidTreeNode> nodes, AndroidTreeNode box) => nodes
+                .Where(node => node.VisibleToUser && node.Index != box.Index && AndroidInteractionInventory.Contains(box.Bounds, node.Bounds))
+                .Select(node => NodeKey.Of(node) with
+                {
+                    Bounds = new AndroidNodeBounds(node.Bounds.Left - box.Bounds.Left, node.Bounds.Top - box.Bounds.Top,
+                        node.Bounds.Right - box.Bounds.Left, node.Bounds.Bottom - box.Bounds.Top),
+                })
+                .ToArray();
+            var before = Inside(start, was);
+            var after = Inside(now, scrolled);
+            if (before.Length == 0 || before.Length != after.Length || !before.ToHashSet().SetEquals(after))
+            {
+                return null;
+            }
+            var name = scrolled.ViewId is { Length: > 0 } id ? $"{Short(scrolled.ClassName)} (view id {id[(id.IndexOf('/') + 1)..]})" :
+                Short(scrolled.ClassName);
+            return $"Android's scroll event {entry.Index} came with no scroll distance from the {name} inside the container testing " +
+                $"follows; its box had moved with that container's content, its top from y {was.Bounds.Top} to y {scrolled.Bounds.Top} " +
+                $"and its left edge from x {was.Bounds.Left} to x {scrolled.Bounds.Left}, and every item inside it was where it had been " +
+                "within its box, so it was not taken as a scroll and testing went on (observation from the event and the trees).";
+        }
+
+        private static string Short(string? className) =>
+            className is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "view";
+
+        // True when the node is inside the container, not the container itself, by the parents in the tree it was found in.
+        private static bool IsInside(IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode node, AndroidTreeNode container)
+        {
+            var byIndex = nodes.ToDictionary(item => item.Index);
+            for (int? at = node.Index; at is { } index && byIndex.TryGetValue(index, out var current); at = current.Parent)
+            {
+                if (index == container.Index)
+                {
+                    return index != node.Index;
+                }
+            }
+            return false;
         }
 
         /// <summary>
