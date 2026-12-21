@@ -39,6 +39,16 @@ Changes on `main` since 1.1.0, not yet released.
   within the box, appeared or went, still stops testing as before. The
   event is described with the layout notes, as observed from the event
   and the trees.
+- Back that leaves the window a tap opened as the app's active window is
+  now described by that window. When a tap opened a page or dialog in an
+  Android window of its own and Back, sent there to return, left that
+  same window active, the run status says that Back left that page
+  shown, with the window observed from the trees, instead of only that
+  the app was in a different window, such as another screen or dialog. The navigation graph's line for
+  that Back says the window Back was sent in was still active after
+  Back, as observed from the trees, before what the placement found,
+  which stays an inference. Saved states from before this change load
+  with that observation not made.
 
 ### Exploration: fixes from the second reports across recordings
 

@@ -344,6 +344,12 @@ public sealed record AndroidNavigationEdge(AndroidScreenNode From, string Action
     /// <summary>For Back, the screen it was expected to return to; null for other methods.</summary>
     public AndroidScreenNode? Expected { get; init; }
 
+    /// <summary>
+    /// For a Back that left the phone on the place it was sent on, true when the app window Back was sent in was still the
+    /// app's active window after it, as the trees showed; false otherwise, and for an edge saved before this was kept.
+    /// </summary>
+    public bool WindowKept { get; init; }
+
     public bool Unexpected => Expected is not null && !ReferenceEquals(Expected, To);
     public bool StaysOnScreen => ReferenceEquals(From, To);
     public int Times { get; internal set; } = 1;
@@ -871,7 +877,7 @@ public sealed class AndroidNavigationGraph
     /// leaving does: the route takes the same Back there again. Other Backs, the launcher and the tester do not.
     /// </summary>
     public AndroidNavigationEdge Record(AndroidScreenNode from, string action, AndroidNavigationMethod method,
-        AndroidScreenNode to, AndroidScreenNode? expected = null, AndroidNavigationControl? control = null)
+        AndroidScreenNode to, AndroidScreenNode? expected = null, AndroidNavigationControl? control = null, bool windowKept = false)
     {
         _attempts.Add((from, action, method));
         if (_edges.FirstOrDefault(edge => ReferenceEquals(edge.From, from) && edge.Action == action && edge.Method == method &&
@@ -883,7 +889,8 @@ public sealed class AndroidNavigationGraph
         var edge = new AndroidNavigationEdge(from, action, method, to)
         {
             Expected = method == AndroidNavigationMethod.Back ? expected : null,
-            Control = Activations.Contains(method) ? control : null
+            Control = Activations.Contains(method) ? control : null,
+            WindowKept = method == AndroidNavigationMethod.Back && windowKept && ReferenceEquals(from, to)
         };
         _edges.Add(edge);
         if (to.FoundBy is null && !ReferenceEquals(to, Home) && !ReferenceEquals(to, Start) && !ReferenceEquals(from, to) &&
@@ -1388,8 +1395,9 @@ public sealed class AndroidNavigationGraph
         foreach (var edge in _edges.Where(edge => edge.Unexpected))
         {
             lines.Add(ReferenceEquals(edge.To, edge.From) ?
-                $"Back on {edge.From.Name} left the phone on it, not on {edge.Expected!.Name} as expected: the placement found " +
-                    $"{edge.From.Name} still shown after Back (inference from the placement)." :
+                $"Back on {edge.From.Name} left the phone on it, not on {edge.Expected!.Name} as expected: " + (edge.WindowKept ?
+                    "the window Back was sent in was still the app's active window after Back (observation from the trees), and " : "") +
+                    $"the placement found {edge.From.Name} still shown after Back (inference from the placement)." :
                 $"Back on {edge.From.Name} went to {edge.To.Name}, not {edge.Expected!.Name} as expected.");
         }
         foreach (var (from, arrived) in _reopenedAfterBack)

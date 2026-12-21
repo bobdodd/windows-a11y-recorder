@@ -70,6 +70,12 @@ internal interface IAndroidNavigationHost
     /// this says so in words; null otherwise.
     /// </summary>
     Task<string?> ClosedUnderAsync(AndroidInteractionSnapshot current, CancellationToken token);
+
+    /// <summary>The place the last Back not yet confirmed was sent on, by its name now; null when there is none.</summary>
+    string? BackSentOn { get; }
+
+    /// <summary>The app window, by id and display, that was active when that Back was sent; null when there is none.</summary>
+    (int Id, int DisplayId)? BackWindow { get; }
 }
 
 /// <summary>
@@ -407,8 +413,11 @@ public sealed partial class AndroidInteractionExploration
                     {
                         // A return that went elsewhere is an edge of its own, even to a screen not seen before.
                         at = (await ArriveAsync(graph, here, package, $"the return from {unconfirmed.From.Name}", token).ConfigureAwait(false)).Screen;
+                        // Back that left the phone on the place it was sent on, with the window it was sent in still the active one.
+                        var windowKept = unconfirmed.Method == AndroidNavigationMethod.Back && ReferenceEquals(at, unconfirmed.From) &&
+                            navigator.BackWindow is { } sentIn && here.App.Window.Id == sentIn.Id && here.App.Window.DisplayId == sentIn.DisplayId;
                         graph.Record(unconfirmed.From, unconfirmed.Action, unconfirmed.Method, at, expected: navigator.ExpectedBack ?? screen,
-                            control: unconfirmed.Control);
+                            control: unconfirmed.Control, windowKept: windowKept);
                         if (at.Kind == AndroidScreenKind.OutsideApp && unconfirmed.Method == AndroidNavigationMethod.Back)
                         {
                             (here, at) = await ReopenAfterBackAsync(graph, unconfirmed.From, at, here!, modes, package, marker, progress, tag, token)
@@ -2186,6 +2195,10 @@ public sealed partial class AndroidInteractionExploration
 
         public (AndroidTouchOutcome Outcome, string Reason)? Arrival { get; private set; }
 
+        public string? BackSentOn => Unconfirmed is { Method: AndroidNavigationMethod.Back } sent ? sent.From.Name : null;
+
+        public (int Id, int DisplayId)? BackWindow { get; private set; }
+
         /// <summary>
         /// Where Back on the place the last tap opened was right to go when it was not the screen under test: the screen
         /// that screen, an overlay, is over, once the overlay closed as the tap opened the place. Null otherwise.
@@ -2276,6 +2289,8 @@ public sealed partial class AndroidInteractionExploration
                 if (cancelled.Problem is null)
                 {
                     Unconfirmed = (to, AndroidNavigationMethod.Back, "Back", null);
+                    // The picker is cancelled by whatever closes it, not always Back in its window, so no window is kept.
+                    BackWindow = null;
                 }
                 return cancelled;
             }
@@ -2373,6 +2388,7 @@ public sealed partial class AndroidInteractionExploration
                 return new(problem, "");
             }
             Unconfirmed = (to, AndroidNavigationMethod.Back, "Back", null);
+            BackWindow = (after.App.Window.Id, after.App.Window.DisplayId);
             return new(null, "Android accepted the Back key.")
             {
                 Way = "sent Back on the screen the tap opened",
@@ -2452,6 +2468,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 graph.Record(sent.From, sent.Action, sent.Method, screen, expected: screen, control: sent.Control);
                 Unconfirmed = null;
+                BackWindow = null;
             }
         }
     }

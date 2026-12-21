@@ -176,6 +176,67 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A drawer item opens a page in another window of the app that ignores Back and closes only by its own close control,
+    /// as a full-screen prompt can. Back on the page leaves its window the active one, so the drawer's run status names the
+    /// page Back left shown, and the graph says the window stayed, from the trees, before the placement's inference.
+    /// </summary>
+    [Fact]
+    public async Task BackThatLeavesThePageATapOpenedInItsOwnWindowNamesThePageAndSaysTheWindowStayed()
+    {
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var menu = app.Button(1, "menu", "Fixture menu", new(10, 20, 290, 70));
+        var drawer = Node(2, new(0, 0, 250, 500)) with
+        {
+            WindowId = 11, Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "fixture:id/drawer",
+            Actions = [new(0x00100000, null)]
+        };
+        var go = app.Button(3, "go", "Fixture go to prompt", new(10, 100, 240, 150)) with { Parent = 2 };
+        var stay = app.Button(4, "stay", "Fixture stay in menu", new(10, 200, 240, 250)) with { Parent = 2 };
+        var title = Node(5, new(10, 100, 290, 150)) with { WindowId = 11, Text = "Fixture prompt title", Heading = true };
+        var close = app.Button(6, "close", "Fixture close prompt", new(230, 20, 290, 70));
+        app.Add("home", null, menu);
+        app.Add("drawer", "home", menu, drawer, go, stay);
+        app.Add("prompt", "home", title, close);
+        app.InWindow("prompt", 12);
+        app.Opens("home", "menu", "drawer");
+        app.Opens("drawer", "go", "prompt");
+        app.Opens("prompt", "close", "home");
+        app.Show("home");
+        var backs = 0;
+        var modes = new ModeRig
+        {
+            OnBack = () =>
+            {
+                // The prompt takes Back and does nothing with it.
+                if (app.Current == "prompt")
+                {
+                    backs++;
+                    app.Show("prompt");
+                    return;
+                }
+                app.Back();
+            },
+            OnReopen = app.Reshow
+        };
+        var report = await app.ExploreAsync(modes, () => { });
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe()) + " | " + string.Join(" | ", rig.Markers);
+        var prompt = graph.Screens.Single(screen => screen.Signature.Nodes.Any(node => node.Text == "Fixture prompt title"));
+        Assert.True(backs > 0, status);
+        var overlay = graph.Screens.First(screen => screen.Relation == AndroidScreenRelation.Overlay && !ReferenceEquals(screen, prompt));
+        var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, overlay));
+        Assert.Contains($"Back left {prompt.Name} shown: the window the tap opened, which Back was sent in, was still the app's " +
+            "active window after Back (observation from the trees), so Back did not return to the starting screen", visit.Input!.Status,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("such as another screen or a dialog of the app", visit.Input.Status, StringComparison.Ordinal);
+        Assert.Contains(graph.Describe(), line => line.Contains($"Back on {prompt.Name} left the phone on it, not on {overlay.Name} " +
+            "as expected: the window Back was sent in was still the app's active window after Back (observation from the trees), and " +
+            $"the placement found {prompt.Name} still shown after Back (inference from the placement).", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// A drawer item that only closes the drawer, back onto the screen it is over, is counted as closing its panel, as
     /// before, whether or not the placement names that screen.
     /// </summary>

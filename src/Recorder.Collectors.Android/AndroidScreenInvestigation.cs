@@ -1824,7 +1824,7 @@ public sealed partial class AndroidInteractionExploration
         for (var attempt = 0; attempt < 3; attempt++)
         {
             current = Capture();
-            mismatch = ReturnMismatch(viewport, current, reopened.ByBack, inWindow && !placed) ??
+            mismatch = ReturnMismatch(viewport, current, reopened.ByBack, inWindow && !placed, host) ??
                 (current!.HasScreenCoordinates ? null : "no phone picture from after the app window's last change was received");
             if (mismatch is null && placed)
             {
@@ -1866,7 +1866,7 @@ public sealed partial class AndroidInteractionExploration
     }
 
     private static string? ReturnMismatch(InvestigationViewport viewport, AndroidInteractionSnapshot? current, bool byBack = false,
-        bool inWindow = false)
+        bool inWindow = false, IAndroidNavigationHost? host = null)
     {
         var start = viewport.Start;
         if (current is null)
@@ -1878,6 +1878,12 @@ public sealed partial class AndroidInteractionExploration
             return "another app was still in front";
         }
         var window = current.App.Window;
+        if ((window.Id != start.App.Window.Id || window.DisplayId != start.App.Window.DisplayId) && byBack &&
+            host is { BackSentOn: { } sentOn, BackWindow: { } sentIn } && sentIn == (window.Id, window.DisplayId))
+        {
+            return $"Back left {sentOn} shown: the window the tap opened, which Back was sent in, was still the app's active " +
+                "window after Back (observation from the trees), so Back did not return to the starting screen";
+        }
         if ((window.Id != start.App.Window.Id || window.DisplayId != start.App.Window.DisplayId) && byBack)
         {
             return "after Back the app was in a different window, such as another screen or a dialog of the app, " +
