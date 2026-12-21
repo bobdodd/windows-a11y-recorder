@@ -91,6 +91,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 progress?.Report($"TalkBack swipe: {step - 1} completed, {observed} verified focus stops. Leave the phone untouched.");
             }
+            var unfocusedBefore = viewport.UnfocusedScrolls.Count;
             var reply = await SendSwipeAsync(before, useRight, token).ConfigureAwait(false);
             if (reply.Status != "dispatched" || reply.Started <= 0)
             {
@@ -144,6 +145,12 @@ public sealed partial class AndroidInteractionExploration
                     recovered.Add(note + $" That was a stop these swipes had reached already, so the swipe brought no new stop and the " +
                         $"{way} swipes ended there.");
                 }
+            }
+            if (hit is null && viewport.UnfocusedScrolls.Count > unfocusedBefore)
+            {
+                // TalkBack scrolled a container that reported no scroll, and its focus went nowhere: the swipe's result.
+                recovered.Add($"Swipe {step} ({(useRight ? "right" : "left")}) scrolled content but moved TalkBack's focus nowhere, so it " +
+                    $"reached no new stop; see {AndroidInvestigationSummary.UnfocusedScrollGroup}.");
             }
             var moved = false;
             var hiddenHit = false;

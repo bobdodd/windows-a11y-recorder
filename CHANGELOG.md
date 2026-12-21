@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the third reports across recordings
+
+- A TalkBack swipe after which TalkBack scrolled a container itself and
+  moved its focus nowhere is taken as the swipe's result, not as a
+  change of layout. When TalkBack's log shows that, since the swipe, it
+  asked the app to scroll the container whose content moved
+  (ACTION_SCROLL_FORWARD or ACTION_SCROLL_BACKWARD) and the app
+  accepted, and Android reported no scroll event from that container
+  and no move of TalkBack's focus over the rounds a fresh tree is given,
+  the content moved and TalkBack read nothing new, as it would for
+  anyone swiping there. The swipe reaches no new stop, so the swipes
+  that way end as after any such swipe; the pass goes on with the move
+  followed, that container's area left out of the picture checks, and
+  the recorder puts the content back before the next method. Each such
+  swipe is described under "Scrolled by a swipe that moved no focus"
+  for review, with TalkBack's action, how far the content moved and
+  where the focus stayed. A move after TalkBack only brought a view on
+  screen, or after a focus event elsewhere, is still a stop at the
+  swipe.
+
 ### Exploration: fixes from the second reports across recordings
 
 - A TalkBack swipe after which TalkBack scrolled a container itself is

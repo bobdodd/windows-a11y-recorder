@@ -897,6 +897,20 @@ public sealed partial class AndroidInteractionExplorationTests
 
         private readonly Dictionary<string, AndroidTreeNode> _rows = [];
 
+        /// <summary>
+        /// Gives the screen's title above the panel, outside it, TalkBack's focus, with the focus event and a tree read after
+        /// it, as a swipe that moves the focus out of the panel does.
+        /// </summary>
+        internal void FocusTitle()
+        {
+            (_focusedRow, _headingFocused, _titleFocused, _treeAt) = (null, false, true, Now + 70_000_000);
+            Show();
+            Rig.Event(AndroidTalkBackSignals.Focus, Node(1, new(0, 0, 300, 60)) with { Parent = 0, Text = "Trips", Heading = true }, Now);
+            Show();
+        }
+
+        private bool _titleFocused;
+
         private AndroidTreeNode HeadingNode() => Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with
         {
             Parent = 3, Text = Heading, Heading = true, AccessibilityFocused = _headingFocused
@@ -1039,7 +1053,7 @@ public sealed partial class AndroidInteractionExplorationTests
             var nodes = new List<AndroidTreeNode>
             {
                 Node(0, Viewport),
-                Node(1, new(0, 0, 300, 60)) with { Parent = 0, Text = "Trips", Heading = true },
+                Node(1, new(0, 0, 300, 60)) with { Parent = 0, Text = "Trips", Heading = true, AccessibilityFocused = _titleFocused },
                 Node(2, new(0, 60, 300, WholeWindow && MapShrinks ? Math.Max(61, Top) : Bottom)) with
                 {
                     Parent = WholeWindow ? 3 : 0, ContentDescription = "Map", ClassName = "android.view.View", Clickable = WholeWindow

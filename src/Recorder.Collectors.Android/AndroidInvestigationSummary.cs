@@ -24,6 +24,7 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
     public const string LookAlikeGroup = "Looks like a control, but isn't";
     public const string ChangesGroup = "Changes without input";
     public const string HiddenGroup = "Reached but not shown on screen";
+    public const string UnfocusedScrollGroup = "Scrolled by a swipe that moved no focus";
     public const string ValuesGroup = "A value a tap changed and the recorder did not put back";
     public const string BehindGroup = "Reached behind the panel";
     public const string ElsewhereGroup = "Tested on another segment";
@@ -167,6 +168,10 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
         {
             groups.Add(new(HiddenGroup, hidden));
         }
+        if (input?.UnfocusedScrolls is { Count: > 0 } unfocused)
+        {
+            groups.Add(new(UnfocusedScrollGroup, unfocused));
+        }
         var behind = input?.BehindPanel ?? [];
         if (behind.Count > 0 || behindTargets.Count > 0)
         {
@@ -180,7 +185,9 @@ public sealed record AndroidInvestigationSummary(string Headline, IReadOnlyList<
             $"{behind.Count} swipe, Explore by Touch or Tab stops")} landed outside the panel, on the screen behind it, listed " +
             $"under {BehindGroup}.";
         var hiddenNote = behindNote + (hidden.Count == 0 ? "" : $" {(hidden.Count == 1 ? "1 swipe or Tab stop" : $"{hidden.Count} swipe or Tab stops")} " +
-            $"landed on content Android reported as not visible on screen, listed under {HiddenGroup}.");
+            $"landed on content Android reported as not visible on screen, listed under {HiddenGroup}.") +
+            (input?.UnfocusedScrolls is not { Count: > 0 } scrolls ? "" : $" {(scrolls.Count == 1 ? "1 swipe" : $"{scrolls.Count} swipes")} " +
+                $"scrolled content with TalkBack's focus moved nowhere, listed under {UnfocusedScrollGroup}.");
 
         var targetsNote = behindTargets.Count == 0 ? "" : $" {(behindTargets.Count == 1 ? "1 vision target lies" :
             $"{behindTargets.Count} vision targets lie")} on the screen behind the panel, where {(behindTargets.Count == 1 ? "its" :

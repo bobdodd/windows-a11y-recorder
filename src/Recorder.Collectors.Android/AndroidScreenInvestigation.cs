@@ -190,6 +190,11 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// </summary>
     public IReadOnlyList<string> HiddenStops { get; init; } = [];
     /// <summary>
+    /// Swipes after which TalkBack scrolled a container whose app reported no scroll event, and TalkBack's focus moved
+    /// nowhere: the content moved and TalkBack read nothing new, in words, for review.
+    /// </summary>
+    public IReadOnlyList<string> UnfocusedScrolls { get; init; } = [];
+    /// <summary>
     /// On a panel drawn over another screen, swipe, Explore by Touch and Tab stops on nodes outside the panel: the screen
     /// behind could still be reached while the panel was open, for manual review.
     /// </summary>
@@ -1590,6 +1595,7 @@ public sealed partial class AndroidInteractionExploration
             QuietWatch = inherited is not null ? InheritedReport(inherited) : guardedViewport?.Watch is { } watch ? WatchReport(watch, rows) : null,
             Appeared = appeared,
             HiddenStops = hidden.ToArray(),
+            UnfocusedScrolls = guardedViewport?.UnfocusedScrolls.ToArray() ?? [],
             BehindPanel = guardedViewport?.Behind.ToArray() ?? [],
             BehindMethods = guardedViewport?.BehindMethods.ToArray() ?? [],
             Keyboard = _keyboardNotes.ToArray(),
@@ -2109,7 +2115,15 @@ public sealed partial class AndroidInteractionExploration
     /// to scroll the container whose content moved, or bring it on screen, and the app accepted. TalkBack moves its focus
     /// only after such a scroll is done, so the focus event can come after the tree that shows the move.
     /// </summary>
-    private bool AwaitsTalkBackFocus(InvestigationViewport viewport, AndroidContentMove moved)
+    private bool AwaitsTalkBackFocus(InvestigationViewport viewport, AndroidContentMove moved) =>
+        TalkBackMoved(viewport, moved, scrollOnly: false);
+
+    /// <summary>
+    /// As <see cref="AwaitsTalkBackFocus"/>; with <paramref name="scrollOnly"/>, only for a scroll action, the scroll TalkBack
+    /// makes itself when a swipe reaches the last item shown of a container, after which it moves its focus on into the
+    /// content brought on screen; bringing a view on screen is for a view TalkBack's focus is already moving to.
+    /// </summary>
+    private bool TalkBackMoved(InvestigationViewport viewport, AndroidContentMove moved, bool scrollOnly)
     {
         if (_pass is not SwipePass || viewport.Returning || _lastAction is null || _talkBackActions is null)
         {
@@ -2117,11 +2131,40 @@ public sealed partial class AndroidInteractionExploration
         }
         var since = _inputTimes.Count > 0 ? _inputTimes.Max() : viewport.Start.Frame?.PhoneNanoseconds ?? 0;
         return _talkBackActions().Any(action => action.Moves && action.Accepted && action.PhoneMicroseconds * 1000 >= since &&
-            SameView(action, moved.Target));
+            (!scrollOnly || action.Action.StartsWith("ACTION_SCROLL", StringComparison.Ordinal)) && SameView(action, moved.Target));
 
         static bool SameView(TalkBackNodeAction action, AndroidScrollTarget target) =>
             action.ViewId is { Length: > 0 } id && target.ViewId is { Length: > 0 } other ? id == other :
                 action.ClassName is { Length: > 0 } name && name == target.ClassName;
+    }
+
+    /// <summary>
+    /// When TalkBack scrolled the container whose content moved (see <see cref="TalkBackMoved"/>) and, over the rounds a
+    /// fresh tree is given, Android reported no move of TalkBack's focus since the latest input, in words: the input, what
+    /// TalkBack's log says it asked the app to do, how the content moved and where TalkBack's focus stayed. TalkBack moves its
+    /// focus on into content it scrolled once the app reports the scroll, so a container that scrolls without a scroll event
+    /// can leave the focus where it was: the swipe scrolled the content and read nothing new, as it would for anyone, and that
+    /// is the swipe's result. Null when a focus event came since the input, which says the focus went somewhere else.
+    /// </summary>
+    private string? UnfocusedScroll(InvestigationViewport viewport, AndroidInteractionSnapshot current, AndroidContentMove moved,
+        IReadOnlyList<AndroidAccessibilityEvent> events)
+    {
+        if (_lastAction is not { } input || events.Any(entry => entry.EventTypeName == AndroidTalkBackSignals.Focus) ||
+            current.App.Items?.Nodes is not { } nodes)
+        {
+            return null;
+        }
+        var focused = nodes.Where(node => node.VisibleToUser && node.AccessibilityFocused).Take(2).ToArray();
+        var stayed = focused is [var only] ? $"it stayed on {AndroidTalkBackExploration.ItemLabel(only)}" :
+            focused.Length == 0 ? "no item shown on screen had it" : "more than one item shown on screen was marked as having it";
+        return $"{Capital(input)} scrolled content but moved no focus:{TalkBackMoves(viewport)} Then, between tree " +
+            $"{viewport.Start.App.Items?.SnapshotIndex}, read when the investigation began, and tree {current.App.Items!.SnapshotIndex}, " +
+            $"{moved.Words}, and Android reported no scroll event from that container and no move of TalkBack's focus after the " +
+            $"swipe; in tree {current.App.Items!.SnapshotIndex}, read after the recorder waited for one, {stayed} (observation from " +
+            "TalkBack's log, the events and the trees). TalkBack moves its focus on into content it scrolled once the app reports " +
+            "the scroll, so for anyone swiping here the content moves and TalkBack reads nothing new (inference from TalkBack's log " +
+            "and the events). The swipe reached no new stop; the pass went on with the content where the app put it, that " +
+            "container's area left out of the picture checks, until the recorder put the content back before the next method.";
     }
 
     /// <summary>
@@ -2292,11 +2335,20 @@ public sealed partial class AndroidInteractionExploration
         {
             if (FocusShown(viewport, current, moved, events) is not { } shown)
             {
-                if (laterTree is not null && AwaitsTalkBackFocus(viewport, moved) && laterTree(TalkBackFocusKey))
+                var scrolledByTalkBack = AwaitsTalkBackFocus(viewport, moved);
+                if (laterTree is not null && scrolledByTalkBack && laterTree(TalkBackFocusKey))
                 {
                     // TalkBack scrolled the container that moved and moves its focus only once the scroll is done, so the
                     // focus is judged on a tree read after it, as for a scroll event that needs a later tree.
                     return null;
+                }
+                if (TalkBackMoved(viewport, moved, scrollOnly: true) && UnfocusedScroll(viewport, current, moved, events) is { } unfocused)
+                {
+                    // TalkBack scrolled the container itself and its focus went nowhere: that is what the swipe did, as it
+                    // would for anyone, so it is the swipe's result, followed as a move that showed the focused item is.
+                    viewport.Follow(moved, unfocused);
+                    viewport.UnfocusedScrolls.Add(unfocused);
+                    return Accepted();
                 }
                 throw new ScopeStop(LayoutReport(viewport, current, moved) + " Remaining input was not sent.", false, _activating, since)
                 {
@@ -2305,15 +2357,20 @@ public sealed partial class AndroidInteractionExploration
             }
             viewport.Follow(moved, shown);
         }
-        if (!viewport.UpdateTree(current.App.Items))
+        return Accepted();
+
+        AndroidInteractionSnapshot Accepted()
         {
-            throw Stop("The visible app structure changed.");
+            if (!viewport.UpdateTree(current.App.Items))
+            {
+                throw Stop("The visible app structure changed.");
+            }
+            viewport.Watch?.NoteTree(current.App.Items);
+            viewport.NoteListItems(current.App.Items);
+            viewport.NoteListView(current, _lastAction);
+            return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor,
+                current.FeedsReady, current.EventIndex, current.CapturedAt);
         }
-        viewport.Watch?.NoteTree(current.App.Items);
-        viewport.NoteListItems(current.App.Items);
-        viewport.NoteListView(current, _lastAction);
-        return new(current.Tree, current.App, current.Scope, current.Preview, current.Display, current.Input, batch.Cursor,
-            current.FeedsReady, current.EventIndex, current.CapturedAt);
 
         InvestigationStop Stop(string reason, bool external = false) => new ScopeStop(reason + " Remaining input was not sent.", external, _activating, since);
     }
@@ -3617,6 +3674,12 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>How testing went on through changes of layout and how the content was put back, in words, for the report.</summary>
         public List<string> LayoutNotes { get; } = [];
+
+        /// <summary>
+        /// Each swipe after which TalkBack scrolled a container that sent no scroll event and moved no focus, in words, for the
+        /// review list (see <see cref="UnfocusedScroll"/>).
+        /// </summary>
+        public List<string> UnfocusedScrolls { get; } = [];
 
         /// <summary>
         /// Follows the content of a container that moved to show the item a swipe or Tab moved focus to: the pass goes on,

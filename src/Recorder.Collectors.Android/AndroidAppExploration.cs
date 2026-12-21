@@ -1291,6 +1291,7 @@ public sealed partial class AndroidInteractionExploration
             Swipe = begun.HasFlag(AndroidInvestigationPasses.Swipe) ? $"{first.Swipe} {label}: {later.Swipe}" : first.Swipe,
             Tab = begun.HasFlag(AndroidInvestigationPasses.Tab) ? $"{first.Tab} {label}: {later.Tab}" : first.Tab,
             HiddenStops = [.. first.HiddenStops, .. later.HiddenStops.Select(line => $"{label}. " + line)],
+            UnfocusedScrolls = [.. first.UnfocusedScrolls, .. later.UnfocusedScrolls.Select(line => $"{label}. " + line)],
             BehindPanel = [.. first.BehindPanel, .. later.BehindPanel.Select(line => $"{label}. " + line)],
             BehindMethods = first.BehindMethods.Union(later.BehindMethods).ToArray(),
             ListScrolling = [.. first.ListScrolling, .. later.ListScrolling.Select(line => $"{label}. " + line)],
