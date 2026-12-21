@@ -31,14 +31,26 @@ Changes on `main` since 1.1.0, not yet released.
   content testing follows no longer stops the pass. When a swipe or Tab
   has moved that container's content to show the item focus went to, a
   view inside it, such as a pager, can report a scroll as its box is
-  carried along. Such an event is now taken as part of the followed move
-  when it reports no scroll distance on either axis, the view is inside
-  the followed container in both the starting tree and the tree now, its
-  box keeps its size, and every item inside it is where it was within
-  its box, by identity. Any scroll distance, or any item that moved
-  within the box, appeared or went, still stops testing as before. The
-  event is described with the layout notes, as observed from the event
-  and the trees.
+  carried along. Such an event is taken as part of the followed move when
+  it reports no scroll distance on either axis, the view is inside the
+  followed container in both trees compared, and each of the view's own
+  items, found by the tree's parent links, that is shown whole in both
+  trees is where it was within the view's box, with the same words. The
+  trees compared are the one the last check passed and one read after the
+  event, as for the mapped list's still scroll events; when the tree in
+  use was read before the event, a fresh one is asked for. Views that only
+  lie within the box, such as a panel of another container drawn over it,
+  are not counted, and items cut by the window's edge are left out, as
+  Android cuts their boxes there. Any scroll distance, any of the view's
+  own items that moved within its box, changed its words, appeared or
+  went, or no tree read after the event, still stops testing. The event
+  is described with the layout notes, as observed from the event and the
+  trees. A first version of this rule compared the view with the tree
+  from when testing began and took everything within its box; on a
+  recorded run it did not let through the pager event it was made for,
+  because the pager's box had been cut at the bottom of the window then,
+  an alert card and a floating panel lay within its box, and departure
+  times had changed.
 - Back that leaves the window a tap opened as the app's active window is
   now described by that window. When a tap opened a page or dialog in an
   Android window of its own and Back, sent there to return, left that

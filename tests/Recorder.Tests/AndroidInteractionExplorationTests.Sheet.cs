@@ -190,13 +190,18 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AScrollEventOfNoDistanceFromAViewCarriedInsideTheFollowedPanelIsNotTakenAsAScroll(bool distance)
+    [InlineData("still")]
+    [InlineData("distance")]
+    [InlineData("floating")]
+    [InlineData("words")]
+    [InlineData("no later tree")]
+    public async Task AScrollEventOfNoDistanceFromAViewCarriedInsideTheFollowedPanelIsJudgedOnItsOwnItems(string kind)
     {
         // Tab brings the panel up to show the focused row, and testing follows the panel's content. On the next Tab the
-        // panel's own sideways row, carried with that content, reports a scroll: with no distance and its chips where they
-        // were within its box, it is the followed move; with a distance, it is a scroll of its own and testing stops.
+        // panel's own sideways row, carried with that content, reports a scroll. The row is judged on its own items, in the
+        // tree the last check passed and in a fresh tree read after the event: with no distance and its chips where they
+        // were, with the same words, it is the followed move, even with another view floating over its box; with a
+        // distance, a chip's words changed, or no tree read after the event, it is a scroll of its own and testing stops.
         var panel = new SlidingPanel { InnerRow = true };
         var run = await ExploreStoppedAsync(panel, swipe: _ => { }, tab: number =>
         {
@@ -207,18 +212,30 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             else if (number == 2)
             {
+                panel.FloatsOverRow = kind == "floating";
+                panel.FirstChip = kind == "words" ? "Bus 2" : "Bus";
                 var strip = new AndroidNodeBounds(0, panel.Top + 40, 300, panel.Top + 90);
                 panel.Rig.Event("TYPE_VIEW_SCROLLED", Node(5, strip) with
                 {
                     Parent = 3, ClassName = "androidx.recyclerview.widget.RecyclerView", ViewId = "org.example:id/chips", Scrollable = true
-                }, panel.Now, itemCount: 2, toIndex: 0, scrollDeltaY: distance ? 40 : 0);
+                }, panel.Now, itemCount: 2, toIndex: 0, scrollDeltaY: kind == "distance" ? 40 : 0);
+            }
+        }, configure: service =>
+        {
+            if (kind != "no later tree")
+            {
+                service.ConfigureTreeRequests(_ =>
+                {
+                    panel.ReadTree();
+                    return Task.CompletedTask;
+                });
             }
         });
 
         var input = run.Report.Screens[0].Input!;
-        if (distance)
+        if (kind is "distance" or "words" or "no later tree")
         {
-            Assert.Contains("Android reported an app view scrolling (event ", input.Status, StringComparison.Ordinal);
+            Assert.True(input.Status.Contains("Android reported an app view scrolling (event ", StringComparison.Ordinal), input.Status);
             Assert.Equal(2, run.Tabs);
             return;
         }
@@ -228,7 +245,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains(input.ListScrolling, line =>
             line.Contains("came with no scroll distance from the RecyclerView (view id chips) inside the container testing follows",
                 StringComparison.Ordinal) &&
-            line.Contains($"its top from y {SlidingPanel.Half + 40} to y {SlidingPanel.Full + 40}", StringComparison.Ordinal));
+            line.Contains($"its box had its top at y {SlidingPanel.Full + 40} and its left edge at x 0 in the tree the last check " +
+                $"passed and at y {SlidingPanel.Full + 40} and x 0 in a tree read after the event, and each of its own 2 items shown " +
+                "whole in both trees was where it had been within its box, with the same words", StringComparison.Ordinal));
         Assert.Equal(SlidingPanel.Half, panel.Top);
         Assert.Equal(AndroidScreenProgress.Investigated, run.Report.Graph!.Home!.Progress);
     }

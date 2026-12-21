@@ -1936,7 +1936,8 @@ public sealed partial class AndroidInteractionExploration
             (asked, fresh) = (true, true);
             return true;
         }
-        // A scroll event from the mapped list with no scroll distance is judged on a tree read after it. When the latest
+        // A scroll event of no distance from the mapped list, or from a view inside the container testing follows, is judged
+        // on a tree read after it. When the latest
         // read is older, a fresh read is asked for once per event and waited for over the rounds a fresh read is given.
         var awaited = new Dictionary<long, int>();
         var watch = false;
@@ -2319,7 +2320,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     viewport.NoteStillScroll(entry.Index);
                 }
-                else if (viewport.CarriedStill(entry, current.App.Items) is { } carried)
+                else if (viewport.CarriedStill(entry, current.App.Items, current.App.Window.Bounds) is { } carried)
                 {
                     // A view inside the container testing follows, carried with its content, reported a scroll of no
                     // distance and nothing inside it moved: the followed move, not a scroll of its own.
@@ -4199,14 +4200,16 @@ public sealed partial class AndroidInteractionExploration
         }
 
         /// <summary>
-        /// True when a scroll event from the mapped list reports no scroll distance (0, or -1 for unknown) and the tree in
-        /// use was read before the event reached the recorder, so it cannot show whether the list moved (see
-        /// <see cref="Unmoved"/>). A list can send such an event about 0.1 s after a focus move and then nothing more, so
-        /// no later tree comes until the next input unless one is asked for.
+        /// True when a scroll event from the mapped list reports no scroll distance (0, or -1 for unknown), or one from any
+        /// view reports exactly none while testing follows a container's content, and the tree in use was read before the
+        /// event reached the recorder, so it cannot show whether anything moved (see <see cref="Unmoved"/> and
+        /// <see cref="CarriedStill"/>). A view can send such an event about 0.1 s after a focus move and then nothing more,
+        /// so no later tree comes until the next input unless one is asked for.
         /// </summary>
         public bool AwaitsLaterTree(AndroidAccessibilityEvent entry, AndroidLiveTreeItems items) =>
-            !Returning && entry.ScrollDeltaX is 0 or -1 && entry.ScrollDeltaY is 0 or -1 &&
-            items.StartedPhoneNanoseconds < entry.ReceivedPhoneNanoseconds && FromList(entry, items, out _);
+            !Returning && items.StartedPhoneNanoseconds < entry.ReceivedPhoneNanoseconds &&
+            (entry.ScrollDeltaX is 0 or -1 && entry.ScrollDeltaY is 0 or -1 && FromList(entry, items, out _) ||
+                Followed is not null && entry.ScrollDeltaX == 0 && entry.ScrollDeltaY == 0);
 
         /// <summary>Scroll events from the mapped list that did not move it; see <see cref="Unmoved"/>.</summary>
         public IReadOnlyList<long> ListStillScrolls => _listStill;
@@ -4567,78 +4570,17 @@ public sealed partial class AndroidInteractionExploration
         }
 
         /// <summary>
-        /// Words for a scroll event that came, with no scroll distance, from a view inside the container whose content
-        /// testing follows (see <see cref="Follow"/>), when that view's own items are where they were within its box: the
-        /// view's box was carried by the followed content, as a pager inside a page is, and nothing inside it scrolled.
-        /// Null otherwise, as when the event reports any distance, the view is not inside the followed container, it cannot
-        /// be found in both trees, or any item inside it moved within its box, appeared or went.
+        /// Words for a scroll event of no distance from a view inside the container whose content testing follows (see
+        /// <see cref="Follow"/>), judged by <see cref="AndroidCarriedScroll.Judge"/> on the view's own items in the tree the
+        /// last check passed and in <paramref name="items"/>, which must have been read after the event; a tree read
+        /// before it cannot show what the event did, and the check first asks for a fresh read (see
+        /// <see cref="AwaitsLaterTree"/>). Null otherwise.
         /// </summary>
-        public string? CarriedStill(AndroidAccessibilityEvent entry, AndroidLiveTreeItems? items)
-        {
-            if (Followed is not { } followed || items is null || entry.Source is not { } source ||
-                entry.ScrollDeltaX != 0 || entry.ScrollDeltaY != 0)
-            {
-                return null;
-            }
-            var start = Start.App.Items?.Nodes ?? _originalItems.Nodes;
-            var now = items.Nodes;
-            var sources = now.Where(node => node.Bounds == source.Bounds && node.ClassName == source.ClassName &&
-                node.ViewId == source.ViewId).Take(2).ToArray();
-            if (sources.Length != 1 ||
-                AndroidScrollContainers.Locate(now, followed.Target, exactBounds: false) is not { } outerNow ||
-                AndroidScrollContainers.Locate(start, followed.Target, exactBounds: false) is not { } outerWas)
-            {
-                return null;
-            }
-            var scrolled = sources[0];
-            if (AndroidScrollContainers.Locate(start, AndroidScrollContainers.TargetOf(now, scrolled.Index), exactBounds: false)
-                is not { } was ||
-                !IsInside(now, scrolled, outerNow) || !IsInside(start, was, outerWas) ||
-                was.Bounds.Right - was.Bounds.Left != scrolled.Bounds.Right - scrolled.Bounds.Left ||
-                was.Bounds.Bottom - was.Bounds.Top != scrolled.Bounds.Bottom - scrolled.Bounds.Top)
-            {
-                return null;
-            }
-            // Each item inside the view, by identity, with its bounds taken from the view's own top left corner, so items
-            // carried with the view's box compare equal and an item that moved within the box does not.
-            static NodeKey[] Inside(IEnumerable<AndroidTreeNode> nodes, AndroidTreeNode box) => nodes
-                .Where(node => node.VisibleToUser && node.Index != box.Index && AndroidInteractionInventory.Contains(box.Bounds, node.Bounds))
-                .Select(node => NodeKey.Of(node) with
-                {
-                    Bounds = new AndroidNodeBounds(node.Bounds.Left - box.Bounds.Left, node.Bounds.Top - box.Bounds.Top,
-                        node.Bounds.Right - box.Bounds.Left, node.Bounds.Bottom - box.Bounds.Top),
-                })
-                .ToArray();
-            var before = Inside(start, was);
-            var after = Inside(now, scrolled);
-            if (before.Length == 0 || before.Length != after.Length || !before.ToHashSet().SetEquals(after))
-            {
-                return null;
-            }
-            var name = scrolled.ViewId is { Length: > 0 } id ? $"{Short(scrolled.ClassName)} (view id {id[(id.IndexOf('/') + 1)..]})" :
-                Short(scrolled.ClassName);
-            return $"Android's scroll event {entry.Index} came with no scroll distance from the {name} inside the container testing " +
-                $"follows; its box had moved with that container's content, its top from y {was.Bounds.Top} to y {scrolled.Bounds.Top} " +
-                $"and its left edge from x {was.Bounds.Left} to x {scrolled.Bounds.Left}, and every item inside it was where it had been " +
-                "within its box, so it was not taken as a scroll and testing went on (observation from the event and the trees).";
-        }
-
-        private static string Short(string? className) =>
-            className is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "view";
-
-        // True when the node is inside the container, not the container itself, by the parents in the tree it was found in.
-        private static bool IsInside(IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode node, AndroidTreeNode container)
-        {
-            var byIndex = nodes.ToDictionary(item => item.Index);
-            for (int? at = node.Index; at is { } index && byIndex.TryGetValue(index, out var current); at = current.Parent)
-            {
-                if (index == container.Index)
-                {
-                    return index != node.Index;
-                }
-            }
-            return false;
-        }
+        public string? CarriedStill(AndroidAccessibilityEvent entry, AndroidLiveTreeItems? items, AndroidNodeBounds window) =>
+            Followed is { } followed && items is not null && items.StartedPhoneNanoseconds > 0 &&
+            items.StartedPhoneNanoseconds >= entry.ReceivedPhoneNanoseconds
+                ? AndroidCarriedScroll.Judge(entry, _last.Nodes, items.Nodes, window, followed.Target)
+                : null;
 
         /// <summary>
         /// The window transition time Android reports for the screen under test. It starts as the starting

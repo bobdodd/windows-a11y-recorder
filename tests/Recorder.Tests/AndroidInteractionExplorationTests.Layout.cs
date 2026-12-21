@@ -877,6 +877,22 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>The phone time of the latest input, set by the run before each swipe or Tab key is answered.</summary>
         internal long Now { get; set; } = Started;
 
+        /// <summary>Publishes a tree read after the latest input's events, as a fresh read the recorder asks for.</summary>
+        internal void ReadTree()
+        {
+            _treeAt = Now + 120_000_000;
+            Show();
+        }
+
+        /// <summary>The words of the inner row's first chip, which the app can change.</summary>
+        internal string FirstChip { get; set; } = "Bus";
+
+        /// <summary>
+        /// When set, a view of the screen's own, not of the inner row, floats over the row's box, as a panel of another
+        /// container drawn over it.
+        /// </summary>
+        internal bool FloatsOverRow { get; set; }
+
         /// <summary>The words of the panel's row that has focus, TalkBack's or, with <see cref="_inputFocus"/>, input focus.</summary>
         private string? _focusedRow;
         private bool _inputFocus;
@@ -1084,13 +1100,20 @@ public sealed partial class AndroidInteractionExplorationTests
                 {
                     Parent = 3, ClassName = "androidx.recyclerview.widget.RecyclerView", ViewId = "org.example:id/chips", Scrollable = true
                 });
-                foreach (var (chip, left) in new[] { ("Bus", 0), ("Metro", 150) })
+                foreach (var (chip, left) in new[] { (FirstChip, 0), ("Metro", 150) })
                 {
                     nodes.Add(Node(nodes.Count, new(left, strip.Top, left + 150, strip.Bottom)) with
                     {
                         Parent = row, Text = chip, Clickable = true, Focusable = true
                     });
                     Colour(picture, new(left, strip.Top, left + 150, strip.Bottom), (byte)(left == 0 ? 90 : 160), 60, 200);
+                }
+                if (FloatsOverRow)
+                {
+                    nodes.Add(Node(nodes.Count, new(160, strip.Top + 5, 290, strip.Bottom - 5)) with
+                    {
+                        Parent = 0, ClassName = "android.widget.LinearLayout"
+                    });
                 }
                 first = Top + 90;
             }
