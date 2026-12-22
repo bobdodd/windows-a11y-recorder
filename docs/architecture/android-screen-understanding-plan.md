@@ -3253,6 +3253,19 @@ drawer was now recognized as Overlay 2, and the run went much further.
   With no tree read after the event, one is asked for; with none, the
   event still stops testing. That the window was a service's and not
   drawn on screen is **inference** from the unchanged picture.
+- **Later (2026-12-22): a place mapping left.** On a recorded run a
+  card over the home screen was open in the picture saved before mapping
+  and closed in the screenshot the model read after it, and every target
+  tested under the card's name matched a node of the home screen
+  (**observed** from the saved pictures and the report). Which of the
+  eight setup inputs closed the card was not determined. After mapping
+  sends any input, the phone is now placed by the usual placement, with
+  nothing added to the graph; when it is not on the place under test,
+  the visit is dropped untested, the map's lessons are forgotten, and
+  the place is reached again by its route and tested unmapped. That the
+  placement tells such a card from the screen behind it on the phone is
+  **checked by test** on a fixture and **inferred** for the real app,
+  whose two places had different keys in the saved state.
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

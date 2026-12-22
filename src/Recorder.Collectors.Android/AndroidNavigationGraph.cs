@@ -169,6 +169,28 @@ public sealed class AndroidScreenNode
     internal void SawOver(IReadOnlySet<string> over) => MappedOver = MappedOver.Union(over).ToHashSet();
 
     /// <summary>
+    /// Forgets what a map taught about the screen, for a map whose setup input left the screen: what it read after that
+    /// was of another place, so arrivals are not matched by it.
+    /// </summary>
+    internal void Unmapped()
+    {
+        ListTarget = null;
+        ListItems = new HashSet<string>();
+        ListShape = null;
+        LayoutTarget = null;
+        LayoutAxis = default;
+        MappedOver = new HashSet<string>();
+    }
+
+    /// <summary>
+    /// Where mapping left the phone, in words, when the setup input of mapping the screen on its first visit left it on
+    /// another place, or on one the host did not know, as a card over a screen that a scroll closes. Nothing was tested
+    /// on that visit; a later visit investigates the screen from the start as it is reached, without mapping, so the same
+    /// input cannot leave it again. Null while the screen is mapped as usual.
+    /// </summary>
+    public string? MappingLeft { get; internal set; }
+
+    /// <summary>
     /// Whether nothing is drawn over the container in the arrival that the screen as first seen, or mapping, did not show
     /// there. A match with the container's area left out leaves out what is drawn over it too, so without this a drawer
     /// or sheet that opened over the container in the same window, with the screen's own content still in the tree
@@ -1353,6 +1375,10 @@ public sealed class AndroidNavigationGraph
             if (appearedOver.Length > 0)
             {
                 line += $" {string.Join(" and ", appearedOver.Select(to => to.Name))} appeared over it without input.";
+            }
+            if (screen.MappingLeft is { } mappingLeft)
+            {
+                line += " " + mappingLeft;
             }
             if (screen.Restarts > 0)
             {

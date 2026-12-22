@@ -47,6 +47,21 @@ Changes on `main` since 1.1.0, not yet released.
   with the layout notes. A tree that lists the window, a changed
   picture, or a window of the app's own still stops testing, and listed
   windows, toasts, bars, panes and the keyboard keep their rules.
+- After mapping a place by scrolling, the recorder checks that the phone
+  still shows that place before the model reads it. On a recorded run a
+  card over the home screen closed during mapping's setup input, with no
+  window change, and the model was asked to read, and the tests ran on,
+  the home screen under the card's name. The check places the phone by
+  the same rule every arrival is placed by, and adds nothing to the
+  graph. When the phone is on another place, or on one the recorder does
+  not know, the visit tests nothing and is not kept, what that map
+  taught about the place is forgotten, the place is still named from its
+  picture before mapping, and it stays to be investigated: its route
+  brings the phone back, and that later visit tests it as it is
+  reached, without mapping, so the same setup input cannot leave it
+  again. The navigation section and the place's Screen map section say
+  where mapping left the phone, after how many setup inputs, in which
+  window and tree.
 
 ### Exploration: fixes from the third reports across recordings
 

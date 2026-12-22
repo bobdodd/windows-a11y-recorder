@@ -314,6 +314,83 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Contains("1 scrolling container outside the panel, drawn behind it, was left out", map.Summary, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A card over a screen, in the same window, with a list of its own that scrolls, as a sheet of choices. When
+    /// mapping's first scroll of the list closes the card, as a sheet that a drag dismisses, mapping left the card: the
+    /// model is not asked to read the screen behind under the card's name, the card's visit tests nothing, and the card
+    /// is reached again by its route and tested there as it was reached, without mapping. When the scroll leaves the card
+    /// open, the card is mapped and read once.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APlaceThatMappingLeftIsReadAndTestedOnlyWhereItIsShown(bool scrollCloses)
+    {
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        var open = app.Button(1, "open", "Fixture layers", new(10, 20, 290, 70));
+        var stay = app.Button(2, "stay", "Fixture stay", new(10, 80, 290, 130));
+        var card = Node(3, new(0, 250, 300, 500)) with
+        {
+            WindowId = 11, ClassName = "android.widget.FrameLayout", PaneTitle = "Fixture card"
+        };
+        var list = Node(4, new(0, 300, 300, 500)) with
+        {
+            WindowId = 11, Parent = 3, ClassName = "android.widget.ScrollView", ViewId = "fixture:id/choices", Scrollable = true,
+            Actions = [new(AndroidScrollContainers.ScrollForwardId, null)]
+        };
+        var choice = app.Button(5, "choice", "Fixture choice", new(10, 320, 290, 370)) with { Parent = 4 };
+        app.Add("home", null, open, stay);
+        app.Add("card", "home", open, stay, card, list, choice);
+        app.Opens("home", "open", "card");
+        app.Show("home");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var scrolledOn = new List<string>();
+        var discovered = new List<string>();
+        var closed = false;
+        var report = await app.ExploreAsync(modes, () => { }, scrolled: state =>
+        {
+            scrolledOn.Add(state);
+            if (scrollCloses && state == "card" && !closed)
+            {
+                closed = true;
+                app.Show("home");
+            }
+        }, discovered: discovered.Add);
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe()) + " | " + string.Join(" | ", rig.Markers) + " | read: " +
+            string.Join(", ", discovered) + " | scrolled: " + string.Join(", ", scrolledOn);
+        Assert.True(graph.Screens.Count == 2, status);
+        var overlay = graph.Screens[1];
+        Assert.True(scrolledOn.Contains("card"), status);
+        // The model read each place once, on that place: never the page under the card's name.
+        Assert.True(discovered.Count(state => state == "home") == 1, status);
+        Assert.True(discovered.Count(state => state == "card") == 1, status);
+        Assert.True(overlay.Progress == AndroidScreenProgress.Investigated, status);
+        var visit = Assert.Single(report.Screens, entry => ReferenceEquals(entry.Screen, overlay));
+        Assert.True(visit.Input is not null, status);
+        Assert.False(visit.LeftByMapping);
+        if (scrollCloses)
+        {
+            Assert.True(closed, status);
+            // Mapped once, on the first visit; the later visit tested it unmapped.
+            Assert.True(scrolledOn.Count(state => state == "card") == 1, status);
+            Assert.Null(visit.Map);
+            Assert.True(overlay.MappingLeft?.StartsWith($"Mapping it by scrolling on its first visit left the phone on {graph.Home.Name} " +
+                "after mapping's 1 setup input", StringComparison.Ordinal) == true, status);
+            Assert.Contains("(observation from the tree; the placement decided)", overlay.MappingLeft, StringComparison.Ordinal);
+            Assert.Contains(rig.Markers, line => line.Contains($"not mapping {overlay.Name}", StringComparison.Ordinal));
+            Assert.Contains(graph.Describe(), line => line.Contains(overlay.MappingLeft!, StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Null(overlay.MappingLeft);
+            Assert.NotNull(visit.Map);
+            Assert.DoesNotContain(rig.Markers, line => line.Contains("not mapping", StringComparison.Ordinal));
+        }
+    }
+
     [Fact]
     public async Task AClosedPanelIsSeenWhenTextOfTheScreenBehindLiesUnderItsMiddle()
     {
@@ -698,8 +775,10 @@ public sealed partial class AndroidInteractionExplorationTests
         /// moves.
         /// </param>
         /// <param name="configure">When set, configures the service before the run, as wiring a scripted model.</param>
+        /// <param name="discovered">When set, given the state shown each time the model is asked to read the screen.</param>
         public Task<AndroidAppExplorationReport> ExploreAsync(ModeRig modes, Action asked, CancellationToken? token = null,
-            bool answer = true, Action<string>? scrolled = null, Action<AndroidInteractionExploration>? configure = null)
+            bool answer = true, Action<string>? scrolled = null, Action<AndroidInteractionExploration>? configure = null,
+            Action<string>? discovered = null)
         {
             var service = rig.Service(() => throw new InvalidOperationException());
             configure?.Invoke(service);
@@ -730,7 +809,11 @@ public sealed partial class AndroidInteractionExplorationTests
                     return Task.CompletedTask;
                 });
             service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(150), token => Task.Delay(20, token));
-            return service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(ArrivalApp.Discover(snapshot)),
+            return service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+                {
+                    discovered?.Invoke(Current);
+                    return Task.FromResult(ArrivalApp.Discover(snapshot));
+                },
                 (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
                 (_, _) =>
                 {

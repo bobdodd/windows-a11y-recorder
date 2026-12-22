@@ -122,9 +122,19 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
     /// </summary>
     public AndroidScreenMap? Map { get; init; }
 
-    /// <summary>True when mapping ended the visit before any testing input: the phone left the screen, was touched, or the run was stopped.</summary>
-    public bool MappingStopped => Map?.End is AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PanelOpened or
-        AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually;
+    /// <summary>
+    /// True when mapping ended the visit before any testing input: the phone left the screen, was touched, or the run was
+    /// stopped, or mapping's setup input left the phone on another place.
+    /// </summary>
+    public bool MappingStopped => LeftByMapping || Map?.End is AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or
+        AndroidMapEnd.PanelOpened or AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually;
+
+    /// <summary>
+    /// True when mapping's setup input left the phone on another place than the screen, so nothing was tested and the
+    /// model did not read the screen: the visit is not kept, and the screen is investigated from the start on a later
+    /// visit, without mapping (see <see cref="AndroidScreenNode.MappingLeft"/>).
+    /// </summary>
+    public bool LeftByMapping { get; init; }
 
     /// <summary>
     /// The mapped segments past the first, each read by the model on mapping's picture and tested once the list was
@@ -337,11 +347,16 @@ public sealed partial class AndroidInteractionExploration
                         var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token,
                                 modes, () => modesTouched = true)
                             .ConfigureAwait(false);
-                        if (!visits.ContainsKey(screen))
+                        // A visit that mapping left the screen on tested nothing and is not kept: the screen is still to be
+                        // investigated, and the route to it brings the phone back for that.
+                        if (!visit.LeftByMapping)
                         {
-                            order.Add(screen);
+                            if (!visits.ContainsKey(screen))
+                            {
+                                order.Add(screen);
+                            }
+                            visits[screen] = visit;
                         }
-                        visits[screen] = visit;
                         // A stop keeps what the visit got; nothing more is sent or asked, and the focus judgement comes after the
                         // later visit that does the rest.
                         token.ThrowIfCancellationRequested();
@@ -683,7 +698,14 @@ public sealed partial class AndroidInteractionExploration
             marker($"Recorder app exploration {tag}: mapping {screen.Name} by scrolling; this input is setup, not test evidence.");
             var premapped = current;
             var learnt = ValueControlsLearnt;
-            var (map, mapped) = await MapAsync(current, within, screen.Name, progress, token, panelNode).ConfigureAwait(false);
+            var unmapped = screen.MappingLeft is not null;
+            if (unmapped)
+            {
+                marker($"Recorder app exploration {tag}: not mapping {screen.Name}: mapping it on an earlier visit left the phone on " +
+                    "another place, so it is tested as it was reached.");
+            }
+            var (map, mapped) = unmapped ? ((AndroidScreenMap?)null, current) :
+                await MapAsync(current, within, screen.Name, progress, token, panelNode).ConfigureAwait(false);
             current = mapped;
             // A scroll step that set a control's value is undone and the control is left out, so the screen is mapped again
             // until no new such control is found; each run learns one more, so this ends.
@@ -713,6 +735,22 @@ public sealed partial class AndroidInteractionExploration
                 graph.Mapped(screen, map);
                 marker($"Recorder app exploration {tag}: mapped {screen.Name}, {map.Segments.Count} segments, {map.Steps.Count} inputs; " +
                     $"ended: {map.End}.");
+            }
+            // Mapping's setup input can leave the place with nothing that ends mapping, as a card over a screen that a scroll
+            // closes in the same window: before the model reads the screen, the phone is placed by the rule every arrival is
+            // placed by, so nothing is read or tested on another place under this one's name.
+            if (map is not null && map.Earlier.Sum(earlier => earlier.Steps.Count) + map.Steps.Count is var setupSent and > 0 &&
+                map.End is not (AndroidMapEnd.LeftScreen or AndroidMapEnd.LongPressed or AndroidMapEnd.PanelOpened or
+                    AndroidMapEnd.PhysicalInput or AndroidMapEnd.StoppedManually) &&
+                await LeftByMappingAsync(graph, screen, current, premapped.PackageName, setupSent, token).ConfigureAwait(false) is { } leftBy)
+            {
+                screen.Unmapped();
+                screen.MappingLeft = leftBy;
+                marker($"Recorder app exploration {tag}: {screen.Name}: {leftBy}");
+                progress?.Report($"Mapping {screen.Name} left it; it is investigated again later, without mapping.");
+                // Named from the picture before mapping, which is of the screen; mapping's pictures are not.
+                await UnderstandAsync(graph, screen, premapped, null, marker, progress, tag, token).ConfigureAwait(false);
+                return new(screen, new AndroidScreenDiscovery(null, null, leftBy)) { InputUnavailable = leftBy, LeftByMapping = true };
             }
             // Understood and named once, mapped, so the model sees its whole content; before mapping's early ends return, so a
             // place whose mapping stopped is named too (stage 3b, changes 2 and 3).
@@ -1021,6 +1059,28 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>Why the window or panel a mapping opened could not be closed, kept until the explorer next asks for help.</summary>
     internal string? SetupWindowProblem => _setupWindow;
+
+    /// <summary>
+    /// After mapping sent its setup input, whether the phone still shows the screen, by the placement every arrival is
+    /// judged by; nothing is added to the graph. Null when it does; else where it was left instead, in words.
+    /// </summary>
+    internal async Task<string?> LeftByMappingAsync(AndroidNavigationGraph graph, AndroidScreenNode screen, AndroidInteractionSnapshot mapped,
+        string package, int sent, CancellationToken token)
+    {
+        var now = await SettledAsync(token).ConfigureAwait(false) ?? mapped;
+        var at = await FindAsync(graph, now, package, $"the check that {screen.Name} was still shown after it was mapped", token)
+            .ConfigureAwait(false);
+        if (ReferenceEquals(at, screen))
+        {
+            return null;
+        }
+        var inputs = sent == 1 ? "1 setup input" : $"{sent} setup inputs";
+        var where = at is null ? "on a place the recorder did not know" : $"on {at.Name}";
+        return $"Mapping it by scrolling on its first visit left the phone {where} after mapping's {inputs}, in Android window " +
+            $"{now.App.Window.Id}, tree {now.App.Items?.SnapshotIndex} (observation from the tree; the placement decided). Nothing was " +
+            "tested on that visit, and the model was not asked to read it then; it is investigated from the start on a later visit, " +
+            "reached by its route, and tested as it is reached, without mapping, so the same setup input cannot leave it again.";
+    }
 
     /// <summary>
     /// After mapping stopped because another window of the app came to the front, as a selector's list opens on a long

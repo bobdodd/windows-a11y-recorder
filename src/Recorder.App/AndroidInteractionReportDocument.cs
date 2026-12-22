@@ -330,6 +330,12 @@ internal static class AndroidInteractionReportDocument
                 blocks.Paragraph(RecordingNote(recording));
             }
             ComposeUnderstanding(blocks, visit.Screen, level + 1);
+            if (visit.Map is null && visit.Screen.MappingLeft is { } left)
+            {
+                // Not mapped on this visit, because mapping it on its first visit left the screen.
+                blocks.Heading(level + 1, "Screen map");
+                blocks.Paragraph("Not mapped. " + left);
+            }
             if (visit.Map is { } map)
             {
                 // Mapping came before the model read the screen, so its section comes first.
