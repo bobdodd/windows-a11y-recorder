@@ -41,6 +41,7 @@ public final class RecorderAccessibilityService extends AccessibilityService {
             link.setTreeRequests(trees::requested);
             link.setTextRendering(new TextRendering(this::getRootInActiveWindow));
             link.setTalkBackNavigation(new TalkBackNavigation(this));
+            link.setSoftKeyboard(new SoftKeyboard(this));
             screenshots = new Screenshots(this, link);
             link.setScreenshotRequests(screenshots::requested);
             RecorderLink started = link;

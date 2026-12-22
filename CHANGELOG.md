@@ -8,6 +8,29 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the fourth reports across recordings
+
+- The keyboard pass hides Android's on-screen keyboard instead of
+  closing it with Back. Tab stands in for a physical keyboard, and with
+  one Android does not show the on-screen keyboard by default. Before
+  the first Tab the phone app, now at companion protocol 14, asks
+  Android's soft keyboard controller to hide the keyboard, which changes
+  only whether it is shown, so no input reaches the app; Android's
+  reported setting is read back. After the pass, and whenever testing
+  ends or stops, the setting is put back as the phone had it and
+  checked, as for TalkBack; the phone app also puts it back when its
+  connection closes. On a recorded run Tab raised the keyboard with no
+  text field focused, and the Back sent to close it went to the app
+  instead, closing a drawer, and testing stopped. While Android reports
+  the keyboard hidden, a keyboard window that still shows is waited for
+  and, if it stays, stops testing without Back. When Android does not
+  hide it, the pass closes a keyboard Tab raised with Back as before,
+  and the keyboard notes say why. A setting not put back after the pass
+  stops testing before direct taps, and one not put back at the end is
+  reported with the TalkBack restoration. A keyboard already open when
+  the investigation began is left as it is, setting included. The
+  recorder needs the companion app built from this version.
+
 ### Exploration: fixes from the third reports across recordings
 
 - A TalkBack swipe after which TalkBack scrolled a container itself and

@@ -353,6 +353,9 @@ public sealed class CompanionConnection : IAsyncDisposable
         AndroidInteractionPoint to, TimeSpan duration, CancellationToken cancellation) =>
         SendGestureAsync(id => CompanionProtocol.InteractionDragRequest(id, scope, from, to, duration), cancellation);
 
+    internal Task<CompanionNavigationReply> SetSoftKeyboardHiddenAsync(bool hidden, CancellationToken cancellation) =>
+        SendGestureAsync(id => CompanionProtocol.SoftKeyboardRequest(id, hidden), cancellation);
+
     private async Task<CompanionNavigationReply> SendGestureAsync(Func<long, string> request, CancellationToken cancellation)
     {
         var id = Interlocked.Increment(ref _nextId);

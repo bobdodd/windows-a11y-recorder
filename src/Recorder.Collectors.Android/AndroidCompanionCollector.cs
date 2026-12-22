@@ -608,6 +608,19 @@ public sealed class AndroidCompanionCollector :
             : Task.FromResult(new CompanionNavigationReply(0, "companion-update-required", 0));
     }
 
+    /// <summary>Hides the on-screen keyboard for keyboard testing, or shows it again as the phone had it.</summary>
+    internal Task<CompanionNavigationReply> SetSoftKeyboardHiddenAsync(bool hidden, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (_connection is not { Closed.IsCompleted: false } connection || _stopping)
+        {
+            return Task.FromResult(new CompanionNavigationReply(0, "connection-lost", 0));
+        }
+        return connection.Hello.Protocol >= CompanionProtocol.SoftKeyboardVersion
+            ? connection.SetSoftKeyboardHiddenAsync(hidden, cancellation)
+            : Task.FromResult(new CompanionNavigationReply(0, "companion-update-required", 0));
+    }
+
     internal bool SupportsScreenInvestigation => !_stopping &&
         _connection is { Closed.IsCompleted: false, Hello.Protocol: >= CompanionProtocol.InvestigationVersion };
 

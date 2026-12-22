@@ -412,6 +412,21 @@ public sealed class AndroidScrollContainersTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheSoftKeyboardRequestAsksOnlyWhetherTheKeyboardIsHiddenAndItsReplyIsMatchedById(bool hidden)
+    {
+        using var request = JsonDocument.Parse(CompanionProtocol.SoftKeyboardRequest(9, hidden));
+        var root = request.RootElement;
+        Assert.Equal("soft-keyboard", root.GetProperty("type").GetString());
+        Assert.Equal(9, root.GetProperty("id").GetInt64());
+        Assert.Equal(hidden, root.GetProperty("hidden").GetBoolean());
+        Assert.Equal(3, root.EnumerateObject().Count());
+        Assert.Equal(new CompanionNavigationReply(9, hidden ? "hidden" : "restored", 0), CompanionProtocol.Parse(
+            JsonSerializer.Serialize(new { type = "soft-keyboard", id = 9, status = hidden ? "hidden" : "restored", started = 0 })));
+    }
+
     // A window root, a page that scrolls down, its column, a heading, a row of
     // cards side by side, and a list of 50, with a hidden scrolling view.
     private static AndroidTreeNode[] LongPage() =>

@@ -93,6 +93,10 @@ import java.util.concurrent.RejectedExecutionException;
  * "interaction-drag" request drags one finger slowly inside the app's
  * window without TalkBack's touch exploration (see
  * {@link TalkBackNavigation}).
+ * From protocol 14 a "soft-keyboard" request with "hidden" true hides the
+ * on-screen keyboard for that connection, and with "hidden" false shows it
+ * again as the phone had it, as the connection's closing also does (see
+ * {@link SoftKeyboard}).
  * See docs/architecture/android-implementation-plan.md, slices 2, 4, 7
  * and 8, docs/architecture/android-checks.md, steps 4a, 15 and 29, and
  * src/Recorder.Collectors.Android/CompanionProtocol.cs, which must agree
@@ -100,7 +104,7 @@ import java.util.concurrent.RejectedExecutionException;
  */
 final class RecorderLink {
     static final String SOCKET_NAME = "a11yrecorder_companion";
-    static final int PROTOCOL = 13;
+    static final int PROTOCOL = 14;
     private static final String TAG = "A11yRecorderCompanion";
 
     private final Context context;
@@ -119,6 +123,8 @@ final class RecorderLink {
     // Reads one active package's text sizes only when expressly requested.
     private volatile TextRendering textRendering;
     private volatile TalkBackNavigation talkBackNavigation;
+    // Hides the on-screen keyboard for keyboard testing; set before start().
+    private volatile SoftKeyboard softKeyboard;
     // Asks for a screenshot at once; set before start().
     private volatile Runnable screenshotRequests;
     // How the phone is held; set before start().
@@ -264,6 +270,10 @@ final class RecorderLink {
 
     void setTalkBackNavigation(TalkBackNavigation navigation) {
         talkBackNavigation = navigation;
+    }
+
+    void setSoftKeyboard(SoftKeyboard keyboard) {
+        softKeyboard = keyboard;
     }
 
     /** True when a connection has asked for tree snapshots. */
@@ -688,6 +698,18 @@ final class RecorderLink {
                             received, () -> !closed && !stopping,
                             (status, started) -> navigationReply(type, id, status, started));
                 }
+            } else if ("soft-keyboard".equals(type)) {
+                long id = request.optLong("id");
+                SoftKeyboard keyboard = softKeyboard;
+                if (keyboard == null || id <= 0 || !(request.opt("hidden") instanceof Boolean)) {
+                    navigationReply(type, id, "soft-keyboard-refused", 0);
+                    return;
+                }
+                if (request.getBoolean("hidden")) {
+                    keyboard.hide(this, (status, mode) -> navigationReply(type, id, status, 0));
+                } else {
+                    keyboard.restore(this, (status, mode) -> navigationReply(type, id, status, 0));
+                }
             } else if ("screenshots".equals(type)) {
                 screenshotsWanted = true;
                 Runnable requests = screenshotRequests;
@@ -929,6 +951,11 @@ final class RecorderLink {
                 if (!closed) {
                     closed = true;
                     unwatchSettings(context.getContentResolver());
+                    SoftKeyboard keyboard = softKeyboard;
+                    if (keyboard != null) {
+                        // The keyboard is shown again as the phone had it, however the connection ended.
+                        keyboard.released(this);
+                    }
                 }
             }
             closeQuietly(socket);

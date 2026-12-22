@@ -1865,7 +1865,8 @@ public sealed partial class AndroidInteractionExplorationTests
     /// lower part of the screen, with the events Android sends as it shows. Back closes it when <paramref name="backCloses"/>.
     /// </summary>
     private static (AndroidInteractionExploration Service, AndroidInteractionSnapshot Start, AndroidInvestigationInventory Plan, ModeRig Modes)
-        KeyboardScreen(Rig rig, bool focused, bool backCloses = true, bool openAtStart = false, bool windowLate = false)
+        KeyboardScreen(Rig rig, bool focused, bool backCloses = true, bool openAtStart = false, bool windowLate = false,
+            SoftKeyboardRig? soft = null)
     {
         var root = Node(0, Viewport);
         var field = Node(1, new(20, 20, 280, 60)) with
@@ -1905,8 +1906,9 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             OnTab = () =>
             {
-                if (raised)
+                if (raised || soft is { Hidden: true, ShowsAnyway: false })
                 {
+                    // Android does not show a keyboard its soft keyboard controller has hidden.
                     return;
                 }
                 raised = true;
@@ -1936,7 +1938,28 @@ public sealed partial class AndroidInteractionExplorationTests
             return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
                 Started + 200_000_000));
         }, () => modes, _ => Task.CompletedTask, (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+        if (soft is not null)
+        {
+            service.ConfigureSoftKeyboard((hidden, _) =>
+            {
+                soft.Requests.Add(hidden);
+                var status = hidden ? soft.HideStatus : soft.RestoreStatus;
+                soft.Hidden = hidden ? status == "hidden" : status != "restored" && soft.Hidden;
+                return Task.FromResult(new CompanionNavigationReply(1, status, 0));
+            });
+        }
         return (service, start, plan, modes);
+    }
+
+    /// <summary>The companion's answers to the recorder's requests to hide the on-screen keyboard and show it again.</summary>
+    private sealed class SoftKeyboardRig
+    {
+        public string HideStatus { get; init; } = "hidden";
+        public string RestoreStatus { get; init; } = "restored";
+        /// <summary>True for a keyboard that shows although Android reported it hidden.</summary>
+        public bool ShowsAnyway { get; init; }
+        public bool Hidden { get; set; }
+        public List<bool> Requests { get; } = [];
     }
 
     [Theory]
@@ -1980,16 +2003,90 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task TheOnScreenKeyboardIsHiddenForTheKeyboardPassSoTabNeedsNoBackAndItIsShownAgainAfter()
+    {
+        var rig = new Rig();
+        var soft = new SoftKeyboardRig();
+        var (service, start, plan, modes) = KeyboardScreen(rig, focused: false, soft: soft);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.True(report.Status.Contains("Investigation finished", StringComparison.Ordinal), report.Status);
+        Assert.Equal([true, false], soft.Requests);
+        Assert.Equal(0, modes.Backs);
+        Assert.Equal(AndroidTouchOutcome.Click, Assert.Single(report.Findings).TouchOutcome);
+        var note = Assert.Single(report.Keyboard);
+        Assert.Equal("Before the keyboard pass the recorder asked Android to hide the on-screen keyboard, as Android does by default " +
+            "with a physical keyboard, for which Tab stands in, and Android reported it hidden (observation from the companion's " +
+            "reply). The setting changes only whether the keyboard is shown; no input reached the app. After the pass Android " +
+            "reported the keyboard's setting put back as the phone had it (observation from the companion's reply).", note);
+    }
+
+    [Fact]
+    public async Task AKeyboardThatShowsWhileAndroidReportsItHiddenStopsTestingWithoutBack()
+    {
+        var rig = new Rig();
+        var soft = new SoftKeyboardRig { ShowsAnyway = true };
+        var (service, start, plan, modes) = KeyboardScreen(rig, focused: false, soft: soft);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, modes.Backs);
+        Assert.Contains("Android had reported the keyboard hidden for the keyboard pass, but still listed the keyboard's window. " +
+            "Back was not sent, as Back goes to the app when the keyboard does not take it. Remaining input was not sent.",
+            report.Status, StringComparison.Ordinal);
+        // The setting is put back when testing ends, whatever stopped it.
+        Assert.Equal([true, false], soft.Requests);
+    }
+
+    [Fact]
+    public async Task AKeyboardAndroidWouldNotHideIsClosedWithBackAsBeforeAndTheNoteSaysSo()
+    {
+        var rig = new Rig();
+        var soft = new SoftKeyboardRig { HideStatus = "soft-keyboard-refused" };
+        var (service, start, plan, modes) = KeyboardScreen(rig, focused: true, soft: soft);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.True(report.Status.Contains("Investigation finished", StringComparison.Ordinal), report.Status);
+        Assert.Equal([true], soft.Requests);
+        Assert.Equal(1, modes.Backs);
+        Assert.Equal(2, report.Keyboard.Count);
+        Assert.Equal("Before the keyboard pass the recorder asked Android to hide the on-screen keyboard, and Android did not report " +
+            "it hidden (Android refused the change), so a keyboard that Tab raised would be closed with Back.", report.Keyboard[0]);
+        Assert.StartsWith("After Tab", report.Keyboard[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AKeyboardSettingAndroidDoesNotPutBackStopsTestingBeforeDirectTaps()
+    {
+        var rig = new Rig();
+        var soft = new SoftKeyboardRig { RestoreStatus = "restore-failed" };
+        var (service, start, plan, _) = KeyboardScreen(rig, focused: false, soft: soft);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.StartsWith("Android did not report the on-screen keyboard's setting put back as the phone had it after the keyboard " +
+            "pass (Android reported a different setting after the change). Remaining input was not sent, as a tap on a text field " +
+            "could not show the keyboard.", report.Status, StringComparison.Ordinal);
+        Assert.NotEqual(AndroidTouchOutcome.Click, Assert.Single(report.Findings).TouchOutcome);
+        Assert.Equal([true, false], soft.Requests);
+    }
+
+    [Fact]
     public async Task AKeyboardAlreadyOpenWhenTheInvestigationBeginsIsLeftAlone()
     {
         var rig = new Rig();
-        var (service, start, plan, modes) = KeyboardScreen(rig, focused: true, openAtStart: true);
+        var soft = new SoftKeyboardRig();
+        var (service, start, plan, modes) = KeyboardScreen(rig, focused: true, openAtStart: true, soft: soft);
 
         var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
 
         Assert.True(report.Status.Contains("Investigation finished", StringComparison.Ordinal), report.Status);
         Assert.Equal(0, modes.Backs);
         Assert.Empty(report.Keyboard);
+        // The setting is left as it is too: hiding the open keyboard would change the screen under test.
+        Assert.Empty(soft.Requests);
     }
 
     [Theory]

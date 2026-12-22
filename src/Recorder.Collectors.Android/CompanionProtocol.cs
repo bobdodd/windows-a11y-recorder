@@ -28,13 +28,15 @@ public static class CompanionProtocol
     /// separately confirmed single-point interaction probe and logical display size;
     /// 12 adds TalkBack Explore by Touch and a guard for real keyboard input;
     /// 13 adds one accessibility scroll action, or Show on screen, sent to a
-    /// named node, and one slow drag inside the app's window.
+    /// named node, and one slow drag inside the app's window; 14 adds hiding
+    /// the on-screen keyboard for keyboard testing and showing it again.
     /// </summary>
-    public const int Version = 13;
+    public const int Version = 14;
     internal const int NavigationVersion = 10;
     internal const int InteractionProbeVersion = 11;
     internal const int InvestigationVersion = 12;
     internal const int ScrollVersion = 13;
+    internal const int SoftKeyboardVersion = 14;
 
     /// <summary>The companion app's socket, in Linux's abstract namespace.</summary>
     public const string SocketName = "a11yrecorder_companion";
@@ -129,6 +131,13 @@ public static class CompanionProtocol
             bounds = scope.Window.Bounds, x1 = from.X, y1 = from.Y, x2 = to.X, y2 = to.Y,
             from.Width, from.Height, from.Rotation, durationMs = (long)duration.TotalMilliseconds
         }, EventOptions) + "\n";
+
+    /// <summary>
+    /// Asks the app to hide the on-screen keyboard with Android's soft keyboard controller, as a physical keyboard does by
+    /// default, or, with <paramref name="hidden"/> false, to show it again as the phone had it. No input reaches the app.
+    /// </summary>
+    internal static string SoftKeyboardRequest(long id, bool hidden) =>
+        JsonSerializer.Serialize(new { type = "soft-keyboard", id, hidden }, EventOptions) + "\n";
 
     internal static string ActionName(AndroidScrollAction action) => action switch
     {
@@ -249,7 +258,7 @@ public static class CompanionProtocol
                 "accessibility-tree" => new CompanionAccessibilityTreeLine(line),
                 "text-rendering" => ReadTextRendering(root),
                 "talkback-navigation" or "interaction-probe" or "interaction-explore" or "interaction-tab-guard" or
-                    "interaction-scroll" or "interaction-drag" => new CompanionNavigationReply(
+                    "interaction-scroll" or "interaction-drag" or "soft-keyboard" => new CompanionNavigationReply(
                     Long(root, "id"), String(root, "status"), Long(root, "started")),
                 // Read later, off the connection's reading, by
                 // ReadScreenshot, as for a snapshot: a screenshot is large.

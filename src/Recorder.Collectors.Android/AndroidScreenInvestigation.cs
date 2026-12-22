@@ -202,8 +202,9 @@ public sealed record AndroidInvestigationReport(string Status, string Coverage, 
     /// <summary>The methods that reached the screen behind the panel, in words, for the navigation section.</summary>
     public IReadOnlyList<string> BehindMethods { get; init; } = [];
     /// <summary>
-    /// Each time the on-screen keyboard opened during testing: the input after which Android listed its window, what the
-    /// app's tree said it was for, and the Back the recorder sent to close it, in words.
+    /// Whether Android hid the on-screen keyboard for the keyboard pass, and each time the on-screen keyboard opened during
+    /// testing: the input after which Android listed its window, what the app's tree said it was for, and how it closed, in
+    /// words.
     /// </summary>
     public IReadOnlyList<string> Keyboard { get; init; } = [];
     /// <summary>
@@ -782,6 +783,10 @@ public sealed partial class AndroidInteractionExploration
                 _pass = TabPass;
                 Doing(AndroidExplorerRecords.TestingByTab);
                 begun |= tabRuns ? AndroidInvestigationPasses.Tab : AndroidInvestigationPasses.None;
+                if (tabRuns)
+                {
+                    await HideKeyboardAsync(token).ConfigureAwait(false);
+                }
                 for (var step = 1; tabRuns; step++)
                 {
                     if (CountDue())
@@ -1030,6 +1035,10 @@ public sealed partial class AndroidInteractionExploration
                     (phase, afterList) = await TabAfterListAsync(viewport, phase, rows, original, tabOrder, modes, modelProposalsOnly,
                         progress, token).ConfigureAwait(false);
                     keyboard += afterList is null ? "" : " " + afterList;
+                }
+                if (await ShowKeyboardAsync(token).ConfigureAwait(false) is { } shownAgain)
+                {
+                    throw new InvestigationStop(shownAgain + " Remaining input was not sent, as a tap on a text field could not show the keyboard.");
                 }
                 phase = await ListBackAsync(viewport, phase, "direct touch", token).ConfigureAwait(false);
 
@@ -1515,6 +1524,10 @@ public sealed partial class AndroidInteractionExploration
                     Doing(AndroidExplorerRecords.PreparingModes, "testing is over");
                     restoration = await modes.RestoreAsync().ConfigureAwait(false) ??
                         (modelProposalsOnly ? "The original TalkBack setting was verified or no setting change was made." : null);
+                }
+                if (await ShowKeyboardAsync(CancellationToken.None).ConfigureAwait(false) is { } keyboardLeft)
+                {
+                    restoration = restoration is null ? keyboardLeft : restoration + " " + keyboardLeft;
                 }
                 if (began)
                 {

@@ -3231,6 +3231,17 @@ drawer was now recognized as Overlay 2, and the run went much further.
   cannot be sent, or the window is still listed after it, testing stops
   and says so. The report lists each keyboard note under the screen's
   results, and a later visit's notes are added with "Later visit."
+- **Later (2026-12-22): the keyboard pass hides the keyboard.** On a
+  recorded run Tab raised the keyboard with no text field focused, and
+  Back went to the app, closing a drawer (**observed** from the trees).
+  Tab stands in for a physical keyboard, with which Android does not
+  show the on-screen keyboard by default, so before the first Tab the
+  phone app (protocol 14) hides it with Android's soft keyboard
+  controller and the recorder reads the setting back; it is put back
+  and checked after the pass and whenever testing ends. While it is
+  hidden, Back is never sent for a keyboard. When Android does not hide
+  it, Back closes it as above. Whether the controller hides the keyboard
+  on the owner's phone is **not checked** until a phone test.
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

@@ -188,7 +188,7 @@ public sealed partial class AndroidInteractionExplorationTests
             "_placementWait", "_findControlWith", "_explorerNow", "_explorerWrite", "_requestTrees", "_preview", "_tree",
             "_signals", "_ready", "_input", "_displayAt", "_dispatch", "_settle", "_investigationDispatch", "_investigationSwipe",
             "_investigationModes", "_investigationSupported", "_modeSettle", "_motionSettle", "_quietWatch", "_watchWait",
-            "_toastWait", "_messageTimeout", "_toastWaitCap", "_speech", "_talkBackActions", "_scroll", "_drag", "_askList",
+            "_toastWait", "_messageTimeout", "_toastWaitCap", "_speech", "_talkBackActions", "_scroll", "_drag", "_softKeyboard", "_askList",
             "_readTouch", "_understand", "_unknownGate", "_placementSkew",
             // That run's own: whether a run is going, the state it saved, its recording's name and timeline, and what it
             // tells the tester first, given again when a new recording starts on the first screen.
@@ -200,6 +200,7 @@ public sealed partial class AndroidInteractionExplorationTests
             "_probing", "_investigating", "_activating", "_lastInputAt", "_pass", "_talkBackOn", "_taps", "_tapControls",
             "_lastTap", "_tapBeforeStop", "_inputTimes", "_lastAction", "_lastWay", "_values", "_recheckedTree",
             "_keyboardModes", "_keyboardWindows", "_keyboardAtStart", "_keyboardNotes", "_keyboardHandled",
+            "_keyboardHidden", "_keyboardHiddenNote",
             // Each mapping's own: its steps, panels, drags and the screen shown as it began.
             "_layoutCheck", "_parts", "_unlisted", "_panelCheck", "_stepBefore", "_lastRead", "_openedPanel", "_firstSeen",
             "_panelAxis", "_heldDrags", "_listReturnSteps", "_setupStep", "_shownAtStart", "_dragsOff", "_measuredOff",
