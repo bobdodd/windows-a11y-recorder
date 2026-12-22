@@ -378,6 +378,49 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task WhenTheSwipesOwnScrollLeftTheFocusOffScreenThatScrollAndNotContentThatMovesByItselfIsNamed()
+    {
+        // Swipe 1 scrolled the panel with no scroll event and no move of TalkBack's focus, and later swipes leave the focus
+        // on no item, with nothing seen changing by itself by the quiet watch: the scroll of the pass's own swipe is named
+        // as what took the focus away, not content that moves by itself.
+        var panel = new SlidingPanel();
+        var actions = new List<TalkBackNodeAction>();
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                actions.Add(new(panel.Now / 1000 + 1_000, "ACTION_SCROLL_FORWARD", true, "android.widget.FrameLayout",
+                    "org.example:id/panel"));
+                panel.Slide(SlidingPanel.Full);
+            }
+            else
+            {
+                panel.DropFocus();
+            }
+        }, configure: service =>
+        {
+            service.ConfigureTalkBackActions(() => actions);
+            service.ConfigureTreeRequests(_ => Task.CompletedTask);
+        });
+
+        var input = run.Report.Screens[0].Input!;
+        Assert.DoesNotContain("Remaining input was not sent", input.Status, StringComparison.Ordinal);
+        Assert.Single(input.UnfocusedScrolls);
+        Assert.Contains("and the swipe moved it nowhere", input.Swipe, StringComparison.Ordinal);
+        Assert.Contains("The content swipe 1 scrolled with no scroll event (see " + AndroidInvestigationSummary.UnfocusedScrollGroup +
+            ") had taken the focused item off the screen, so a swipe could not go on from it; the quiet watch saw nothing on this " +
+            "screen changing by itself (inference from the events, the trees and the quiet watch).", input.Swipe, StringComparison.Ordinal);
+        Assert.DoesNotContain("moves by itself", input.Swipe, StringComparison.Ordinal);
+        Assert.DoesNotContain("changes by itself stopped", input.Swipe, StringComparison.Ordinal);
+        Assert.Contains("Content that swipe 1 scrolled stopped the left swipes, so the recorder swiped right toward it from the start of " +
+            "the screen", input.Swipe, StringComparison.Ordinal);
+        var heading = Assert.Single(input.Findings);
+        Assert.Equal(AndroidReachOutcome.NotRun, heading.SwipeOutcome);
+        Assert.Equal(AndroidInteractionExploration.SwipeScrollGapReason(1), heading.SwipeReason);
+    }
+
+    [Fact]
     public async Task ASwipeAfterWhichTalkBackScrolledTheContainerAndMovedItsFocusElsewhereIsStillAStop()
     {
         // TalkBack's focus moved since the swipe, to the title outside the content that moved: the move did not show the

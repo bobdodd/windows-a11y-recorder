@@ -10,6 +10,13 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>Why a target the swipes did not reach was not tested by swipe, when moving content kept them from covering the screen.</summary>
     internal const string SwipeGapReason = "content that moves by itself stopped the swipes before they covered the whole screen";
 
+    /// <summary>
+    /// Why a target the swipes did not reach was not tested by swipe, when content that swipe <paramref name="step"/> of
+    /// the pass itself scrolled, with no scroll event and no move of TalkBack's focus, kept them from covering the screen.
+    /// </summary>
+    internal static string SwipeScrollGapReason(int step) =>
+        $"content that swipe {step} scrolled took TalkBack's focus off the screen, which stopped the swipes before they covered the whole screen";
+
     private async Task<AndroidInteractionSnapshot> InvestigateSwipesAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot phase, AndroidLiveTreeItems original, List<Finding> findings, bool proposalsOnly,
         Action<string> summary, Action completed, List<string> hidden, IProgress<string>? progress, CancellationToken token)
@@ -52,6 +59,12 @@ public sealed partial class AndroidInteractionExploration
         var blocked = new List<bool>();
         var recoveredTo = new List<NodeKey>();
         var leftRan = false;
+        // The first swipe of this pass after which TalkBack scrolled content with no scroll event and moved no focus, and,
+        // for each direction moving content stopped, whether that scroll rather than content that moves by itself is
+        // taken as what took the focus off the screen: so when the quiet watch saw nothing changing by itself there, or
+        // the focused item lies outside what it saw (inference).
+        int? ownScroll = null;
+        var stoppedByScroll = new Dictionary<bool, bool>();
         var said = "";
         void Say(string text) => summary(said = text);
         // The starting focus is reached by a swipe only when another swipe returns to it, so if the right sweep could
@@ -151,6 +164,7 @@ public sealed partial class AndroidInteractionExploration
                 // TalkBack scrolled a container that reported no scroll, and its focus went nowhere: the swipe's result.
                 recovered.Add($"Swipe {step} ({(useRight ? "right" : "left")}) scrolled content but moved TalkBack's focus nowhere, so it " +
                     $"reached no new stop; see {AndroidInvestigationSummary.UnfocusedScrollGroup}.");
+                ownScroll ??= step;
             }
             var moved = false;
             var hiddenHit = false;
@@ -249,9 +263,12 @@ public sealed partial class AndroidInteractionExploration
             }
 
             var lostNow = !moved && hit is null && !hiddenHit ? LostFocus(after) : null;
+            var byScroll = lostNow is { } dropped && ownScroll is not null &&
+                (viewport.WatchedAreas.Count == 0 || dropped.Node is { } off && !viewport.MostlyMoving(off.Bounds));
             if (lostNow is not null && !blocked.Contains(useRight))
             {
                 blocked.Add(useRight);
+                stoppedByScroll[useRight] = byScroll;
             }
             if (lostNow is { } lost && recoveries < FocusRecoveryLimit)
             {
@@ -267,8 +284,12 @@ public sealed partial class AndroidInteractionExploration
                     (lost.Node is { } gone ? $"on {AndroidTalkBackExploration.ItemLabel(gone)}, which Android reported as not visible on screen" :
                         "on no item of the app") +
                     $", and the swipe moved it nowhere: no focus event followed (observation from the events and tree " +
-                    $"{after.App.Items!.SnapshotIndex}). Content that moves by itself took the focused item off the screen, so a " +
-                    "swipe could not go on from it (inference).";
+                    $"{after.App.Items!.SnapshotIndex}). " + (byScroll ?
+                        $"The content swipe {ownScroll} scrolled with no scroll event (see {AndroidInvestigationSummary.UnfocusedScrollGroup}) " +
+                        "had taken the focused item off the screen, so a swipe could not go on from it; the quiet watch saw " +
+                        (viewport.WatchedAreas.Count == 0 ? "nothing on this screen changing by itself" : "no change by itself where the focused item was") +
+                        " (inference from the events, the trees and the quiet watch)." :
+                        "Content that moves by itself took the focused item off the screen, so a swipe could not go on from it (inference).");
                 if (back is { Repeat: true, Target: { } again })
                 {
                     recovered.Add($"{how} Putting the focus back by touch on {AndroidTalkBackExploration.ItemLabel(again)} would " +
@@ -468,7 +489,8 @@ public sealed partial class AndroidInteractionExploration
             foreach (var direction in blocked)
             {
                 var sweep = await SweepFromOtherEndAsync(viewport, current, direction, reachedAll, excluded,
-                    startReached ? null : startKey, findings, original, proposalsOnly, hidden, progress, token).ConfigureAwait(false);
+                    startReached ? null : startKey, findings, original, proposalsOnly, hidden, progress, token,
+                    stoppedByScroll.GetValueOrDefault(direction) ? ownScroll : null).ConfigureAwait(false);
                 current = sweep.Current;
                 startReached |= sweep.ReachedStart;
                 covered &= sweep.Met;
@@ -478,16 +500,19 @@ public sealed partial class AndroidInteractionExploration
             {
                 notes.Add("The left swipes never ran, so the part of the screen before the starting TalkBack focus was not swiped.");
             }
+            // Content this pass's own swipe scrolled is named as the reason only when it is what stopped every direction.
+            var gap = ownScroll is { } scrolled && blocked.All(direction => stoppedByScroll.GetValueOrDefault(direction)) ?
+                SwipeScrollGapReason(scrolled) : SwipeGapReason;
             if (!covered)
             {
                 foreach (var row in findings.Where(row => !row.SwipeReached))
                 {
-                    row.SwipeUntested(SwipeGapReason);
+                    row.SwipeUntested(gap);
                 }
                 notes.Add("Targets the swipes did not reach are listed as not tested by swipe, not as not reached.");
             }
             summary(said + string.Concat(notes.Select(note => " " + note)));
-            viewport.SwipeIncomplete = !covered ? SwipeGapReason : incomplete;
+            viewport.SwipeIncomplete = !covered ? gap : incomplete;
             completed();
             return current;
         }
@@ -504,17 +529,21 @@ public sealed partial class AndroidInteractionExploration
     /// toward it until the focus reaches a stop of <paramref name="met"/>, when the swipes have covered the screen from
     /// both sides, and then on until it reaches <paramref name="origin"/>, the starting TalkBack focus, when no swipe
     /// has reached it yet. The touch credits nothing; when the focus it gave was already at the end, one swipe back to
-    /// it after the first swipe on credits it. <c>Met</c> is false when the sweep did not meet such a stop.
+    /// it after the first swipe on credits it. <c>Met</c> is false when the sweep did not meet such a stop. When
+    /// <paramref name="scrolledBy"/> is set, the content that swipe of the pass scrolled, not content that moves by
+    /// itself, is named as what stopped the swipes.
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, bool Met, bool ReachedStart, string Note)> SweepFromOtherEndAsync(
         InvestigationViewport viewport, AndroidInteractionSnapshot current, bool blockedRight, IReadOnlySet<NodeKey> met,
         HashSet<NodeKey> excluded, NodeKey? beginning, List<Finding> findings, AndroidLiveTreeItems original, bool proposalsOnly,
-        List<string> hidden, IProgress<string>? progress, CancellationToken token)
+        List<string> hidden, IProgress<string>? progress, CancellationToken token, int? scrolledBy = null)
     {
         static string Way(bool right) => right ? "right" : "left";
         var toward = !blockedRight;
         var end = toward ? "start" : "end";
-        var stopped = $"Content that moves by itself stopped the {Way(blockedRight)} swipes, so the recorder swiped {Way(toward)} " +
+        var stopper = scrolledBy is { } by ? $"content that swipe {by} scrolled" : "content that moves by itself";
+        var stopperStart = char.ToUpperInvariant(stopper[0]) + stopper[1..];
+        var stopped = $"{stopperStart} stopped the {Way(blockedRight)} swipes, so the recorder swiped {Way(toward)} " +
             $"toward it from the {end} of the screen:";
         current = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
         var nodes = current.App.Items!.Nodes;
@@ -534,7 +563,7 @@ public sealed partial class AndroidInteractionExploration
             !Ancestors(node).Any(parent => excluded.Contains(viewport.StopKey(parent, nodes))));
         if (start is null)
         {
-            return (current, true, false, $"Content that moves by itself stopped the {Way(blockedRight)} swipes, and every item Android " +
+            return (current, true, false, $"{stopperStart} stopped the {Way(blockedRight)} swipes, and every item Android " +
                 "reported shown outside it had already been reached by swipe or is inside an item that was, so no sweep from the " +
                 $"{end} of the screen was needed (inference from the tree).");
         }
@@ -558,7 +587,8 @@ public sealed partial class AndroidInteractionExploration
             viewport.NoteBehind("TalkBack swipe", char.ToUpperInvariant(how[0]) + how[1..], focus.Node, focus.Event, focus.Tree);
             viewport.NoteStop(AndroidInvestigationPasses.Swipe, focus.Node, tree, how, focus.Event, focus.Tree, shown: true);
             viewport.NoteOrder(AndroidInvestigationPasses.Swipe, focus.Node, tree, viewport.StopKey(focus.Node, tree), forward: true,
-                notCompared: "reached by a sweep from the other end of the screen after content that changes by itself stopped the swipes");
+                notCompared: "reached by a sweep from the other end of the screen after " +
+                    (scrolledBy is null ? "content that changes by itself" : stopper) + " stopped the swipes");
             var heldBy = new HashSet<Finding>();
             var targets = FocusTargets(findings, original, focus.Node, proposalsOnly, viewport, tree, heldBy);
             matched += targets.Count > 0 ? 1 : 0;
@@ -740,7 +770,8 @@ public sealed partial class AndroidInteractionExploration
                 meeting ??= met.Contains(key) ? off : null;
                 continue;
             }
-            ended = LostFocus(current) is not null ? "moving content took TalkBack's focus off the screen again" :
+            ended = LostFocus(current) is not null ? (scrolledBy is null ? "moving content took TalkBack's focus off the screen again" :
+                    "TalkBack's focus went off the screen again") :
                 "a swipe moved TalkBack's focus to no new item";
         }
         excluded.UnionWith(swept);

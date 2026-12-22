@@ -941,6 +941,16 @@ public sealed partial class AndroidInteractionExplorationTests
 
         private bool _titleFocused;
 
+        /// <summary>
+        /// Leaves TalkBack's focus on no item of the app, with no focus event and a tree read after the latest input, as a
+        /// swipe does when the focused item was carried off the screen and the swipe found nothing to move to.
+        /// </summary>
+        internal void DropFocus()
+        {
+            (_focusedRow, _headingFocused, _titleFocused, _treeAt) = (null, false, false, Now + 70_000_000);
+            Show();
+        }
+
         private AndroidTreeNode HeadingNode() => Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with
         {
             Parent = 3, Text = Heading, Heading = true, AccessibilityFocused = _headingFocused

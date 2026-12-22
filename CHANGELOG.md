@@ -25,6 +25,22 @@ Changes on `main` since 1.1.0, not yet released.
   it, not held to a length, the drag away and back is sent; a correction
   already sent is judged by where its own drags landed. Two drags in a
   row that come no closer still end the approach, as before.
+- The swipe pass names its own scroll, not content that moves by
+  itself, when that is what took TalkBack's focus off the screen. On a
+  recorded run one right swipe had TalkBack scroll the screen's scroll
+  view about 1010 pixels with no scroll event and no move of its focus,
+  and later swipes left the focus on an item not shown. The quiet watch
+  had seen nothing on that screen changing by itself, yet the report
+  said content that moves by itself took the focused item away, and 9
+  of 14 targets on one screen and 12 of 13 on another were listed as
+  not tested by swipe for that reason. Now, when a swipe of the same
+  pass scrolled content that way and the quiet watch saw nothing
+  changing by itself, or nothing where the lost item was, the summary,
+  the sweep from the other end of the screen, the focus order notes and
+  each target's reason name that swipe's scroll instead. The content is
+  not put back during the pass: drags are not sent while TalkBack is
+  on, and the same swipe would scroll it again. Those targets are still
+  listed as not tested by swipe, not as not reached.
 
 ### Exploration: fixes from the fourth reports across recordings
 

@@ -3296,6 +3296,27 @@ drawer was now recognized as Overlay 2, and the run went much further.
   phone it is **not checked** until a phone test. Why the drags back
   fell further short on the phone, such as the start point the drag
   needed to clear controls, is **not known**.
+- **Later (2026-12-22): a swipe's own scroll blamed on moving content.**
+  On a recorded run swipe 4 had TalkBack scroll the screen's scroll
+  view 1010 pixels (ACTION_SCROLL_FORWARD in TalkBack's log, no scroll
+  event, no focus move), and swipe 9 left the focus on an item Android
+  reported as not visible; the quiet watch had found nothing changing
+  by itself (**observed** from the report). The report still said
+  content that moves by itself took the focused item away, because the
+  lost-focus note and the swipe gap reason were fixed words (**by
+  reading code**). Now, when a swipe of the same pass scrolled content
+  with no scroll event and no focus move, and the quiet watch saw
+  nothing changing by itself, or nothing where the lost item was, that
+  swipe's scroll is named in the note, the sweep from the other end,
+  the focus order notes and each target's reason (**checked by test**
+  on a fixture panel; **not checked** on the phone). The scroll as the
+  cause is an **inference**: the trees show the content moved and the
+  focus was lost, not which moved the focus off. The content is not put
+  back during the pass, since drags are not sent while TalkBack is on
+  and the same swipe would scroll it again (**by reading code**).
+  Targets the swipes missed stay not tested by swipe; calling them not
+  reached would also be arguable, as the swipe's own scroll is what
+  anyone swiping meets, and is left for a later decision.
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the
