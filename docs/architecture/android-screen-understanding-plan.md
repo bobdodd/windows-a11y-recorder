@@ -3317,6 +3317,21 @@ drawer was now recognized as Overlay 2, and the run went much further.
   Targets the swipes missed stay not tested by swipe; calling them not
   reached would also be arguable, as the swipe's own scroll is what
   anyone swiping meets, and is left for a later decision.
+- **Later (2026-12-22): placement reasons in the report named places
+  by number.** When a return check or a check whether a tap left the
+  screen disagreed with the screen under test, the stop reason quoted
+  the placement's own reason, which numbers places for the model ("a
+  new overlay over Place 1"), and ended with two full stops (**observed**
+  from the report). Now each numbered place with a screen bound to it
+  is named by that screen, a place with none keeps its number, and the
+  reason ends once (**checked by test**; **not checked** on the phone).
+  The frames of the two Map layers taps show both opened the app's map
+  layers panel (**observed**): on the Schedules tab the return check's
+  model reading found it and testing stopped; on the Home screen the
+  tap was recorded as changing nothing, and the next tap, on My
+  location, closed the panel (**observed** from frames), which the
+  report took as that tap's own change (**inference**). Neither
+  behaviour is changed here.
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

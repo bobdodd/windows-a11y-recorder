@@ -2468,7 +2468,7 @@ public sealed partial class AndroidInteractionExploration
             if (!ReferenceEquals(at, shown))
             {
                 return ClosedUnder(at) ?? $"the placement took the phone to be on {at?.Name ?? "no known screen"}, not {shown.Name}: " +
-                    (owner._places?.Last?.Decision.Reason ?? "no placement was made");
+                    (owner._places?.LastReason ?? "no placement was made");
             }
             return owner._places!.SameTabs(start, current) is { } other ?
                 $"the phone was on {shown.Name}, but with {other} selected, not the tab selected when testing began" : null;
@@ -2513,7 +2513,7 @@ public sealed partial class AndroidInteractionExploration
             var at = await owner.FindAsync(graph, current, package, $"the check whether a tap left {shown.Name}", token).ConfigureAwait(false);
             return ReferenceEquals(at, shown) ? null :
                 $"the placement took the phone to be on {at?.Name ?? "a place not known before"}, not {shown.Name}: " +
-                    (owner._places?.Last?.Decision.Reason ?? "no placement was made");
+                    (owner._places?.LastReason ?? "no placement was made");
         }
 
         /// <summary>Takes on a return sent while a slide of this screen was investigated, for the exploration to check.</summary>

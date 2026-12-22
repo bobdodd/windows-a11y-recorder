@@ -41,6 +41,13 @@ Changes on `main` since 1.1.0, not yet released.
   not put back during the pass: drags are not sent while TalkBack is
   on, and the same swipe would scroll it again. Those targets are still
   listed as not tested by swipe, not as not reached.
+- A stop reason that quotes the placement now names screens as the
+  report does. When the check after a return, or the check whether a
+  tap left the screen, found the phone somewhere else, the reason read
+  "a new overlay over Place 1 ... the tree channel says Place 1.." with
+  the placement's own numbering and a doubled full stop. Each numbered
+  place with a screen is now named by that screen, and the reason ends
+  once.
 
 ### Exploration: fixes from the fourth reports across recordings
 

@@ -7,6 +7,24 @@ namespace Recorder.Tests;
 public sealed partial class AndroidPlacementTests
 {
     [Fact]
+    public void APlacementReasonInTheReportNamesPlacesByTheirScreensAndEndsOnce()
+    {
+        // The placement numbers its places for the model; the report names screens. A place with a screen bound is named by
+        // it, one with none stays as written, and the reason's closing full stop is left to the sentence it ends up in.
+        string? Name(int number) => number == 1 ? "Screen 1, Fixture map" : null;
+
+        var words = AndroidExplorerPlaces.InNames("the model found a new overlay over Place 1 (high confidence) (inference); the tree " +
+            "channel says Place 1.", Name);
+
+        Assert.Equal("the model found a new overlay over Screen 1, Fixture map (high confidence) (inference); the tree channel says " +
+            "Screen 1, Fixture map", words);
+        Assert.Equal("the model placed it on Place 7 (inference); the tree channel says another app",
+            AndroidExplorerPlaces.InNames("the model placed it on Place 7 (inference); the tree channel says another app.", Name));
+        Assert.Equal("Screen 1, Fixture map", AndroidExplorerPlaces.InNames("Place 1 (another app)", Name));
+        Assert.Equal("Place 12 is not Place 1x", AndroidExplorerPlaces.InNames("Place 12 is not Place 1x", Name));
+    }
+
+    [Fact]
     public async Task TheHostLearnsANewPlaceAndJudgesSettlingOnlyWhenItCouldKeepSomething()
     {
         var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]"), Answer("known", 1, state: "[]"));

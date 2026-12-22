@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 namespace Recorder.Collectors.Android;
 
@@ -58,6 +59,26 @@ internal sealed class AndroidExplorerPlaces
 
     /// <summary>The last placement, for the caller's words and the relation of a node just made.</summary>
     public AndroidPlacementOutcome? Last { get; private set; }
+
+    /// <summary>
+    /// The last placement's reason for the report: each place named by the screen bound to it, as the report names screens,
+    /// not by the placement's own numbering, and with no closing full stop, as the caller ends the sentence. Null when no
+    /// placement was made.
+    /// </summary>
+    public string? LastReason => Last is { } last ? InNames(last.Decision.Reason,
+        number => nodes.FirstOrDefault(entry => entry.Key.Number == number).Value.Node?.Name) : null;
+
+    /// <summary>
+    /// <paramref name="reason"/> with each "Place N" the placement wrote, with "(another app)" where it has it, put as the
+    /// name <paramref name="name"/> gives place N; a place with no name stays as written. The closing full stop is left
+    /// off, so the sentence it ends up in ends once.
+    /// </summary>
+    internal static string InNames(string reason, Func<int, string?> name)
+    {
+        var named = Regex.Replace(reason, @"\bPlace (\d+)\b( \(another app\))?", match =>
+            int.TryParse(match.Groups[1].ValueSpan, out var number) && name(number) is { Length: > 0 } words ? words : match.Value);
+        return named.TrimEnd().TrimEnd('.').TrimEnd();
+    }
 
     /// <summary>The place a node is bound to, or null for another app, a slide or a node made before the host.</summary>
     public AndroidPlace? PlaceOf(AndroidScreenNode node) => places.GetValueOrDefault(node);
