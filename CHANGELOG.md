@@ -62,6 +62,18 @@ Changes on `main` since 1.1.0, not yet released.
   record as staying on the screen is taken back, and the place it opened
   is recorded and returned from as any other. Each tap that changes
   nothing now waits about a second longer before the next.
+- A put-back that leaves the content a pixel off no longer skips every
+  tap. On a recorded run the move back before direct touch left the
+  bottom panel's items about 1 pixel from where they were, within the
+  movement check's limit, so testing went on; but each tap's check
+  matches items by their exact bounds, so 11 of the screen's 14
+  targets were skipped as not reverified or as their touch targets
+  changed, the rest for their labels or for sharing a point, no tap was
+  sent, no other screen was found, and the exploration ended. Now, when the move
+  back is accepted with the items off by that pixel, the screen as it
+  came back is the layout from then on, as after a confirmed return,
+  with each planned point in that container moved with it, and the
+  report says so.
 
 ### Exploration: fixes from the fourth reports across recordings
 

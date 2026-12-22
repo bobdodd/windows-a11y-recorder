@@ -181,6 +181,41 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Empty(run.Asked);
     }
 
+    [Fact]
+    public async Task APutBackThatLeavesTheContentAPixelOffMakesTheScreenAsItCameBackTheLayoutAndItsTapsAreSent()
+    {
+        // As above, by swipe, and each drag down falls 1 pixel short, so the drag that puts the panel back leaves its
+        // items 1 pixel up of where they were: within the movement check's pixel, so the put-back is accepted. Each tap's
+        // check matches the items by their bounds, so the screen as it came back is the layout from then on, with the
+        // planned point moved with the panel, and the heading's tap is sent rather than skipped as not reverified.
+        var panel = new SlidingPanel();
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                panel.Slide(SlidingPanel.Full);
+                panel.FocusRow("Stop 5", input: false);
+                panel.CarriesOnDownEach = [-1];
+            }
+        });
+
+        var input = run.Report.Screens[0].Input!;
+        Assert.DoesNotContain("Remaining input was not sent", input.Status, StringComparison.Ordinal);
+        Assert.Equal(SlidingPanel.Half - 1, panel.Top);
+        var touch = input.Findings.SelectMany(finding => finding.DirectTouch).ToArray();
+        Assert.DoesNotContain(touch, line => line.Contains("could not be uniquely reverified", StringComparison.Ordinal) ||
+            line.Contains("touch targets at this point changed", StringComparison.Ordinal));
+        Assert.True(run.Taps > 0);
+        Assert.Contains(input.ListScrolling, line => line.StartsWith("Before keyboard testing", StringComparison.Ordinal) &&
+            line.Contains("moved the content back with", StringComparison.Ordinal));
+        Assert.Contains(input.ListScrolling, line => line.StartsWith("After the move back before keyboard testing, tree ",
+            StringComparison.Ordinal) && line.Contains("showed the items 1 pixel up of where they were when testing began " +
+            "(observation from the tree)", StringComparison.Ordinal) &&
+            line.Contains("later checks and inputs use the screen as it was then", StringComparison.Ordinal));
+        Assert.Empty(run.Asked);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

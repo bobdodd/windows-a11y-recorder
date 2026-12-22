@@ -3349,6 +3349,26 @@ drawer was now recognized as Overlay 2, and the run went much further.
   and returned from as any other (**checked by test** on fixture
   panels for both; **not checked** on the phone). Each tap that changes
   nothing costs one more wait for motion to settle, about a second.
+- **Later (2026-12-22): a put-back a pixel off.** The next run on the
+  phone found only the Home screen and ended. All 13 direct-tap points
+  there were skipped (**observed** in the report): of the 14 targets,
+  11 as the starting match not reverified or the touch targets changed,
+  2 as consequential labels and 1 as overlapping another target. The move back before
+  direct touch was accepted, but its last drag moved the items 292
+  pixels when they were 291 away (**observed**), so they were most
+  likely left about 1 pixel off (**inference**). The put-back accepts
+  a pixel, as the movement check does, while each tap's check matches
+  items by their exact bounds (**by reading code**), and almost every
+  item on that screen is inside the panel's container. The earlier
+  put-back fix let this move back finish where before it stopped short
+  and testing stopped (**inference**). Now, when a move back is
+  accepted with the items off by that pixel, or with no pixel off after
+  an earlier rebase, the screen as it came back is the layout from then
+  on, as after a confirmed return: later checks compare with its tree
+  and picture, and each planned point in that container moves with it
+  (**checked by test** on a fixture panel whose drag back falls 1 pixel
+  short, which skips the tap on the old code; **not checked** on the
+  phone).
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

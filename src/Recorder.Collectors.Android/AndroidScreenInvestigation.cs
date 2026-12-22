@@ -3846,7 +3846,7 @@ public sealed partial class AndroidInteractionExploration
         /// it (see <see cref="AsReturned"/>). Only a confirmed return changes the baseline; swipes and Tab presses are still
         /// checked as before.
         /// </summary>
-        public void Rebase(AndroidInteractionSnapshot current, AndroidContentMove moved, string action, string note)
+        public void Rebase(AndroidInteractionSnapshot current, AndroidContentMove moved, string action, string note, string? at = null)
         {
             if (current.App.Items is not { } items)
             {
@@ -3861,7 +3861,7 @@ public sealed partial class AndroidInteractionExploration
             _rebasedItems = items;
             _rebasedTree = new(items, Key);
             _rebasedFrame = current.Frame;
-            _rebasedAt = $"tree {items.SnapshotIndex}, read when the return after {action} was confirmed";
+            _rebasedAt = at ?? $"tree {items.SnapshotIndex}, read when the return after {action} was confirmed";
             _layoutFor = null;
             if (current.Frame is { } frame)
             {
@@ -3887,6 +3887,14 @@ public sealed partial class AndroidInteractionExploration
             }
             return box;
         }
+
+        /// <summary>
+        /// How far, along <paramref name="axis"/>, the layout from now on takes the content of the container
+        /// <paramref name="target"/> names as moved from where it was when testing began (see <see cref="AsReturned"/>).
+        /// </summary>
+        public int RebasedShift(AndroidScrollTarget target, AndroidScrollAxis axis) => _rebased
+            .Where(moved => moved.Axis == axis && AndroidInteractionInventory.Contains(moved.Target.Bounds, CenterPixel(target.Bounds)))
+            .Sum(moved => moved.Shift);
 
         /// <summary>True when <paramref name="box"/> overlaps a container whose content a rebased return showed moved.</summary>
         private bool InRebased(AndroidNodeBounds box) =>
@@ -5486,6 +5494,24 @@ public sealed partial class AndroidInteractionExploration
                 "(observation from the tree)." :
             $"Before {next}, the recorder moved the content back with {sent}, and the items shown when testing began were where they " +
                 $"were (observation from the tree). This input is setup, not test evidence.{StepsSent(steps)}");
+        // Back within the movement check's pixel, but not exactly: later checks match each item by its bounds, so the
+        // screen as it came back is the layout from now on, as after a confirmed return, with each planned point in the
+        // container moved with it. Otherwise every tap's target would read as changed by that pixel.
+        var residual = AndroidScrollMovement.Compare(startNodes, now.Nodes, moved.Target);
+        var shift = residual.Agreeing == 0 ? 0 : moved.Axis == AndroidScrollAxis.Horizontal ? residual.ShiftX : residual.ShiftY;
+        if (shift - viewport.RebasedShift(moved.Target, moved.Axis) is var change and not 0)
+        {
+            var pixels = Math.Abs(shift) == 1 ? "1 pixel" : $"{Math.Abs(shift)} pixels";
+            var way = moved.Axis == AndroidScrollAxis.Horizontal ? shift > 0 ? "right" : "left" : shift > 0 ? "down" : "up";
+            var away = shift == 0 ? "exactly where they were when testing began" :
+                $"{pixels} {way} of where they were when testing began";
+            var tree = current.App.Items?.SnapshotIndex;
+            viewport.Rebase(current, moved with { Shift = change, Words = $"the items were left {away}" }, $"the move back before {next}",
+                $"After the move back before {next}, tree {tree} showed the items {away} (observation from the tree), within the " +
+                    "movement check's limit, so later checks and inputs use the screen as it was then, with each planned point in that " +
+                    "container moved with it.",
+                $"tree {tree}, read when the content was moved back before {next}");
+        }
         return await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
     }
 
