@@ -1094,8 +1094,11 @@ public sealed partial class AndroidInteractionExploration
                 _pass = TouchPass;
                 Doing(AndroidExplorerRecords.TestingByDirectTouch);
                 begun |= touchRuns ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.None;
-                foreach (var (box, targets) in touchRuns ? tapPoints : [])
+                foreach (var (planned, targets) in touchRuns ? tapPoints : [])
                 {
+                    // Where the point is on the screen as it came back from an earlier tap, when that return was taken as
+                    // the layout from then on; the planned box still tells which rows and controls the point belongs to.
+                    var box = viewport.AsReturned(planned);
                     if (CountDue())
                     {
                         progress?.Report($"Direct touch: {tapped} completed, {skipped} skipped, {tapPoints.Length} planned.");
@@ -1118,10 +1121,11 @@ public sealed partial class AndroidInteractionExploration
                     }
                     var before = await VerifyAsync(viewport, phase.Cursor, token, pictureBaseline: phase.Frame).ConfigureAwait(false);
                     var at = Center(box);
+                    var plannedAt = Center(planned);
                     var overlapping = rows.Where(row => (row.Candidate.OriginalProposalBox is { } originalBox
                         ? new[] { originalBox }
                         : row.Candidate.Item.Boxes).Any(bounds =>
-                        at.X >= bounds.Left && at.X < bounds.Right && at.Y >= bounds.Top && at.Y < bounds.Bottom));
+                        plannedAt.X >= bounds.Left && plannedAt.X < bounds.Right && plannedAt.Y >= bounds.Top && plannedAt.Y < bounds.Bottom));
                     if (overlapping.Select(row => row.Candidate.DuplicateTapRestriction).FirstOrDefault(reason => reason is not null)
                         is { } restriction)
                     {
@@ -1152,7 +1156,7 @@ public sealed partial class AndroidInteractionExploration
                         !TryPoint(current, box, out tapAt) ? TapOutside :
                         modelProposalsOnly ? viewport.PointProblem(current, box, targets) :
                         targets.All(row => row.Candidate.Item.NodeIndex is null || row.Candidate.Item.Role == "Inline link") &&
-                        PixelsChanged(start.Frame!, current.Frame!, box) ? "the picture at this point changed" : null;
+                        PixelsChanged(viewport.PictureBase, current.Frame!, box) ? "the picture at this point changed" : null;
                     var pointProblem = TapProblem(before, out var point);
                     if (pointProblem != TapOutside &&
                         (pointProblem == InvestigationViewport.NotReverified || modelProposalsOnly && PictureAway(viewport, before, box, targets)) &&
@@ -1207,7 +1211,7 @@ public sealed partial class AndroidInteractionExploration
                     _lastAction = $"the direct tap at ({point.X}, {point.Y})";
                     _activating = true;
                     _taps.Add((reply.Started, TargetName(targets[0]), point.X, point.Y));
-                    _tapControls.Add((reply.Started, ControlOf(targets[0], original, box)));
+                    _tapControls.Add((reply.Started, ControlOf(targets[0], original, planned)));
                     _lastTap = (_lastAction, _tapControls[^1].Control);
                     tapped++;
                     toastWaits += toastWaited && !toastCapped ? 1 : 0;
@@ -1293,7 +1297,7 @@ public sealed partial class AndroidInteractionExploration
                         target.Touched(outcome, reason);
                     }
                     direct = Direct();
-                    var control = host is null ? null : ControlOf(targets[0], original, box);
+                    var control = host is null ? null : ControlOf(targets[0], original, planned);
                 leave:
                     if (left is not null)
                     {
@@ -1325,8 +1329,16 @@ public sealed partial class AndroidInteractionExploration
                         }
                         try
                         {
+                            var rebases = viewport.Rebases;
                             (phase, way) = await ReturnAsync(viewport, modes, before, point, box, result.ClickEvent, tag, marker, progress, token,
                                 host, control, inWindow, Arrived).ConfigureAwait(false);
+                            if (viewport.Rebases > rebases)
+                            {
+                                foreach (var target in targets)
+                                {
+                                    target.Touch.Add(viewport.LayoutNotes[^1]);
+                                }
+                            }
                             var back = phase.Frame?.PhoneNanoseconds ?? PhoneNow();
                             viewport.Watch?.Returned(back);
                             _preview.ResumeSlides(back);
@@ -1869,6 +1881,19 @@ public sealed partial class AndroidInteractionExploration
             var verified = await VerifyAsync(viewport, _signals.After(before.Cursor).Cursor, token, afterTap: true,
                 expectedClick: click, pictureBaseline: before.Frame, tappedBox: box).ConfigureAwait(false);
             marker($"Recorder screen investigation {tag}: the starting screen was confirmed after the return; testing continues.");
+            // The return was confirmed, but the content of a container may have come back a little away from where the
+            // layout checks last saw it, with no scroll event, as a page can settle a few pixels off when shown again.
+            // The confirmation is the limit on how far: the screen as it came back is the layout from now on.
+            if (viewport.Followed is null && viewport.LayoutMoved(verified.App.Items) is { } moved)
+            {
+                var action = $"the direct tap at ({point.X}, {point.Y})";
+                var note = $"After the return from {action}, between {viewport.LayoutBase}, and tree " +
+                    $"{verified.App.Items?.SnapshotIndex}, read when the return was confirmed, {moved.Words} (observation from the " +
+                    "trees). The return was confirmed all the same, so later checks and inputs use the screen as it came back, " +
+                    "with each planned point in that container moved with it.";
+                viewport.Rebase(verified, moved, action, note);
+                marker($"Recorder screen investigation {tag}: the screen as it came back is the layout from now on.");
+            }
             host?.Confirmed();
             return (verified, reopened);
         }
@@ -2017,7 +2042,7 @@ public sealed partial class AndroidInteractionExploration
             else
             {
                 valid = !(beforeInput || beforeMode is not null || afterTap) ||
-                    !FrameChangedOutside(pictureBaseline ?? viewport.Start.Frame!, current.Frame!, bounds, tappedBox);
+                    !FrameChangedOutside(pictureBaseline ?? viewport.PictureBase, current.Frame!, bounds, tappedBox);
             }
             var controlsRelocated = valid && viewport.ControlsRelocated(current.Frame!);
             if (valid && !controlsRelocated)
@@ -2120,8 +2145,8 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private string LayoutReport(InvestigationViewport viewport, AndroidInteractionSnapshot current, AndroidContentMove moved)
     {
-        var text = $"The screen's layout changed with no scroll event: between tree {viewport.Start.App.Items?.SnapshotIndex}, read " +
-            $"when the investigation began, and tree {current.App.Items?.SnapshotIndex}, {moved.Words}, and Android reported no " +
+        var text = $"The screen's layout changed with no scroll event: between {viewport.LayoutBase}, " +
+            $"and tree {current.App.Items?.SnapshotIndex}, {moved.Words}, and Android reported no " +
             "scroll event from that container (observation from the trees and the events).";
         var actions = TalkBackMoves(viewport);
         return actions.Length == 0 ? text : text + actions + " TalkBack does this when its focus moves to a view that is not " +
@@ -3678,7 +3703,8 @@ public sealed partial class AndroidInteractionExploration
                 return _layoutMove;
             }
             _layoutFor = items;
-            var start = Start.App.Items?.Nodes ?? _originalItems.Nodes;
+            // After a rebased return, the screen as it came back (see Rebase).
+            var start = _rebasedItems?.Nodes ?? Start.App.Items?.Nodes ?? _originalItems.Nodes;
             var byIndex = start.ToDictionary(node => node.Index);
             var list = List is { } tested ? AndroidScrollContainers.Locate(start, tested.Target, exactBounds: false)?.Index : null;
             // Found by its place in the starting tree, as a target's path is a list that two equal targets need not share.
@@ -3746,6 +3772,78 @@ public sealed partial class AndroidInteractionExploration
             _layoutFor = null;
             LayoutNotes.Add(note);
         }
+
+        // The content moves taken as the screen's layout at confirmed returns (see Rebase), oldest first, with the tree and
+        // picture of the latest such return and words for it.
+        private readonly List<AndroidContentMove> _rebased = [];
+        private AndroidLiveTreeItems? _rebasedItems;
+        private VisibleTree? _rebasedTree;
+        private AndroidLivePreviewFrame? _rebasedFrame;
+        private string? _rebasedAt;
+
+        /// <summary>How many times a confirmed return was taken as the screen's layout from then on (see <see cref="Rebase"/>).</summary>
+        public int Rebases => _rebased.Count;
+
+        /// <summary>The tree that later layout checks compare with, in words for the report.</summary>
+        public string LayoutBase => _rebasedAt ?? $"tree {Start.App.Items?.SnapshotIndex}, read when the investigation began";
+
+        /// <summary>The picture that later point checks compare with: the one of the latest rebased return, or else the starting one.</summary>
+        public AndroidLivePreviewFrame PictureBase => _rebasedFrame ?? Start.Frame!;
+
+        /// <summary>
+        /// Takes <paramref name="current"/>, the screen as it came back after a tap that left it, as the layout from now on,
+        /// once the return was confirmed with the content of a container <paramref name="moved"/> a little away from where it
+        /// was, with no scroll event, as an app's page can settle a few pixels off when it is shown again. The checks that
+        /// confirmed the return are the limit on how far it may be: later layout checks compare with this tree, later
+        /// picture checks with this picture in the container's area, and each planned point inside the container moves with
+        /// it (see <see cref="AsReturned"/>). Only a confirmed return changes the baseline; swipes and Tab presses are still
+        /// checked as before.
+        /// </summary>
+        public void Rebase(AndroidInteractionSnapshot current, AndroidContentMove moved, string action, string note)
+        {
+            if (current.App.Items is not { } items)
+            {
+                return;
+            }
+            var areas = new List<AndroidNodeBounds> { moved.Target.Bounds };
+            if (AndroidScrollContainers.Locate(items.Nodes, moved.Target, exactBounds: false) is { } now)
+            {
+                areas.Add(now.Bounds);
+            }
+            _rebased.Add(moved);
+            _rebasedItems = items;
+            _rebasedTree = new(items, Key);
+            _rebasedFrame = current.Frame;
+            _rebasedAt = $"tree {items.SnapshotIndex}, read when the return after {action} was confirmed";
+            _layoutFor = null;
+            if (current.Frame is { } frame)
+            {
+                Picture?.Rebase(frame, areas);
+            }
+            LayoutNotes.Add(note);
+        }
+
+        /// <summary>
+        /// Where a point planned on the starting screen is on the screen as it came back: moved with each container whose
+        /// content a rebased return showed moved (see <see cref="Rebase"/>), when its center is inside that container.
+        /// </summary>
+        public AndroidNodeBounds AsReturned(AndroidNodeBounds box)
+        {
+            foreach (var moved in _rebased)
+            {
+                if (AndroidInteractionInventory.Contains(moved.Target.Bounds, CenterPixel(box)))
+                {
+                    box = moved.Axis == AndroidScrollAxis.Horizontal ?
+                        new(box.Left + moved.Shift, box.Top, box.Right + moved.Shift, box.Bottom) :
+                        new(box.Left, box.Top + moved.Shift, box.Right, box.Bottom + moved.Shift);
+                }
+            }
+            return box;
+        }
+
+        /// <summary>True when <paramref name="box"/> overlaps a container whose content a rebased return showed moved.</summary>
+        private bool InRebased(AndroidNodeBounds box) =>
+            _rebased.Any(moved => AndroidInteractionInventory.Intersection(moved.Target.Bounds, box) is not null);
 
         /// <summary>
         /// The areas of the container testing follows: where it was when testing began and where it is in
@@ -3849,6 +3947,7 @@ public sealed partial class AndroidInteractionExploration
             }
             _original = new(_originalItems, Key);
             _live = new(_last, Key);
+            _rebasedTree = _rebasedItems is { } rebased ? new(rebased, Key) : null;
             _matchedTargets = _original.Nodes.Where(node => _targetIds.Contains(node.Index))
                 .ToDictionary(node => node.Index, node => Key(node));
         }
@@ -4856,13 +4955,14 @@ public sealed partial class AndroidInteractionExploration
                 var (x, y) = Center(box);
                 // A control inside the mapped list moves with it while it is scrolled, which is not a change of screen, and
                 // so does one in a container whose content testing follows.
-                if (Motion?.AtPixel(x, y) == true || InList(box) ||
+                // A control in a container whose content a rebased return showed moved was checked at that return.
+                if (Motion?.AtPixel(x, y) == true || InList(box) || InRebased(box) ||
                     _layoutAreas.Any(area => AndroidInteractionInventory.Intersection(area, box) is not null))
                 {
                     continue;
                 }
                 comparable++;
-                if (_relocated.Contains(identity) && PixelsChanged(Start.Frame!, frame, box, Motion))
+                if (_relocated.Contains(identity) && PixelsChanged(PictureBase, frame, box, Motion))
                 {
                     changed++;
                 }
@@ -4891,6 +4991,8 @@ public sealed partial class AndroidInteractionExploration
             var (x, y) = Center(box);
             var at = new AndroidNodeBounds(x, y, x + 1, y + 1);
             var fixedTouchControl = true;
+            // After a rebased return, the screen as it came back, where each starting node is moved with its container.
+            var baseTree = _rebasedTree ?? _original;
             foreach (var target in targets)
             {
                 if (target.Candidate.Item.NodeIndex is not { } id)
@@ -4899,7 +5001,9 @@ public sealed partial class AndroidInteractionExploration
                     continue;
                 }
                 if (!_matchedTargets.ContainsKey(id) || _original.Node(id) is not { } original ||
-                    _live.Find(original, _original, Moving) is not { } live || !AndroidInteractionInventory.Contains(live.Bounds, at) ||
+                    (_rebasedTree is null ? original : _rebasedTree.Unique(Key(original) with { Bounds = AsReturned(original.Bounds) }))
+                        is not { } expected ||
+                    _live.Find(expected, baseTree, Moving) is not { } live || !AndroidInteractionInventory.Contains(live.Bounds, at) ||
                     !SamePointState(original, live))
                 {
                     return NotReverified;
@@ -4909,12 +5013,12 @@ public sealed partial class AndroidInteractionExploration
 
             // Even an unchanged proposed node can acquire a different hit target
             // over the point. Compare actual touch declarations, not focus flags.
-            var originalHits = _original.TouchHits(at).ToArray();
+            var originalHits = baseTree.TouchHits(at).ToArray();
             var liveHits = _live.TouchHits(at).ToArray();
-            if (!SameBag(originalHits.Select(node => _original.HitKey(node, Moving)), liveHits.Select(node => _live.HitKey(node, Moving))) ||
-                liveHits.Any(node => _original.Find(node, _live, Moving) is not { } original ||
+            if (!SameBag(originalHits.Select(node => baseTree.HitKey(node, Moving)), liveHits.Select(node => _live.HitKey(node, Moving))) ||
+                liveHits.Any(node => baseTree.Find(node, _live, Moving) is not { } original ||
                     _live.Find(node, _live, Moving) is null || !SamePointState(original, node)) ||
-                !SameBag(_original.LinksAt(at), _live.LinksAt(at)))
+                !SameBag(baseTree.LinksAt(at), _live.LinksAt(at)))
             {
                 return TargetsChanged;
             }
@@ -4922,7 +5026,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 return "motion covers the point and a fixed Android touch target could not be verified";
             }
-            return PixelsChanged(Start.Frame!, current.Frame!, box, Motion,
+            return PixelsChanged(PictureBase, current.Frame!, box, Motion,
                     FocusHighlights(current).Concat(WatchedAreas.Select(area => new AndroidPictureExclusion(area))).ToArray())
                 ? "the picture at this point changed outside detected motion" : null;
         }

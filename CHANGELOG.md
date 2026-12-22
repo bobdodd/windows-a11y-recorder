@@ -62,6 +62,23 @@ Changes on `main` since 1.1.0, not yet released.
   again. The navigation section and the place's Screen map section say
   where mapping left the phone, after how many setup inputs, in which
   window and tree.
+- After a confirmed return from a direct tap, the screen as it came back
+  is the layout from then on. On a recorded run, Back after a direct tap
+  returned to the home screen with the content of its scroll view 9
+  pixels lower than when testing began, with no scroll event; the return
+  passed its placement and picture checks, but the check before the next
+  tap compared the tree with the starting one and stopped testing with
+  "The screen's layout changed with no scroll event". Now, only right
+  after a confirmed return, a container whose content moved is measured
+  against the tree the layout checks last used, with no pixel tolerance
+  of its own: the checks that confirmed the return are the limit. The
+  tree read at the return becomes the layout baseline, its picture
+  becomes the picture baseline in that container's area, and each
+  planned tap point inside the container moves with it. A target matched
+  to an Android node is checked at the node as it came back. The tapped
+  target's touch result and the layout notes say what moved and by how
+  much. Swipes, Tab presses and taps that do not leave the screen are
+  checked as before, and a move found then still stops testing.
 
 ### Exploration: fixes from the third reports across recordings
 

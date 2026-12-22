@@ -3266,6 +3266,21 @@ drawer was now recognized as Overlay 2, and the run went much further.
   placement tells such a card from the screen behind it on the phone is
   **checked by test** on a fixture and **inferred** for the real app,
   whose two places had different keys in the saved state.
+- **Later (2026-12-22): a return that settles a few pixels off.** On a
+  recorded run Back after a direct tap returned to the home screen, the
+  return was confirmed by placement and picture, and the check before
+  the next tap then stopped testing: the content of the screen's scroll
+  view was 9 pixels lower than in the tree read when testing began, with
+  no scroll event (**observed** from the report's trees). Now, only at a
+  confirmed return, such a move makes the tree and, in the container's
+  area, the picture read at the return the baselines from then on, and
+  the planned points inside the container move with its content. No
+  pixel tolerance is added: the return's own checks are the limit. Later
+  layout changes after swipes, Tab presses or taps that stay on the
+  screen still stop testing, compared with the new baseline (**by
+  reading code**). That the remaining taps are sent at the moved points
+  and testing is not stopped is **checked by test** on a fixture; on the
+  phone it is **not checked** until a phone test.
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

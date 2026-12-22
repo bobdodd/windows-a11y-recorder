@@ -674,6 +674,69 @@ public sealed partial class AndroidInteractionExplorationTests
     /// list of nodes in that window, a tap on a button can show another state, a tap outside a panel can close it, and
     /// Back shows the state named as below, or does nothing on home.
     /// </summary>
+    /// <summary>
+    /// A tap opens a page in another window, and Back returns to the screen with the content of its scroll view a few
+    /// pixels lower than when testing began, with no scroll event, as a page can settle a little off when shown again. The
+    /// return is confirmed, so the screen as it came back is the layout from then on: the taps left are sent at the points
+    /// moved with the content, not stopped as a change of layout, and the move is said.
+    /// </summary>
+    [Fact]
+    public async Task AReturnThatShowsAContainersContentAFewPixelsOffIsTheLayoutFromThenOnAndTheTapsLeftMoveWithIt()
+    {
+        var rig = new Rig();
+        var app = new InWindowApp(rig);
+        AndroidTreeNode[] Home(int shift)
+        {
+            var scroll = Node(1, new(0, 60, 300, 500)) with
+            {
+                WindowId = 11, ClassName = "android.widget.ScrollView", ViewId = "fixture:id/root_view", Scrollable = true,
+                Actions = [new(AndroidScrollContainers.ScrollForwardId, null)]
+            };
+            return [scroll,
+                app.Button(2, "open", "Fixture open page", new(10, 80 + shift, 290, 130 + shift)) with { Parent = 1 },
+                app.Button(3, "second", "Fixture second", new(10, 200 + shift, 290, 250 + shift)) with { Parent = 1 },
+                app.Button(4, "third", "Fixture third", new(10, 320 + shift, 290, 370 + shift)) with { Parent = 1 }];
+        }
+        var title = Node(5, new(10, 100, 290, 150)) with { WindowId = 12, Text = "Fixture page title", Heading = true };
+        app.Add("home", null, Home(0));
+        app.Add("home moved", null, Home(9));
+        app.Add("page", "home moved", title);
+        app.InWindow("page", 12);
+        app.Opens("home", "open", "page");
+        app.Opens("home moved", "open", "page");
+        app.Show("home");
+        var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        var report = await app.ExploreAsync(modes, () => { });
+
+        var graph = report.Graph!;
+        var status = string.Join(" | ", graph.Describe()) + " | " + string.Join(" | ", rig.Markers);
+        var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, graph.Home));
+        var input = visit.Input!;
+        Assert.DoesNotContain("layout changed with no scroll event", input.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remaining input was not sent", input.Status, StringComparison.Ordinal);
+        // The taps after the return land 9 pixels lower, at the controls as they came back.
+        Assert.True(app.Taps.Any(point => point.Y == 225 + 9) && app.Taps.Any(point => point.Y == 345 + 9),
+            string.Join(", ", app.Taps.Select(point => $"({point.X}, {point.Y})")) + " | " + status);
+        Assert.DoesNotContain(app.Taps, point => point.Y is 225 or 345);
+        foreach (var words in new[] { "Fixture second", "Fixture third" })
+        {
+            var finding = input.Findings.Single(entry => entry.Item.Label.Contains(words, StringComparison.Ordinal));
+            Assert.True(finding.TouchOutcome is not (AndroidTouchOutcome.Skipped or AndroidTouchOutcome.NotRun),
+                string.Join(" | ", finding.DirectTouch));
+        }
+        var opening = input.Findings.Single(entry => entry.Item.Label.Contains("Fixture open page", StringComparison.Ordinal));
+        const string note = "is 9 pixels further down: \"Fixture open page\" had its top at y 80 and now has it at y 89 " +
+            "(observation from the trees). The return was confirmed all the same, so later checks and inputs use the screen as it " +
+            "came back, with each planned point in that container moved with it.";
+        Assert.Contains(opening.DirectTouch, line => line.StartsWith("After the return from the direct tap at (150, 105), between " +
+            "tree", StringComparison.Ordinal) && line.Contains("read when the investigation began, and tree", StringComparison.Ordinal) &&
+            line.Contains("the content of the ScrollView (view id root_view) holding \"Fixture open page\", \"Fixture second\" and " +
+            "\"Fixture third\" " + note, StringComparison.Ordinal));
+        Assert.Contains(input.ListScrolling, line => line.Contains(note, StringComparison.Ordinal));
+        Assert.Contains(rig.Markers, marker => marker.Contains("the screen as it came back is the layout from now on",
+            StringComparison.Ordinal));
+    }
+
     private sealed class InWindowApp(Rig rig)
     {
         private readonly Dictionary<string, (string? Below, AndroidTreeNode[] Nodes)> _states = [];
@@ -737,8 +800,12 @@ public sealed partial class AndroidInteractionExplorationTests
 
         public void Reshow() => Show(Current);
 
+        /// <summary>Each tap the recorder sent, in turn.</summary>
+        public List<AndroidInteractionPoint> Taps { get; } = [];
+
         public void Tap(AndroidInteractionPoint point)
         {
+            Taps.Add(point);
             static bool Inside(AndroidNodeBounds box, AndroidInteractionPoint at) =>
                 at.X >= box.Left && at.X < box.Right && at.Y >= box.Top && at.Y < box.Bottom;
             var hit = _states[Current].Nodes.LastOrDefault(node => node.Clickable && Inside(node.Bounds, point));

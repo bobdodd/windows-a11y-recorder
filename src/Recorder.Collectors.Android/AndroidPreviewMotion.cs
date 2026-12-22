@@ -297,6 +297,31 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         return false;
     }
 
+    /// <summary>
+    /// Takes the picture in <paramref name="areas"/> from <paramref name="frame"/> as the reference from now on, as after a
+    /// confirmed return that showed a container's content a little away from where it was when testing began: the check that
+    /// confirmed the return compared it with the old reference, and later checks compare it with how it came back.
+    /// </summary>
+    public void Rebase(AndroidLivePreviewFrame frame, IReadOnlyList<AndroidNodeBounds> areas)
+    {
+        if (_reference is null || AndroidPreviewSample.Read(frame) is not { } sample || sample.Rgb.Length != _reference.Length)
+        {
+            return;
+        }
+        for (int row = 0; row < AndroidPreviewSample.Down; row++)
+        {
+            for (int col = 0; col < AndroidPreviewSample.Across; col++)
+            {
+                var (x, y) = (sample.X(col), sample.Y(row));
+                if (areas.Any(area => x >= area.Left && x < area.Right && y >= area.Top && y < area.Bottom))
+                {
+                    int i = (row * AndroidPreviewSample.Across + col) * 3;
+                    sample.Rgb.AsSpan(i, 3).CopyTo(_reference.AsSpan(i, 3));
+                }
+            }
+        }
+    }
+
     /// <summary>Changed share and area outside motion from the latest failed check.</summary>
     public (int Percent, AndroidNodeBounds Area)? LastChange { get; private set; }
 
