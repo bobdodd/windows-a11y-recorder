@@ -309,9 +309,10 @@ public sealed partial class AndroidInteractionExplorationTests
     public async Task APanelWhoseDragsCarryOnADifferentAmountEachTimeIsLeftAsCloseAsTheDragsLandAndTheScreenFound()
     {
         // The panel carries on 10, 25 or 5 pixels after the finger lifts, in turn, so where a drag lands is not exactly
-        // where it was sent. Once the panel is no further off than a drag sent the whole distance has landed it, a drag
-        // away and back would land no closer, so the move back stops there, says how far off it ended, and the screen is
-        // found by its shape.
+        // where it was sent. A drag that lands further off teaches a new difference, which a drag away and back then
+        // tries; once the panel is no further off than a drag sent with the difference it would now have has landed it,
+        // a drag away and back would land no closer, so the move back stops there, says how far off it ended, and the
+        // screen is found by its shape.
         var panel = new SlidingPanel();
         var before = 0;
 
@@ -323,9 +324,9 @@ public sealed partial class AndroidInteractionExplorationTests
         });
 
         Assert.Empty(asked);
-        Assert.Equal(SlidingPanel.Half + 20, panel.Top);
-        Assert.Equal(4, panel.Drags.Count - before);
-        Assert.Contains(markers, marker => marker.Contains("the move back ended after 4 inputs, with the items first seen 20 pixels " +
+        Assert.Equal(SlidingPanel.Half + 5, panel.Top);
+        Assert.Equal(10, panel.Drags.Count - before);
+        Assert.Contains(markers, marker => marker.Contains("the move back ended after 10 inputs, with the items first seen 5 pixels " +
             "from where they were, as close as the drags had landed them during the move back. The app is on Screen 1.",
             StringComparison.Ordinal));
     }
@@ -367,9 +368,9 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.NotNull(map);
         Assert.Equal(AndroidMapEnd.LayoutChanged, map.End);
         Assert.True(map.Restored);
-        Assert.Equal(20, map.RestoredOff);
-        Assert.Equal(SlidingPanel.Half + 20, panel.Top);
-        Assert.Contains("The recorder then sent 4 inputs back to the screen as first seen, and the items first seen were 20 pixels from " +
+        Assert.Equal(5, map.RestoredOff);
+        Assert.Equal(SlidingPanel.Half + 5, panel.Top);
+        Assert.Contains("The recorder then sent 10 inputs back to the screen as first seen, and the items first seen were 5 pixels from " +
             "where they were, as close as its drags had landed them during the return, so it stopped there rather than drag further " +
             "away and back again, and testing starts from there (observation from the tree).", map.Summary);
         Assert.DoesNotContain("\u2014", map.Summary);
@@ -810,6 +811,19 @@ public sealed partial class AndroidInteractionExplorationTests
         internal int CarriesOnUp { get; init; }
 
         /// <summary>
+        /// From when it is set, how much less than its way's carry-on a drag moves the panel when it goes the other way
+        /// from the drag before it, as a drag that turns back can fall further short than drags that keep their way.
+        /// </summary>
+        internal int TurnShort
+        {
+            get => _turnShort;
+            set => (_turnShort, _lastWay) = (value, 0);
+        }
+
+        private int _turnShort;
+        private int _lastWay;
+
+        /// <summary>
         /// When set, how much further than the finger each drag down in turn from then on moves the panel, the list
         /// repeated, as a panel whose drags carry on a different amount each time does; in place of
         /// <see cref="CarriesOnDown"/>.
@@ -1024,6 +1038,11 @@ public sealed partial class AndroidInteractionExplorationTests
             var on = travel > 0
                 ? _downEach is { Count: > 0 } downs ? downs[_downs++ % downs.Count] : CarriesOnDown
                 : _upEach is { Count: > 0 } ups ? ups[_ups++ % ups.Count] : CarriesOnUp;
+            if (_lastWay != 0 && Math.Sign(travel) != _lastWay)
+            {
+                on -= _turnShort;
+            }
+            _lastWay = Math.Sign(travel);
             var moved = Math.Abs(travel) + on > 0 ? Math.Sign(travel) * (Math.Abs(travel) + on) : 0;
             MoveTo(Math.Clamp(Top + moved, Full, Closed));
             return Reply("dispatched");

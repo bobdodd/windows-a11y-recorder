@@ -1522,8 +1522,11 @@ public sealed partial class AndroidInteractionExploration
     /// <paramref name="learning"/> for the whole return, across the scroll actions between approaches, as the same
     /// content answers drags the same way. When <see cref="DragLearning.StopNear"/> is set, the approach also ends before
     /// a drag further from the start first, when the items are no further from where they were than the closest that a
-    /// drag the way back would go, sent the whole distance corrected by that way's difference and not held to a length or
-    /// shortened to fit, has left them during the return: a drag away and back lands no closer than the drags have.
+    /// drag the way back would go, sent the whole distance corrected by the difference that way now has and not held to a
+    /// length or shortened to fit, has left them during the return: a drag away and back lands no closer than the drags
+    /// have. A difference learnt since such a drag, as from the drag itself when it landed further off than drags that
+    /// way had, is tried with a drag away and back first; when two drags towards the start in a row then leave the items
+    /// no closer, the approach ends there if they are no further off than any such drag has left them.
     /// Returns, with the screen and the container, the phone app's answer to a drag not sent, and, when the approach
     /// ended that way, how many pixels the items were from where they were.
     /// </summary>
@@ -1560,13 +1563,30 @@ public sealed partial class AndroidInteractionExploration
                 Math.Abs(remaining) <= landed)
             {
                 // A drag away and back, the way back corrected as each drag that way has been, would land no closer than
-                // the closest they have landed, so the items are as close as the drags bring them.
-                return (current, target, null, Math.Abs(remaining));
+                // the closest they have landed, so the items are as close as the drags bring them. When the difference
+                // that way was learnt again since, as from a drag that landed further off than the ones before, and the
+                // drag back after a shortest drag away, corrected as drags each way now are, would be sent the whole
+                // distance with it, not held to a length, that difference has not been tried, so the drag away and back
+                // is sent. A difference already sent the whole distance is judged by where its own drags landed.
+                var toward = Math.Sign(remaining);
+                var back = Math.Abs(remaining) + shortest - Extra(-toward) + Extra(toward);
+                var untried = back >= shortest && back < longest &&
+                    !(learning.LandedWith.TryGetValue((toward, Extra(toward)), out var tried) && Math.Abs(remaining) <= tried);
+                if (!untried)
+                {
+                    return (current, target, null, Math.Abs(remaining));
+                }
             }
             if (still >= 2)
             {
-                // Two drags towards the start in a row left the items no closer than the closest yet. Checked after the
-                // stop above, as items as close as the drags land them are brought back, not short of progress.
+                // Two drags towards the start in a row left the items no closer than the closest yet. Items no further off
+                // than any drag sent the whole distance corrected has landed them are as close as the drags bring them, so
+                // they are brought back, not short of progress.
+                if (outward && learning.StopNear && learning.Landed.TryGetValue(Math.Sign(remaining), out var closestLanded) &&
+                    Math.Abs(remaining) <= closestLanded)
+                {
+                    return (current, target, null, Math.Abs(remaining));
+                }
                 break;
             }
             var finger = outward ? -Math.Sign(remaining) * shortest : Math.Sign(remaining) * Math.Min(Math.Max(need, shortest), longest);
@@ -1579,6 +1599,7 @@ public sealed partial class AndroidInteractionExploration
             // moved the content: where it lands shows how close the drags that way can bring the items. One held to the
             // shortest or longest length, or shortened to fit the container, was not sent to land there.
             var corrected = !outward && !edgeward && learnt.Contains(Math.Sign(remaining)) && Math.Abs(sent) == need;
+            var correction = Extra(Math.Sign(remaining));
             if (dead is { } stuck && stuck.From == points.From && stuck.Way == Math.Sign(sent))
             {
                 // The last drag moved nothing from this place this way, so a longer one from it is no progress.
@@ -1650,6 +1671,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 learning.Landed[Math.Sign(remaining)] = Math.Min(learning.Landed.GetValueOrDefault(Math.Sign(remaining), int.MaxValue),
                     Math.Abs(landing));
+                var with = (Math.Sign(remaining), correction);
+                learning.LandedWith[with] = Math.Min(learning.LandedWith.GetValueOrDefault(with, int.MaxValue), Math.Abs(landing));
             }
             if (now is { } left && Math.Abs(left) < closest)
             {
@@ -1684,6 +1707,12 @@ public sealed partial class AndroidInteractionExploration
         /// left the items.
         /// </summary>
         internal readonly Dictionary<int, int> Landed = [];
+
+        /// <summary>
+        /// For each way and difference a drag that way was sent with, the closest, in pixels, such a drag sent the whole
+        /// distance corrected by that difference left the items.
+        /// </summary>
+        internal readonly Dictionary<(int Way, int Extra), int> LandedWith = [];
 
         /// <summary>Whether an approach ends once the items are as close as the drags bring them, as above.</summary>
         internal bool StopNear { get; } = stopNear;

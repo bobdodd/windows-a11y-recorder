@@ -150,6 +150,37 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Equal(AndroidScreenProgress.Investigated, run.Report.Graph!.Home!.Progress);
     }
 
+    [Fact]
+    public async Task APutBackWhoseDragBackLandedFurtherOffTriesTheDifferenceThatDragTaughtAndTestingGoesOn()
+    {
+        // As above, by swipe, and the drags that put the panel back fall short: 8 pixels down, 6 up, and 6 more when a
+        // drag turns back from the way of the drag before it. The first drag back leaves the panel 8 pixels off, too
+        // little to drag, so a drag away is sent, and the drag back after it, sent with the 8 that drags down taught, lands
+        // 6 pixels off and teaches 14. A drag away and back with the 14 has not been tried, so it is sent, and the panel is
+        // back exactly: testing goes on, rather than stopping 6 pixels off as if no drag could do better.
+        var panel = new SlidingPanel();
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                panel.Slide(SlidingPanel.Full);
+                panel.FocusRow("Stop 5", input: false);
+                (panel.CarriesOnDownEach, panel.CarriesOnUpEach, panel.TurnShort) = ([-8], [-6], 6);
+            }
+        });
+
+        var input = run.Report.Screens[0].Input!;
+        Assert.DoesNotContain("Remaining input was not sent", input.Status, StringComparison.Ordinal);
+        Assert.Contains(input.ListScrolling, line => line.StartsWith("Before keyboard testing", StringComparison.Ordinal) &&
+            line.Contains("moved the content back with 5 setup inputs", StringComparison.Ordinal) &&
+            line.Contains("Step 4, back to the screen as first seen: slow drag further from the start first, up 24 pixels, " +
+                "for the start's items 6 pixels away", StringComparison.Ordinal));
+        Assert.Equal(SlidingPanel.Half, panel.Top);
+        Assert.True(run.Tabs > 0);
+        Assert.Empty(run.Asked);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

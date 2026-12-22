@@ -8,6 +8,24 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the fifth reports across recordings
+
+- A move of content back to where it was tries a drag correction it
+  has just learnt before stopping short. On recorded runs, putting a
+  sliding panel back after testing followed it stopped testing three
+  times, 8, 10 and 13 pixels off, after the same three drags: a long
+  drag that fell 20 pixels short, a drag away because 20 pixels is too
+  little to drag, and a drag back, sent with the 20 learnt, that fell
+  about 30 short. That last drag also taught the 30, but the rule that
+  ends the approach once a drag away and back could land no closer
+  compared with where it had landed with the old correction, so it
+  stopped. Now each landing is kept with the correction it was sent
+  with. When the correction that way has changed since and the drag
+  back after a shortest drag away would be sent the whole distance with
+  it, not held to a length, the drag away and back is sent; a correction
+  already sent is judged by where its own drags landed. Two drags in a
+  row that come no closer still end the approach, as before.
+
 ### Exploration: fixes from the fourth reports across recordings
 
 - The keyboard pass hides Android's on-screen keyboard instead of

@@ -3281,6 +3281,21 @@ drawer was now recognized as Overlay 2, and the run went much further.
   reading code**). That the remaining taps are sent at the moved points
   and testing is not stopped is **checked by test** on a fixture; on the
   phone it is **not checked** until a phone test.
+- **Later (2026-12-22): put-backs that stopped a few pixels off.** On
+  recorded runs the move of a sliding panel back after testing followed
+  it stopped testing 8, 10 and 13 pixels off, each after a long drag
+  that fell 20 pixels short, a drag away, and a drag back that fell
+  about 30 short (**observed** from the reports' drag steps). The drag
+  back taught the 30, but the rule that ends the approach judged a drag
+  away and back by where the drag sent with the old correction had
+  landed (**by reading code**). Now a landing counts for that rule only
+  with the correction it was sent with, and a new correction the drag
+  back could be sent with in full is tried first. That the panel then
+  comes back exactly and testing goes on is **checked by test** on a
+  fixture whose drags fall further short when they turn back; on the
+  phone it is **not checked** until a phone test. Why the drags back
+  fell further short on the phone, such as the start point the drag
+  needed to clear controls, is **not known**.
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the
