@@ -2089,6 +2089,102 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Empty(soft.Requests);
     }
 
+    /// <summary>
+    /// A screen where the first Tab brings a window state change from another app's window, as a system service's window
+    /// that is never drawn. Android lists that window afterwards when <paramref name="listed"/>, the app's picture changes
+    /// when <paramref name="painted"/>, the event comes from <paramref name="package"/>, and a tree is read after the event
+    /// when <paramref name="read"/>.
+    /// </summary>
+    private static (AndroidInteractionExploration Service, AndroidInteractionSnapshot Start, AndroidInvestigationInventory Plan)
+        ServiceWindowScreen(Rig rig, bool listed = false, bool painted = false, string package = "org.example.services",
+            bool read = true)
+    {
+        var button = Node(2, new(100, 100, 200, 140)) with { Text = "Fixture action", Clickable = true };
+        AndroidTreeNode[] nodes = [Node(0, Viewport), button];
+        var app = App with { Items = nodes, Focused = true, Layer = 0 };
+        var serviceWindow = App with
+        {
+            Id = 77, Type = 3, TypeName = "TYPE_SYSTEM", Title = "Fixture service", Layer = 2, Active = false, Focused = false,
+            Bounds = new(0, 0, 300, 40), Items = [Node(0, new(0, 0, 300, 40)) with { WindowId = 77, PackageName = package }]
+        };
+        long tree = 1;
+        ulong frame = 2;
+        rig.Preview.Publish(1, frame++, 300, 500, Paint(), Started - 40_000_000);
+        rig.PublishWindows(++tree, [app]);
+        var service = rig.Service(() => throw new InvalidOperationException(), _ => Task.CompletedTask);
+        var start = service.Capture()!;
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal(button.Text, button.Bounds)], new("Fixture tree", [Match(button)]));
+        var raised = false;
+        var modes = new ModeRig
+        {
+            OnTab = () =>
+            {
+                if (raised)
+                {
+                    return;
+                }
+                raised = true;
+                rig.Event(AndroidAccessibilityRecords.WindowStateChangedName, null, Started + 100_000_000, windowId: 77,
+                    package: package, className: "android.widget.FrameLayout");
+                if (painted)
+                {
+                    rig.Preview.Publish(1, frame++, 300, 500, Paint(new(0, 0, 300, 250), 60, 60, 60), Started + 100_000_000);
+                }
+                if (read)
+                {
+                    // Read after the event, which Android received at Started + 161 ms.
+                    rig.PublishWindows(++tree, listed ? [app, serviceWindow] : [app], Started + 180_000_000);
+                }
+            }
+        };
+        service.ConfigureInvestigation((_, _, kind, _) =>
+        {
+            if (kind == AndroidInvestigationInput.Tap)
+            {
+                rig.Event("TYPE_VIEW_CLICKED", button, Started + 200_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => modes, _ => Task.CompletedTask, (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+        return (service, start, plan);
+    }
+
+    [Fact]
+    public async Task AWindowEventFromAnotherAppForAWindowNoListShowedIsANoteWhenThePictureIsUnchanged()
+    {
+        var rig = new Rig();
+        var (service, start, plan) = ServiceWindowScreen(rig);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.True(report.Status.Contains("Investigation finished", StringComparison.Ordinal), report.Status);
+        Assert.Equal(AndroidTouchOutcome.Click, Assert.Single(report.Findings).TouchOutcome);
+        var note = Assert.Single(report.ListScrolling, line => line.Contains("window 77", StringComparison.Ordinal));
+        Assert.Equal("After Tab 1, Android reported a window state change from another app, org.example.services, class " +
+            "FrameLayout, for window 77, which no window list Android gave since the recording began showed, including one " +
+            "read after the event, and the picture of the app's window then passed the same check as after every input " +
+            "(observation from Android's events, its window lists and the picture). A window no list shows that leaves the " +
+            "picture as it was is not a change of the screen under test, so testing went on.", note);
+    }
+
+    [Theory]
+    [InlineData(true, false, "org.example.services", true, "Android reported a window change.")]
+    [InlineData(false, true, "org.example.services", true, "The app picture changed substantially during input testing.")]
+    [InlineData(false, false, PackageName, true, "Testing was interrupted by a window that appeared")]
+    [InlineData(false, false, "org.example.services", false, "Android reported a window change.")]
+    public async Task AWindowEventStillStopsTestingWhenAListShowsTheWindowThePictureChangedItIsTheAppsOwnOrNoTreeCameAfter(
+        bool listed, bool painted, string package, bool read, string stop)
+    {
+        var rig = new Rig();
+        var (service, start, plan) = ServiceWindowScreen(rig, listed, painted, package, read);
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        Assert.StartsWith(stop, report.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain(report.ListScrolling, line => line.Contains("window 77", StringComparison.Ordinal));
+        Assert.NotEqual(AndroidTouchOutcome.Click, Assert.Single(report.Findings).TouchOutcome);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -4082,11 +4178,11 @@ public sealed partial class AndroidInteractionExplorationTests
         }
 
         /// <summary>Publishes the given app windows; the last is the active one in front.</summary>
-        internal void PublishWindows(long index, IReadOnlyList<AndroidAccessibilityWindow> windows) =>
+        internal void PublishWindows(long index, IReadOnlyList<AndroidAccessibilityWindow> windows, long at = Started - 30_000_000) =>
             _tree.Publish(new AndroidAccessibilityTree
             {
-                Index = index, EveryWindow = true, StartedPhoneNanoseconds = Started - 30_000_000,
-                FinishedPhoneNanoseconds = Started - 20_000_000, Windows = windows
+                Index = index, EveryWindow = true, StartedPhoneNanoseconds = at,
+                FinishedPhoneNanoseconds = at + 10_000_000, Windows = windows
             });
 
         internal void Event(string name, AndroidAccessibilityNode? source, long started = Started,

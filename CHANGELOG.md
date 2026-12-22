@@ -30,6 +30,23 @@ Changes on `main` since 1.1.0, not yet released.
   reported with the TalkBack restoration. A keyboard already open when
   the investigation began is left as it is, setting included. The
   recorder needs the companion app built from this version.
+- A window event from another app for a window that no window list
+  Android gave showed is a note, not a stop, when the picture of the
+  app's window passes the same check it gets after every input. On a
+  recorded run, just after Tab 1, a system service reported a window
+  state change for a window that no tree read during the recording ever
+  listed, and testing stopped with "Android reported a window change".
+  Each tree read records the windows it lists, and the rule applies only
+  to an event with a known window id from an app other than the one
+  under test, while no tree has been missed since the investigation
+  began, in investigations whose picture is checked on every round.
+  Whether Android lists the window is judged on a tree read after the
+  event; when none has come, one is asked for and waited for as for a
+  scroll event, and with none the event still stops testing. The note
+  is held until that picture check passes, and is then described
+  with the layout notes. A tree that lists the window, a changed
+  picture, or a window of the app's own still stops testing, and listed
+  windows, toasts, bars, panes and the keyboard keep their rules.
 
 ### Exploration: fixes from the third reports across recordings
 

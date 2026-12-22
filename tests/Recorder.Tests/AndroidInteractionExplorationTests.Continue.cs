@@ -200,7 +200,7 @@ public sealed partial class AndroidInteractionExplorationTests
             "_probing", "_investigating", "_activating", "_lastInputAt", "_pass", "_talkBackOn", "_taps", "_tapControls",
             "_lastTap", "_tapBeforeStop", "_inputTimes", "_lastAction", "_lastWay", "_values", "_recheckedTree",
             "_keyboardModes", "_keyboardWindows", "_keyboardAtStart", "_keyboardNotes", "_keyboardHandled",
-            "_keyboardHidden", "_keyboardHiddenNote",
+            "_keyboardHidden", "_keyboardHiddenNote", "_windowGapsAtStart",
             // Each mapping's own: its steps, panels, drags and the screen shown as it began.
             "_layoutCheck", "_parts", "_unlisted", "_panelCheck", "_stepBefore", "_lastRead", "_openedPanel", "_firstSeen",
             "_panelAxis", "_heldDrags", "_listReturnSteps", "_setupStep", "_shownAtStart", "_dragsOff", "_measuredOff",

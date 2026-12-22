@@ -3242,6 +3242,17 @@ drawer was now recognized as Overlay 2, and the run went much further.
   hidden, Back is never sent for a keyboard. When Android does not hide
   it, Back closes it as above. Whether the controller hides the keyboard
   on the owner's phone is **not checked** until a phone test.
+- **Later (2026-12-22): a window no list shows.** On another recorded
+  run, just after Tab 1, a system service of another app reported a
+  window state change for a window that none of the trees read after
+  it, nor any tree in the recording, listed, and testing stopped
+  (**observed** from the events and trees). Such an event from another
+  app is now a layout note, not a stop, when a tree read after it does
+  not list the window, no tree was missed since the investigation
+  began, and the picture of the app's window passes its usual check.
+  With no tree read after the event, one is asked for; with none, the
+  event still stops testing. That the window was a service's and not
+  drawn on screen is **inference** from the unchanged picture.
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

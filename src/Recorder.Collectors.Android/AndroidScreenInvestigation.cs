@@ -434,6 +434,7 @@ public sealed partial class AndroidInteractionExploration
             }
 
             BeginKeyboard(start, modes);
+            BeginUnlistedWindows();
             var viewport = guardedViewport = new InvestigationViewport(start, original, modelProposalsOnly ? rows : null)
             {
                 ProposalFrame = found.ProposalFrame is { } proposalFrame && (proposalFrame.Width, proposalFrame.Height) == (start.Frame?.Width, start.Frame?.Height) ?
@@ -2022,6 +2023,7 @@ public sealed partial class AndroidInteractionExploration
             if (valid && !controlsRelocated)
             {
                 _activating = false;
+                viewport.NoteUnlistedWindows();
                 return current;
             }
             if (viewport.Picture is not null && attempt == 0)
@@ -2307,6 +2309,21 @@ public sealed partial class AndroidInteractionExploration
             if (IsWindowChange(entry, current, beforeMode, viewport.ProposalsOnly) && !PaneStateChange(entry, viewport.Start, current) &&
                 !ToastWindow(entry, viewport.Start, toasts) && !BarWindow(entry, viewport.Start, current))
             {
+                if (UnlistedWindow(viewport, entry, current) is { } unlisted)
+                {
+                    if (current.App.Items!.StartedPhoneNanoseconds >= entry.ReceivedPhoneNanoseconds)
+                    {
+                        // A tree read after the event did not list the window either. Held until the picture check after
+                        // these checks passes; a later tree that lists the window stops here.
+                        viewport.HoldUnlistedWindow(entry.Index, unlisted);
+                        continue;
+                    }
+                    if (laterTree?.Invoke(entry.Index) == true)
+                    {
+                        // Whether Android lists the window is judged on a tree read after the event, asked for when none has come.
+                        return null;
+                    }
+                }
                 throw (entry.PackageName == viewport.Start.PackageName && entry.WindowId != startingWindow.Id ?
                     Appeared(viewport, "A window of this app") : null) ?? Stop("Android reported a window change.");
             }
@@ -4086,6 +4103,32 @@ public sealed partial class AndroidInteractionExploration
         /// <summary>The scroll events let through as the followed container's move; see <see cref="CarriedStill"/>.</summary>
         public IReadOnlyList<long> CarriedScrolls => _carriedScrolls;
         private readonly List<long> _carriedScrolls = [];
+
+        // Window events for windows no list showed, held until the picture check after them passes, and those noted.
+        private readonly SortedDictionary<long, string> _unlistedHeld = [];
+        private readonly HashSet<long> _unlistedNoted = [];
+
+        /// <summary>Holds the words for a window event no window list explains until the picture check after it passes.</summary>
+        public void HoldUnlistedWindow(long index, string note)
+        {
+            if (!_unlistedNoted.Contains(index))
+            {
+                _unlistedHeld[index] = note;
+            }
+        }
+
+        /// <summary>Adds the held window events to the layout notes once the picture check after them has passed.</summary>
+        public void NoteUnlistedWindows()
+        {
+            foreach (var (index, note) in _unlistedHeld)
+            {
+                if (_unlistedNoted.Add(index))
+                {
+                    LayoutNotes.Add(note);
+                }
+            }
+            _unlistedHeld.Clear();
+        }
 
         public void NoteCarriedScroll(long index, string note)
         {

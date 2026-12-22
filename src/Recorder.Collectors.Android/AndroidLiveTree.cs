@@ -54,7 +54,35 @@ public sealed class AndroidLiveTree
     private readonly object _gate = new();
     private AndroidLiveTreeSnapshot _current = new(AndroidLiveTreeState.Waiting, null, 0, [], null, false);
 
+    // Every window id any tree read since the start listed, and how many times trees were missed, under _gate.
+    private readonly HashSet<int> _listed = [];
+    private int _gaps;
+
     public AndroidLiveTreeSnapshot Current => Volatile.Read(ref _current);
+
+    /// <summary>
+    /// Whether any tree read since the live tree began listed a window with this id, and how many times trees were missed
+    /// since then, as a window listed only in a missed tree is not known.
+    /// </summary>
+    internal (bool Listed, int Gaps) EverListed(int windowId)
+    {
+        lock (_gate)
+        {
+            return (_listed.Contains(windowId), _gaps);
+        }
+    }
+
+    /// <summary>How many times trees were missed since the live tree began.</summary>
+    internal int Gaps
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _gaps;
+            }
+        }
+    }
 
     internal void Publish(AndroidAccessibilityTree tree)
     {
@@ -69,6 +97,10 @@ public sealed class AndroidLiveTree
             var gap = previous.State == AndroidLiveTreeState.Unreadable ||
                 (previous.Index is { } index && tree.Index - index > 1) ||
                 (previous.Index is null && tree.Index > 1);
+            if (gap)
+            {
+                _gaps++;
+            }
             var old = new Dictionary<(int Display, int Id), AndroidLiveWindowSnapshot>();
             if (!tree.EveryWindow && !gap)
             {
@@ -81,6 +113,7 @@ public sealed class AndroidLiveTree
             var windows = new List<AndroidLiveWindowSnapshot>(tree.Windows.Count);
             foreach (var window in tree.Windows)
             {
+                _listed.Add(window.Id);
                 AndroidLiveTreeItems? items = null;
                 if (window.Items is { } nodes)
                 {
