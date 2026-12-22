@@ -3330,8 +3330,25 @@ drawer was now recognized as Overlay 2, and the run went much further.
   model reading found it and testing stopped; on the Home screen the
   tap was recorded as changing nothing, and the next tap, on My
   location, closed the panel (**observed** from frames), which the
-  report took as that tap's own change (**inference**). Neither
-  behaviour is changed here.
+  report took as that tap's own change (**inference**). The behaviour
+  is changed in the next item.
+- **Later (2026-12-22): a panel a tap opens with a delay.** Both cases
+  above have one likely cause, the panel showing after the read it was
+  judged from (**inference**, by reading code: frame file times are not
+  capture times, so the delay was not measured, and whether the panel
+  is in the accessibility tree is **inferred** from the tree changing
+  when it closed). Two general rules now cover it. A tap whose first
+  read after it shows no change to the tree is read again once motion
+  has settled, whether or not the picture changed yet, and judged on
+  that read; before, the second read was made only when the picture
+  had changed. When the check after a return that sent nothing, as
+  where the tap arrived was placed on the screen under test, finds the
+  phone somewhere else, where the tap arrived is judged again on the
+  screen as it is then: the tap's record as staying on the screen is
+  taken back, and the place found is recorded as reached by the tap
+  and returned from as any other (**checked by test** on fixture
+  panels for both; **not checked** on the phone). Each tap that changes
+  nothing costs one more wait for motion to settle, about a second.
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

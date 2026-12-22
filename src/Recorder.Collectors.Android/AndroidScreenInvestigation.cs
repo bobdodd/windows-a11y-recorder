@@ -1232,7 +1232,7 @@ public sealed partial class AndroidInteractionExploration
                     var inWindow = false;
                     if (left is null && host is not null && after is not null)
                     {
-                        var (changedWindow, hostNote) = await InWindowChangeAsync(viewport, before, after, box, targets, original, host, token)
+                        var (changedWindow, hostNote, lateChange) = await InWindowChangeAsync(viewport, before, after, box, targets, original, host, token)
                             .ConfigureAwait(false);
                         if (hostNote is not null)
                         {
@@ -1242,7 +1242,8 @@ public sealed partial class AndroidInteractionExploration
                         {
                             // The app stayed in its window but now shows other content there, as single-activity apps,
                             // in-window panels and tabs do: the screen under test has gone, so the return is checked as for another window.
-                            left = InWindowLeft;
+                            left = lateChange ? InWindowLeft + ", seen only when the screen was read again once motion had settled" :
+                                InWindowLeft;
                             inWindow = true;
                         }
                     }
@@ -1691,7 +1692,7 @@ public sealed partial class AndroidInteractionExploration
     /// list of one level replaced by the next keeps its rows' classes and view ids and only grows, so only the words show
     /// it. Note says what the host found, for the recording, when it was asked.
     /// </summary>
-    private async Task<(bool Left, string? Note)> InWindowChangeAsync(InvestigationViewport viewport, AndroidInteractionSnapshot before,
+    private async Task<(bool Left, string? Note, bool Late)> InWindowChangeAsync(InvestigationViewport viewport, AndroidInteractionSnapshot before,
         AndroidInteractionSnapshot after, AndroidNodeBounds box, IReadOnlyList<Finding> targets, AndroidLiveTreeItems original,
         IAndroidNavigationHost? host, CancellationToken token)
     {
@@ -1700,42 +1701,49 @@ public sealed partial class AndroidInteractionExploration
         var discloses = controls.Any(control => AndroidInWindow.NodeOf(before, control) is { } node && AndroidInWindow.Discloses(node));
         if (discloses && !asksModel)
         {
-            return (false, null);
+            return (false, null, false);
         }
         bool Moved(AndroidInteractionSnapshot read) => AndroidInWindow.Changed(before, read, viewport.WatchedAreas) ||
             asksModel && AndroidInWindow.WordsChanged(before, read, viewport.WatchedAreas, box);
         var moved = Moved(after);
-        if (!moved && before.Frame is { } was && after.Frame is { } now &&
-            FrameChangedOutside(was, now, before.App.Window.Bounds, box, null, viewport.WatchedAreas))
+        string? late = null;
+        if (!moved)
         {
+            // An app can answer a tap after the first read, as a panel that opens with an animation does, before the
+            // picture shows any change: the tree is read again once motion has settled, whether or not the picture changed.
             await _motionSettle(token).ConfigureAwait(false);
+            var first = after.App.Items?.SnapshotIndex;
             if (Capture() is { } later)
             {
                 (after, moved) = (later, Moved(later));
+                late = moved ? $"tree {first}, read just after the tap, showed no change, but tree {later.App.Items?.SnapshotIndex}, " +
+                    "read when the screen was read again once motion had settled, did (observation from the trees)" : null;
             }
         }
         if (!moved)
         {
-            return (false, null);
+            return (false, null, false);
         }
         var changed = AndroidInWindow.Changed(before, after, viewport.WatchedAreas);
         var stateChange = AndroidInWindow.StateChange(before, _signals.After(before.Cursor).Events.OfType<AndroidAccessibilityEvent>());
         if (!discloses && changed && (AndroidInWindow.Classify(before, after, controls[0], stateChange).Relation != AndroidScreenRelation.None ||
             !AndroidInWindow.Grew(before, after, viewport.WatchedAreas)))
         {
-            return (true, null);
+            return (true, late, late is not null);
         }
         if (!asksModel)
         {
-            return (false, null);
+            return (false, late, false);
         }
         var rule = discloses ? "the tapped control declares that it expands content in place" : changed ?
             "the tree only grew, keeping every node it had" : "the tree kept its shape and only the words shown changed";
         var found = await host!.LeftAsync(after, token).ConfigureAwait(false);
+        rule += late is null ? "" : $"; {late}";
         return found is null ?
             (false, $"the tap changed the window's content, which the tree's rules take as staying on the screen ({rule}), and the " +
-                "placement found the screen under test again") :
-            (true, $"the tap changed the window's content, which the tree's rules take as staying on the screen ({rule}), but {found}");
+                "placement found the screen under test again", false) :
+            (true, $"the tap changed the window's content, which the tree's rules take as staying on the screen ({rule}), but {found}",
+                late is not null);
     }
 
     /// <summary>
@@ -1847,20 +1855,59 @@ public sealed partial class AndroidInteractionExploration
         // to that window does not show which of the two is on screen, as when a drawer closed as its item opened a page:
         // the placement host checks that return too.
         var placed = (inWindow || host is { SharesWindowBelow: true }) && host is { Places: true };
-        for (var attempt = 0; attempt < 3; attempt++)
+        async Task CheckAsync()
         {
-            current = Capture();
-            mismatch = ReturnMismatch(viewport, current, reopened.ByBack, inWindow && !placed, host) ??
-                (current!.HasScreenCoordinates ? null : "no phone picture from after the app window's last change was received");
-            if (mismatch is null && placed)
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                mismatch = await host!.ReturnedAsync(viewport.Start, current!, token).ConfigureAwait(false);
+                current = Capture();
+                mismatch = ReturnMismatch(viewport, current, reopened.ByBack, inWindow && !placed, host) ??
+                    (current!.HasScreenCoordinates ? null : "no phone picture from after the app window's last change was received");
+                if (mismatch is null && placed)
+                {
+                    mismatch = await host!.ReturnedAsync(viewport.Start, current!, token).ConfigureAwait(false);
+                }
+                if (mismatch is null || host?.ResumesLater == true)
+                {
+                    break;
+                }
+                await _motionSettle(token).ConfigureAwait(false);
             }
-            if (mismatch is null || host?.ResumesLater == true)
+        }
+        await CheckAsync().ConfigureAwait(false);
+        if (mismatch is { } missed && reopened.Same && host is not null && control is not null && !host.ResumesLater)
+        {
+            // Where the tap arrived was placed on the screen under test, so nothing was sent, but the phone is somewhere
+            // else now, as when a panel the tap opened showed only after the arrival was read: the tap's arrival is judged
+            // again on the screen as it is now, and returned from as any other.
+            marker($"Recorder screen investigation {tag}: where the tap arrived was placed on the screen under test, but the check " +
+                $"that followed found that {missed}, so where the tap arrived is judged again.");
+            Sending();
+            var again = await host.ArrivedAgainAsync(modes, before, control, token).ConfigureAwait(false);
+            Sent();
+            arrived?.Invoke();
+            if (again.Problem is { } againProblem)
             {
-                break;
+                marker($"Recorder screen investigation {tag}: the screen under test was not returned to. {againProblem}");
+                throw new InvestigationStop($"{opened} The check that followed found that {missed}, so where the tap arrived was " +
+                    $"judged again. {againProblem}" + (host.Closed is not null ?
+                    " Testing of the dialog ended here; it cannot be brought back for any taps not yet sent." : host.ResumesLater ?
+                    " Testing of this screen stopped here; any taps not yet sent continue on a later visit." : " Remaining input was not sent."));
             }
-            await _motionSettle(token).ConfigureAwait(false);
+            if (!again.Same)
+            {
+                reopened = again with
+                {
+                    Then = $"Where the tap arrived was first placed on the screen under test, but the check that followed found " +
+                        $"that {missed}, so it was judged again on the screen as it was then (inference from the placement). {again.Then}"
+                };
+                marker($"Recorder screen investigation {tag}: {reopened.Way}. {reopened.Detail}");
+                await _modeSettle(token).ConfigureAwait(false);
+                await _motionSettle(token).ConfigureAwait(false);
+                opened = $"{tap} Where the tap arrived was first placed on the screen under test, but the check that followed found " +
+                    $"that {missed}, so it was judged again. The recorder {reopened.Way}. {reopened.Detail}";
+                placed = (inWindow || host.SharesWindowBelow) && host.Places;
+                await CheckAsync().ConfigureAwait(false);
+            }
         }
         if (mismatch is not null && host is not null && !host.ResumesLater && reopened.ByBack && current is not null &&
             await host.ClosedUnderAsync(current, token).ConfigureAwait(false) is { } under)

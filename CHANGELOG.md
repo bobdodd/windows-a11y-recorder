@@ -48,6 +48,20 @@ Changes on `main` since 1.1.0, not yet released.
   the placement's own numbering and a doubled full stop. Each numbered
   place with a screen is now named by that screen, and the reason ends
   once.
+- A panel a tap opens with a delay is found and returned from. On a
+  recorded run the Map layers tap opened the app's map layers panel
+  twice. On one screen the read just after the tap showed no change, so
+  the panel was missed, and the next tap, which closed it, was taken as
+  changing the screen. On the other the read of where the tap arrived
+  still matched the screen under test, so no return input was sent, and
+  the check that followed found a new overlay and stopped testing. Now a
+  tap whose first read shows no change is read again once motion has
+  settled, whether or not the picture changed yet; and when the check
+  after a return that sent nothing finds the phone somewhere else, where
+  the tap arrived is judged again on the screen as it is then, the tap's
+  record as staying on the screen is taken back, and the place it opened
+  is recorded and returned from as any other. Each tap that changes
+  nothing now waits about a second longer before the next.
 
 ### Exploration: fixes from the fourth reports across recordings
 

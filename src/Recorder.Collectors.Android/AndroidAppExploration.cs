@@ -26,6 +26,14 @@ internal interface IAndroidNavigationHost
     Task<AndroidReopenResult> ReturnAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot before,
         AndroidNavigationControl control, CancellationToken token);
 
+    /// <summary>
+    /// After a return that sent no input, as where the tap arrived was placed on the screen under test, when the check
+    /// that followed found the phone somewhere else: withdraws the tap's record as staying on the screen, then reads,
+    /// records and returns from where the phone is now, as <see cref="ReturnAsync"/> does.
+    /// </summary>
+    Task<AndroidReopenResult> ArrivedAgainAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot before,
+        AndroidNavigationControl control, CancellationToken token);
+
     /// <summary>The investigation confirmed the screen under test after the return.</summary>
     void Confirmed();
 
@@ -2268,11 +2276,27 @@ public sealed partial class AndroidInteractionExploration
         public void Stayed(AndroidNavigationControl control) =>
             graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, screen, control: control);
 
+        // The record of the last return that found the tap staying on the screen under test, for when the check after it
+        // finds otherwise.
+        private AndroidNavigationEdge? staying;
+
+        public async Task<AndroidReopenResult> ArrivedAgainAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot before,
+            AndroidNavigationControl control, CancellationToken token)
+        {
+            if (staying is { } kept)
+            {
+                graph.Withdraw(kept);
+                staying = null;
+            }
+            return await ReturnAsync(modes, before, control, token).ConfigureAwait(false);
+        }
+
         public async Task<AndroidReopenResult> ReturnAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot before,
             AndroidNavigationControl control, CancellationToken token)
         {
             Doing(AndroidExplorerRecords.Returning);
             Arrival = null;
+            staying = null;
             var after = await owner.SettledAsync(token).ConfigureAwait(false);
             if (after is null)
             {
@@ -2335,7 +2359,7 @@ public sealed partial class AndroidInteractionExploration
                     owner._places?.Picker(to, screen, taken.Evidence);
                 }
             }
-            graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
+            var edge = graph.Record(screen, control.Label, AndroidNavigationMethod.Touch, to, control: control);
             marker($"Recorder app exploration {tag}: a tap on {screen.Name} led to {to.Name}" + (found ? ", found now." : "."));
             if (picker is { } open)
             {
@@ -2356,6 +2380,7 @@ public sealed partial class AndroidInteractionExploration
             }
             if ((inWindow || screen.Relation == AndroidScreenRelation.Slide) && ReferenceEquals(to, screen))
             {
+                staying = edge;
                 return new(null, $"Its content changed in the same window, but the tree matched {screen.Name} again by its " +
                     "signature, so no return input was needed.")
                 {

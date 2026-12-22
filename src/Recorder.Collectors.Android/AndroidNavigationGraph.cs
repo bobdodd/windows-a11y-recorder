@@ -925,6 +925,23 @@ public sealed class AndroidNavigationGraph
     }
 
     /// <summary>
+    /// Takes back one record of an edge that was found wrong, as a tap first taken as staying on its screen that the check
+    /// after it found had opened a panel: the edge loses one of its times, and goes when it had only that one. How a screen
+    /// was found never rests on an edge that stays on its screen, so nothing else changes.
+    /// </summary>
+    public void Withdraw(AndroidNavigationEdge edge)
+    {
+        if (edge.Times > 1)
+        {
+            edge.Times--;
+        }
+        else
+        {
+            _edges.Remove(edge);
+        }
+    }
+
+    /// <summary>
     /// Marks a screen investigated, or partly investigated. Pending taps, or methods that had not begun when testing
     /// stopped, make a partly investigated screen a route target again, until a later visit has run them. Work this visit
     /// lost for good, <paramref name="lost"/>, keeps the screen partly investigated on every later visit; when not given,

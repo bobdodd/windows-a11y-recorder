@@ -122,8 +122,9 @@ public sealed partial class AndroidInteractionExplorationTests
     [Fact]
     public async Task AStopJustAfterATapWhoseResponseCameLateIsTakenAsTheTapLeavingWhenTheModelSaysSo()
     {
-        // The app answers the tap after the first read, and its list sends a scroll event as it lays out the next level: the
-        // scope check stops testing, and the screen read again once the phone settles is the new level.
+        // The app answers the tap after the first read and after the tree is read again once motion settles, and its list
+        // sends a scroll event as it lays out the next level: the scope check stops testing, and the screen read again once
+        // the phone settles is the new level.
         var rig = new Rig();
         var app = new InWindowApp(rig);
         var listBox = new AndroidNodeBounds(0, 0, 300, 500);
@@ -132,7 +133,7 @@ public sealed partial class AndroidInteractionExplorationTests
         app.OpensLate("first", "row", "second", () => rig.Event("TYPE_VIEW_SCROLLED", Node(30, listBox) with
         {
             WindowId = 11, ClassName = "androidx.recyclerview.widget.RecyclerView", Scrollable = true
-        }, scrollDeltaY: 10));
+        }, scrollDeltaY: 10), settles: 2);
         app.Show("first");
         var questions = new List<AndroidPlacementQuestion>();
         var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
@@ -187,7 +188,7 @@ public sealed partial class AndroidInteractionExplorationTests
         app.OpensLate("first", "row", "second", () => rig.Event("TYPE_VIEW_SCROLLED", Node(30, listBox) with
         {
             WindowId = 11, ClassName = "androidx.recyclerview.widget.RecyclerView", Scrollable = true
-        }, scrollDeltaY: 10), settles: 2);
+        }, scrollDeltaY: 10), settles: 3);
         app.Show("first");
         var questions = new List<AndroidPlacementQuestion>();
         var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
