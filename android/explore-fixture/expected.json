@@ -1,0 +1,328 @@
+{
+  "version": 1,
+  "package": "io.github.bobdodd.a11yrecorder.explorefixture",
+  "ledger": "docs/architecture/android-exploration-issue-ledger.md",
+  "basis": "The correct results the recorder should give, from the rule register's proposals and the fixes' commit text. Not yet run on a phone.",
+  "switches": [
+    {
+      "name": "back_closes_card",
+      "kind": "flag",
+      "default": false,
+      "hazard": "Back on the layers card selects the other tab and leaves the card open",
+      "plain": "Back closes the card"
+    },
+    {
+      "name": "sheet_scroll_events",
+      "kind": "flag",
+      "default": false,
+      "hazard": "the sheet's panel moves with no TYPE_VIEW_SCROLLED event",
+      "plain": "each move sends TYPE_VIEW_SCROLLED from the sheet's container"
+    },
+    {
+      "name": "drag_loss_px",
+      "kind": "number",
+      "default": 20,
+      "hazard": "the panel does not follow the first 20 pixels of a drag, as touch slop",
+      "plain": "0 makes the panel follow the finger exactly"
+    },
+    {
+      "name": "fling_px",
+      "kind": "number",
+      "default": 10,
+      "hazard": "after a fast release the panel carries on by 10 pixels, as a fling",
+      "plain": "0 stops the panel where the finger left it"
+    },
+    {
+      "name": "prompt_back_closes",
+      "kind": "flag",
+      "default": false,
+      "hazard": "Back leaves the account prompt shown",
+      "plain": "Back closes the prompt"
+    },
+    {
+      "name": "drawer_rows_labelled",
+      "kind": "flag",
+      "default": false,
+      "hazard": "the drawer's rows have no label of their own, only a text child",
+      "plain": "each row carries its words as a content description"
+    },
+    {
+      "name": "prompt_single_controls",
+      "kind": "flag",
+      "default": false,
+      "hazard": "the prompt's checkbox and Continue are each a clickable holder with the control inside at the same bounds",
+      "plain": "a plain CheckBox and a plain Button"
+    }
+  ],
+  "places": [
+    {
+      "id": "home",
+      "title": "Explore Fixture",
+      "kind": "screen",
+      "window": "app",
+      "how": "start",
+      "leave": "none, it is home",
+      "issues": [
+        "L21",
+        "L22",
+        "L23",
+        "L24",
+        "L25",
+        "L27",
+        "L31"
+      ],
+      "targets": [
+        {
+          "item": "menu_button",
+          "words": "Main menu",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "opens the drawer"
+        },
+        {
+          "item": "search_bar",
+          "words": "Search places",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "opens the Search page"
+        },
+        {
+          "item": "layers_button",
+          "words": "",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "no label; opens the layers card; a step names it, not the map drawn under it (L25); Explore by Touch reaches the button, not a view covering the window (L31)"
+        },
+        {
+          "item": "location_button",
+          "words": "",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "no label; shows an app message; same naming and touch as layers_button"
+        },
+        {
+          "item": "map_view",
+          "words": "Map",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Skipped",
+          "note": "drawn content: never tapped, and a model-proposed marker on it is skipped with the reason (L27)"
+        },
+        {
+          "item": "sheet_row",
+          "words": "Add favourite place",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "in the sheet; reached by swipe though the sheet moves with no scroll event (L23); its tap is sent after the put-back, which goes on when the content stops a few pixels off (L21, L22)"
+        },
+        {
+          "item": "tab_nearby",
+          "words": "Nearby",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "selected already; stays on home"
+        },
+        {
+          "item": "tab_lines",
+          "words": "Lines",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "opens the Lines tab state of home"
+        }
+      ]
+    },
+    {
+      "id": "home-lines",
+      "title": "Lines",
+      "kind": "tab",
+      "window": "app",
+      "how": "tab_lines",
+      "leave": "a tap on tab_nearby, never Back",
+      "issues": [
+        "L35"
+      ],
+      "targets": [
+        {
+          "item": "sheet_row",
+          "words": "Line 1",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "opens a page"
+        },
+        {
+          "item": "tab_nearby",
+          "words": "Nearby",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "the return; reported as a return by tapping the tab, not from the launcher entry (L35)"
+        }
+      ]
+    },
+    {
+      "id": "layers-card",
+      "title": "Layers",
+      "kind": "overlay",
+      "window": "app",
+      "how": "layers_button",
+      "leave": "open question: Back only changes the tab and a map tap is never sent; with back_closes_card set, Back",
+      "issues": [
+        "L13",
+        "L14",
+        "L26"
+      ],
+      "targets": [
+        {
+          "item": "layer_switch",
+          "words": "Fixture layer 1",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "a switch; its value is put back after the test"
+        },
+        {
+          "item": "layer_switch",
+          "words": "Fixture layer 2",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "a switch; its value is put back after the test"
+        }
+      ]
+    },
+    {
+      "id": "drawer",
+      "title": "Fixture menu",
+      "kind": "overlay",
+      "window": "app",
+      "how": "menu_button",
+      "leave": "Back or a tap on the dimmed backdrop",
+      "issues": [
+        "L5",
+        "L15",
+        "L28",
+        "L29",
+        "L30"
+      ],
+      "targets": [
+        {
+          "item": "drawer_row",
+          "words": "Notifications",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "no label of its own; the click is credited to the row (L5); Explore by Touch reaches the row (L30)"
+        },
+        {
+          "item": "drawer_row",
+          "words": "Saved places",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "the next row is tapped in the same visit by opening the drawer again (L15)"
+        },
+        {
+          "item": "drawer_row",
+          "words": "Account",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "opens the account prompt"
+        },
+        {
+          "item": "drawer_scrim",
+          "words": "",
+          "swipe": "Not tested",
+          "touch": "Not tested",
+          "tab": "Not tested",
+          "direct": "Closed its panel",
+          "note": "the dimmed backdrop has no node; a model-proposed point on it goes to the tap outside rule and closes the drawer (L28); the report says the tap was outside the drawer (L29)"
+        }
+      ]
+    },
+    {
+      "id": "account-prompt",
+      "title": "Create your account",
+      "kind": "overlay",
+      "window": "own",
+      "how": "drawer_row Account",
+      "leave": "prompt_close, as Back leaves it shown",
+      "issues": [
+        "L6",
+        "L11"
+      ],
+      "targets": [
+        {
+          "item": "prompt_close",
+          "words": "Close",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Closed its panel",
+          "note": "the return taps it when Back fails (L11)"
+        },
+        {
+          "item": "prompt_terms_holder",
+          "words": "I accept the terms",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "the holder and the checkbox inside are one control (L6); its value is put back"
+        },
+        {
+          "item": "prompt_continue_holder",
+          "words": "Continue",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "the holder and the words inside are one control (L6); shows an app message"
+        }
+      ]
+    },
+    {
+      "id": "page",
+      "title": "Search",
+      "kind": "screen",
+      "window": "app",
+      "how": "search_bar, a drawer row, a sheet row or a marker",
+      "leave": "Back or page_return",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "closes the page; credited as a click although the page slides away"
+        }
+      ]
+    }
+  ]
+}

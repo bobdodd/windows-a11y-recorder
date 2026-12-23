@@ -131,6 +131,13 @@ and shares the tour script and the extractor.
   accessibility tree differently from Views, which is the point of
   testing it.
 
+App exploration has its own fixture apps, each with its own answer key in
+its README: `android/navigation-fixture` for a known navigation graph, and
+`android/explore-fixture` for the hazards in the exploration issue ledger
+(a map drawing surface, a bottom sheet that moves with no scroll event, a
+drawer of unlabelled rows, a full-screen prompt that ignores Back and tabs
+that change state), each with a switch for the plain behaviour.
+
 ## The expected answers
 
 `android/fixtures/expected.json` lists the screens and, for each,

@@ -8,6 +8,31 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: explore fixture app
+
+- `android/explore-fixture` is a new fixture app, built with
+  `scripts/Build-CompanionApp.ps1 -App explore-fixture`, for the five
+  first fixture screens in the exploration issue ledger. Its home screen
+  is a map drawn on a `TextureView` with markers that are not nodes, two
+  unlabelled floating buttons, a layers card that covers them, a bottom
+  sheet whose panel moves with no scroll event, and two tabs that change
+  the sheet in place. Main menu opens a drawer of rows with no label of
+  their own over a dimmed backdrop with no node, and its Account row
+  opens a full-screen prompt in its own window that ignores Back and
+  whose checkbox and button are holders round the control.
+- Each hazard has a switch, set with `adb shell am start` extras and kept
+  until changed: whether Back closes the card, whether the sheet sends
+  scroll events, the pixels of a drag the sheet does not follow, the
+  pixels a fast release carries on, whether Back closes the prompt,
+  whether the drawer's rows are labelled, and whether the prompt's
+  controls are single controls.
+- The README and `expected.json` give the expected navigation graph and
+  the correct result for each target and method, and name the ledger
+  issue each part covers. `AndroidExploreFixtureTests` keeps the key in
+  step with the app's ids, switches, the build script and the ledger.
+- Built with the pinned tools outside the build script; not yet run on a
+  phone. No recorder behaviour changed.
+
 ### Exploration: issue ledger
 
 - `docs/architecture/android-exploration-issue-ledger.md` lists the 37

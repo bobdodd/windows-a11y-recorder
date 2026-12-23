@@ -199,3 +199,9 @@ The first fixture screens, from the open issues:
 | A map drawing surface with floating buttons, a card over it, and markers | L31 | L26, L27, L25 |
 | A screen with a bottom sheet that scrolls with no scroll event, with a switchable fling overshoot | L21, L23, L24 | L21 (f7326b1), L22 |
 | A tab bar whose tabs change state, with a panel whose Back changes the tab | L14, L35 | L13 |
+
+All five are built as one home screen and its places in the explore fixture
+app, [android/explore-fixture](../../android/explore-fixture/README.md),
+which has a switch for each hazard and gives the correct result for each
+target and method. It is built with the pinned tools but not yet run on a
+phone.

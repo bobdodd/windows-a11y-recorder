@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The stable IDs of the explore fixture's elements. README.md and
+  expected.json name them; a test keeps the three in step. A node is
+  reported as io.github.bobdodd.a11yrecorder.explorefixture:id/<name>.
+-->
+<resources>
+    <item type="id" name="map_view" />
+    <item type="id" name="search_bar" />
+    <item type="id" name="menu_button" />
+    <item type="id" name="layers_button" />
+    <item type="id" name="location_button" />
+    <item type="id" name="layers_card" />
+    <item type="id" name="layer_switch" />
+    <item type="id" name="sheet_container" />
+    <item type="id" name="sheet_panel" />
+    <item type="id" name="sheet_heading" />
+    <item type="id" name="sheet_row" />
+    <item type="id" name="tab_bar" />
+    <item type="id" name="tab_nearby" />
+    <item type="id" name="tab_lines" />
+    <item type="id" name="drawer" />
+    <item type="id" name="drawer_scrim" />
+    <item type="id" name="drawer_panel" />
+    <item type="id" name="drawer_row" />
+    <item type="id" name="prompt_close" />
+    <item type="id" name="prompt_heading" />
+    <item type="id" name="prompt_terms_holder" />
+    <item type="id" name="prompt_terms" />
+    <item type="id" name="prompt_continue_holder" />
+    <item type="id" name="prompt_continue" />
+    <item type="id" name="page_heading" />
+    <item type="id" name="page_return" />
+</resources>

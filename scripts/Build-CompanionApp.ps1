@@ -60,6 +60,12 @@
     from android\long-screen-fixture, with the same pinned tools and its
     own key.
 
+    -App explore-fixture builds the explore fixture app, a map screen with
+    floating buttons, a layers card, a bottom sheet, tabs, a drawer and a
+    full-screen prompt, built to show app exploration's known hazards every
+    time, from android\explore-fixture, with the same pinned tools and its
+    own key.
+
     Runs on Windows PowerShell 5.1 and on PowerShell 7 on Windows or Linux.
 
     See docs\architecture\android-implementation-plan.md, part 0.
@@ -67,7 +73,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture", "navigation-fixture", "dynamic-fixture", "long-screen-fixture")] [string] $App = "companion",
+    [ValidateSet("companion", "fixtures", "apk-fixtures", "motion-fixture", "failure-fixture", "navigation-fixture", "dynamic-fixture", "long-screen-fixture", "explore-fixture")] [string] $App = "companion",
     [string] $WorkFolder = "",
     [string] $DownloadFolder = "",
     [string] $SigningFolder = "",
@@ -169,6 +175,17 @@ $apps = @{
         Title       = "long screen fixture app"
         DisplayName = "Windows A11y Recorder long screen fixture"
         MakeR       = $false
+    }
+    "explore-fixture" = @{
+        Source      = "explore-fixture"
+        WorkFolder  = "explore-fixture-app"
+        Package     = "io.github.bobdodd.a11yrecorder.explorefixture"
+        Apk         = "a11yrecorder-explore-fixture.apk"
+        Info        = "explore-fixture-app.txt"
+        Key         = "explore-fixture"
+        Title       = "explore fixture app"
+        DisplayName = "Windows A11y Recorder explore fixture"
+        MakeR       = $true
     }
 }
 $chosen = $apps[$App]

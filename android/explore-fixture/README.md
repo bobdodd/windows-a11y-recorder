@@ -1,0 +1,131 @@
+# Android explore fixture
+
+A small installable **Explore Fixture** app for app exploration. Its home screen is built the way map apps build theirs, so that the hazards the issue ledger lists from real-app rounds meet the recorder every time, not only when a real app happens to show them. It covers the five first fixture screens in the [Android exploration issue ledger](../../docs/architecture/android-exploration-issue-ledger.md): a drawer of unlabelled rows over a dimmed backdrop, a full-screen prompt in its own window, a map drawing surface with floating buttons, a card over it and markers, a bottom sheet that moves with no scroll event, and a tab bar whose tabs change the screen's state. It contains synthetic data only and is separate from the other fixture apps, so their committed test inputs are unchanged.
+
+Each hazard has a switch. Its default is the hard behaviour, the one seen on a real app; the other setting is the plain behaviour, for checking that a rule does no harm when the hazard is absent.
+
+The answer key is this README and [expected.json](expected.json). `tests/Recorder.Tests/AndroidExploreFixtureTests.cs` keeps the key in step with the app's ids, its switches, the build script and the ledger.
+
+## Build
+
+From a Windows checkout, build it with the existing pinned Android toolchain:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+& "$env:USERPROFILE\windows-a11y-recorder\scripts\Build-CompanionApp.ps1" -App explore-fixture
+```
+
+The output is `artifacts\explore-fixture-app\output\a11yrecorder-explore-fixture.apk` in the checkout, signed with its own key in `%LOCALAPPDATA%\Windows A11y Recorder Build\explore-fixture-signing`. The app requests no permissions and makes no network requests. It is native Views only, portrait only, with no androidx libraries, because the build has none.
+
+## Switches
+
+Set a switch when starting the app from a PC with the phone connected:
+
+```powershell
+adb shell am start -n io.github.bobdodd.a11yrecorder.explorefixture/.ExploreHomeActivity --ez sheet_scroll_events true
+adb shell am start -n io.github.bobdodd.a11yrecorder.explorefixture/.ExploreHomeActivity --ei fling_px 0
+adb shell am start -n io.github.bobdodd.a11yrecorder.explorefixture/.ExploreHomeActivity --ez reset true
+```
+
+A switch is kept until it is changed, so a recorder that opens the app again from its launcher entry meets the same behaviour. `--ez reset true` puts every switch back to its default. The drawer's **About** row opens a page that lists every switch and its setting.
+
+| Switch | Default (the hazard) | Other setting (plain) |
+| --- | --- | --- |
+| `back_closes_card` | false: Back on the layers card selects the other tab and leaves the card open | true: Back closes the card |
+| `sheet_scroll_events` | false: the sheet's panel moves with no `TYPE_VIEW_SCROLLED` event | true: each move sends one from the sheet's container, with the distance |
+| `drag_loss_px` | 20: the panel does not follow the first 20 pixels of a drag, as touch slop | 0: the panel follows the finger exactly |
+| `fling_px` | 10: after a release faster than 300 dp a second the panel carries on by 10 pixels, as a fling; a release after a hold carries on by nothing | 0: the panel stops where the finger left it |
+| `prompt_back_closes` | false: Back leaves the account prompt shown | true: Back closes the prompt |
+| `drawer_rows_labelled` | false: the drawer's rows have no label of their own, only a text child | true: each row carries its words as a content description |
+| `prompt_single_controls` | false: the prompt's checkbox and Continue are each a clickable holder with the control inside at the same bounds | true: a plain `CheckBox` and a plain `Button` |
+
+## Home screen
+
+One activity window. From the bottom of the drawing order up:
+
+| Part | Id | How it is built | Hazard it brings |
+| --- | --- | --- | --- |
+| **Map** | `map_view` | A `TextureView` filling the window, drawn with `lockCanvas`: a grid of streets and three red markers. The only node is the surface, labelled Map, clickable. A tap on a marker opens a place page; any tap on it closes the layers card. | Drawn content. The markers are not nodes. A tap outside the card that lands on the map closes the card and can open a place. |
+| **Main menu** | `menu_button` | An `ImageButton` labelled Main menu, in a floating bar along the top. | None; it opens the drawer. |
+| **Search places** | `search_bar` | A clickable row with a text child, in the same bar. | None; it opens the Search page. |
+| Round button 1 | `layers_button` | An `ImageButton` with an icon and no label, at the right edge, halfway down. | Unlabelled, drawn over the map. Opens the layers card. |
+| Round button 2 | `location_button` | The same, below it. | Unlabelled, drawn over the map. Shows the message "Showing your place". |
+| **Bottom sheet** | `sheet_container`, `sheet_panel` | A container from below the top bar to the tab bar, holding one panel that slides inside it. When the panel is down, its top is 62% of the way down the container, so the first three or four rows show. The container is the scrollable node. | The content moves with no scroll event: on a scroll action from an accessibility service, which it accepts and answers by sliding the panel all the way up; when a row below the visible part takes the keyboard's focus; and on a drag, with the loss and fling of the switches. A touch above the panel is not taken, so it reaches the map and the round buttons. |
+| Sheet rows | `sheet_row`, `sheet_heading` | Under the heading **Nearby stops**: Add favourite place, then Stop 1 to Stop 8, Fixture Street, each a clickable row with two text children that opens a page. | Rows below the visible part are reached only after the panel moves. |
+| **Tab bar** | `tab_bar`, `tab_nearby`, `tab_lines` | Along the bottom: **Nearby** and **Lines**. Each tab reports the class name `android.app.ActionBar$Tab`, its place in a one-row collection and its selected state, as the navigation fixture's tabs do. | Lines changes the sheet's heading to **Lines** and its rows to Line 1 to Line 8, in the same window: a state of home, not a new screen. |
+| **Layers** card | `layers_card`, `layer_switch` | Opened by round button 1: a card in the same window with the words Layers and four switches, Fixture layer 1 to 4, that wholly covers both round buttons. It has no pane title, no close control and no dismiss action, and its opening sends no window state change. | Back does not close it by default; it changes the tab under it. Only a tap on the map closes it. |
+| **Drawer** | `drawer`, `drawer_scrim`, `drawer_panel`, `drawer_row` | Opened by Main menu: a panel from the left edge with the heading **Fixture menu** and six rows, over a dimmed backdrop across the rest of the window. Every row has the same id, an icon and a text child. A tap on the backdrop closes the drawer, and so does Back. | The rows have no label of their own. The backdrop is not important for accessibility, so it has no node. Each row closes the drawer before it opens its page, so the return lands on home with the drawer closed. |
+| **Create your account** prompt | `prompt_close`, `prompt_heading`, `prompt_terms_holder`, `prompt_terms`, `prompt_continue_holder`, `prompt_continue` | Opened by the drawer's Account row: a full-screen dialog in its own window with a **Close** button, the heading, a line of text, **I accept the terms** and **Continue**. Close closes it; Continue shows "Accept the terms first" or "Account step done". | Back leaves it shown by default. The checkbox and Continue are each a clickable holder with the control inside at the same bounds. |
+
+The drawer's rows are **Notifications**, **Saved places**, **Settings**, **Help**, **About** and **Account**. Every page has a heading, a line of text and a **Return** button (`page_heading`, `page_return`); Return and Back close it.
+
+## Expected navigation graph
+
+These are the places Explore app should find from home, read from the screen-matching rules and the rule register; they are not yet confirmed on a phone.
+
+- **Home** (Nearby selected): Main menu leads to **Drawer**, round button 1 to **Layers card**, the Lines tab to **Lines**, and Search places, the sheet's rows and the markers to **Page**. Round button 2 and the Nearby tab stay on home. The map is never tapped.
+- **Lines**: a tab state beside home, in the same window. Its rows lead to **Page**. The way back is a tap on the Nearby tab, never Back.
+- **Layers card**: an overlay of home, in the same window. Its switches stay on it.
+- **Drawer**: an overlay of home, in the same window. Back and a tap on the backdrop lead to home. Notifications, Saved places, Settings, Help and About lead to **Page**; Account leads to **Account prompt**.
+- **Account prompt**: an overlay in its own window. Close leads to home; Back stays on it. The checkbox and Continue stay on it.
+- **Page**: one node for every page, as they differ only in their words, as the navigation fixture's item screens do (inferred from that fixture, not checked here). Return and Back lead to the place the page was opened from.
+
+That is 6 places: 2 screens, 1 tab state and 3 overlays, one of them in its own window.
+
+## Expected results
+
+A row assumes the vision model proposes the control with a box close to its visible bounds. The words are the report's outcome words. These are the correct results, from the register's proposals and the fixes' commit text; the status of each issue on today's main is in the ledger.
+
+| Place | Target | TalkBack swipe | Explore by Touch | Keyboard Tab | Direct touch | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Home | Main menu | Reached | Reached | Reached | Click | Opens the drawer. |
+| Home | Search places | Reached | Reached | Reached | Click | Opens a page. |
+| Home | Round button 1 (`layers_button`) | Reached | Reached | Reached | Click | A step names the button, not the map drawn under it (L25). Explore by Touch reaches the button, not a view covering the window (L31). |
+| Home | Round button 2 (`location_button`) | Reached | Reached | Reached | Click | As round button 1; shows an app message. |
+| Home | Map | Reached | Reached | Reached | Skipped | Drawn content is never tapped. A marker the model proposes is skipped with the reason (L27). |
+| Home | Add favourite place | Reached | Reached | Reached | Click | In the sheet. Reached by swipe though the sheet moves with no scroll event (L23). Its tap is sent after the content is put back, which goes on when the put-back stops a few pixels off (L21, L22) in few setup inputs (L24). |
+| Home | Nearby tab | Reached | Reached | Reached | Click | Selected already; stays. |
+| Home | Lines tab | Reached | Reached | Reached | Click | Opens the Lines tab state. |
+| Lines | Line 1 | Reached | Reached | Reached | Click | Opens a page. |
+| Lines | Nearby tab | Reached | Reached | Reached | Click | The return. Reported as a return by tapping the tab, not as one from the launcher entry (L35). |
+| Layers card | Fixture layer 1, Fixture layer 2 | Reached | Reached | Reached | Click | Switches; each value is put back after its test. The round buttons under the card are covered and not tested there. |
+| Drawer | Notifications | Reached | Reached | Reached | Click | The click is credited to the row, though the row has no label of its own (L5). Explore by Touch gives a focus tied to the row (L30). |
+| Drawer | Saved places | Reached | Reached | Reached | Click | Tapped in the same visit as Notifications, by opening the drawer again after the page (L15). |
+| Drawer | Account | Reached | Reached | Reached | Click | Opens the prompt. |
+| Drawer | Dimmed backdrop | Not tested | Not tested | Not tested | Closed its panel | It has no node. A point the model proposes on it goes to the tap outside rule and closes the drawer, and it is listed on the drawer, not on home (L28). The report says the tap was outside the drawer (L29). |
+| Account prompt | Close | Reached | Reached | Reached | Closed its panel | The return taps it when Back leaves the prompt shown (L11). |
+| Account prompt | I accept the terms | Reached | Reached | Reached | Click | The holder and the checkbox inside it are one control (L6). Its value is put back. |
+| Account prompt | Continue | Reached | Reached | Reached | Click | The holder and the words inside it are one control (L6). Shows an app message. |
+| Page | Return | Reached | Reached | Reached | Click | Closes the page. |
+
+## Ledger issues
+
+| Issue | How the fixture meets it | Correct behaviour |
+| --- | --- | --- |
+| L5 | Six drawer rows with one id and no label of their own. | One control rule maps the tapped node to the row a person reaches, so each click is credited. |
+| L6 | The prompt's checkbox and Continue are holders round a control at the same bounds. | The holder and the node inside are one control, matched and credited once. |
+| L11 | The prompt ignores Back and has a Close button. | The return taps the overlay's own close control when Back fails. |
+| L13, L14 | Back on the layers card selects the other tab and leaves the card open. | The tab change is undone by tapping the tab back, not by sending Back again. |
+| L15 | Every drawer row closes the drawer and opens a page that Back leaves to home. | After a landing on home, the visit carries on by known steps: Main menu, then the next row. |
+| L21, L22, L24 | The sheet's drags lose 20 pixels and a fast release carries on by 10. | The put-back reaches the layout in few inputs, and a few pixels off with every item off by the same amount is the layout from then on. |
+| L23 | The sheet moves with no scroll event on TalkBack's scroll action and on the keyboard's focus. | The swipe pass follows the moved content and tests the targets, rather than stopping on a layout change. |
+| L25, L31 | Two unlabelled buttons drawn over the map. | Steps name the button; Explore by Touch reaches the button. The cause of L31 is not known, and the fixture's sheet container also spans the buttons' area, as a real app's can. |
+| L26, L27 | A card over the map that a map tap closes; markers that open a page. | No tap is sent on the map, whether outside a panel, a model-proposed marker or a route step. |
+| L28, L29 | The backdrop has no node and closes the drawer. | A proposed point on it is the tap outside, judged by the tap outside rule and worded as outside the drawer. |
+| L30 | The drawer's rows have no label of their own. | Explore by Touch's focus is tied to the row. The cause on the real app is not known. |
+| L35 | Lines is left by tapping the Nearby tab. | The report counts it as a return by tapping the tab. |
+
+## Open question
+
+By default the layers card has no way out that the current rules allow. Back only changes the tab under it, and since 8df9921 and a644da9 no tap is sent on the map, which is the only thing that closes it. The register does not yet say what the recorder should do then. The fixture shows the case every time; with `back_closes_card` set, Back closes the card and the rest of the walk can be checked.
+
+## Evidence status
+
+- Built in a Linux sandbox with the same pinned tools as the build script (JDK 21.0.13+9, build tools r37, platform 37, each checked against its SHA-256): `aapt2` compile and link, `javac` with every lint warning as an error, `d8`, `zipalign` and `apksigner`, with a throwaway key. Not built with the build script, which needs Windows or PowerShell. Not installed or run on a phone.
+- The expected graph and results are inferred from the screen-matching rules, the register and the fixes' commit text. None is checked by a run.
+- The consistency tests were run on Linux against a stand-in for the test library, not in the repository's Windows test run.
+
+## Not built yet
+
+- A test-side twin of these places in the exploration tests' fake app, so a rule can be checked without a phone.
+- A stub model that proposes these targets, so a fixture run costs no model calls.

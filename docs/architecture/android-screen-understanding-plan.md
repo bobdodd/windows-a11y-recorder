@@ -14,6 +14,9 @@ also gives the order in which they are to be merged, each change driven
 by a fixture screen. The issues found in the real-app rounds, and which
 are still open, are kept in
 [android-exploration-issue-ledger.md](android-exploration-issue-ledger.md).
+The ledger's first five fixture screens are built in the explore fixture
+app, [android/explore-fixture](../../android/explore-fixture/README.md),
+with a switch for each hazard and an answer key.
 
 Each statement about today's recorder is marked as one of:
 
