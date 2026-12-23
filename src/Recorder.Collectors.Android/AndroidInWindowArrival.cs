@@ -493,21 +493,32 @@ internal static class AndroidInWindow
 
     /// <summary>
     /// A point inside the window and outside the panel, for a tap that tests whether tapping outside closes it, as a
-    /// person would try. The point is not on any node that declares a touch action, except nodes that hold the whole
-    /// panel, such as a darkening layer, and is as far as possible from the panel's controls and the screen's. Null when none.
-    /// When the tree holds the panel's own node, the point is not on anything drawn above the panel's branch of the tree,
-    /// such as an app bar drawn over a darkening layer, because a tap there reaches that instead of what holds the panel.
+    /// person would try. The point is not on any node that declares a touch action, except what holds the panel, such as
+    /// a darkening layer, and is as far as possible from the panel's controls and the screen's. Null when none.
+    /// When the tree holds the panel's own node (see <see cref="Holds"/>), only that node and its ancestors are let through,
+    /// and the point is not on anything drawn above the panel's branch of the tree, such as an app bar drawn over a
+    /// darkening layer, because a tap there reaches that instead of what holds the panel. A node elsewhere in the tree
+    /// that covers the panel's place is the screen behind, as a map drawn under a card is, not the panel's layer.
+    /// When the tree does not hold it, a node whose box holds the panel is let through as its possible layer, unless it
+    /// is a drawing surface or below one (see <see cref="AndroidScreenSignature.Surface"/>): a surface cannot hold the
+    /// panel's views, so it is content behind. The point is never on a drawing surface or a node below one, because a
+    /// tap there acts on what is drawn, as a map's tap drops a pin or opens a place, whatever the tree says of it.
     /// </summary>
     /// <param name="everyControl">Leaves out nodes that hold the panel too, for a tree read before the panel opened, where
     /// what holds the panel's place is the screen behind, not a layer the panel is drawn on.</param>
     internal static AndroidNodeBounds? OutsidePoint(AndroidInteractionSnapshot snapshot, AndroidNodeBounds panel, bool everyControl = false)
     {
         var window = snapshot.App.Window.Bounds;
-        var above = DrawnAbove(snapshot.App.Items?.Nodes ?? [], window, panel);
-        var actionable = (snapshot.App.Items?.Nodes ?? []).Where(node => node.VisibleToUser &&
+        var nodes = snapshot.App.Items?.Nodes ?? [];
+        var above = DrawnAbove(nodes, window, panel);
+        var drawn = Drawn(nodes);
+        var own = Own(nodes, window, panel) is not null;
+        bool Exempt(AndroidTreeNode node) => !everyControl && (own ? Holds(nodes, window, panel, node.Index) :
+            AndroidInteractionInventory.Contains(node.Bounds, panel) && !drawn.Contains(node.Index));
+        var actionable = nodes.Where(node => node.VisibleToUser &&
             (node.Clickable || node.LongClickable || node.Checkable || node.Editable || node.ContextClickable ||
-                node.Actions.Any(action => action.Id is 16 or 32)) &&
-            (everyControl || !AndroidInteractionInventory.Contains(node.Bounds, panel))).Select(node => node.Bounds).ToArray();
+                node.Actions.Any(action => action.Id is 16 or 32)) && !Exempt(node)).Select(node => node.Bounds).ToArray();
+        var surfaces = nodes.Where(node => node.VisibleToUser && drawn.Contains(node.Index)).Select(node => node.Bounds).ToArray();
         var covered = snapshot.Occluders;
         (int X, int Y, double Gap)? best = null;
         for (var y = window.Top + 48; y < window.Bottom - 48; y += 24)
@@ -517,7 +528,8 @@ internal static class AndroidInWindow
                 if (x >= panel.Left - 48 && x < panel.Right + 48 && y >= panel.Top - 48 && y < panel.Bottom + 48 ||
                     actionable.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom) ||
                     covered.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom) ||
-                    above.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom))
+                    above.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom) ||
+                    surfaces.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom))
                 {
                     continue;
                 }
@@ -541,7 +553,8 @@ internal static class AndroidInWindow
     /// <summary>
     /// The areas of the nodes drawn above the branch of the tree that holds the panel: at each node from the panel up to the
     /// root, its later-drawn siblings. Android sends a touch to the child drawn last that holds the point first, so a tap in
-    /// one of these areas reaches it, not the panel's layer. Empty when no node has the panel's bounds.
+    /// one of these areas reaches it, not the panel's layer. Empty when no node has the panel's bounds, to within a pixel
+    /// at each edge (see <see cref="Holds"/>).
     /// </summary>
     internal static IReadOnlyList<AndroidNodeBounds> DrawnAbove(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds window,
         AndroidNodeBounds panel)
@@ -568,8 +581,10 @@ internal static class AndroidInWindow
     }
 
     /// <summary>
-    /// Whether the node holds the panel in the tree: it is the panel's own node, the first with the panel's bounds, or
-    /// one of its ancestors, such as the darkening layer the panel is drawn on. False when no node has the panel's bounds.
+    /// Whether the node holds the panel in the tree: it is the panel's own node or one of its ancestors, such as the
+    /// darkening layer the panel is drawn on. The panel's own node is the first with the panel's bounds, or failing that
+    /// the first within a pixel of them at each edge, as a panel stored at its first visit can be found a pixel off at a
+    /// later one when its layout rounds differently. False when no node has the panel's bounds.
     /// </summary>
     internal static bool Holds(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds window, AndroidNodeBounds panel, int index)
     {
@@ -589,9 +604,42 @@ internal static class AndroidInWindow
         return false;
     }
 
-    private static AndroidTreeNode? Own(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds window, AndroidNodeBounds panel) =>
-        nodes.FirstOrDefault(node => node.VisibleToUser &&
-            (AndroidInteractionInventory.Intersection(node.Bounds, window) ?? node.Bounds) == panel);
+    private static AndroidTreeNode? Own(IReadOnlyList<AndroidTreeNode> nodes, AndroidNodeBounds window, AndroidNodeBounds panel)
+    {
+        AndroidNodeBounds Shown(AndroidTreeNode node) => AndroidInteractionInventory.Intersection(node.Bounds, window) ?? node.Bounds;
+        return nodes.FirstOrDefault(node => node.VisibleToUser && Shown(node) == panel) ??
+            nodes.FirstOrDefault(node => node.VisibleToUser && Shown(node) is var box &&
+                Math.Abs(box.Left - panel.Left) <= 1 && Math.Abs(box.Top - panel.Top) <= 1 &&
+                Math.Abs(box.Right - panel.Right) <= 1 && Math.Abs(box.Bottom - panel.Bottom) <= 1);
+    }
+
+    /// <summary>
+    /// The indices of the nodes that are drawing surfaces or below one (see <see cref="AndroidScreenSignature.Surface"/>):
+    /// what a tap there reaches is what the app draws, as a map or a chart, not a view of its own.
+    /// </summary>
+    internal static IReadOnlySet<int> Drawn(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var byIndex = new Dictionary<int, AndroidTreeNode>();
+        foreach (var node in nodes)
+        {
+            byIndex.TryAdd(node.Index, node);
+        }
+        var drawn = new HashSet<int>();
+        foreach (var node in nodes)
+        {
+            var seen = new HashSet<int>();
+            for (AndroidTreeNode? at = node; at is not null && seen.Add(at.Index);
+                at = at.Parent is { } up && byIndex.TryGetValue(up, out var parent) ? parent : null)
+            {
+                if (AndroidScreenSignature.Surface(at))
+                {
+                    drawn.Add(node.Index);
+                    break;
+                }
+            }
+        }
+        return drawn;
+    }
 
     /// <summary>
     /// Whether the later tree kept every node of the earlier one, by class and view id, and only added nodes, as content

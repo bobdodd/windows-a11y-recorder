@@ -8,6 +8,24 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the seventh reports across recordings
+
+- The tap outside a panel is never on a map or other drawing surface
+  behind it. On a recorded run the tap outside a card drawn over a map
+  landed on the map, which opened a place on the map and a new screen.
+  The panel was stored at its first visit and found a pixel lower at a
+  later one, so its own node was not found, and every control whose box
+  holds the panel was let through as if it were the layer the panel is
+  drawn on, the clickable map among them. Now the panel's own node is
+  found to within a pixel at each edge. When it is found, only it and
+  the nodes above it in the tree are let through; when it is not, a
+  node whose box holds the panel is let through unless it is a drawing
+  surface or below one. The point is never on a drawing surface or a
+  node below one. Across eight recorded runs, 185 panels, the old rule
+  put the point on the map for 38 and the new rule for none, with none
+  lost; the card over the map gets no point, as a full-screen layer is
+  drawn above its branch, and its tap outside is not tried.
+
 ### Exploration: fixes from the sixth reports across recordings
 
 - A placement answer not in the form asked is asked again, with that

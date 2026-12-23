@@ -3435,6 +3435,36 @@ drawer was now recognized as Overlay 2, and the run went much further.
   the list under the menu's dimmed backdrop, as the backdrop is not in
   the tree (a limit: the name is read from the tree). (**checked by
   test** on synthetic trees; **not checked** on the phone.)
+- **Later (2026-12-22): the tap outside a card landed on the map.**
+  In the seventh run's reports the tap outside the card drawn over the
+  map, at (32,696), was on the map, which opened a place on it and a
+  new screen (**observed** in the steps and the trees). This corrects
+  the entry above: the recorder did tap the map, here and in two later
+  steps, though not in the older runs. The panel was stored at its first
+  visit and found a pixel lower at this one, so the lookup of its own
+  node, which needed exact bounds, failed; with no node, nothing was
+  drawn above it and every control whose box holds the panel was let
+  through as a possible layer, the clickable map among them (**checked**:
+  the old rule gives this point exactly from the tree, and both older
+  taps outside a panel). Now the panel's own node is the first with its
+  bounds, or failing that the first within a pixel at each edge. When it
+  is found, only it and its ancestors are let through; a node in another
+  branch that covers the panel's place is the screen behind. When it is
+  not, a node whose box holds the panel is let through unless it is a
+  drawing surface or below one, as a surface cannot hold the panel's
+  views. The point is never on a drawing surface or a node below one,
+  whether it declares a tap or not, and this also holds for the tap
+  outside a window that mapping opened. Over eight recorded runs, 185
+  panels, the old rule put the point on the map for 38 and the new rule
+  for none, and no panel that had a point lost it (**checked** with the
+  replay's in-window mode). The card over the map now gets no point: its
+  own node is found within the pixel, and a full-screen layer holding
+  the search bar is drawn above its branch, so every point is excluded
+  and the report says the tap was not tried (**checked** against the
+  tree; a limit, as that layer may not take touches where it is clear).
+  (**checked by test** on synthetic trees for the map in another branch,
+  the pixel but not two, an exact match first, a layer let through and a
+  surface not, and a surface without a tap; **not checked** on the phone.)
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

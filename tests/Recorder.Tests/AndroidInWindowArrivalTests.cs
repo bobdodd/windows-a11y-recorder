@@ -198,6 +198,78 @@ public sealed class AndroidInWindowArrivalTests
     }
 
     [Fact]
+    public void TheTapOutsideAPanelIsNotOnAMapBehindItWhenThePanelIsFoundAPixelOff()
+    {
+        // The panel was stored at its first visit and is found a pixel lower now. A clickable map drawn under it in another
+        // branch covers the panel's place but does not hold it in the tree, so it is the screen behind, not a layer.
+        AndroidNodeBounds map = new(0, 0, 360, 600);
+        var nodes = new[]
+        {
+            Root(),
+            Column(),
+            Node(7, 1, "android.view.TextureView") with { ContentDescription = "Fixture map", Bounds = map, Clickable = true },
+            Node(11, 0, "android.widget.LinearLayout") with { Bounds = Card with { Top = Card.Top + 1, Bottom = Card.Bottom + 1 }, DrawingOrder = 1 },
+            Button(14, "Close panel", 11) with { Bounds = new(40, 421, 320, 481) }
+        };
+        var point = AndroidInWindow.OutsidePoint(Snapshot(nodes, Plain(200)), Card)!;
+        var (x, y) = ((point.Left + point.Right) / 2, (point.Top + point.Bottom) / 2);
+        Assert.False(x >= map.Left && x < map.Right && y >= map.Top && y < map.Bottom, $"({x}, {y}) is on the map");
+        Assert.True(AndroidInWindow.Holds(nodes, Window, Card, 11));
+        Assert.True(AndroidInWindow.Holds(nodes, Window, Card, 0));
+        Assert.False(AndroidInWindow.Holds(nodes, Window, Card, 7));
+    }
+
+    [Fact]
+    public void ThePanelsOwnNodeIsFoundWithinAPixelAtEachEdgeButNotTwo()
+    {
+        AndroidTreeNode[] Off(int by) => [.. Screen(), .. Panel(layerClickable: true).Select(node => node.Index == 11 ?
+            node with { Bounds = new(Card.Left - by, Card.Top + by, Card.Right + by, Card.Bottom - by) } : node)];
+        Assert.True(AndroidInWindow.Holds(Off(1), Window, Card, 10));
+        Assert.False(AndroidInWindow.Holds(Off(2), Window, Card, 10));
+        // An exact match comes first, ahead of an earlier node a pixel off.
+        var both = new[] { Node(9, 0, "android.widget.FrameLayout") with { Bounds = Card with { Left = Card.Left + 1 } } }
+            .Concat(Off(0)).ToArray();
+        Assert.False(AndroidInWindow.Holds(both, Window, Card, 9));
+        Assert.True(AndroidInWindow.Holds(both, Window, Card, 10));
+    }
+
+    [Fact]
+    public void WithoutThePanelsOwnNodeALayerHoldingItIsLetThroughButADrawingSurfaceIsNot()
+    {
+        // The panel's node is found five pixels off, too far to be its own, so a node whose box holds the panel may be its
+        // layer. A full-screen clickable layer is let through; a full-screen drawing surface is content drawn behind, and
+        // no point is on one.
+        AndroidTreeNode[] With(string layerClass) => [.. Screen(), .. Panel(layerClickable: true).Select(node =>
+            node.Index == 10 ? node with { ClassName = layerClass } :
+            node.Index == 11 ? node with { Bounds = Card with { Top = Card.Top + 5, Bottom = Card.Bottom + 5 } } : node)];
+        Assert.NotNull(AndroidInWindow.OutsidePoint(Snapshot(With("android.widget.FrameLayout"), Dimmed(200, 0.4)), Card));
+        Assert.Null(AndroidInWindow.OutsidePoint(Snapshot(With("android.view.TextureView"), Dimmed(200, 0.4)), Card));
+    }
+
+    [Fact]
+    public void TheTapOutsideAPanelIsNeverOnADrawingSurfaceOrANodeBelowOneEvenWithoutATouchAction()
+    {
+        // A surface declares no tap, and the marker below it is the app's description of something drawn on it, but a
+        // tap there still reaches what is drawn. The farthest place from the controls is on the surface, so it is avoided.
+        AndroidNodeBounds chart = new(0, 560, 360, 800), marker = new(150, 700, 210, 760);
+        var nodes = Screen().Concat(Panel(layerClickable: true))
+            .Append(Node(20, 1, "org.example.FixtureSurfaceView") with { Bounds = chart })
+            .Append(Node(21, 20, "android.view.View") with { ContentDescription = "Fixture marker", Bounds = marker })
+            .ToArray();
+        foreach (var every in new[] { false, true })
+        {
+            if (AndroidInWindow.OutsidePoint(Snapshot(nodes, Dimmed(200, 0.4)), Card, every) is not { } point)
+            {
+                continue;
+            }
+            var (x, y) = ((point.Left + point.Right) / 2, (point.Top + point.Bottom) / 2);
+            Assert.False(x >= chart.Left && x < chart.Right && y >= chart.Top && y < chart.Bottom, $"({x}, {y}) is on the surface");
+        }
+        Assert.NotNull(AndroidInWindow.OutsidePoint(Snapshot(nodes, Dimmed(200, 0.4)), Card));
+        Assert.Equal([20, 21], AndroidInWindow.Drawn(nodes).Order());
+    }
+
+    [Fact]
     public void OnAPanelATargetOnTheLayerThatHoldsThePanelIsThePanelsOwnAndIsTapped()
     {
         // The model can propose the darkened background as a way to close the panel. Its node is the layer the panel is
