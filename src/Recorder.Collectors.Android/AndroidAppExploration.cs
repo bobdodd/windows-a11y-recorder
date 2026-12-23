@@ -79,6 +79,15 @@ internal interface IAndroidNavigationHost
     /// </summary>
     Task<string?> ClosedUnderAsync(AndroidInteractionSnapshot current, CancellationToken token);
 
+    /// <summary>
+    /// After Back on the place a tap opened did not return to the screen under test: when the phone is still on the place
+    /// Back was sent on, but a state fact of it changed, such as the tab selected under a panel, Back closed something inside
+    /// that place rather than the place, so Back is sent again on it, and the result says so. Null, with nothing sent, when
+    /// the phone is elsewhere, or when the state is one a Back of this return was already sent in, as the Back before
+    /// changed nothing new.
+    /// </summary>
+    Task<AndroidReopenResult?> BackAgainAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot current, CancellationToken token);
+
     /// <summary>The place the last Back not yet confirmed was sent on, by its name now; null when there is none.</summary>
     string? BackSentOn { get; }
 
@@ -2314,6 +2323,7 @@ public sealed partial class AndroidInteractionExploration
             Doing(AndroidExplorerRecords.Returning);
             Arrival = null;
             staying = null;
+            backStates.Clear();
             var after = await owner.SettledAsync(token).ConfigureAwait(false);
             if (after is null)
             {
@@ -2491,6 +2501,8 @@ public sealed partial class AndroidInteractionExploration
             }
             Unconfirmed = (to, AndroidNavigationMethod.Back, "Back", null);
             BackWindow = (after.App.Window.Id, after.App.Window.DisplayId);
+            backStates.Clear();
+            backStates.Add(owner._places?.Facts(after) ?? "");
             return new(null, "Android accepted the Back key.")
             {
                 Way = "sent Back on the screen the tap opened",
@@ -2507,6 +2519,7 @@ public sealed partial class AndroidInteractionExploration
         {
             var shown = AndroidNavigationGraph.Shown(screen);
             var at = await owner.FindAsync(graph, current, package, $"the check that the return reached {shown.Name}", token).ConfigureAwait(false);
+            lastCheck = (current, at);
             if (!ReferenceEquals(at, shown))
             {
                 return ClosedUnder(at) ?? $"the placement took the phone to be on {at?.Name ?? "no known screen"}, not {shown.Name}: " +
@@ -2547,6 +2560,56 @@ public sealed partial class AndroidInteractionExploration
                 $"placement), so {screen.Name} is opened again by its route";
         }
 
+        // The state facts of the trees each Back of the return not yet confirmed was sent on, in order, by the placement's
+        // tree channel; and the last check of where a return left the phone, so the same tree is not placed twice.
+        private readonly List<string> backStates = [];
+        private (AndroidInteractionSnapshot Tree, AndroidScreenNode? At)? lastCheck;
+
+        public async Task<AndroidReopenResult?> BackAgainAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot current,
+            CancellationToken token)
+        {
+            if (Unconfirmed is not { Method: AndroidNavigationMethod.Back } sent || backStates.Count == 0 || owner._places is not { } places)
+            {
+                return null;
+            }
+            var at = lastCheck is { } check && ReferenceEquals(check.Tree, current) ? check.At :
+                await owner.FindAsync(graph, current, package, $"the check where Back on {sent.From.Name} left the phone", token)
+                    .ConfigureAwait(false);
+            var on = at is null ? null : places.PlaceOf(at);
+            var from = places.PlaceOf(sent.From);
+            if (at is null || !(on is not null && ReferenceEquals(on, from) || ReferenceEquals(at, sent.From)))
+            {
+                // The phone is elsewhere: Back left the place it was sent on, so the return is judged as it is.
+                return null;
+            }
+            var state = places.Facts(current);
+            var was = backStates[^1];
+            if (backStates.Contains(state))
+            {
+                // A Back that leaves the place and its state as a Back of this return already found them changed nothing new.
+                marker($"Recorder app exploration {tag}: Back on {sent.From.Name} left the phone there in a state a Back of this " +
+                    $"return was already sent in ({StateWords(state)}), so Back was not sent again.");
+                return null;
+            }
+            if (await modes.BackAsync(token).ConfigureAwait(false) is { } problem)
+            {
+                return new(problem, "");
+            }
+            backStates.Add(state);
+            BackWindow = (current.App.Window.Id, current.App.Window.DisplayId);
+            var why = $"the Back before it left the phone on {sent.From.Name}, with only its state changed, from {StateWords(was)} to " +
+                $"{StateWords(state)} (observation from the placement), so that Back closed something inside the place, not the place";
+            marker($"Recorder app exploration {tag}: Back sent again on {sent.From.Name}, as {why}.");
+            return new(null, "Android accepted the Back key.")
+            {
+                Way = $"sent Back again on {sent.From.Name}, as {why}",
+                Then = $"Back was then sent again on {sent.From.Name}, as {why}",
+                ByBack = true
+            };
+        }
+
+        private static string StateWords(string facts) => facts.Length == 0 ? "no state facts" : facts;
+
         public bool AsksModel => owner._placeWith is not null && Places;
 
         public async Task<string?> LeftAsync(AndroidInteractionSnapshot current, CancellationToken token)
@@ -2571,6 +2634,7 @@ public sealed partial class AndroidInteractionExploration
                 graph.Record(sent.From, sent.Action, sent.Method, screen, expected: screen, control: sent.Control);
                 Unconfirmed = null;
                 BackWindow = null;
+                backStates.Clear();
             }
         }
     }

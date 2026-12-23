@@ -255,6 +255,9 @@ internal sealed class AndroidExplorerPlaces
         }
     }
 
+    /// <summary>The state facts the placement's tree channel reads in a tree, such as the tab selected, in words; empty when none.</summary>
+    public string Facts(AndroidInteractionSnapshot snapshot) => observe(snapshot).Evidence.FactLine;
+
     /// <summary>Null when the two trees show the same tabs selected, else the tabs selected in <paramref name="now"/>, in words.</summary>
     public string? SameTabs(AndroidInteractionSnapshot start, AndroidInteractionSnapshot now)
     {

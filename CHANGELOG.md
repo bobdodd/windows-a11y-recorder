@@ -37,6 +37,19 @@ Changes on `main` since 1.1.0, not yet released.
   as for a control not found again. Explore by Touch still touches such
   points, as it only reads them. Across eight recorded runs, 91 taps,
   exactly the 3 on the map are held back.
+- Back is sent again when the Back sent to return leaves the phone on
+  the place it was sent on with only a state of it changed. On a
+  recorded run Back on a layers panel over a map changed the tab
+  selected under the panel and left the panel open, and testing of the
+  screen stopped there. Now, when the check after the return places the
+  phone on the place Back was sent on, and the state the placement reads
+  in the tree, such as the tab selected, differs from the state each
+  Back of this return was sent in, Back is sent again and the return is
+  checked again. This ends when a Back leaves a state one of these Backs
+  was already sent in, the screen under test is reached, or the phone
+  lands elsewhere. Each Back is a step, with a marker giving the states
+  before and after. Across eight recorded runs, 38 Backs, the rule
+  fires once, on that panel.
 
 ### Exploration: fixes from the sixth reports across recordings
 

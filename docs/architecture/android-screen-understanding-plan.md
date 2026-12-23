@@ -3489,6 +3489,39 @@ drawer was now recognized as Overlay 2, and the run went much further.
   the check on the fresh tree before a tap outside a panel is **not
   checked by test**, as the chosen point already avoids surfaces;
   **not checked** on the phone.)
+- **Later (2026-12-22): Back that changed only a state under a panel.**
+  In the same run a direct tap on the map layers button opened the
+  layers panel over the map, and Back on it left the panel open with the
+  tab selected under it changed from one tab to another (step 268): the
+  check after the return placed the phone on the panel, so testing of
+  the screen stopped (**observed** in the markers). Earlier in the run
+  one Back closed the same panel from the second tab (step 65,
+  **observed**); that it would have closed it here is **inferred**. Now,
+  when the check after a return by Back places the phone on the place
+  Back was sent on (the same place, in any of its states) and the state
+  facts the placement's tree channel reads differ from those of every
+  tree a Back of this return was sent on, Back is sent again and the
+  return is checked again. The loop ends when a Back leaves a state one
+  of them was already sent in (a no-progress guard, which also ends a
+  Back that swaps two states back and forth), when the screen under test
+  is reached, or when the phone lands elsewhere, which is then judged as
+  before (closing onto the screen an overlay is over, or not
+  confirmed). There is no fixed count. Each Back is a step, with a
+  marker naming the states before and after, and the target's
+  direct-touch line says Back was sent again. Of the 38 Backs in eight
+  recorded runs, only step 268 meets the rule; the two Backs that left
+  the phone where it was with nothing changed are untouched (**checked**
+  with a re-implementation against the placement markers). In that case
+  the second Back would leave the second tab selected under the closed
+  panel, not the tab selected when testing began, so the screen's
+  testing would still stop there, now on the tab rather than on the
+  panel, and its taps left continue on a later visit (**inferred**; a tab
+  the return changed is not tapped back, which is outside this fix).
+  (**checked by test**: a panel whose first Back changes the tab under
+  it and whose second closes it, so the return is confirmed; and one
+  whose Backs swap the tab back and forth, so Back is sent twice and not
+  a third time; both fail on the old code; **not checked** on the
+  phone.)
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

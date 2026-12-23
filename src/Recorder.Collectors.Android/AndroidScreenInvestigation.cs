@@ -1911,6 +1911,32 @@ public sealed partial class AndroidInteractionExploration
                 await CheckAsync().ConfigureAwait(false);
             }
         }
+        while (mismatch is not null && host is not null && !host.ResumesLater && reopened.ByBack && current is not null)
+        {
+            // Back left the phone on the place it was sent on with only a state of it changed, such as the tab under a panel:
+            // Back closed something inside that place, so it is sent again. This ends when a Back changes nothing new, the
+            // phone reaches the screen under test, or it lands elsewhere.
+            Sending();
+            var again = await host.BackAgainAsync(modes, current, token).ConfigureAwait(false);
+            Sent();
+            if (again is null)
+            {
+                break;
+            }
+            if (again.Problem is { } againProblem)
+            {
+                marker($"Recorder screen investigation {tag}: the screen under test was not returned to. {againProblem}");
+                throw new InvestigationStop($"{opened} The check that followed found that {mismatch}. {againProblem}" +
+                    (host.ResumesLater ? " Testing of this screen stopped here; any taps not yet sent continue on a later visit." :
+                        " Remaining input was not sent."));
+            }
+            marker($"Recorder screen investigation {tag}: {again.Way}. {again.Detail}");
+            await _modeSettle(token).ConfigureAwait(false);
+            await _motionSettle(token).ConfigureAwait(false);
+            opened = $"{opened} The check that followed found that {mismatch}, so the recorder {again.Way}. {again.Detail}";
+            reopened = reopened with { Then = $"{reopened.Then}. {again.Then}" };
+            await CheckAsync().ConfigureAwait(false);
+        }
         if (mismatch is not null && host is not null && !host.ResumesLater && reopened.ByBack && current is not null &&
             await host.ClosedUnderAsync(current, token).ConfigureAwait(false) is { } under)
         {

@@ -758,6 +758,9 @@ public sealed partial class AndroidInteractionExplorationTests
 
         public void Add(string name, string? below, params AndroidTreeNode[] nodes) => _states[name] = (below, nodes);
 
+        /// <summary>The nodes a state shows.</summary>
+        public AndroidTreeNode[] States(string name) => _states[name].Nodes;
+
         private readonly Dictionary<string, int> _windows = [];
 
         /// <summary>Shows the state in an Android window of its own, as a page an app opens as another activity.</summary>
