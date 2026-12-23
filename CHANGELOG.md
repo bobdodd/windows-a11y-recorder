@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: explore fixture drawer rows send their click
+
+- The explore fixture's drawer rows now close the drawer and open their
+  page just after the click, as a real drawer closes with an animation
+  after it. Before, each row removed the drawer inside its click handler,
+  so the row was no longer attached when Android sent its click event: in
+  the second fixture run none of the 6 rows gave a click to credit
+  (observed in the report). That the event was dropped for this reason is
+  inferred from Android's view code, not measured. Built with the pinned
+  tools; not yet run on a phone. No recorder behaviour changed.
+
 ### Exploration: ledger round F1, the first fixture run
 
 - The issue ledger adds F1, the first run on the explore fixture, as a

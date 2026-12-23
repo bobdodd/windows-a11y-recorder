@@ -425,7 +425,11 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         text.setTextColor(Color.BLACK);
         text.setPadding(dp(16), 0, 0, 0);
         row.addView(text);
-        row.setOnClickListener(view -> {
+        // The drawer closes after the click, as a real drawer does with its
+        // closing animation. View.performClick sends TYPE_VIEW_CLICKED after
+        // onClick returns, and a view no longer attached sends no event, so
+        // removing the drawer inside onClick would drop the row's click.
+        row.setOnClickListener(view -> root.post(() -> {
             closeDrawer();
             if (words.equals("Account")) {
                 showPrompt();
@@ -435,7 +439,7 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
                     : words + ". Fixture screen.";
                 ExplorePageActivity.open(this, words, note);
             }
-        });
+        }));
         return row;
     }
 
