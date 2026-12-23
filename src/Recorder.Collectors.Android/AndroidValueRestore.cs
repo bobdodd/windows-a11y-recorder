@@ -88,15 +88,20 @@ public sealed partial class AndroidInteractionExploration
         _taps.Add((reply.Started, $"putting back {plan.Control}", at.X, at.Y));
         await _settle(token).ConfigureAwait(false);
         var tapped = plan.Box ?? box;
-        var restored = await VerifyAsync(viewport, current.Cursor, token, afterTap: true, pictureBaseline: current.Frame, tappedBox: tapped)
-            .ConfigureAwait(false);
+        // The put-back is a tap on a control, so Android reports its click as for any tap: the one click whose source covers
+        // the point is the put-back's own response, and the check that follows expects it, as it expects a test tap's.
+        var clicks = Events(current).Where(entry => MatchesClick(entry, current.Scope, reply.Started, at.X, at.Y)).Take(2).ToArray();
+        var click = clicks.Length == 1 ? clicks[0].Index : (long?)null;
+        var restored = await VerifyAsync(viewport, current.Cursor, token, afterTap: true, expectedClick: click,
+            pictureBaseline: current.Frame, tappedBox: tapped).ConfigureAwait(false);
         var still = AndroidValueControls.Changes(before.App.Items?.Nodes ?? [], restored.App.Items?.Nodes ?? [], viewport.WatchedAreas)
             .Where(change => change.TwoState).ToArray();
         var after = restored.App.Items?.SnapshotIndex;
         foreach (var change in flipped)
         {
             var left = still.FirstOrDefault(other => other.Before.Index == change.Before.Index);
-            var sent = $"{seen} The recorder put it back by {plan.How}, at ({at.X}, {at.Y}), and Android accepted the tap.";
+            var sent = $"{seen} The recorder put it back by {plan.How}, at ({at.X}, {at.Y}), and Android accepted the tap" +
+                (click is { } clicked ? $" and reported its click (event {clicked})." : ".");
             if (left is null)
             {
                 Put(targets, name, change, $"{sent} Tree {after} then showed {AndroidInteractionExploration.Named(change.Before)} as " +

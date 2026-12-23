@@ -49,6 +49,27 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
+    public async Task ASwitchWhoseTapsSendAClickIsPutBackWithoutStoppingTesting()
+    {
+        // As Android's switches do, each tap sends TYPE_VIEW_CLICKED, the put-back tap's too: that click is the put-back's
+        // own response, not an unexpected action (ledger L42).
+        var rig = new Rig();
+        var app = new ValueApp(rig) { Clicks = true };
+
+        var report = await app.ExploreAsync();
+
+        var status = $"{report.Status} | {string.Join(" | ", rig.Markers)}";
+        Assert.DoesNotContain("unexpected action", status, StringComparison.Ordinal);
+        var value = Assert.Single(report.Screens.SelectMany(visit => visit.Input?.Values ?? []));
+        Assert.True(value.Restored, value.Detail);
+        Assert.Contains("click", value.Detail, StringComparison.Ordinal);
+        Assert.Equal("unchecked", app.Option);
+        Assert.Equal(2, app.Clicked);
+        var finding = Assert.Single(report.Screens[0].Input!.Findings, finding => finding.Item.Label == "Fixture option");
+        Assert.True(finding.TouchOutcome == AndroidTouchOutcome.Click, status);
+    }
+
+    [Fact]
     public async Task ASwitchThatDoesNotGoBackIsLeftForReview()
     {
         var app = new ValueApp(new Rig()) { Sticks = true };
@@ -175,6 +196,8 @@ public sealed partial class AndroidInteractionExplorationTests
         public bool Inline { get; init; }
         public bool PanelWithoutPicker { get; init; }
         public bool FullSize { get; init; }
+        public bool Clicks { get; init; }
+        public int Clicked { get; private set; }
         public string Option { get; private set; } = "unchecked";
         public string Current { get; private set; } = "home";
         public int PickerOpened { get; private set; }
@@ -243,11 +266,7 @@ public sealed partial class AndroidInteractionExplorationTests
             List<AndroidTreeNode> items =
             [
                 Node(0, Viewport) with { PackageName = PackageName },
-                Node(1, SwitchBox) with
-                {
-                    Text = "Fixture option", ClassName = "android.widget.Switch", Clickable = true, Checkable = true, Checked = Option,
-                    ViewId = "fixture:id/option", AccessibilityFocused = true
-                }
+                SwitchNode()
             ];
             if (WithPicker)
             {
@@ -277,6 +296,12 @@ public sealed partial class AndroidInteractionExplorationTests
             };
         }
 
+        private AndroidTreeNode SwitchNode() => Node(1, SwitchBox) with
+        {
+            Text = "Fixture option", ClassName = "android.widget.Switch", Clickable = true, Checkable = true, Checked = Option,
+            ViewId = "fixture:id/option", AccessibilityFocused = true
+        };
+
         private void Tap(AndroidInteractionPoint point)
         {
             if (Current != "home")
@@ -288,6 +313,12 @@ public sealed partial class AndroidInteractionExplorationTests
                 _taps++;
                 Option = Sticks && _taps > 1 ? Option : Option == "checked" ? "unchecked" : "checked";
                 Show("home");
+                if (Clicks)
+                {
+                    // Sent after the switch changed, as Android does, at the time the tap reply gives.
+                    Clicked++;
+                    rig.Event("TYPE_VIEW_CLICKED", SwitchNode(), Started + 200_000_000);
+                }
             }
             else if (WithPicker && Inside(DateBox, point))
             {

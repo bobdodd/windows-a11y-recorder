@@ -8,6 +8,20 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: putting a switch back expects its click (L42)
+
+- When the recorder puts a changed value back by tapping its control, the
+  check after that tap now expects the control's own click, as the check
+  after a test tap does. Before, any click stopped testing with "Android
+  reported an unexpected action (TYPE_VIEW_CLICKED)", so a switch that
+  sends a click when tapped stopped the pass after the first switch.
+- The click expected is the single one whose source covers the tapped
+  point, sent after the tap started. Any other click still stops testing.
+  The put-back step says when the click was reported.
+- Checked by test: a fixture test with a switch that sends a click on each
+  tap fails without the change and passes with it. Not yet tried on the
+  phone.
+
 ### Exploration: two decided rules in the register
 
 - The rule register adds a Decisions section for open ledger issues. Not
