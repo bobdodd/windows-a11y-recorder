@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: explore fixture sheet starts down
+
+- The explore fixture's sheet panel now starts at its down position and
+  stays there when the container's height changes after the first
+  layout, until something moves it. Before, a later layout that made the
+  container taller left the panel above its down position: in the first
+  fixture run the recorder's first mapping step, a scroll action back,
+  moved the panel 23 pixels down (observed in the report). The change in
+  height is inferred from the code, not measured. Built with the pinned
+  tools; not yet run on a phone. No recorder behaviour changed.
+
 ### Exploration: explore fixture app
 
 - `android/explore-fixture` is a new fixture app, built with

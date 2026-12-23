@@ -25,6 +25,11 @@ import android.widget.FrameLayout;
  *   fling_px, as a fling does. A release after a hold carries on by nothing.
  *
  * A touch above the panel is not taken, so it reaches the map behind.
+ *
+ * The panel starts down and stays down through later layouts until
+ * something moves it, as a sheet that keeps its collapsed state does. The
+ * container's height can change after the first layout, when the window
+ * insets arrive or change, and the down position changes with it.
  */
 final class SheetLayout extends FrameLayout {
     /** The share of the container the panel sits below when it is down. */
@@ -33,6 +38,8 @@ final class SheetLayout extends FrameLayout {
     private final Switches switches;
     private final float density;
     private View panel;
+    /** True while the panel rests at its down position, whatever the container's height. */
+    private boolean resting = true;
     private boolean dragging;
     private boolean tracking;
     private float startY;
@@ -59,8 +66,12 @@ final class SheetLayout extends FrameLayout {
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         boolean first = panel != null && panel.getWidth() == 0;
         super.onLayout(changed, left, top, right, bottom);
-        if (first || (changed && panel.getTranslationY() > down())) {
+        if (panel == null) {
+            return;
+        }
+        if (first || resting || panel.getTranslationY() > down()) {
             panel.setTranslationY(down());
+            resting = true;
         }
     }
 
@@ -68,6 +79,7 @@ final class SheetLayout extends FrameLayout {
     void moveTo(float offset) {
         float before = panel.getTranslationY();
         float after = Math.max(0, Math.min(down(), Math.round(offset)));
+        resting = after == down();
         if (after == before) {
             return;
         }
