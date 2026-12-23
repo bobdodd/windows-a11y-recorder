@@ -216,6 +216,41 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Empty(run.Asked);
     }
 
+    [Fact]
+    public async Task APutBackWhoseDragsStopImprovingFewPixelsOffWithEveryItemOffAlikeGoesOnWithThePointsMoved()
+    {
+        // As above, by swipe, and the drags that put the panel back carry on 10, 25 and 5 pixels in turn, so the move back
+        // stops as close as they land it, 5 pixels off. Every item that moved with the panel is off by the same 5 pixels and
+        // every target in it is wholly on screen with nothing drawn over it, so testing goes on from there, with each
+        // planned point moved with the panel, and the taps are sent rather than skipped.
+        var panel = new SlidingPanel();
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                panel.Slide(SlidingPanel.Full);
+                panel.FocusRow("Stop 5", input: false);
+                (panel.CarriesOnDownEach, panel.CarriesOnUpEach) = ([10, 25, 5], [10, 25, 5]);
+            }
+        });
+
+        var input = run.Report.Screens[0].Input!;
+        var notes = string.Join(" | ", input.ListScrolling);
+        Assert.True(!input.Status.Contains("Remaining input was not sent", StringComparison.Ordinal), input.Status + " | " + notes);
+        Assert.True(Math.Abs(panel.Top - SlidingPanel.Half) > 2, $"top {panel.Top} | {notes}");
+        Assert.Contains(input.ListScrolling, line => line.StartsWith("Before keyboard testing", StringComparison.Ordinal) &&
+            line.Contains("the drags stopped improving with the items shown when testing began", StringComparison.Ordinal));
+        Assert.Contains(input.ListScrolling, line => line.StartsWith("After the move back before keyboard testing, tree ",
+            StringComparison.Ordinal) && line.Contains("to within 2 pixels, leaving out drawn content", StringComparison.Ordinal) &&
+            line.Contains("each planned point in that container moved with it", StringComparison.Ordinal));
+        var touch = input.Findings.SelectMany(finding => finding.DirectTouch).ToArray();
+        Assert.DoesNotContain(touch, line => line.Contains("could not be uniquely reverified", StringComparison.Ordinal) ||
+            line.Contains("touch targets at this point changed", StringComparison.Ordinal));
+        Assert.True(run.Taps > 0);
+        Assert.Empty(run.Asked);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

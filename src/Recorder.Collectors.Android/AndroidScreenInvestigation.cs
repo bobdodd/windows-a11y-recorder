@@ -508,13 +508,16 @@ public sealed partial class AndroidInteractionExploration
                             "not on an item at the point, and no TalkBack accessibility focus event followed." : "") +
                         (skipped > 0 ? $" {skipped} points skipped; see the individual reasons below." : "") +
                         (sent + skipped < explorePoints.Length ? $" {explorePoints.Length - sent - skipped} planned points not yet sampled." : "");
-                    foreach (var (box, targets) in exploreRuns ? explorePoints : [])
+                    foreach (var (planned, targets) in exploreRuns ? explorePoints : [])
                     {
                         if (CountDue())
                         {
                             progress?.Report($"TalkBack Explore by Touch: {sent} sampled, {skipped} skipped, {explorePoints.Length} planned.");
                         }
                         phase = await ListBackAsync(viewport, phase, "the next Explore by Touch point", token).ConfigureAwait(false);
+                        // Where the point is on the screen as it is taken from now on (see the direct taps below), once any
+                        // content put back before it has been taken as the layout.
+                        var box = viewport.AsReturned(planned);
                         // Inside an area that moves by itself, the tree is read again while the area is still first.
                         if (!await FreshForInputAsync(viewport, box, token).ConfigureAwait(false))
                         {
@@ -1096,9 +1099,6 @@ public sealed partial class AndroidInteractionExploration
                 begun |= touchRuns ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.None;
                 foreach (var (planned, targets) in touchRuns ? tapPoints : [])
                 {
-                    // Where the point is on the screen as it came back from an earlier tap, when that return was taken as
-                    // the layout from then on; the planned box still tells which rows and controls the point belongs to.
-                    var box = viewport.AsReturned(planned);
                     if (CountDue())
                     {
                         progress?.Report($"Direct touch: {tapped} completed, {skipped} skipped, {tapPoints.Length} planned.");
@@ -1111,6 +1111,10 @@ public sealed partial class AndroidInteractionExploration
                             tapped, toastTime, toastCap, token).ConfigureAwait(false);
                     }
                     phase = await ListBackAsync(viewport, phase, "the next direct tap", token).ConfigureAwait(false);
+                    // Where the point is on the screen as it came back from an earlier tap, or as content was put back
+                    // before it, when that screen was taken as the layout from then on; the planned box still tells which
+                    // rows and controls the point belongs to.
+                    var box = viewport.AsReturned(planned);
                     // Inside an area that moves by itself, the tree is read again while the area is still first.
                     if (!await FreshForInputAsync(viewport, box, token).ConfigureAwait(false))
                     {
@@ -3751,6 +3755,9 @@ public sealed partial class AndroidInteractionExploration
         public AndroidInteractionSnapshot Start { get; }
         public bool ProposalsOnly { get; }
 
+        /// <summary>The starting tree's nodes the model's proposals are matched to, when testing is of proposals only; else null.</summary>
+        public IReadOnlySet<int>? TargetIds => ProposalsOnly ? _targetIds : null;
+
         private bool _listEverScrolled;
         private AndroidLiveTreeItems? _layoutFor;
         private AndroidContentMove? _layoutMove;
@@ -3900,13 +3907,16 @@ public sealed partial class AndroidInteractionExploration
 
         /// <summary>
         /// Where a point planned on the starting screen is on the screen as it came back: moved with each container whose
-        /// content a rebased return showed moved (see <see cref="Rebase"/>), when its center is inside that container.
+        /// content a rebased return showed moved (see <see cref="Rebase"/>), when its center is inside that container and not
+        /// inside a target that return found where it was (see <see cref="AndroidContentMove.Stayed"/>).
         /// </summary>
         public AndroidNodeBounds AsReturned(AndroidNodeBounds box)
         {
             foreach (var moved in _rebased)
             {
-                if (AndroidInteractionInventory.Contains(moved.Target.Bounds, CenterPixel(box)))
+                // A target found where it was, as a layer drawn over the container or an item fixed in it can be, keeps its point.
+                if (AndroidInteractionInventory.Contains(moved.Target.Bounds, CenterPixel(box)) &&
+                    !moved.Stayed.Any(stayed => AndroidInteractionInventory.Contains(stayed, CenterPixel(box))))
                 {
                     box = moved.Axis == AndroidScrollAxis.Horizontal ?
                         new(box.Left + moved.Shift, box.Top, box.Right + moved.Shift, box.Bottom) :
@@ -5503,19 +5513,47 @@ public sealed partial class AndroidInteractionExploration
             .ConfigureAwait(false);
         var sent = inputs == 1 ? "1 setup input" : $"{inputs} setup inputs";
         // Back exactly: no item first seen more than a pixel or two from where it was, as the movement check allows.
-        if (!restored || off is > 2 || current.App.Items is not { } now ||
-            AndroidScrollContainers.Locate(now.Nodes, moved.Target, exactBounds: false) is null ||
-            AndroidScrollMovement.Compare(startNodes, now.Nodes, moved.Target).Shifted)
+        var back = restored && off is not > 2 && current.App.Items is { } exact &&
+            AndroidScrollContainers.Locate(exact.Nodes, moved.Target, exactBounds: false) is not null &&
+            !AndroidScrollMovement.Compare(startNodes, exact.Nodes, moved.Target).Shifted;
+        // Otherwise, once the drags stopped improving, the content as they left it, when every item that moved with it is
+        // off by the same amount and every target in the container is wholly on screen and uncovered there: testing goes
+        // on with the planned points moved by that amount.
+        var left = back || off is null || current.App.Items is not { } read ? null : LeftOff(viewport, startNodes, read.Nodes, moved,
+            current.App.Window.Bounds);
+        if (!back && left is not { Problem: null })
         {
+            var why = left is { Problem: { } problem } ? $"; {problem}, so the screen as the drags left it was not taken as the layout" : "";
             var near = off is { } pixels ? $"; the drags landed them {(pixels == 1 ? "1 pixel" : $"{pixels} pixels")} from where they were " +
                 "at the closest" : "";
             throw new ScopeStop($"Testing followed the content of a container that moved to show the item focus moved to, and after " +
                 $"{sent} to move it back the items shown when testing began were not where they were (observation from the tree)" +
-                $"{near}{(ended is null ? "" : $"; {ended}")}, so input planned on the screen as testing began would not land where " +
+                $"{near}{(ended is null ? "" : $"; {ended}")}{why}, so input planned on the screen as testing began would not land where " +
                 $"planned. Remaining input was not sent.{StepsSent(steps)}", false, false, phase.Cursor)
             {
                 Moved = moved
             };
+        }
+        var now = current.App.Items!;
+        if (left is { Shift: var leftShift, Words: var leftWords, Stayed: var leftStayed })
+        {
+            viewport.PutBack($"Before {next}, the recorder moved the content back with {sent}, and the drags stopped improving with " +
+                $"the items shown when testing began {leftWords} (observation from the tree). This input is setup, not test evidence." +
+                StepsSent(steps));
+            var tree = now.SnapshotIndex;
+            viewport.Rebase(current, moved with
+                {
+                    Shift = leftShift - viewport.RebasedShift(moved.Target, moved.Axis), Words = $"the items were left {leftWords}",
+                    Stayed = leftStayed
+                },
+                $"the move back before {next}",
+                $"After the move back before {next}, tree {tree} showed every item that moved with the content {leftWords}, to within 2 " +
+                    "pixels, leaving out drawn content, and every target in the container wholly on screen, with nothing drawn over " +
+                    $"it, either moved with the content or where it was{(leftStayed.Count == 0 ? "" : $" ({leftStayed.Count} where they were)")} " +
+                    "(observation from the tree), so later checks and inputs use the screen as it was then, with each planned point in " +
+                    "that container moved with it, except those on a target that stayed where it was.",
+                $"tree {tree}, read when the content was moved back before {next}");
+            return await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
         }
         viewport.PutBack(inputs == 0 ?
             $"Before {next}, the items shown when testing began were back where they were, so no input was sent to move the content back " +
@@ -5541,6 +5579,157 @@ public sealed partial class AndroidInteractionExploration
                 $"tree {tree}, read when the content was moved back before {next}");
         }
         return await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// After the drags of a move back stopped improving with the content <paramref name="moved"/> followed off from where it
+    /// was: the shift along the container's way that every item that moved with it agrees on, to within 2 pixels, with drawn
+    /// content left out, and that shift in words, with a null problem when every target in the container is wholly on
+    /// screen there, and the problem in words otherwise. Null when the items do not agree on a shift, or it is across the
+    /// container's way.
+    /// </summary>
+    private static (int Shift, string Words, string? Problem, IReadOnlyList<AndroidNodeBounds> Stayed)? LeftOff(InvestigationViewport viewport, IReadOnlyList<AndroidTreeNode> start,
+        IReadOnlyList<AndroidTreeNode> now, AndroidContentMove moved, AndroidNodeBounds window)
+    {
+        if (AndroidScrollMovement.Uniform(start, now, moved.Target) is not { } uniform)
+        {
+            return null;
+        }
+        var horizontal = moved.Axis == AndroidScrollAxis.Horizontal;
+        var (along, across) = horizontal ? (uniform.ShiftX, uniform.ShiftY) : (uniform.ShiftY, uniform.ShiftX);
+        if (Math.Abs(across) > 1 || along == 0)
+        {
+            return null;
+        }
+        var pixels = Math.Abs(along) == 1 ? "1 pixel" : $"{Math.Abs(along)} pixels";
+        var way = horizontal ? along > 0 ? "right" : "left" : along > 0 ? "down" : "up";
+        var words = $"{pixels} {way} of where they were when testing began";
+        var stayed = new List<AndroidNodeBounds>();
+        var problem = ShiftedTargetProblem(start, now, moved.Target, moved.Axis, along, window, viewport.TargetIds, stayed);
+        return (along, words, problem, stayed);
+    }
+
+    /// <summary>
+    /// Null when each target whose center was in the container <paramref name="target"/> at the start is found in
+    /// <paramref name="now"/>, by its class, view id and words, either with its bounds those at the start moved by
+    /// <paramref name="shift"/> along <paramref name="axis"/> to within 2 pixels, or, as a layer drawn over the container or
+    /// an item fixed in it can be, where it was at the start to within a pixel; wholly inside the window and the container;
+    /// and with the item drawn on top at its center itself, an item inside it, one holding it or the one drawn over its
+    /// center at the start, found again moved with the content or where it was; else the first that is
+    /// not, in words. A target that moved must not have had its center inside one that stayed, as its planned point could
+    /// not then be told from the other's. A target whose center was on drawn content, such as a map, need only have that
+    /// point, moved with the content, still on drawn content, as an item holding a map can change size with the content. The targets are the nodes <paramref name="targets"/> holds, or, when it is null,
+    /// each item shown with words or that takes a tap that was wholly inside the container at the start, leaving out drawn
+    /// content. The starting bounds of each target that stayed are added to <paramref name="stayed"/>, so its planned point
+    /// is not moved.
+    /// </summary>
+    internal static string? ShiftedTargetProblem(IReadOnlyList<AndroidTreeNode> start, IReadOnlyList<AndroidTreeNode> now,
+        AndroidScrollTarget target, AndroidScrollAxis axis, int shift, AndroidNodeBounds window, IReadOnlySet<int>? targets,
+        ICollection<AndroidNodeBounds>? stayed = null)
+    {
+        var was = AndroidScrollContainers.Locate(start, target, exactBounds: false)?.Bounds ?? target.Bounds;
+        if (AndroidScrollContainers.Locate(now, target, exactBounds: false)?.Bounds is not { } box)
+        {
+            return "the container was not found in the Android tree";
+        }
+        var byIndex = new Dictionary<int, AndroidTreeNode>();
+        foreach (var node in now)
+        {
+            byIndex.TryAdd(node.Index, node);
+        }
+        var startByIndex = new Dictionary<int, AndroidTreeNode>();
+        foreach (var node in start)
+        {
+            startByIndex.TryAdd(node.Index, node);
+        }
+        bool Inside(AndroidNodeBounds item, AndroidNodeBounds area) =>
+            item.Left >= area.Left && item.Top >= area.Top && item.Right <= area.Right && item.Bottom <= area.Bottom;
+        bool Within(AndroidTreeNode inner, AndroidTreeNode outer) => Under(byIndex, inner, outer);
+        static bool Under(Dictionary<int, AndroidTreeNode> byIndex, AndroidTreeNode inner, AndroidTreeNode outer)
+        {
+            for (AndroidTreeNode? at = inner; at is not null; at = at.Parent is { } parent ? byIndex.GetValueOrDefault(parent) : null)
+            {
+                if (at.Index == outer.Index)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        var startDrawn = AndroidInWindow.Drawn(start);
+        AndroidTreeNode[] At(AndroidTreeNode node, AndroidNodeBounds expected, int within) => now.Where(item => item.VisibleToUser &&
+            item.ClassName == node.ClassName && item.ViewId == node.ViewId && item.Text == node.Text &&
+            item.ContentDescription == node.ContentDescription &&
+            Math.Abs(item.Bounds.Left - expected.Left) <= within && Math.Abs(item.Bounds.Top - expected.Top) <= within &&
+            Math.Abs(item.Bounds.Right - expected.Right) <= within && Math.Abs(item.Bounds.Bottom - expected.Bottom) <= within).ToArray();
+        AndroidNodeBounds Shifted(AndroidNodeBounds box) => axis == AndroidScrollAxis.Horizontal ?
+            new(box.Left + shift, box.Top, box.Right + shift, box.Bottom) : new(box.Left, box.Top + shift, box.Right, box.Bottom + shift);
+        var moved = new List<AndroidTreeNode>();
+        var kept = new List<AndroidTreeNode>();
+        foreach (var node in start)
+        {
+            var (x, y) = ((node.Bounds.Left + node.Bounds.Right) / 2, (node.Bounds.Top + node.Bounds.Bottom) / 2);
+            if (!AndroidInteractionInventory.Contains(was, new AndroidNodeBounds(x, y, x + 1, y + 1)) ||
+                (targets is null ? !node.VisibleToUser || !Inside(node.Bounds, was) || startDrawn.Contains(node.Index) ||
+                    string.IsNullOrWhiteSpace(node.Text) && string.IsNullOrWhiteSpace(node.ContentDescription) && !node.Clickable :
+                    !targets.Contains(node.Index)))
+            {
+                continue;
+            }
+            var expected = Shifted(node.Bounds);
+            // A point on drawn content, such as a map, lands on it wherever the item holding it is drawn to, so it is
+            // enough that the point, moved with the content, is still on drawn content.
+            if (DrawnAt(start, x, y))
+            {
+                var (px, py) = axis == AndroidScrollAxis.Horizontal ? (x + shift, y) : (x, y + shift);
+                if (DrawnAt(now, px, py))
+                {
+                    continue;
+                }
+                return $"{Named(node)} had its center on drawn content, and that point moved with the content is not";
+            }
+            var found = At(node, expected, 2);
+            if (found is [] && At(node, node.Bounds, 1) is [var still])
+            {
+                found = [still];
+                kept.Add(node);
+            }
+            else if (found is [_])
+            {
+                moved.Add(node);
+            }
+            if (found is not [var live])
+            {
+                return $"{Named(node)} was not found once where that shift puts it, or where it was";
+            }
+            if (!Inside(live.Bounds, window) || !Inside(live.Bounds, box))
+            {
+                return $"{Named(live)} was not wholly on screen";
+            }
+            var (cx, cy) = ((live.Bounds.Left + live.Bounds.Right) / 2, (live.Bounds.Top + live.Bounds.Bottom) / 2);
+            // An item inside the target, or one holding it, is not drawn over it; nor is one that was already drawn over its
+            // center when testing began and is there again, moved with it or where it was, as the point lands as planned.
+            if (TopAt(now, cx, cy) is { } top && !Within(top, live) && !Within(live, top) &&
+                !(TopAt(start, x, y) is { } before && !Under(startByIndex, before, node) && !Under(startByIndex, node, before) &&
+                    (At(before, Shifted(before.Bounds), 2).Contains(top) || At(before, before.Bounds, 1).Contains(top))))
+            {
+                return $"{Named(live)} had {Named(top)} drawn over its center";
+            }
+        }
+        foreach (var node in moved)
+        {
+            var center = new AndroidNodeBounds((node.Bounds.Left + node.Bounds.Right) / 2, (node.Bounds.Top + node.Bounds.Bottom) / 2,
+                (node.Bounds.Left + node.Bounds.Right) / 2 + 1, (node.Bounds.Top + node.Bounds.Bottom) / 2 + 1);
+            if (kept.FirstOrDefault(other => AndroidInteractionInventory.Contains(other.Bounds, center)) is { } over)
+            {
+                return $"{Named(node)} moved with the content, but its center was inside {Named(over)}, which did not";
+            }
+        }
+        foreach (var node in kept)
+        {
+            stayed?.Add(node.Bounds);
+        }
+        return null;
     }
 
     /// <summary>

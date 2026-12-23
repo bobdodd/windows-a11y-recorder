@@ -3522,6 +3522,51 @@ drawer was now recognized as Overlay 2, and the run went much further.
   whose Backs swap the tab back and forth, so Back is sent twice and not
   a third time; both fail on the old code; **not checked** on the
   phone.)
+- **Later (2026-12-22): a put-back left a few pixels off.** In the same
+  run the move of a sliding panel back before the next pass stopped
+  testing with the panel 10 pixels off after three drags, as six
+  earlier stops in five recorded runs did at 4 to 13 pixels
+  (**observed** in the reports' drag steps). Every item that moved was
+  off by the same amount, so a point moved by it would land on the
+  item planned (**inferred**). Now, once the drags stop improving, the
+  screen as they left it is taken as the layout, as after a return that
+  settles a few pixels off, when four things hold. Every item of the
+  container paired between the starting tree and the tree as the drags
+  left it that moved more than a pixel is within 2 pixels of their
+  median shift, leaving out drawing surfaces and the nodes below them.
+  That shift is at most a pixel across the container's way and not 0
+  along it. Every target whose center was in the container (the
+  proposals' targets, or every item with words or that takes a tap
+  when the investigation tests unproposed items too) is found once by
+  its class, view id and words, either moved by the shift to within 2
+  pixels or where it was to within a pixel, as a layer drawn over the
+  container or an item fixed in it is, wholly inside the window and the
+  container. And the item drawn on top at its center is the target, an
+  item inside it, one holding it, or the item drawn over its center
+  when testing began, found again; no target that moved had its center
+  inside one that stayed. A target whose center was on a drawing
+  surface, as the tappable holder of a map whose size follows the
+  panel, need only have that point, moved, still on a drawing surface.
+  Each planned point in the container then moves with the content,
+  except one inside a target that stayed, and the Explore by Touch
+  points now move as the direct taps already did. Otherwise testing
+  stops as before, with the reason the screen was not taken added. The
+  bound is the drags' own no-progress end; there is no fixed count.
+  With the recorder's own code replayed on the starting tree and the
+  tree each of the seven stops ended on, with every item with words or
+  that takes a tap as a target, as the proposals are not in the
+  recordings, the items moved alike at all seven, and the screen would
+  be taken at six, each with the search bar, its words and two floating
+  buttons found where they were; at the seventh a departure time's
+  words changed during the drags (**checked** offline). The first form
+  of the rule, which wanted every target moved, would have taken none,
+  and taking an item drawn over a target at the start as covering it
+  would have refused five; both were refined before the commit
+  (**checked** offline). (**checked by test**: a sliding panel whose
+  drags carry on past their target by different amounts goes on with
+  the points moved, which fails on the old code, and unit tests of the
+  shift, drawn content, cut, missing, covered, stayed and map-holder
+  cases; **not checked** on the phone.)
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

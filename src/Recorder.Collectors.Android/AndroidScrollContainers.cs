@@ -467,6 +467,36 @@ internal sealed record AndroidScrollMovement(bool Found, int Matched, int Agreei
     }
 
     /// <summary>
+    /// The shift every item that moved with the content of the container agrees on, to within 2 pixels each way, with
+    /// drawn content left out (see <see cref="AndroidInWindow.Drawn"/>), as a map in the container moves as its app draws
+    /// it, not with the content. Items are paired as <see cref="Compare"/> pairs them, and an item counts as moved when it
+    /// is more than a pixel from where it was. Null when the container is not found on both sides, no item moved, or the
+    /// items that moved do not agree.
+    /// </summary>
+    internal static (int ShiftX, int ShiftY, int Moved)? Uniform(IReadOnlyList<AndroidTreeNode> before, IReadOnlyList<AndroidTreeNode> after,
+        AndroidScrollTarget container)
+    {
+        if (AndroidScrollContainers.Locate(before, container, exactBounds: false) is not { } first ||
+            AndroidScrollContainers.Locate(after, container, exactBounds: false) is not { } second)
+        {
+            return null;
+        }
+        var (drawnBefore, drawnAfter) = (AndroidInWindow.Drawn(before), AndroidInWindow.Drawn(after));
+        var later = Items(after, second);
+        var pairs = Placed(before, first, after, second)?.Pairs ?? Whole(Items(before, first)
+            .Where(entry => later.ContainsKey(entry.Key)).Select(entry => (Before: entry.Value, After: later[entry.Key])), first, second);
+        var moved = pairs.Where(pair => !drawnBefore.Contains(pair.Before.Index) && !drawnAfter.Contains(pair.After.Index) &&
+            (Math.Abs(pair.ShiftX) > 1 || Math.Abs(pair.ShiftY) > 1)).ToArray();
+        if (moved.Length == 0)
+        {
+            return null;
+        }
+        var (shiftX, shiftY) = (Median(moved.Select(pair => pair.ShiftX)), Median(moved.Select(pair => pair.ShiftY)));
+        return moved.All(pair => Math.Abs(pair.ShiftX - shiftX) <= 2 && Math.Abs(pair.ShiftY - shiftY) <= 2) ?
+            (shiftX, shiftY, moved.Length) : null;
+    }
+
+    /// <summary>
     /// Where a step that moved the content left the container's items, by their bounds after it: those that moved whole
     /// with the content, every edge by the shift most of the items paired agree on, and those that did not, as a map
     /// behind a panel that slides, which a finger on it does not move. An item left where it was did not move with the
@@ -828,4 +858,11 @@ internal static class AndroidScrollStep
 /// the container as found in the earlier tree, the axis its items moved along, how far they moved along it, in pixels,
 /// positive down or right, and the words that say so.
 /// </summary>
-internal sealed record AndroidContentMove(AndroidScrollTarget Target, AndroidScrollAxis Axis, int Shift, string Words);
+internal sealed record AndroidContentMove(AndroidScrollTarget Target, AndroidScrollAxis Axis, int Shift, string Words)
+{
+    /// <summary>
+    /// The starting bounds of the targets in the container found where they were when the rest of its content was taken as
+    /// moved by <see cref="Shift"/>, whose planned points do not move with it.
+    /// </summary>
+    public IReadOnlyList<AndroidNodeBounds> Stayed { get; init; } = [];
+}

@@ -50,6 +50,23 @@ Changes on `main` since 1.1.0, not yet released.
   lands elsewhere. Each Back is a step, with a marker giving the states
   before and after. Across eight recorded runs, 38 Backs, the rule
   fires once, on that panel.
+- A move back whose drags stop improving a few pixels off no longer
+  stops testing when the content as they left it can be taken as the
+  layout. On recorded runs the moves back of a sliding panel stopped
+  testing 4 to 13 pixels off. Now, once the drags stop improving, the
+  screen as they left it is taken as the layout when every item that
+  moved with the content is off by the same amount, to within 2 pixels,
+  leaving out drawn content, across the container's way only; and every
+  target in the container is found once, moved by that amount or where
+  it was, wholly on screen, with nothing drawn over it that was not
+  over it when testing began. A target on a map need only stay on the
+  map. Each planned point in the container then moves with the content,
+  except on a target that stayed where it was, such as a search bar
+  drawn over the panel; Explore by Touch points now move too, as direct
+  taps did. Otherwise testing stops as before, with the reason added.
+  Across the seven recorded stops of this kind, the items moved alike
+  at all seven, and testing would have gone on at six; at the seventh a
+  departure time changed during the drags.
 
 ### Exploration: fixes from the sixth reports across recordings
 
