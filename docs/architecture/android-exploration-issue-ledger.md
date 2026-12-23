@@ -43,6 +43,7 @@ Each round is a set of recordings forming one exploration, reviewed together.
 | R8 | 23 Dec | e79d4ca | 1 | a644da9, 8df9921, 0feffcc, f7326b1 |
 | R9 | 23 Dec | f7326b1 | 1, carrying on from R8 | none yet |
 | F1 | 23 Dec | f7326b1 | 1 on the explore fixture at e321d3c, default switches, stopped manually | 7d4e0dd (the fixture's own fault) |
+| F2 | 23 Dec | f7326b1 | 1 on the explore fixture at 2b06b34, Back closes the layers card, finished with no place left to visit | e9d6746 and 7c73aa3 (the fixture's own faults) |
 
 The recorder versions for R6 to R9 are inferred from the build scripts made
 before each round.
@@ -72,9 +73,10 @@ before each round.
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
 | L4 | A swipe, Tab or Explore by Touch stop on a row did not reach the text or icon the row holds. | R1 | 0c9eb38 | Confirmed in R2 | D6 |
-| L5 | A direct-touch click on unlabelled rows is not credited: "the matched Android node was not uniquely identified". In R9 these were the drawer's rows; the R8 report has the same message at 4 points, on a screen not checked. | R8, R9 | none | Open (not reached in F1) | D8, conflict 1 |
-| L6 | On a full-screen prompt, a checkbox and a button each had two close candidates, a holder and the control inside it, so both were skipped as ambiguous and got no swipe or Tab credit. | R9 | none | Open (not reached in F1) | D1, conflict 1 |
-| L38 | A clickable search row and the bar holding it, which has no click action and is wider, were two close candidates, so the search row was skipped by direct touch and got no swipe or Tab credit. | F1 | none | Open | D1, conflict 1 |
+| L5 | A direct-touch click on unlabelled rows is not credited: "the matched Android node was not uniquely identified". In R9 these were the drawer's rows; the R8 report has the same message at 4 points, on a screen not checked. | R8, R9 | none | Open (not reached in F1). Not tested in F2: the fixture's drawer rows sent no click event at all, a fault in the fixture fixed in e9d6746 | D8, conflict 1 |
+| L6 | On a full-screen prompt, a checkbox and a button each had two close candidates, a holder and the control inside it, so both were skipped as ambiguous and got no swipe or Tab credit. | R9 | none | Open (not reached in F1). Not reproduced as ambiguity in F2: the checkbox matched the CheckBox and Continue matched the text inside its holder, each got swipe, Explore by Touch and Tab credit (observed), and Continue's click went to L43 | D1, conflict 1 |
+| L38 | A clickable search row and the bar holding it, which has no click action and is wider, were two close candidates, so the search row was skipped by direct touch and got no swipe or Tab credit. | F1, F2 | none | Open. In F2 it kept the Search page from being reached (observed) | D1, conflict 1 |
+| L43 | A direct tap on a row whose match was the text inside it gave "Click on another control": the row holding the text got the click, and a click on a holder counts as elsewhere. In F2: the 4 sheet rows proposed on home and the prompt's Continue. On the Lines tab the model named both lines of each row, the match was the row itself, and each got Click, so the result depends on the model's wording (observed). | F2 | none | Open | D8, D6, conflict 1 |
 
 ### Where a tap went (register conflict 2)
 
@@ -89,12 +91,12 @@ before each round.
 
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
-| L11 | Back sent to a full-screen prompt in its own window leaves it shown. In R2 to R7 this was judged the app's behaviour and handled; in R9 it stopped the drawer's first visit. No return path uses the prompt's own close control. | R2, R3, R4, R7, R9 | 2523151 changed the wording only | Open (not reached in F1) | J1, C8, conflicts 3 and 4 |
+| L11 | Back sent to a full-screen prompt in its own window leaves it shown. In R2 to R7 this was judged the app's behaviour and handled; in R9 it stopped the drawer's first visit. No return path uses the prompt's own close control. | R2, R3, R4, R7, R9, F2 | 2523151 changed the wording only | Open (not reached in F1). Reproduced in F2: Back left the prompt shown and the drawer's visit stopped; the run went on only because the prompt was then investigated and its Close was one of its tested controls (observed) | J1, C8, conflicts 3 and 4 |
 | L12 | Tab raised the on-screen keyboard and the Back sent to close it closed the drawer behind it. | R4 | e9a4cd0 | Confirmed: the keyboard setting note appears in R5, R7 and R9 reports, with no keyboard stop since (observed) | F5, J14, conflict 10 |
-| L13 | Back on a panel over a map changed the selected tab under it and left the panel open. | R8, F1 | 0feffcc | Met on the fixture in F1: Back changed the tab, the recorder sent Back again, and the card stayed open (observed in the report). Not tried on the real app | J11 |
-| L14 | The Back-again rule does not tap a changed tab back. | R8 (limit noted when L13 was built) | none | Open. Not met in F1: the fixture's Back switches the tab each time, so the second Back put it back (observed in the tester's screenshot) | J4, J11, conflict 5 |
-| L15 | Each drawer item needs its own visit: after the item's screen, Back closes the drawer, the visit ends as "a screen on the way here", and the next item waits. In R9, 6 visits for 6 taps. | R1, R3, R9 | 3c6681b and d0988f9 made the return correct, not shorter | Open (not reached in F1) | N1, N2, J7, conflict 11 |
-| L39 | A card over a map that Back does not close, with no point outside it clear of the controls behind, has no way out the rules allow, so the recorder asks the tester to bring the phone back. Expected since a644da9 and 8df9921 took away the tap on the map; the register has to decide the way out. | F1 | none | Open, needs a register decision | J15, conflicts 4 and 9 |
+| L13 | Back on a panel over a map changed the selected tab under it and left the panel open. | R8, F1 | 0feffcc | Met on the fixture in F1: Back changed the tab, the recorder sent Back again, and the card stayed open (observed in the report). Not met in F2, run with Back closing the card. Not tried on the real app | J11 |
+| L14 | The Back-again rule does not tap a changed tab back. | R8 (limit noted when L13 was built) | none | Open. Not met in F1: the fixture's Back switches the tab each time, so the second Back put it back (observed in the tester's screenshot). Not met in F2, run with Back closing the card | J4, J11, conflict 5 |
+| L15 | Each drawer item needs its own visit: after the item's screen, Back closes the drawer, the visit ends as "a screen on the way here", and the next item waits. In R9, 6 visits for 6 taps. | R1, R3, R9, F2 | 3c6681b and d0988f9 made the return correct, not shorter | Open (not reached in F1). Reproduced in F2: 6 visits for the drawer's 6 rows (observed) | N1, N2, J7, conflict 11 |
+| L39 | A card over a map that Back does not close, with no point outside it clear of the controls behind, has no way out the rules allow, so the recorder asks the tester to bring the phone back. Expected since a644da9 and 8df9921 took away the tap on the map; the register has to decide the way out. | F1 | none | Open, needs a register decision. Not met in F2, run with Back closing the card | J15, conflicts 4 and 9 |
 
 ### Content position and the layout-change stop (register conflicts 6 and 7)
 
@@ -105,35 +107,48 @@ before each round.
 | L18 | A list inside followed content moved with it and stopped the pass. | R2 | 6cae998 | Partly in R3 (got further, then L19) | M11 |
 | L19 | A pager inside followed content sent a scroll event of no distance and stopped the pass. | R3 | ddcc3fd, then 165499f | Confirmed in R4 | M12 |
 | L20 | The layout settled a few pixels after a return (2, 8, 4, 9 and 15 pixels across rounds) and testing stopped. | R1, R2, R3, R4 | 6a4b191 | Not reported as a stop in R5 to R9 (inferred from the reviews) | M7 |
-| L21 | Putting a moved sheet back stops several pixels off and testing stops: 14, 2 and 10 pixels in R4; 10, 8 and 13 in R5; 10 in R8. In F1 drags that did not reach the sheet's end moved it 20 pixels less than sent, the fixture's set loss. | R4, R5, R8, F1 | f5da0c4, then f7326b1 | f5da0c4: put-backs landed exactly in R7 (observed), but a miss came back in R8. f7326b1 not tried: in F1 the put-backs before direct touch ended exactly, by a scroll action | M2, M7, conflict 6 |
-| L22 | A put-back that left the content 1 pixel off skipped every tap and ended the exploration. | R6 | e854af1 | Not tried (R7 put-backs were exact; not met in F1) | M7, conflict 6 |
-| L23 | On a screen with a bottom sheet that scrolls with no scroll event, the swipe pass reaches few targets: 3 focus stops in R1; 1 of 13 targets in R8. | R1, R2, R3, R5, R8 | 4f0d73e, 9d2f8ef, 801f69b, 68d86e2 | Open: the stop is now named correctly, but the targets are still not tested by swipe. Not reproduced in F1: mapping stopped at its first step as a layout change, as on the real app, but the swipe pass reached all 4 sheet rows the model proposed (observed). Whether it reached rows below the visible part is not checked | A16, M8 to M12, conflict 7 |
-| L24 | Put-backs are slow: 7 to 9 setup inputs each. In F1, 4 before each direct-touch pass. | R7, R8, F1 | none | Open (efficiency, not a fault) | M1, M2, conflict 6 |
-| L40 | Mapping and put-back drags started inside the sheet container's bounds but above the panel that moves, on the map: in F1, 6 drags started at the same point, 4 in mapping and 1 in each put-back before direct touch, and nothing was seen to move. On a real map such a drag moves the map. | F1 | none | Open | L7, H7, conflicts 6 and 8 |
-| L41 | A gap smaller than what the shortest drag moves was not closed. For a 23-pixel gap, mapping sent 11 inputs both ways, including two scroll actions forward that moved the content 712 and 918 pixels further off, and ended at the sheet's down position, not the layout first seen. The 23-pixel gap came from a fault in the fixture (fixed in 7d4e0dd), but gaps of that size come from real put-backs too (L21). Whether the scroll actions forward were meant as "further from the start first" steps is not checked. | F1 | none | Open | M1, M2, conflict 6 |
+| L21 | Putting a moved sheet back stops several pixels off and testing stops: 14, 2 and 10 pixels in R4; 10, 8 and 13 in R5; 10 in R8. In F1 drags that did not reach the sheet's end moved it 20 pixels less than sent, the fixture's set loss. | R4, R5, R8, F1, F2 | f5da0c4, then f7326b1 | f5da0c4: put-backs landed exactly in R7 (observed), but a miss came back in R8. f7326b1 not tried: in F1 and F2 the put-backs ended exactly, by a scroll action after drags 20 pixels short | M2, M7, conflict 6 |
+| L22 | A put-back that left the content 1 pixel off skipped every tap and ended the exploration. | R6 | e854af1 | Not tried (R7 put-backs were exact; not met in F1 or F2) | M7, conflict 6 |
+| L23 | On a screen with a bottom sheet that scrolls with no scroll event, the swipe pass reaches few targets: 3 focus stops in R1; 1 of 13 targets in R8. | R1, R2, R3, R5, R8 | 4f0d73e, 9d2f8ef, 801f69b, 68d86e2 | Open: the stop is now named correctly, but the targets are still not tested by swipe. Not reproduced in F1: mapping stopped at its first step as a layout change, as on the real app, but the swipe pass reached all 4 sheet rows the model proposed (observed). Whether it reached rows below the visible part is not checked. Not reproduced in F2: the same on home, and on the Lines tab the swipe pass reached the 4 line rows proposed (observed) | A16, M8 to M12, conflict 7 |
+| L24 | Put-backs are slow: 7 to 9 setup inputs each. In F1, 4 before each direct-touch pass. | R7, R8, F1, F2 | none | Open (efficiency, not a fault). In F2, 4 in each mapping's put-back and before each of 3 direct-touch passes (observed) | M1, M2, conflict 6 |
+| L40 | Mapping and put-back drags started inside the sheet container's bounds but above the panel that moves, on the map: in F1, 6 drags started at the same point, 4 in mapping and 1 in each put-back before direct touch, and nothing was seen to move. On a real map such a drag moves the map. In F2, 7 drags started on the map, at (540, 790) and (540, 563): 2 in each of 2 mappings and 1 in each of 3 put-backs before direct touch, and nothing moved (observed). | F1, F2 | none | Open | L7, H7, conflicts 6 and 8 |
+| L41 | A gap smaller than what the shortest drag moves was not closed. For a 23-pixel gap, mapping sent 11 inputs both ways, including two scroll actions forward that moved the content 712 and 918 pixels further off, and ended at the sheet's down position, not the layout first seen. The 23-pixel gap came from a fault in the fixture (fixed in 7d4e0dd), but gaps of that size come from real put-backs too (L21). Whether the scroll actions forward were meant as "further from the start first" steps is not checked. | F1 | none | Open. Not reproduced in F2, as no gap that small came up: with the fixture's start fixed, each 20-pixel gap was closed by a drag further from the start, then a scroll action back (observed) | M1, M2, conflict 6 |
 
 ### Drawn content and taps outside panels (register conflicts 8 and 9)
 
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
 | L25 | Steps named the map drawn under a floating button, so taps on the button read as taps on the map. | R7 | e79d4ca | Not checked (the F1 report does not show step names) | H7 |
-| L26 | The tap outside a card over a map landed on the map and opened a new screen. | R8 | a644da9 | Met on the fixture in F1: no point outside the card was clear of the controls behind, so no tap outside was tried (observed). Not tried on the real app | H5, H6, conflict 9 |
-| L27 | A direct tap hit a map marker the model proposed, and a route step tapped the map. | R8 | 8df9921 | Met on the fixture in F1 for direct touch: 2 markers were skipped as drawn content (observed). Route steps not checked. Not tried on the real app | H7, K5, conflict 8 |
-| L28 | The drawer's dimmed backdrop, which has no node, is filed under the screen behind "where its taps were tested", and is never tapped. | R1, and the R9 report (observed; which of its two recordings not checked) | none | Open (not reached in F1) | H8, conflict 9 |
-| L29 | The wording of the drawer's tap outside is inaccurate. | R8 | none | Open (not reached in F1) | H5, conflict 9 |
+| L26 | The tap outside a card over a map landed on the map and opened a new screen. | R8 | a644da9 | Met on the fixture in F1 and F2: no point outside the card was clear of the controls behind, so no tap outside was tried (observed). Not tried on the real app | H5, H6, conflict 9 |
+| L27 | A direct tap hit a map marker the model proposed, and a route step tapped the map. | R8 | 8df9921 | Met on the fixture in F1 for direct touch: 2 markers were skipped as drawn content (observed); in F2, 3. Route steps not checked. Not tried on the real app | H7, K5, conflict 8 |
+| L28 | The drawer's dimmed backdrop, which has no node, is filed under the screen behind "where its taps were tested", and is never tapped. | R1, the R9 report (observed; which of its two recordings not checked), F2 | none | Open (not reached in F1). Reproduced in F2: the model's "Dimmed area to close menu" was filed under home and not tapped (observed). The drawer's tap outside was not tried either, as no point outside the panel was clear of the controls behind, because the backdrop has no node and the map counts as on top there | H8, conflict 9 |
+| L29 | The wording of the drawer's tap outside is inaccurate. | R8 | none | Open (not reached in F1; not met in F2, as no tap outside was tried) | H5, conflict 9 |
+| L46 | A model-proposed point on the sheet's handle was skipped as drawn content, though the sheet's panel is drawn over the map there (from the fixture's code and the point). Explore by Touch at the point also reached the map. Whether the recorder's tree lists the panel at that point is not checked. | F2 | none | Open, cause not checked | H7, B5, conflict 8 |
 
 ### Explore by Touch (register group G)
 
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
-| L30 | In an open drawer, only 1 of 12 points gave a focus tied to an item; at others TalkBack reached the list or no focus event came. Swipe and Tab reached every row. Cause not known: the recording's events were not available. | R9 | none | Open, cause not checked (not reached in F1) | G1, possibly conflict 1 |
-| L31 | On the map's floating buttons, Explore by Touch reached only a view covering the whole app window. Cause not checked; possibly drawn content. | R8, R9 | none | Open, cause not checked. Not reproduced in F1: Explore by Touch reached both of the fixture's floating buttons (observed), so the fixture does not yet build the real app's cause | G1, G3, conflict 8 |
+| L30 | In an open drawer, only 1 of 12 points gave a focus tied to an item; at others TalkBack reached the list or no focus event came. Swipe and Tab reached every row. Cause not known: the recording's events were not available. | R9 | none | Open, cause not checked (not reached in F1). Not reproduced in F2: Explore by Touch reached all 6 of the fixture drawer's rows (observed), so the fixture does not yet build the real app's cause | G1, possibly conflict 1 |
+| L31 | On the map's floating buttons, Explore by Touch reached only a view covering the whole app window. Cause not checked; possibly drawn content. | R8, R9 | none | Open, cause not checked. Not reproduced in F1: Explore by Touch reached both of the fixture's floating buttons (observed), so the fixture does not yet build the real app's cause. Not reproduced in F2 on the buttons; the same message came at the drawer's dimmed backdrop, a point with no node, where it is correct (observed) | G1, G3, conflict 8 |
 
 ### Putting values back (register H4)
 
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
-| L42 | Putting a switch back after its direct tap stopped testing with "Android reported an unexpected action (TYPE_VIEW_CLICKED)", so the card's other 3 switches were not tapped. The check after the put-back tap expects no click, so the tap's own click stops it (checked in code: `AndroidValueRestore` passes no expected click). | F1 | none | Open | H4, input stop guards |
+| L42 | Putting a switch back after its direct tap stopped testing with "Android reported an unexpected action (TYPE_VIEW_CLICKED)", so the card's other 3 switches were not tapped. The check after the put-back tap expects no click, so the tap's own click stops it (checked in code: `AndroidValueRestore` passes no expected click). | F1, F2 | none | Open. Reproduced in F2 the same way (observed) | H4, input stop guards |
+
+### Which targets are tapped (register H9)
+
+| ID | Issue | Seen in | Fixes | Status | Register |
+|----|-------|---------|-------|--------|----------|
+| L44 | A target is skipped by direct touch when its label holds a word from a fixed list, whatever the project's instructions say. In F2 the prompt's "I accept the terms" was skipped as "a consequential action" though the instructions said every control may be tapped (observed). The list matches spellings: it holds "favorite" but not "favourite", so "Add favourite place" was tapped (checked in code). | F2 | none | Open | H9 |
+
+### Stop guards and later visits (register groups A and N)
+
+| ID | Issue | Seen in | Fixes | Status | Register |
+|----|-------|---------|-------|--------|----------|
+| L45 | On a page with a longer line of text, the swipe pass stopped after 2 swipes on "app picture changed substantially", 9% of the picture near the bottom of the screen. The later visit ran only the methods that had not begun, so the page's Return was never tested by swipe (observed). The cause of the change is not checked; TalkBack's speech output shown on screen, larger than the part left out as speech output elsewhere in the run, is possible (inferred). | F2 | none | Open, cause not checked | A5, N3, N5, conflict 14 |
 
 ### Report wording (register conflict 13)
 
@@ -142,7 +157,7 @@ before each round.
 | L32 | One focus problem behind an open drawer was counted as three failures. | R1 | none directly | Changed: R9 reports such stops as "not a failure" or "for review". Not re-assessed against the strict-reporting rule | Report |
 | L33 | A swipe that lost focus was blamed on content that moves by itself, though the quiet watch saw nothing moving. | R1, R5 | 68d86e2 | Not checked | E9 |
 | L34 | Stop reasons used the placement's own numbering and a doubled full stop. | R5 | 14b9f4e | Not checked | P |
-| L35 | Every return not by Back is counted "from the launcher entry", including returns by tapping a tab. | R9 (checked in code) | none | Open (not reached in F1) | P1, conflict 13 |
+| L35 | Every return not by Back is counted "from the launcher entry", including returns by tapping a tab. | R9 (checked in code), F2 | none | Open (not reached in F1). Reproduced in F2: home's line says "6 by Back, 1 from the launcher entry", where the 1 was the return from the Lines tab by tapping Nearby (observed) | P1, conflict 13 |
 | L36 | A tree read used for matching was tens of seconds older than the picture. | R1 | 1dda262 | Confirmed in R2 | A20 |
 | L37 | A window event from another app for a window no tree listed stopped testing. | R4 | 8c98397 | Not reported since (not checked in detail) | A13 |
 
@@ -154,27 +169,34 @@ as issues.
 | Round | Fault | Fix |
 |-------|-------|-----|
 | F1 | The sheet panel started 23 pixels above its down position: a later layout made the container taller and the panel was not moved down with it (the 23 pixels observed; the cause inferred from the code). It gave the gap in L41. | 7d4e0dd |
+| F2 | The drawer's rows sent no click event: each row removed the drawer inside its click handler, and Android sends the click event after the handler returns, from a view no longer attached (the handler checked in code; the dropped event inferred from Android's view code). So in F2 none of the 6 rows gave a click to credit, and L5 was not tested. | e9d6746 |
+| F2 | The answer key had one place for every page, inferred from another fixture. The run told the pages apart by title, with the stop pages as one item screen and the line pages as another (observed). | 7c73aa3 |
 
 ## What the ledger shows
 
 ### Counts
 
-- 42 issues in nine real-app rounds and one fixture round. 30 fix commits
-  were made from the real-app rounds; none yet from F1.
+- 46 issues in nine real-app rounds and two fixture rounds. 30 fix commits
+  were made from the real-app rounds; none yet from F1 or F2, whose fixes
+  were to the fixture.
 - 11 fixed and confirmed by a later round: L1 to L4, L7, L8, L12, L17, L19,
   L36, and L10's c026755. 2 more partly: L16 and L18, each finished by later
   fixes. L20 is inferred fixed, as no later review reported it.
 - 6 fixes are not tried on the real app: L13, L22, L26, L27, f7326b1 for L21
   and 0f7e838 for L10. 3 of them, for L13, L26 and L27, met on the fixture in
-  F1. 4 are not checked in later reports: L25, L33, L34 and L37.
-- 18 are open with no fix or no working fix: L5, L6, L11, L14, L15, L21, L23,
-  L24, L28, L29, L30, L31, L35, and L38 to L42 from F1. L32 needs a fresh
-  assessment.
+  F1, and L26 and L27 again in F2. 4 are not checked in later reports: L25, L33, L34 and L37.
+- 22 are open with no fix or no working fix: L5, L6, L11, L14, L15, L21, L23,
+  L24, L28, L29, L30, L31, L35, L38 to L42 from F1, and L43 to L46 from F2.
+  L32 needs a fresh assessment.
 
 Each round found new issues while fixing earlier ones, so the open count did
 not fall. After R9, 13 were open and 6 fixes waited for a case. F1 added 5
 open issues, and stopped before the drawer, the prompt, the second tab and the
-pages, so L5, L6, L11, L15, L28 to L30 and L35 were not reached.
+pages, so L5, L6, L11, L15, L28 to L30 and L35 were not reached. F2, with
+Back closing the card, reached every place but the Search page. It
+reproduced L11, L15, L28, L35, L38, L40 and L42, did not reproduce L6 as
+ambiguity, L23, L30, L31 or L41, and added 4 open issues. A fault in the
+fixture kept it from testing L5.
 
 ### Where issues come back
 
@@ -182,13 +204,15 @@ Issues are not spread evenly. Grouped by the register's jobs:
 
 | Job | Issues | Rounds with an open issue in this job | Fix commits |
 |-----|--------|---------------------------------------|-------------|
-| Content position and the layout-change stop (conflicts 6, 7) | L16 to L24, L40, L41 | R1 to R8, F1 | 11 |
-| Getting back (conflicts 3, 4, 5, 10, 11) | L11 to L15, L39 | R1 to R4, R7 to R9, F1 | 3 |
-| Drawn content and taps outside (conflicts 8, 9) | L25 to L29 | R1, R7 to R9 | 3 |
+| Content position and the layout-change stop (conflicts 6, 7) | L16 to L24, L40, L41 | R1 to R8, F1, F2 | 11 |
+| Getting back (conflicts 3, 4, 5, 10, 11) | L11 to L15, L39 | R1 to R4, R7 to R9, F1, F2 | 3 |
+| Drawn content and taps outside (conflicts 8, 9) | L25 to L29, L46 | R1, R7 to R9, F2 | 3 |
 | Where a tap went (conflict 2) | L7 to L10 | R1, R4, R5, R7 | 6 |
-| Which node is the control (conflict 1) | L4 to L6, L38 | R1, R8, R9, F1 | 1 |
-| Putting values back (H4) | L42 | F1 | 0 |
-| Report wording (conflict 13) | L32 to L35 | R1, R5, R9 | 1, with 68d86e2 counted under content position |
+| Which node is the control (conflict 1) | L4 to L6, L38, L43 | R1, R8, R9, F1, F2 | 1 |
+| Putting values back (H4) | L42 | F1, F2 | 0 |
+| Which targets are tapped (H9) | L44 | F2 | 0 |
+| Stop guards and later visits (groups A and N) | L45 | F2 | 0 |
+| Report wording (conflict 13) | L32 to L35 | R1, R5, R9, F2 | 1, with 68d86e2 counted under content position |
 
 Three things stand out:
 
@@ -203,7 +227,9 @@ Three things stand out:
    It had none, because only Back is used to return (register conflict 4).
 3. Control identity has only one fix, but its open issues (L5, L6, and
    possibly L30) cost the most coverage in R9: every row of the drawer and the
-   prompt's controls went uncredited or untested.
+   prompt's controls went uncredited or untested. In F2 the same job gave
+   L38 again and L43, and L43 shows the result turning on the model's
+   wording of a row.
 
 ### Fixes that are not tried
 
@@ -236,6 +262,6 @@ All five are built as one home screen and its places in the explore fixture
 app, [android/explore-fixture](../../android/explore-fixture/README.md),
 which has a switch for each hazard and gives the correct result for each
 target and method. Its first run, F1, with the default switches, stopped on
-the layers card (L39), so only the map, card and sheet screens were met. A
-run with Back closing the card is needed to reach the drawer, the prompt and
-the tabs.
+the layers card (L39), so only the map, card and sheet screens were met. Its
+second run, F2, with Back closing the card, reached the drawer, the prompt,
+the tabs and the pages.

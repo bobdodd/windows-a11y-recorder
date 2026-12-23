@@ -8,6 +8,24 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: ledger round F2, the second fixture run
+
+- The issue ledger adds F2, the second run on the explore fixture, with
+  Back closing the layers card. It finished with no place left to visit
+  and reached every place but the Search page.
+- Reproduced: L11, L15, L28, L35, L38, L40 and L42. Not reproduced: L6 as
+  ambiguity, L23, L30, L31 and L41. L26 and L27 met on the fixture again.
+  L5 was not tested, because of a fault in the fixture.
+- Four new open issues: L43, a tap on a row matched to its text counted
+  as a click on another control; L44, a fixed list of words skips a
+  target whatever the project's instructions say, and matches spellings
+  (checked in code); L45, a swipe pass stopped by a picture change is not
+  run again on the later visit; and L46, a point on the sheet's handle
+  skipped as drawn content. The open count is now 22.
+- The faults table adds the fixture's drawer rows that sent no click
+  (fixed in e9d6746) and the answer key's single page place (fixed in
+  7c73aa3).
+
 ### Exploration: explore fixture answer key lists every page
 
 - The explore fixture's answer key, `expected.json`, and its README now
