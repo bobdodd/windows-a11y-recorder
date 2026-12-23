@@ -63,14 +63,14 @@ The drawer's rows are **Notifications**, **Saved places**, **Settings**, **Help*
 
 These are the places Explore app should find from home, read from the screen-matching rules and the rule register; they are not yet confirmed on a phone.
 
-- **Home** (Nearby selected): Main menu leads to **Drawer**, round button 1 to **Layers card**, the Lines tab to **Lines**, and Search places, the sheet's rows and the markers to **Page**. Round button 2 and the Nearby tab stay on home. The map is never tapped.
-- **Lines**: a tab state beside home, in the same window. Its rows lead to **Page**. The way back is a tap on the Nearby tab, never Back.
+- **Home** (Nearby selected): Main menu leads to **Drawer**, round button 1 to **Layers card**, the Lines tab to **Lines**, Search places to **Search page**, Add favourite place to **Add favourite place page**, and the stop rows to **Stop page**. The markers would open place pages, but the map is never tapped, so those pages are not expected to be found. Round button 2 and the Nearby tab stay on home. The map is never tapped.
+- **Lines**: a tab state beside home, in the same window. Its rows lead to **Line page**. The way back is a tap on the Nearby tab, never Back.
 - **Layers card**: an overlay of home, in the same window. Its switches stay on it.
-- **Drawer**: an overlay of home, in the same window. Back and a tap on the backdrop lead to home. Notifications, Saved places, Settings, Help and About lead to **Page**; Account leads to **Account prompt**.
+- **Drawer**: an overlay of home, in the same window. Back and a tap on the backdrop lead to home. Notifications, Saved places, Settings, Help and About each lead to a page of their own; Account leads to **Account prompt**.
 - **Account prompt**: an overlay in its own window. Close leads to home; Back stays on it. The checkbox and Continue stay on it.
-- **Page**: one node for every page, as they differ only in their words, as the navigation fixture's item screens do (inferred from that fixture, not checked here). Return and Back lead to the place the page was opened from.
+- **Pages**: every page has the same shape, a heading, a line of text and Return, but its window title is its heading, so pages are told apart by title (register B1) and the placement decides which belong together (B8). The pages opened from rows of one list are one item screen: **Stop page** for the stop rows and **Line page** for the line rows. **Search page**, **Add favourite place page** and the drawer's five pages, Notifications, Saved places, Settings, Help and About, are each a place of their own. Return and Back lead to the place the page was opened from. An earlier version of this graph had one node for every page, inferred from the navigation fixture's item screens; the second fixture run told the pages it reached apart as listed here (observed in its report). It did not reach the Search page, so that place is inferred from the same rules.
 
-That is 6 places: 2 screens, 1 tab state and 3 overlays, one of them in its own window.
+That is 14 places: 10 screens, 1 tab state and 3 overlays, one of them in its own window.
 
 ## Expected results
 
@@ -96,7 +96,7 @@ A row assumes the vision model proposes the control with a box close to its visi
 | Account prompt | Close | Reached | Reached | Reached | Closed its panel | The return taps it when Back leaves the prompt shown (L11). |
 | Account prompt | I accept the terms | Reached | Reached | Reached | Click | The holder and the checkbox inside it are one control (L6). Its value is put back. |
 | Account prompt | Continue | Reached | Reached | Reached | Click | The holder and the words inside it are one control (L6). Shows an app message. |
-| Page | Return | Reached | Reached | Reached | Click | Closes the page. |
+| Each of the 9 pages | Return | Reached | Reached | Reached | Click | Closes the page. |
 
 ## Ledger issues
 

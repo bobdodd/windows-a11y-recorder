@@ -2,7 +2,7 @@
   "version": 1,
   "package": "io.github.bobdodd.a11yrecorder.explorefixture",
   "ledger": "docs/architecture/android-exploration-issue-ledger.md",
-  "basis": "The correct results the recorder should give, from the rule register's proposals and the fixes' commit text. Not yet run on a phone.",
+  "basis": "The correct results the recorder should give, from the rule register's proposals and the fixes' commit text. The pages were corrected after the second fixture run, which told them apart as listed here; the rest is not yet confirmed on a phone.",
   "switches": [
     {
       "name": "back_closes_card",
@@ -305,12 +305,12 @@
       ]
     },
     {
-      "id": "page",
+      "id": "search-page",
       "title": "Search",
       "kind": "screen",
       "window": "app",
-      "how": "search_bar, a drawer row, a sheet row or a marker",
-      "leave": "Back or page_return",
+      "how": "search_bar",
+      "leave": "Back or page_return, to home",
       "issues": [],
       "targets": [
         {
@@ -320,7 +320,167 @@
           "touch": "Reached",
           "tab": "Reached",
           "direct": "Click",
-          "note": "closes the page; credited as a click although the page slides away"
+          "note": "closes the page"
+        }
+      ]
+    },
+    {
+      "id": "favourite-page",
+      "title": "Add favourite place",
+      "kind": "screen",
+      "window": "app",
+      "how": "sheet_row Add favourite place",
+      "leave": "Back or page_return, to home",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "closes the page; a page of its own, as its words are not those of a stop"
+        }
+      ]
+    },
+    {
+      "id": "stop-page",
+      "title": "Stop 1, Fixture Street to Stop 8, Fixture Street",
+      "kind": "screen",
+      "window": "app",
+      "how": "sheet_row of a stop",
+      "leave": "Back or page_return, to home",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "one place for every stop's page: an item screen of the sheet's list, as several rows of one list open pages of one kind"
+        }
+      ]
+    },
+    {
+      "id": "line-page",
+      "title": "Line 1 to Line 8",
+      "kind": "screen",
+      "window": "app",
+      "how": "sheet_row of a line, on the Lines tab state",
+      "leave": "Back or page_return, to the Lines tab state",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "one place for every line's page: an item screen of the Lines list"
+        }
+      ]
+    },
+    {
+      "id": "notifications-page",
+      "title": "Notifications",
+      "kind": "screen",
+      "window": "app",
+      "how": "drawer_row Notifications",
+      "leave": "Back or page_return, to home with the drawer closed",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "a page of its own: the drawer's rows are a menu of different pages, not items of one kind"
+        }
+      ]
+    },
+    {
+      "id": "saved-places-page",
+      "title": "Saved places",
+      "kind": "screen",
+      "window": "app",
+      "how": "drawer_row Saved places",
+      "leave": "Back or page_return, to home with the drawer closed",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "a page of its own: the drawer's rows are a menu of different pages, not items of one kind"
+        }
+      ]
+    },
+    {
+      "id": "settings-page",
+      "title": "Settings",
+      "kind": "screen",
+      "window": "app",
+      "how": "drawer_row Settings",
+      "leave": "Back or page_return, to home with the drawer closed",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "a page of its own: the drawer's rows are a menu of different pages, not items of one kind"
+        }
+      ]
+    },
+    {
+      "id": "help-page",
+      "title": "Help",
+      "kind": "screen",
+      "window": "app",
+      "how": "drawer_row Help",
+      "leave": "Back or page_return, to home with the drawer closed",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "a page of its own: the drawer's rows are a menu of different pages, not items of one kind"
+        }
+      ]
+    },
+    {
+      "id": "about-page",
+      "title": "About",
+      "kind": "screen",
+      "window": "app",
+      "how": "drawer_row About",
+      "leave": "Back or page_return, to home with the drawer closed",
+      "issues": [],
+      "targets": [
+        {
+          "item": "page_return",
+          "words": "Return",
+          "swipe": "Reached",
+          "touch": "Reached",
+          "tab": "Reached",
+          "direct": "Click",
+          "note": "a page of its own: the drawer's rows are a menu of different pages, not items of one kind"
         }
       ]
     }

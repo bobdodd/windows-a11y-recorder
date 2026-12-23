@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: explore fixture answer key lists every page
+
+- The explore fixture's answer key, `expected.json`, and its README now
+  list the pages as 9 places, not one: the Search page, the Add favourite
+  place page, one item screen for the stop pages, one for the line pages,
+  and a page of its own for each of the drawer's five page rows. Every
+  page has the same shape, but its window title is its heading, and the
+  placement decides which pages belong together. The single page place
+  was inferred from the navigation fixture; the second fixture run told
+  the pages it reached apart this way (observed in its report). It did
+  not reach the Search page (L38), so that place is inferred from the
+  same rules. The graph is now 14
+  places. The markers' place pages are left out, as the map is never
+  tapped. No recorder behaviour changed.
+
 ### Exploration: explore fixture drawer rows send their click
 
 - The explore fixture's drawer rows now close the drawer and open their
