@@ -3408,6 +3408,33 @@ drawer was now recognized as Overlay 2, and the run went much further.
   the trees; **checked by test** on synthetic trees for the rule and for
   a control partly covered, not a control, changed, not visible, drawn
   over the branch, or an ancestor; **not checked** on the phone).
+- **Later (2026-12-22): a step named by the item under the one tapped.**
+  Every tap on the map's two floating buttons, which have no words, was
+  named by the map drawn under them (**observed** in the steps): the
+  step's target was the smallest item with words covering the point,
+  and the buttons have none. The
+  recorder never tapped the map itself, and the drawing-surface rule,
+  which applies to screen identity and moving content, was not involved
+  (**by reading code**). Now the step names, of the items shown at the
+  point that have words or that a person can act on, the one drawn on
+  top: an item is over another when it is inside it, or when, where
+  their branches part, its branch is drawn after the other's, by drawing
+  order and then by the order the parent holds them. An item without
+  words is named by its kind and id, as "Unlabelled
+  FloatingActionButton (fab_layers)". Over the seven recorded runs,
+  the old rule gave each of the 200 recorded names, and the new
+  one changes 51 (**checked** against the trees): 22 taps on the map's
+  buttons; 7 touches on the open main menu that had named the screen
+  under it, where in 5 of them TalkBack's hover or the click event
+  names the menu item the new rule names, and 2 have no such event; 20
+  items without words that had no name: 14 on one card, where
+  TalkBack's hover and focus events name the card by its id in the 10
+  touches and the click event carries the card's words in the 4 taps,
+  and 6 on rows without ids, where 4 touches have TalkBack focus an
+  item without an id and 2 have no such event; and 2 taps outside the main menu to close it, which now name
+  the list under the menu's dimmed backdrop, as the backdrop is not in
+  the tree (a limit: the name is read from the tree). (**checked by
+  test** on synthetic trees; **not checked** on the phone.)
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

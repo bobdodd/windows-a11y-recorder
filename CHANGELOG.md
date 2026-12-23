@@ -37,6 +37,19 @@ Changes on `main` since 1.1.0, not yet released.
   the branch or holding it does not count. Across seven recorded runs,
   1018 reads, the rule changed only the reads after the Map layers taps
   (six taps), each the card.
+- A step names the item drawn on top at its point, not the smallest item
+  with words there. On recorded runs every tap on the map's two floating
+  buttons, which have no words, was named by the map drawn under them,
+  so the steps read as taps on the map. Now, of the items shown at the
+  point that have words or that a person can act on, the step names the
+  one drawn on top, by the tree's drawing order; an item without words
+  is named by its kind and id, as "Unlabelled FloatingActionButton
+  (fab_layers)". Across seven recorded runs, 200 points, the old rule
+  gave each recorded name, and the new one changed 51: 22 taps on the
+  map's buttons, 7 touches on the open main menu that had named the
+  screen under it, 20 items without words that had no name, and 2 taps
+  outside the main menu to close it, which now name the list under the
+  menu's dimmed backdrop, as the backdrop is not in the tree.
 
 ### Exploration: fixes from the fifth reports across recordings
 

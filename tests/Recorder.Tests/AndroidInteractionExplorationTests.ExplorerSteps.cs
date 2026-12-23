@@ -73,16 +73,49 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Fact]
-    public void AStepsTargetIsTheSmallestVisibleNodeWithWordsUnderThePoint()
+    public void AStepsTargetIsTheVisibleNodeWithWordsOrAnActionDrawnOnTopAtThePoint()
     {
         var list = Node(1, new(0, 100, 300, 400)) with { ClassName = "android.widget.ListView", ContentDescription = "Fixture list" };
-        var row = Node(2, new(0, 100, 300, 150)) with { ClassName = "android.widget.LinearLayout" };
-        var button = Node(3, new(10, 110, 90, 140)) with { ClassName = "android.widget.Button", Text = "Fixture open" };
-        var hidden = Node(4, new(12, 112, 40, 130)) with { Text = "Fixture hidden", VisibleToUser = false };
+        var row = Node(2, new(0, 100, 300, 150)) with { ClassName = "android.widget.LinearLayout", Parent = 1 };
+        var button = Node(3, new(10, 110, 90, 140)) with { ClassName = "android.widget.Button", Text = "Fixture open", Parent = 2 };
+        var hidden = Node(4, new(12, 112, 40, 130)) with { Text = "Fixture hidden", VisibleToUser = false, Parent = 3 };
 
         Assert.Equal("\"Fixture open\" (Button)", AndroidInteractionExploration.TargetAt([list, row, button, hidden], 20, 120));
         Assert.Equal("\"Fixture list\" (ListView)", AndroidInteractionExploration.TargetAt([list, row, button, hidden], 200, 120));
         Assert.Null(AndroidInteractionExploration.TargetAt([list, row, button, hidden], 200, 50));
+    }
+
+    [Fact]
+    public void AStepsTargetIsTheUnlabelledButtonDrawnOverALabelledSurfaceNotTheSurface()
+    {
+        // A labelled drawing surface deep in one branch, and a button without words in a sibling branch drawn after it,
+        // over the surface: the tap is on the button, whatever the areas.
+        var holder = Node(0, new(0, 0, 400, 800)) with { ClassName = "android.widget.FrameLayout" };
+        var map = Node(1, new(0, 0, 400, 800)) with { ClassName = "android.widget.FrameLayout", Parent = 0, DrawingOrder = 1 };
+        var surface = Node(2, new(0, 0, 400, 800)) with
+        {
+            ClassName = "android.view.TextureView", ContentDescription = "Fixture map", Clickable = true, Parent = 1, DrawingOrder = 1
+        };
+        var buttons = Node(3, new(300, 500, 380, 780)) with { ClassName = "android.widget.LinearLayout", Parent = 0, DrawingOrder = 2 };
+        var layers = Node(4, new(310, 510, 370, 570)) with
+        {
+            ClassName = "com.google.android.material.floatingactionbutton.FloatingActionButton", Clickable = true, Focusable = true,
+            ViewId = "org.example.synthetic:id/fab_layers", Parent = 3, DrawingOrder = 1
+        };
+        var bare = Node(5, new(310, 600, 370, 660)) with { ClassName = "android.widget.ImageButton", Clickable = true, Parent = 3, DrawingOrder = 2 };
+        AndroidTreeNode[] nodes = [holder, map, surface, buttons, layers, bare];
+
+        Assert.Equal("Unlabelled FloatingActionButton (fab_layers)", AndroidInteractionExploration.TargetAt(nodes, 340, 540));
+        Assert.Equal("Unlabelled ImageButton", AndroidInteractionExploration.TargetAt(nodes, 340, 630));
+        Assert.Equal("\"Fixture map\" (TextureView)", AndroidInteractionExploration.TargetAt(nodes, 340, 700));
+        Assert.Equal("\"Fixture map\" (TextureView)", AndroidInteractionExploration.TargetAt(nodes, 100, 100));
+
+        // Drawn first, the buttons' branch is under the surface, and the surface is named.
+        AndroidTreeNode[] under = [holder, map with { DrawingOrder = 3 }, surface, buttons, layers, bare];
+        Assert.Equal("\"Fixture map\" (TextureView)", AndroidInteractionExploration.TargetAt(under, 340, 540));
+        // With the same drawing order, the sibling held later is drawn later.
+        AndroidTreeNode[] tied = [holder, map with { DrawingOrder = 2 }, surface, buttons, layers, bare];
+        Assert.Equal("Unlabelled FloatingActionButton (fab_layers)", AndroidInteractionExploration.TargetAt(tied, 340, 540));
     }
 
     [Fact]

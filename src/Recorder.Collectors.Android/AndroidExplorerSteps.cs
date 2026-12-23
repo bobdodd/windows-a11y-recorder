@@ -215,9 +215,12 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
-    /// The item under a point in the tree now, by its words and kind, as "\"Save\" (Button)": the smallest item shown to the
-    /// user that covers the point and has text or a description; null when none does or no tree is held. Read from the
-    /// tree, so an item drawn without one is not named.
+    /// The item under a point in the tree now, by its words and kind, as "\"Save\" (Button)": of the items shown to the
+    /// user that cover the point and that have text or a description or that a person can act on, the one drawn on top.
+    /// One item is drawn over another when it is inside it, or when, where their branches part, its branch is drawn
+    /// after the other's: Android draws a parent's children in their drawing order. An item without words is named by its
+    /// kind and id, as "Unlabelled FloatingActionButton (fab_layers)". Null when no item covers the point or no tree
+    /// is held. Read from the tree, so an item drawn without a node is not named.
     /// </summary>
     private string? TargetAt(int x, int y)
     {
@@ -231,19 +234,26 @@ public sealed partial class AndroidInteractionExploration
 
     internal static string? TargetAt(IReadOnlyList<AndroidTreeNode> nodes, int x, int y)
     {
+        var byIndex = new Dictionary<int, AndroidTreeNode>();
+        foreach (var node in nodes)
+        {
+            byIndex.TryAdd(node.Index, node);
+        }
         AndroidTreeNode? best = null;
-        long bestArea = long.MaxValue;
+        List<(int Order, int Index)>? bestPath = null;
         foreach (var node in nodes)
         {
             var box = node.Bounds;
-            if (!node.VisibleToUser || x < box.Left || x >= box.Right || y < box.Top || y >= box.Bottom || Words(node) is null)
+            if (!node.VisibleToUser || x < box.Left || x >= box.Right || y < box.Top || y >= box.Bottom ||
+                Words(node) is null && !(node.Clickable || node.LongClickable || node.Focusable || node.ScreenReaderFocusable ||
+                    node.Checkable || node.Editable))
             {
                 continue;
             }
-            var area = (long)(box.Right - box.Left) * (box.Bottom - box.Top);
-            if (area < bestArea)
+            var path = Path(node);
+            if (bestPath is null || Over(path, bestPath))
             {
-                (best, bestArea) = (node, area);
+                (best, bestPath) = (node, path);
             }
         }
         if (best is null)
@@ -251,8 +261,40 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var kind = best.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : null;
-        var words = Words(best)!;
+        if (Words(best) is not { } words)
+        {
+            var id = best.ViewId is { Length: > 0 } view ? $" ({view[(view.LastIndexOf('/') + 1)..]})" : "";
+            return $"Unlabelled {kind ?? "item"}{id}";
+        }
         return kind is null ? $"\"{words}\"" : $"\"{words}\" ({kind})";
+
+        // The node's place in the drawing, from the root down: each step's drawing order among its siblings, then its
+        // index, as siblings with the same drawing order are drawn in the order they are held.
+        List<(int Order, int Index)> Path(AndroidTreeNode node)
+        {
+            var steps = new List<(int, int)>();
+            var seen = new HashSet<int>();
+            for (AndroidTreeNode? at = node; at is not null && seen.Add(at.Index);
+                at = at.Parent is { } up && byIndex.TryGetValue(up, out var parent) ? parent : null)
+            {
+                steps.Add((at.DrawingOrder, at.Index));
+            }
+            steps.Reverse();
+            return steps;
+        }
+
+        // Whether the first is drawn over the second: inside it, or in a branch drawn after its branch.
+        static bool Over(List<(int Order, int Index)> first, List<(int Order, int Index)> second)
+        {
+            for (var i = 0; i < Math.Min(first.Count, second.Count); i++)
+            {
+                if (first[i] != second[i])
+                {
+                    return first[i].CompareTo(second[i]) > 0;
+                }
+            }
+            return first.Count > second.Count;
+        }
 
         static string? Words(AndroidTreeNode node)
         {
