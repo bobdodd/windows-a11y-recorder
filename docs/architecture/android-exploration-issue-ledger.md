@@ -136,7 +136,7 @@ before each round.
 
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
-| L42 | Putting a switch back after its direct tap stopped testing with "Android reported an unexpected action (TYPE_VIEW_CLICKED)", so the card's other 3 switches were not tapped. The check after the put-back tap expects no click, so the tap's own click stops it (checked in code: `AndroidValueRestore` passes no expected click). | F1, F2 | none | Open. Reproduced in F2 the same way (observed) | H4, input stop guards |
+| L42 | Putting a switch back after its direct tap stopped testing with "Android reported an unexpected action (TYPE_VIEW_CLICKED)", so the card's other 3 switches were not tapped. The check after the put-back tap expects no click, so the tap's own click stops it (checked in code: `AndroidValueRestore` passes no expected click). | F1, F2 | 933ed90 | Not tried. Reproduced in F2 the same way (observed). 933ed90 makes the check expect the single click whose source covers the tapped point; a fixture test with a switch that sends a click fails without it and passes with it (checked by test). Not yet run on the fixture or the real app | H4, input stop guards |
 
 ### Which targets are tapped (register H9)
 
@@ -182,13 +182,15 @@ as issues.
 - 11 fixed and confirmed by a later round: L1 to L4, L7, L8, L12, L17, L19,
   L36, and L10's c026755. 2 more partly: L16 and L18, each finished by later
   fixes. L20 is inferred fixed, as no later review reported it.
-- 6 fixes are not tried on the real app: L13, L22, L26, L27, f7326b1 for L21
-  and 0f7e838 for L10. 3 of them, for L13, L26 and L27, met on the fixture in
+- 7 fixes are not tried on the real app: L13, L22, L26, L27, f7326b1 for L21,
+  0f7e838 for L10 and 933ed90 for L42. 933ed90 is not tried on the fixture
+  either. 3 of them, for L13, L26 and L27, met on the fixture in
   F1, and L26 and L27 again in F2. 4 are not checked in later reports: L25, L33, L34 and L37.
 - 22 are open with no fix or no working fix: L5, L6, L11, L14, L15, L21, L23,
   L24, L28, L29, L30, L31, L35, L38 to L42 from F1, and L43 to L46 from F2.
   L32 needs a fresh assessment. L39 and L44 have a decided rule in the
-  register, not yet built.
+  register, not yet built. L42 has a fix, 933ed90, not yet tried, and stays
+  open until a round confirms it.
 
 Each round found new issues while fixing earlier ones, so the open count did
 not fall. After R9, 13 were open and 6 fixes waited for a case. F1 added 5
@@ -210,7 +212,7 @@ Issues are not spread evenly. Grouped by the register's jobs:
 | Drawn content and taps outside (conflicts 8, 9) | L25 to L29, L46 | R1, R7 to R9, F2 | 3 |
 | Where a tap went (conflict 2) | L7 to L10 | R1, R4, R5, R7 | 6 |
 | Which node is the control (conflict 1) | L4 to L6, L38, L43 | R1, R8, R9, F1, F2 | 1 |
-| Putting values back (H4) | L42 | F1, F2 | 0 |
+| Putting values back (H4) | L42 | F1, F2 | 1 |
 | Which targets are tapped (H9) | L44 | F2 | 0 |
 | Stop guards and later visits (groups A and N) | L45 | F2 | 0 |
 | Report wording (conflict 13) | L32 to L35 | R1, R5, R9, F2 | 1, with 68d86e2 counted under content position |
