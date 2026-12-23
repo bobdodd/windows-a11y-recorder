@@ -3996,6 +3996,21 @@ public sealed partial class AndroidInteractionExplorationTests
         public void Retarget(string screen, int button, string opens) =>
             _screens[screen].Buttons[button] = (_screens[screen].Buttons[button].Node, opens);
 
+        private readonly Dictionary<string, AndroidTreeNode> _surfaces = [];
+
+        /// <summary>
+        /// Adds a drawing surface over the whole screen, as a map, drawn under its buttons, which are then held by the
+        /// screen's root in drawing order.
+        /// </summary>
+        public void AddSurface(string screen, string words) =>
+            _surfaces[screen] = Node(40, _screens[screen].Bounds) with
+            {
+                WindowId = _screens[screen].Window, Parent = 0, ClassName = "org.example.FixtureTextureView", ContentDescription = words
+            };
+
+        /// <summary>Draws the screen's surface over its buttons from now on, as a map that comes to the front.</summary>
+        public void Raise(string screen) => _surfaces[screen] = _surfaces[screen] with { DrawingOrder = 100 };
+
         /// <summary>Gives a button of a screen another label, as an app whose wording changed between visits.</summary>
         public void Relabel(string screen, int button, string label) =>
             _screens[screen].Buttons[button] = (_screens[screen].Buttons[button].Node with { Text = label },
@@ -4069,8 +4084,14 @@ public sealed partial class AndroidInteractionExplorationTests
                 Id = screen.Window, Bounds = screen.Bounds, Layer = layer, Active = active, Focused = active,
                 TransitionTimeMilliseconds = 1,
                 Items = [Node(0, screen.Bounds) with { WindowId = screen.Window, PackageName = outside ? Launcher : PackageName },
-                    .. screen.Buttons.Select(button => button.Node)]
+                    .. _surfaces.TryGetValue(Name(screen), out var surface) ?
+                        [surface, .. screen.Buttons.Select((button, at) => button.Node with { Parent = 0, DrawingOrder = at + 1 })] :
+                        screen.Buttons.Select(button => button.Node)]
             };
+
+        private string Name((int Window, AndroidNodeBounds Bounds, string? Over, string? Back,
+            (AndroidTreeNode Node, string? Opens)[] Buttons) screen) =>
+            _screens.First(entry => entry.Value.Window == screen.Window && entry.Value.Buttons == screen.Buttons).Key;
 
         private const string Launcher = "org.example.launcher";
     }

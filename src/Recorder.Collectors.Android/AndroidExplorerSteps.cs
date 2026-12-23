@@ -234,6 +234,40 @@ public sealed partial class AndroidInteractionExploration
 
     internal static string? TargetAt(IReadOnlyList<AndroidTreeNode> nodes, int x, int y)
     {
+        if (TopAt(nodes, x, y) is not { } best)
+        {
+            return null;
+        }
+        var kind = best.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : null;
+        if (StepWords(best) is not { } words)
+        {
+            var id = best.ViewId is { Length: > 0 } view ? $" ({view[(view.LastIndexOf('/') + 1)..]})" : "";
+            return $"Unlabelled {kind ?? "item"}{id}";
+        }
+        return kind is null ? $"\"{words}\"" : $"\"{words}\" ({kind})";
+    }
+
+    /// <summary>
+    /// Whether the item drawn on top at the point (see <see cref="TopAt"/>) is a drawing surface or below one (see
+    /// <see cref="AndroidInWindow.Drawn"/>), as a map or a marker on one: a tap there acts on what the app draws, as a
+    /// map's tap drops a pin or opens a place, not on a control of the screen.
+    /// </summary>
+    internal static bool DrawnAt(IReadOnlyList<AndroidTreeNode> nodes, int x, int y) =>
+        TopAt(nodes, x, y) is { } top && AndroidInWindow.Drawn(nodes).Contains(top.Index);
+
+    /// <summary>The problem a tap at the point has when <see cref="DrawnAt"/> holds there, or null.</summary>
+    internal static string? DrawnTapProblem(AndroidInteractionSnapshot current, AndroidInteractionPoint point) =>
+        current.App.Items?.Nodes is { } nodes && DrawnAt(nodes, point.X, point.Y) ? DrawnTap : null;
+
+    internal const string DrawnTap = "the item drawn on top at the point is a drawing surface or part of one, such as a map, " +
+        "where a tap acts on what is drawn, not on a control";
+
+    /// <summary>
+    /// Of the items shown at the point that have words or that a person can act on, the one drawn on top (see
+    /// <see cref="TargetAt(int, int)"/>), or null when none covers the point.
+    /// </summary>
+    internal static AndroidTreeNode? TopAt(IReadOnlyList<AndroidTreeNode> nodes, int x, int y)
+    {
         var byIndex = new Dictionary<int, AndroidTreeNode>();
         foreach (var node in nodes)
         {
@@ -245,7 +279,7 @@ public sealed partial class AndroidInteractionExploration
         {
             var box = node.Bounds;
             if (!node.VisibleToUser || x < box.Left || x >= box.Right || y < box.Top || y >= box.Bottom ||
-                Words(node) is null && !(node.Clickable || node.LongClickable || node.Focusable || node.ScreenReaderFocusable ||
+                StepWords(node) is null && !(node.Clickable || node.LongClickable || node.Focusable || node.ScreenReaderFocusable ||
                     node.Checkable || node.Editable))
             {
                 continue;
@@ -256,17 +290,7 @@ public sealed partial class AndroidInteractionExploration
                 (best, bestPath) = (node, path);
             }
         }
-        if (best is null)
-        {
-            return null;
-        }
-        var kind = best.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : null;
-        if (Words(best) is not { } words)
-        {
-            var id = best.ViewId is { Length: > 0 } view ? $" ({view[(view.LastIndexOf('/') + 1)..]})" : "";
-            return $"Unlabelled {kind ?? "item"}{id}";
-        }
-        return kind is null ? $"\"{words}\"" : $"\"{words}\" ({kind})";
+        return best;
 
         // The node's place in the drawing, from the root down: each step's drawing order among its siblings, then its
         // index, as siblings with the same drawing order are drawn in the order they are held.
@@ -295,17 +319,17 @@ public sealed partial class AndroidInteractionExploration
             }
             return first.Count > second.Count;
         }
+    }
 
-        static string? Words(AndroidTreeNode node)
+    private static string? StepWords(AndroidTreeNode node)
+    {
+        var text = string.IsNullOrWhiteSpace(node.Text) ? node.ContentDescription : node.Text;
+        if (string.IsNullOrWhiteSpace(text))
         {
-            var text = string.IsNullOrWhiteSpace(node.Text) ? node.ContentDescription : node.Text;
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return null;
-            }
-            var line = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            return line.Length <= 80 ? line : line[..79] + "…";
+            return null;
         }
+        var line = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return line.Length <= 80 ? line : line[..79] + "…";
     }
 
     /// <summary>The investigation modes, with each input they send recorded as a step.</summary>

@@ -3465,6 +3465,30 @@ drawer was now recognized as Overlay 2, and the run went much further.
   (**checked by test** on synthetic trees for the map in another branch,
   the pixel but not two, an exact match first, a layer let through and a
   surface not, and a surface without a tap; **not checked** on the phone.)
+- **Later (2026-12-22): taps on the map by direct touch and by route.**
+  In the same run the direct-touch pass tapped a marker on the map that
+  the model proposed (step 266), and a route step tapped the map at the
+  point of the earlier tap outside the card, the control that had
+  reached the screen it found (step 271) (**observed** in the steps).
+  Now, on the tree read just before each direct tap, tap outside a
+  panel and route step, the item drawn on top at the point is found as
+  a step's name is (the topmost item with words or an action, by
+  drawing order), and when it is a drawing surface or below one no tap
+  is sent. A direct tap is skipped with the reason; a route step sends
+  nothing and gives up every screen reached through that control, with
+  the reason, as a control on drawn content would be reached the same
+  way each time. Explore by Touch still touches such points, as it only
+  reads them (5 touches on the map in the recorded runs stay). Over
+  eight recorded runs, 91 taps, the rule holds back exactly the three on
+  the map, steps 144, 266 and 271 of this run (**checked** with a
+  re-implementation of the rule against the trees). (**checked by
+  test**: a marker, the surface, a button drawn over it and one drawn
+  under it, and a run where a map comes in front of a menu's buttons, so
+  the touch pass skips one and the route to a page found through the
+  other gives the page up, each failing with its check switched off;
+  the check on the fresh tree before a tap outside a panel is **not
+  checked by test**, as the chosen point already avoids surfaces;
+  **not checked** on the phone.)
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

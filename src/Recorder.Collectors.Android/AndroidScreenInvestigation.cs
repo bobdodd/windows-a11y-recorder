@@ -1189,6 +1189,8 @@ public sealed partial class AndroidInteractionExploration
                             target.Touch.Add(RecheckNote(judged, before.App.Items!.SnapshotIndex, !TreeJudged(pointProblem)));
                         }
                     }
+                    // A tap on a map or other drawing surface acts on what is drawn, whatever was proposed there.
+                    pointProblem ??= DrawnTapProblem(before, point);
                     if (pointProblem is not null)
                     {
                         skipped++;

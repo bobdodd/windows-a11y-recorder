@@ -1037,6 +1037,11 @@ public sealed partial class AndroidInteractionExploration
                 "the phone's screen.";
             return;
         }
+        if (DrawnTapProblem(snapshot, point) is { } drawn)
+        {
+            screen.OutsideTap = $"A tap outside the panel was not tried, because on the tree read just before it {drawn}.";
+            return;
+        }
         _lastAction = $"the tap outside the panel on {screen.Name}";
         var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
@@ -1169,6 +1174,10 @@ public sealed partial class AndroidInteractionExploration
             if (Capture() is not { } fresh || !Front(fresh))
             {
                 return Fail($"the {what} was no longer in front when the tap outside it was about to be sent");
+            }
+            if (DrawnTapProblem(fresh, point) is { } drawn)
+            {
+                return Fail($"on the tree read just before the tap outside it, {drawn}");
             }
             _lastAction = $"the tap outside a {what} mapping opened on {screen.Name}";
             var reply = await SendAsync(fresh, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
@@ -1992,6 +2001,14 @@ public sealed partial class AndroidInteractionExploration
                         graph.GiveUpThrough(top, missing,
                             $"the control on {top.Name} that leads to it was not found again {AndroidNavigationGraph.LostAfter} times");
                     }
+                    return (false, snapshot);
+                }
+                if (DrawnTapProblem(snapshot, point) is { } drawn)
+                {
+                    // Where the control was found now is drawn content, so the tap would act on that, not the control: every
+                    // route through it stops, as for a control not found again, and nothing is sent.
+                    marker($"Recorder app exploration {tag}: {step.Action} on {top.Name} was not tapped: {drawn}.");
+                    graph.GiveUpThrough(top, step.Control, $"the control on {top.Name} that leads to it was not tapped: {drawn}");
                     return (false, snapshot);
                 }
                 _lastAction = byModel ? $"the route tap on {top.Name} where the model located the control" : $"the route tap on {top.Name}";

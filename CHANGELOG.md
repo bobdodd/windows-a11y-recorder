@@ -25,6 +25,18 @@ Changes on `main` since 1.1.0, not yet released.
   put the point on the map for 38 and the new rule for none, with none
   lost; the card over the map gets no point, as a full-screen layer is
   drawn above its branch, and its tap outside is not tried.
+- No tap is sent where the item drawn on top is a map or other drawing
+  surface, or an item below one, as a marker on a map. On a recorded
+  run the direct-touch pass tapped a map marker the model proposed, and
+  a route step tapped the map where an earlier tap outside a panel had
+  landed. Now the item drawn on top at the point, by the tree's drawing
+  order as a step's name is found, is checked on the tree read just
+  before each direct tap, tap outside a panel and route step. A direct
+  tap there is skipped with that reason. A route step sends nothing and
+  gives up every screen reached through that control, with the reason,
+  as for a control not found again. Explore by Touch still touches such
+  points, as it only reads them. Across eight recorded runs, 91 taps,
+  exactly the 3 on the map are held back.
 
 ### Exploration: fixes from the sixth reports across recordings
 
