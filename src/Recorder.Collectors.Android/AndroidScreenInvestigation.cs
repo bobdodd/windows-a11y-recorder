@@ -1271,7 +1271,8 @@ public sealed partial class AndroidInteractionExploration
                     foreach (var target in targets)
                     {
                         target.TapDeclared(declared);
-                        var (evidence, outcome) = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate) :
+                        var (evidence, outcome) = modelProposalsOnly ? AttributeClick(result, events, original, target.Candidate,
+                            before.App.Items, viewport) :
                             (result.Evidence, result.Outcome);
                         string? reason = null;
                         if (outcome == AndroidTouchOutcome.NoResponse && toastEvent is not null && toastBefore is null)
@@ -3392,7 +3393,8 @@ public sealed partial class AndroidInteractionExploration
     }
 
     private static (string Evidence, AndroidTouchOutcome Outcome) AttributeClick(AndroidInteractionTapResult result,
-        AndroidAccessibilityEvent[] events, AndroidLiveTreeItems original, AndroidInvestigationCandidate candidate)
+        AndroidAccessibilityEvent[] events, AndroidLiveTreeItems original, AndroidInvestigationCandidate candidate,
+        AndroidLiveTreeItems? before = null, InvestigationViewport? viewport = null)
     {
         if (result is { ClickEvent: { } clicked, LabelledNode: { } labelled })
         {
@@ -3405,6 +3407,8 @@ public sealed partial class AndroidInteractionExploration
                 "matched by the event's window, class and text, not by the node itself.";
             return labelled == wanted ?
                 ($"Android reported a click on the matched node (event {clicked}).{byFields}", AndroidTouchOutcome.Click) :
+                HoldsExpected(labelled, wanted, original.Nodes) ?
+                ($"Android reported a click on node {labelled}, {HolderWords} (event {clicked}).{byFields}", AndroidTouchOutcome.Click) :
                 ($"Android reported a click on another starting node ({labelled}, event {clicked}), not on the matched node.{byFields}",
                     AndroidTouchOutcome.ClickElsewhere);
         }
@@ -3426,19 +3430,49 @@ public sealed partial class AndroidInteractionExploration
             // becoming Resume, before Android reports the click. Accept only a unique
             // starting node with the same window, package, class, identifiers and bounds.
             nodes = original.Nodes.Where(node => node.VisibleToUser && !node.Password && SamePlace(node, source)).Take(2).ToArray();
-            if (nodes.Length == 1 && Label(nodes[0]) is var before && Label(source) is var after && before != after)
+            if (nodes.Length == 1 && Label(nodes[0]) is var was && Label(source) is var became && was != became)
             {
-                relabelled = $" Its reported label changed from \"{before}\" to \"{after}\".";
+                relabelled = $" Its reported label changed from \"{was}\" to \"{became}\".";
             }
         }
         if (nodes.Length != 1)
         {
+            // The starting tree has no one node with the source's identity, as when testing went on with the content a few
+            // pixels from where the starting tree had it. The tree read just before the tap is the screen the tap was sent
+            // to: the source is looked for there, and compared with the matched node as found in that tree.
+            if (before is not null && viewport is not null && viewport.InTree(before, expected) is { } expectedNow)
+            {
+                var sourceKey = viewport.Key(source);
+                var now = before.Nodes.Where(node => node.VisibleToUser && viewport.Key(node) == sourceKey).Take(2).ToArray();
+                if (now.Length == 0 && !source.Password)
+                {
+                    now = before.Nodes.Where(node => node.VisibleToUser && !node.Password && SamePlace(node, source)).Take(2).ToArray();
+                }
+                if (now.Length == 1)
+                {
+                    var read = $"in the tree read just before the tap (tree {before.SnapshotIndex}), where the matched node is " +
+                        $"node {expectedNow.Index}, as the starting tree's nodes were not where Android reported the source";
+                    return now[0].Index == expectedNow.Index ?
+                        ($"Android reported a click on the matched node (event {index}), found {read}.", AndroidTouchOutcome.Click) :
+                        AndroidControlIdentity.IsControlOf(now[0], expectedNow, before.Nodes) ?
+                        ($"Android reported a click on node {now[0].Index}, {HolderWords} (event {index}), found {read}.",
+                            AndroidTouchOutcome.Click) :
+                        ($"Android reported a click on another node ({now[0].Index}, event {index}), not on the matched node, found {read}.",
+                            AndroidTouchOutcome.ClickElsewhere);
+                }
+            }
             return ($"Android reported a click at the point (event {index}), but the matched Android node was not uniquely identified.",
                 AndroidTouchOutcome.Unclear);
         }
         return nodes[0].Index == expected ? ($"Android reported a click on the matched node (event {index}).{relabelled}", AndroidTouchOutcome.Click) :
+            HoldsExpected(nodes[0].Index, expected, original.Nodes) ?
+            ($"Android reported a click on node {nodes[0].Index}, {HolderWords} (event {index}).{relabelled}", AndroidTouchOutcome.Click) :
             ($"Android reported a click on another starting node ({nodes[0].Index}, event {index}), not on the matched node.{relabelled}",
                 AndroidTouchOutcome.ClickElsewhere);
+
+        static bool HoldsExpected(int clicked, int expected, IReadOnlyList<AndroidTreeNode> tree) =>
+            tree.FirstOrDefault(node => node.Index == expected) is { } wanted &&
+            tree.FirstOrDefault(node => node.Index == clicked) is { } node && AndroidControlIdentity.IsControlOf(node, wanted, tree);
 
         static bool SamePlace(AndroidAccessibilityNode a, AndroidAccessibilityNode b) =>
             a.WindowId == b.WindowId && a.PackageName == b.PackageName && a.ClassName == b.ClassName &&
@@ -3447,6 +3481,10 @@ public sealed partial class AndroidInteractionExploration
         static string Label(AndroidAccessibilityNode node) =>
             string.Join(", ", new[] { node.Text, node.ContentDescription }.Where(part => !string.IsNullOrWhiteSpace(part)));
     }
+
+    /// <summary>What a click on the control that holds the matched node is, by the one rule for which node is the control.</summary>
+    private const string HolderWords = "the control that holds the matched node, which does not respond to a touch itself, so a tap on " +
+        "the matched node reaches that control (measurement from the tree)";
 
     private static bool TouchDeclaredAt(AndroidInteractionSnapshot current, (int X, int Y) point)
     {
@@ -5017,6 +5055,22 @@ public sealed partial class AndroidInteractionExploration
         /// <summary>How the mapped list was found to go on, for the passes that ended in it.</summary>
         public string ListGoesOn => List is { LoadsMore: true } ? "a list mapping judged to keep loading more" :
             "a list whose content mapping found repeating";
+
+        /// <summary>
+        /// The starting tree's node <paramref name="id"/>, one of the matched targets, as found in <paramref name="items"/>
+        /// the way a tap point is checked (see <see cref="PointProblem"/>): moved with its container after a rebased
+        /// return, and found apart from position on content that moves by itself. Null when it is not found there.
+        /// </summary>
+        public AndroidTreeNode? InTree(AndroidLiveTreeItems items, int id)
+        {
+            if (!_matchedTargets.ContainsKey(id) || _original.Node(id) is not { } original)
+            {
+                return null;
+            }
+            var baseTree = _rebasedTree ?? _original;
+            var expected = _rebasedTree is null ? original : _rebasedTree.Unique(Key(original) with { Bounds = AsReturned(original.Bounds) });
+            return expected is null ? null : new VisibleTree(items, Key).Find(expected, baseTree, Moving);
+        }
 
         public AndroidTreeNode? Shown(Finding target) =>
             target.Candidate.Item.NodeIndex is { } id && _matchedTargets.ContainsKey(id) &&

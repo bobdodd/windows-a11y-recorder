@@ -251,6 +251,33 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.Empty(run.Asked);
     }
 
+    [Fact]
+    public async Task AClickAfterAPutBackLeftTheContentAFewPixelsOffIsCreditedToTheMatchedNodeWhereItIsNow()
+    {
+        // As above, the put-back stops 5 pixels off and testing goes on with the points moved. The tapped heading reports
+        // its click from where it is now, which no node of the starting tree has, so the click is found in the tree read
+        // just before the tap, where the matched node is that heading.
+        var panel = new SlidingPanel { HeadingClicks = true };
+
+        var run = await ExploreStoppedAsync(panel, swipe: number =>
+        {
+            if (number == 1)
+            {
+                panel.Slide(SlidingPanel.Full);
+                panel.FocusRow("Stop 5", input: false);
+                (panel.CarriesOnDownEach, panel.CarriesOnUpEach) = ([10, 25, 5], [10, 25, 5]);
+            }
+        }, tap: _ => panel.ClickHeading());
+
+        var input = run.Report.Screens[0].Input!;
+        Assert.True(Math.Abs(panel.Top - SlidingPanel.Half) > 2, $"top {panel.Top}");
+        var finding = Assert.Single(input.Findings);
+        var touch = string.Join(" | ", finding.DirectTouch);
+        Assert.True(finding.TouchOutcome == AndroidTouchOutcome.Click, touch + " | " + input.Status);
+        Assert.Contains("found in the tree read just before the tap (tree ", touch, StringComparison.Ordinal);
+        Assert.DoesNotContain("not uniquely identified", touch, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

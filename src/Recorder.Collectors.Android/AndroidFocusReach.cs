@@ -154,7 +154,7 @@ public static class AndroidFocusReach
         while (queue.Count > 0)
         {
             var node = queue.Dequeue();
-            if (node.Focusable || node.ScreenReaderFocusable || node.Clickable)
+            if (AndroidControlIdentity.IsStop(node))
             {
                 continue;
             }
@@ -177,29 +177,8 @@ public static class AndroidFocusReach
     /// Unlike <see cref="Reads"/>, these need no words: a stop reaches a control drawn as one of its parts even when the
     /// part has nothing to say.
     /// </summary>
-    public static IReadOnlyList<AndroidTreeNode> Holds(AndroidTreeNode stop, IReadOnlyList<AndroidTreeNode> tree)
-    {
-        ArgumentNullException.ThrowIfNull(stop);
-        ArgumentNullException.ThrowIfNull(tree);
-        var result = new List<AndroidTreeNode> { stop };
-        var children = tree.Where(node => node.Parent is not null).ToLookup(node => node.Parent!.Value);
-        var seen = new HashSet<int> { stop.Index };
-        var queue = new Queue<AndroidTreeNode>(children[stop.Index]);
-        while (queue.Count > 0)
-        {
-            var node = queue.Dequeue();
-            if (!seen.Add(node.Index) || node.Focusable || node.ScreenReaderFocusable || node.Clickable)
-            {
-                continue;
-            }
-            result.Add(node);
-            foreach (var child in children[node.Index])
-            {
-                queue.Enqueue(child);
-            }
-        }
-        return result;
-    }
+    public static IReadOnlyList<AndroidTreeNode> Holds(AndroidTreeNode stop, IReadOnlyList<AndroidTreeNode> tree) =>
+        AndroidControlIdentity.Holds(stop, tree);
 
     /// <summary>
     /// The texts of <paramref name="candidates"/>, the visible nodes with words on the screen as a complete swipe pass

@@ -60,6 +60,39 @@ public sealed class AndroidProposalTreeMatchingTests
         Assert.Equal([1, 2, 3], match.Candidates.Select(entry => entry.Item.NodeIndex));
     }
 
+    [Theory]
+    [InlineData("clickable row inside a bar with no action", 2)]
+    [InlineData("check box inside its clickable holder", 2)]
+    [InlineData("text inside its clickable holder", 1)]
+    [InlineData("nested with no node that responds to a touch", null)]
+    [InlineData("side by side", null)]
+    public void CloseCandidatesThatAreOneControlMatchTheControlATapReaches(string fixture, int? expected)
+    {
+        // A holder and the node inside it, with the same words and nearly the same box, are close candidates for one
+        // proposal. When they are one line of nodes, the proposal is the control a tap at its centre reaches: the
+        // deepest of them there, or the control that holds it. Candidates side by side, or with no control among them,
+        // stay ambiguous.
+        var outer = Node(1, "Search", 20, 100, 480, 180) with { ChildCount = 1, Clickable = fixture.Contains("holder", StringComparison.Ordinal) };
+        var inner = Node(2, "Search", 40, 110, 460, 170) with
+        {
+            Parent = fixture == "side by side" ? null : 1, Depth = 1,
+            Clickable = fixture is "clickable row inside a bar with no action" or "check box inside its clickable holder" or "side by side",
+            Checkable = fixture == "check box inside its clickable holder"
+        };
+        var report = Compare(Tree([outer, inner]), [new("Search", new(60, 105, 940, 175))]);
+
+        var match = Assert.Single(report.Matches);
+        if (expected is { } index)
+        {
+            Assert.Equal(AndroidProposalTreeMatchKind.Matched, match.Kind);
+            Assert.Equal(index, Assert.Single(match.Candidates).Item.NodeIndex);
+        }
+        else
+        {
+            Assert.Equal(AndroidProposalTreeMatchKind.Ambiguous, match.Kind);
+        }
+    }
+
     [Fact]
     public void SmallCenteredIconCanMatchItsDeclaredHitAreaButNotAFullScreenContainer()
     {

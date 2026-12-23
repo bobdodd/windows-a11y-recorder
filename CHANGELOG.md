@@ -8,6 +8,34 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: one rule for which node is the control (L5, L6, L38, L43)
+
+- A node that does not respond to a touch now belongs to the nearest node
+  at or above it that does, which is where Android sends a tap on it. One
+  rule decides this for every pass: matching a proposal to the tree,
+  crediting focus, crediting a click and saving a route's control. Before,
+  each pass had its own rule, so a row and the text inside it could be one
+  control to one pass and two to another (rule register, conflict 1).
+- Matching: when the close candidates for a proposal are one line of
+  nodes, each holding the next, and a tap at the proposal's centre reaches
+  one of them, the proposal matches that one. Before, the proposal was
+  left ambiguous and not tested, as with a row and its label (L38, L6).
+- Clicks: a click that Android reports on the control holding the matched
+  node is now the matched control's click. Before, it was reported as "a
+  click on another starting node", as with a sheet row whose text was
+  matched (L43).
+- Clicks after content moved: when no node of the starting tree has the
+  click's source, as when testing went on after a put-back left the
+  content a few pixels off, the source is looked for in the tree read
+  just before the tap. Before, the click was "not uniquely identified"
+  (L5). That this was the cause of L5 on the phone is inferred, not
+  checked: the recordings are not replayed here.
+- Checked by test: fixture tests for each case fail without the change
+  and pass with it. Other cases show what stays apart: a click from a
+  container round several rows is still elsewhere, and candidates side by
+  side, or nested with no node that responds to a touch, stay ambiguous.
+  Not yet tried on the phone.
+
 ### Exploration: putting a switch back expects its click (L42)
 
 - When the recorder puts a changed value back by tapping its control, the

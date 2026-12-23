@@ -127,6 +127,17 @@ public static class AndroidProposalTreeMatching
                     close.Length, Disagreement));
                 continue;
             }
+            // A holder and the node inside it are one control when one of them is the control a tap at the proposal's
+            // centre reaches (see AndroidControlIdentity.OneControl): the proposal is that control, not two candidates.
+            var (centreX, centreY) = AndroidInteractionExploration.Center(box);
+            if (close.Length > 1 && AndroidControlIdentity.OneControl(
+                    close.Select(entry => (entry.Item.NodeIndex ?? -1, entry.Bounds)).ToArray(),
+                    new(centreX, centreY, centreX + 1, centreY + 1), items.Nodes) is { } control)
+            {
+                var one = close.First(entry => entry.Item.NodeIndex == control);
+                matches.Add(new(AndroidProposalTreeMatchKind.Matched, [new AndroidProposalTreeCandidate(one.Item, one.Bounds)], 1));
+                continue;
+            }
             matches.Add(new(close.Length == 1 ? AndroidProposalTreeMatchKind.Matched : AndroidProposalTreeMatchKind.Ambiguous,
                 close.Take(ShownAlternatives).Select(entry => new AndroidProposalTreeCandidate(entry.Item, entry.Bounds)).ToArray(),
                 close.Length));

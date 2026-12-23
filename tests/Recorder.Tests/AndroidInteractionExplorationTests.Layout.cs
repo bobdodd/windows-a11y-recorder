@@ -669,6 +669,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 if (kind == AndroidInvestigationInput.Tap)
                 {
                     taps++;
+                    panel.Now = at;
                     tap?.Invoke(taps);
                 }
                 if (kind == AndroidInvestigationInput.Explore)
@@ -953,8 +954,14 @@ public sealed partial class AndroidInteractionExplorationTests
 
         private AndroidTreeNode HeadingNode() => Node(4, new(0, Top, 300, Math.Min(Bottom, Top + 40))) with
         {
-            Parent = 3, Text = Heading, Heading = true, AccessibilityFocused = _headingFocused
+            Parent = 3, Text = Heading, Heading = true, AccessibilityFocused = _headingFocused, Clickable = HeadingClicks
         };
+
+        /// <summary>When set, the panel's heading responds to a tap, and <see cref="ClickHeading"/> reports its click.</summary>
+        internal bool HeadingClicks { get; set; }
+
+        /// <summary>Android's click event from the heading where it is now, at <see cref="Now"/>.</summary>
+        internal void ClickHeading() => Rig.Event("TYPE_VIEW_CLICKED", HeadingNode(), Now);
 
         /// <summary>When set, a button with these words shown over the map, outside the panel.</summary>
         internal string? Banner { get; set; }

@@ -2128,23 +2128,17 @@ public sealed partial class AndroidInteractionExploration
         {
             return control;
         }
-        var byIndex = items.Nodes.GroupBy(entry => entry.Index).ToDictionary(group => group.Key, group => group.First());
-        var seen = new HashSet<int> { node.Index };
-        for (var up = node.Parent; up is { } at && seen.Add(at) && byIndex.TryGetValue(at, out var parent); up = parent.Parent)
+        // The control a tap on the node reaches, by the one rule for which node is the control (AndroidControlIdentity).
+        if (AndroidControlIdentity.Touched(node, items.Nodes) is not { } parent)
         {
-            if (!Touchable(parent))
-            {
-                continue;
-            }
-            var lifted = ControlOf(label, box, parent, items.Nodes);
-            return AndroidInteractionInventory.Contains(parent.Bounds, node.Bounds) && lifted.NodeIn(items.Nodes)?.Index == parent.Index ?
-                lifted : control;
+            return control;
         }
-        return control;
+        var lifted = ControlOf(label, box, parent, items.Nodes);
+        return AndroidInteractionInventory.Contains(parent.Bounds, node.Bounds) && lifted.NodeIn(items.Nodes)?.Index == parent.Index ?
+            lifted : control;
     }
 
-    private static bool Touchable(AndroidTreeNode node) =>
-        node.Clickable || node.LongClickable || node.Actions.Any(entry => entry.Id is 16 or 32);
+    private static bool Touchable(AndroidTreeNode node) => AndroidControlIdentity.Touchable(node);
 
     private static AndroidNavigationControl ControlOf(string label, AndroidNodeBounds box, AndroidTreeNode? node,
         IReadOnlyList<AndroidTreeNode> nodes) => new(label, box)
