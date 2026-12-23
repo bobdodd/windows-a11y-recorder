@@ -7,6 +7,12 @@ fixture are built. Its first phone run, on 2026-12-01, found four
 faults, now fixed; a second phone run is still to come. The stage 1
 extension for slide shows was added on 2026-12-01.
 
+On 2026-12-23 new situational rules were paused. The rules in force
+and their conflicts are listed in
+[android-exploration-rules.md](android-exploration-rules.md), which
+also gives the order in which they are to be merged, each change driven
+by a fixture screen.
+
 Each statement about today's recorder is marked as one of:
 
 - **Checked**: read in the source named.

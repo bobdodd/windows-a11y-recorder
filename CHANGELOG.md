@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: rule register and conflict review
+
+- `docs/architecture/android-exploration-rules.md` lists the rules the
+  Explore app follows, by job, with the commit that added each, where it
+  lives and whether it was checked in code or taken from commit text. It
+  names 14 places where rules overlap or contradict each other, among
+  them four ways of deciding which node is a control, two classifiers of
+  where a tap went, Back sent from eight places with their own success
+  tests, and tolerances of exact, 1 pixel, 2 pixels and "as close as
+  drags land" for the same question. Each conflict has a proposed merge
+  and the fixture screen that would prove it. No behaviour changed.
+
 ### Exploration: fixes from the seventh reports across recordings
 
 - The tap outside a panel is never on a map or other drawing surface
