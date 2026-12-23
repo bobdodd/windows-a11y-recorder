@@ -347,6 +347,8 @@ Back on such an overlay, the return fails.
 - Proposal: as part of conflict 3, the return tries the overlay's own close
   control when the place is an overlay that has one, and Back otherwise or when
   that fails.
+- Decided: Decision 1 sets the order of every way out, with the close control
+  after Back.
 - Fixture: a full-screen prompt in its own window with a close control, with a
   switch for whether Back closes it.
 
@@ -426,6 +428,7 @@ tapping outside it, and they do not share their point rules.
 - Evidence: commit text for H5 and H8; checked in code for H6.
 - Proposal: a model-proposed target outside the panel is passed to the tap
   outside rule, which decides whether its point is safe.
+- Decided: where no point outside is safe, Decision 1 gives the next ways out.
 - Fixture: a drawer with a dimmed backdrop that has no node, and one that has a
   node.
 
@@ -512,6 +515,47 @@ verification" was reported for a prompt's controls.
   job records each change with its cause (motion, feedback, speech, response),
   and both checks read it.
 - Fixture: a button with a ripple and a button with no visible feedback.
+
+## Decisions
+
+The decisions below were made by the project owner on 23 December 2026 for
+open issues in the [issue ledger](android-exploration-issue-ledger.md). They
+are rules to build, not rules in force: none is built yet. Each is built only
+from a fixture screen that shows it failing, as the ledger requires.
+
+### Decision 1. Every way out is tried before the tester is asked (L39)
+
+Exploration is to be as automated as possible. When the recorder has to leave
+a place and Back does not do it, it tries every way out it has, in this order,
+and checks the arrival after each:
+
+1. Back, and for a state that Back only changes, Back again (J11).
+2. The place's own close control, where it has one: a control the model named
+   as closing the place, or one whose direct tap already gave "Closed its
+   panel".
+3. A tap outside the panel, at a point clear of controls and of drawn content
+   (H5, H6, H7).
+4. The app's launcher entry, then the known route back to the place.
+5. A restart of the app, closing it fully and opening it again, then the known
+   route. This loses whatever the app was holding, such as half-filled fields.
+6. Only then, the tester is asked to bring the phone back (J15).
+
+This changes J1 and J2, which allow the launcher only when Back has closed the
+app, and settles conflict 4 and the way out in conflict 9. On the explore
+fixture's layers card with its default switches, step 2 does not apply, as the
+card has no close control, and step 3 finds no clear point, so step 4 or 5 is
+the one expected to get out.
+
+### Decision 2. Controls with risky words are tapped last, with the tester's permission (L44)
+
+- The project's instructions alone never allow a direct tap on a target whose
+  label holds a word from the list of consequential words (H9).
+- Such targets wait until nothing else is left to explore. The recorder then
+  asks the tester once, listing them, and taps only the ones the tester
+  allows. A target left without permission stays skipped, and the report says
+  why.
+- The list is matched by word form, not one spelling: "favourite" is caught as
+  "favorite" is, and "saves" as "save" is.
 
 ## Superseded rules still described in the plan
 

@@ -96,7 +96,7 @@ before each round.
 | L13 | Back on a panel over a map changed the selected tab under it and left the panel open. | R8, F1 | 0feffcc | Met on the fixture in F1: Back changed the tab, the recorder sent Back again, and the card stayed open (observed in the report). Not met in F2, run with Back closing the card. Not tried on the real app | J11 |
 | L14 | The Back-again rule does not tap a changed tab back. | R8 (limit noted when L13 was built) | none | Open. Not met in F1: the fixture's Back switches the tab each time, so the second Back put it back (observed in the tester's screenshot). Not met in F2, run with Back closing the card | J4, J11, conflict 5 |
 | L15 | Each drawer item needs its own visit: after the item's screen, Back closes the drawer, the visit ends as "a screen on the way here", and the next item waits. In R9, 6 visits for 6 taps. | R1, R3, R9, F2 | 3c6681b and d0988f9 made the return correct, not shorter | Open (not reached in F1). Reproduced in F2: 6 visits for the drawer's 6 rows (observed) | N1, N2, J7, conflict 11 |
-| L39 | A card over a map that Back does not close, with no point outside it clear of the controls behind, has no way out the rules allow, so the recorder asks the tester to bring the phone back. Expected since a644da9 and 8df9921 took away the tap on the map; the register has to decide the way out. | F1 | none | Open, needs a register decision. Not met in F2, run with Back closing the card | J15, conflicts 4 and 9 |
+| L39 | A card over a map that Back does not close, with no point outside it clear of the controls behind, has no way out the rules allow, so the recorder asks the tester to bring the phone back. Expected since a644da9 and 8df9921 took away the tap on the map; the register has to decide the way out. | F1 | none | Open, decided: the register's Decision 1 sets every way out to try before the tester is asked; not built. Not met in F2, run with Back closing the card | J15, conflicts 4 and 9, Decision 1 |
 
 ### Content position and the layout-change stop (register conflicts 6 and 7)
 
@@ -142,7 +142,7 @@ before each round.
 
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
-| L44 | A target is skipped by direct touch when its label holds a word from a fixed list, whatever the project's instructions say. In F2 the prompt's "I accept the terms" was skipped as "a consequential action" though the instructions said every control may be tapped (observed). The list matches spellings: it holds "favorite" but not "favourite", so "Add favourite place" was tapped (checked in code). | F2 | none | Open | H9 |
+| L44 | A target is skipped by direct touch when its label holds a word from a fixed list, whatever the project's instructions say. In F2 the prompt's "I accept the terms" was skipped as "a consequential action" though the instructions said every control may be tapped (observed). The list matches spellings: it holds "favorite" but not "favourite", so "Add favourite place" was tapped (checked in code). | F2 | none | Open, decided: the register's Decision 2 keeps the skip unless the tester allows the tap, asked once when nothing else is left, and matches word forms; not built | H9, Decision 2 |
 
 ### Stop guards and later visits (register groups A and N)
 
@@ -187,7 +187,8 @@ as issues.
   F1, and L26 and L27 again in F2. 4 are not checked in later reports: L25, L33, L34 and L37.
 - 22 are open with no fix or no working fix: L5, L6, L11, L14, L15, L21, L23,
   L24, L28, L29, L30, L31, L35, L38 to L42 from F1, and L43 to L46 from F2.
-  L32 needs a fresh assessment.
+  L32 needs a fresh assessment. L39 and L44 have a decided rule in the
+  register, not yet built.
 
 Each round found new issues while fixing earlier ones, so the open count did
 not fall. After R9, 13 were open and 6 fixes waited for a case. F1 added 5

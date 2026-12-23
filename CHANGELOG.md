@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: two decided rules in the register
+
+- The rule register adds a Decisions section for open ledger issues. Not
+  built yet.
+- Decision 1 (L39): when Back does not leave a place, the recorder tries
+  every way out before asking the tester: Back again for a state, the
+  place's own close control, a safe tap outside, the app's launcher entry
+  and then the route, and a restart of the app and then the route. This
+  changes J1 and J2, which allow the launcher only when Back has closed
+  the app.
+- Decision 2 (L44): the project's instructions alone never allow a tap on
+  a target with a consequential word. Such targets wait until nothing else
+  is left, then the tester is asked once and only the targets allowed are
+  tapped. The word list is matched by word form, not one spelling.
+
 ### Exploration: ledger round F2, the second fixture run
 
 - The issue ledger adds F2, the second run on the explore fixture, with
