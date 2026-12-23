@@ -111,8 +111,9 @@ internal static class AndroidInWindow
     /// with the parent in place; or the same with Android's checked state, for a row of checkable items, such as radio
     /// buttons, used as tabs. A panel: a new pane title, a new node that is dismissable or offers Android's dismiss
     /// action, a new layer over at least 90% of the window holding a smaller new container, a new branch, holding nodes
-    /// of its own, drawn over content that stayed, after the app reported a window state change in its own window, or the
-    /// picture outside a new container darkened evenly. <paramref name="stateChange"/> is that report, from
+    /// of its own, drawn over content that stayed, after the app reported a window state change in its own window, or
+    /// without that report when it wholly covers a control that stayed, or the picture outside a new container darkened
+    /// evenly. <paramref name="stateChange"/> is that report, from
     /// <see cref="StateChange"/>, when there was one.
     /// </summary>
     internal static AndroidInWindowArrival Classify(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after,
@@ -176,6 +177,14 @@ internal static class AndroidInWindow
             signals.Add($"the app reported a window state change in its own window after the tap (observation from event {stateChange.Index})");
             signals.Add($"a new {Kind(branch.Root)} over {Percent(branch.Root.Bounds, content)}% of the screen appeared, drawn over " +
                 $"the {Kind(branch.Parent)}'s content that stayed in the tree (observation from the tree)");
+        }
+        if (panel is null && stateChange is null && OverStayed(now, addedIds) is { } covering &&
+            CoveredControl(was, now, addedIds, covering.Root) is { } hidden)
+        {
+            (panel, panelNode) = (Clip(covering.Root.Bounds, window), covering.Root);
+            signals.Add($"a new {Kind(covering.Root)} over {Percent(covering.Root.Bounds, content)}% of the screen appeared, drawn over " +
+                $"the {Kind(hidden)}{Label(hidden)} that stayed in the tree, a control a person could act on, and covering it wholly " +
+                "(observation from the tree)");
         }
         if (panel is null && added.Count > 0)
         {
@@ -327,6 +336,51 @@ internal static class AndroidInWindow
                     AndroidInteractionInventory.Intersection(sibling.Bounds, node.Bounds) is not null))
             .OrderByDescending(node => Area(node.Bounds)).Select(node => ((AndroidTreeNode Root, AndroidTreeNode Parent)?)(node, byIndex[node.Parent!.Value]))
             .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// A control that stayed and that the new branch now covers wholly: a node a person can act on (clickable, long
+    /// clickable or focusable), visible, in the tree before the tap with the same class, id, words and bounds, wholly
+    /// inside the branch's root, not the root nor one of its ancestors, and in a sibling branch of the root that is drawn
+    /// before it, so under it. A panel covers what it was opened over; content that only grew, or a control that changed,
+    /// does not hide a control that stayed. Null when there is none.
+    /// </summary>
+    private static AndroidTreeNode? CoveredControl(IReadOnlyList<AndroidTreeNode> was, IReadOnlyList<AndroidTreeNode> now,
+        IReadOnlySet<int> addedIds, AndroidTreeNode root)
+    {
+        var before = was.Select(Identity).ToHashSet();
+        var byIndex = now.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        var r = root.Bounds;
+        return now.FirstOrDefault(node => node.VisibleToUser && !addedIds.Contains(node.Index) && before.Contains(Identity(node)) &&
+            (node.Clickable || node.LongClickable || node.Focusable) && node.Index != root.Index &&
+            node.Bounds.Left >= r.Left && node.Bounds.Right <= r.Right && node.Bounds.Top >= r.Top && node.Bounds.Bottom <= r.Bottom &&
+            node.Bounds.Right > node.Bounds.Left && node.Bounds.Bottom > node.Bounds.Top &&
+            !IsAncestor(byIndex, node, root) && Under(byIndex, node, root));
+    }
+
+    // The node lies in a sibling branch of the root that is drawn before the root, so under it.
+    private static bool Under(Dictionary<int, AndroidTreeNode> byIndex, AndroidTreeNode node, AndroidTreeNode root)
+    {
+        for (AndroidTreeNode? at = node; at is not null; at = at.Parent is { } up && byIndex.TryGetValue(up, out var step) ? step : null)
+        {
+            if (at.Parent == root.Parent && at.Index != root.Index)
+            {
+                return at.DrawingOrder < root.DrawingOrder || at.DrawingOrder == root.DrawingOrder && at.Index < root.Index;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsAncestor(Dictionary<int, AndroidTreeNode> byIndex, AndroidTreeNode node, AndroidTreeNode of)
+    {
+        for (int? up = of.Parent; up is { } at && byIndex.TryGetValue(at, out var step); up = step.Parent)
+        {
+            if (at == node.Index)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>
@@ -617,6 +671,10 @@ internal static class AndroidInWindow
         node.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "node";
 
     private static string? Words(AndroidTreeNode node) => Clean(node.Text) ?? Clean(node.ContentDescription);
+
+    private static string Label(AndroidTreeNode node) =>
+        Quoted(Words(node)) is { } words ? " " + words :
+        node.ViewId is { Length: > 0 } id ? $" ({id[(id.LastIndexOf('/') + 1)..]})" : "";
 
     private static string? Quoted(string? text) => text is null ? null : $"\"{text}\"";
 

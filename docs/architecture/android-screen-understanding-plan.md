@@ -3387,6 +3387,27 @@ drawer was now recognized as Overlay 2, and the run went much further.
   Only the placement question is asked again; the other model questions
   are not (**checked by test** with scripted answers; **not checked**
   on the phone).
+- **Later (2026-12-22): a panel that covers a control, with no report.**
+  The Map layers tap opened a card over the map's own floating buttons
+  with no pane title, no dismiss declaration, no window state change and
+  no darkened background (**observed** in the trees and events), so the
+  in-window rules found no panel and only the placement model could say
+  it was an overlay. Now a new branch drawn over content that stayed
+  (`OverStayed`) is a panel without the window state change when it
+  wholly covers a control that stayed (`CoveredControl`): a node a person
+  can act on (clickable, long clickable or focusable), visible, in the
+  tree before the tap with the same class, id, words and bounds, wholly
+  inside the branch's root, not the root nor one of its ancestors, and
+  in a sibling branch of the root drawn before it. Content that only
+  grew, or a control that changed, does not hide a control that stayed.
+  The slice 23 test whose branch covered its menu button without a
+  report now places the button beside the branch, and the covered case
+  is its own test. Offline, over the seven recorded runs (1018
+  reads), the rule changed only the reads after the six Map layers taps,
+  each the card (**checked** with the replay's in-window mode against
+  the trees; **checked by test** on synthetic trees for the rule and for
+  a control partly covered, not a control, changed, not visible, drawn
+  over the branch, or an ancestor; **not checked** on the phone).
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

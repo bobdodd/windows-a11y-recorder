@@ -317,9 +317,11 @@ public sealed class AndroidInWindowArrivalTests
     public void ABranchDrawnOverContentThatStayedIsAPanelOnlyWhenTheAppReportsAWindowStateChangeInItsOwnWindow()
     {
         // A branch over 86% of the width, too wide for a panel by size alone and too narrow to cover the screen, drawn
-        // over the full-window list that stayed in the tree, with no pane title and no dismiss declaration.
-        var before = Snapshot(Holder(), Plain(200));
-        var after = Snapshot([.. Holder(), .. Branch()], Plain(200));
+        // over the full-window list that stayed in the tree, with no pane title and no dismiss declaration. The menu
+        // button is beside the branch, so no control that stayed is wholly covered.
+        AndroidTreeNode[] Beside() => [.. Holder().Select(node => node.Index == 4 ? node with { Bounds = new(316, 100, 356, 160) } : node)];
+        var before = Snapshot(Beside(), Plain(200));
+        var after = Snapshot([.. Beside(), .. Branch()], Plain(200));
         Assert.True(AndroidInWindow.Grew(before, after, []));
         Assert.Equal(AndroidScreenRelation.None, AndroidInWindow.Classify(before, after, null).Relation);
 
@@ -332,6 +334,54 @@ public sealed class AndroidInWindowArrivalTests
             signal.Contains("event 9", StringComparison.Ordinal));
         Assert.Contains(arrival.Signals, signal => signal.Contains("drawn over", StringComparison.Ordinal));
         Assert.Equal(10, AndroidScrollContainers.Locate(after.App.Items!.Nodes, arrival.PanelNode!, exactBounds: false)?.Index);
+    }
+
+    [Fact]
+    public void ABranchThatWhollyCoversAControlThatStayedIsAPanelWithoutAWindowStateChange()
+    {
+        // The branch is drawn after the menu button that stayed, and the button lies wholly inside it: what the tap
+        // opened covers a control a person could act on, as a panel covers what it was opened over.
+        var before = Snapshot(Holder(), Plain(200));
+        var after = Snapshot([.. Holder(), .. Branch()], Plain(200));
+        var arrival = AndroidInWindow.Classify(before, after, null);
+        Assert.Equal(AndroidScreenRelation.Overlay, arrival.Relation);
+        Assert.Equal(BranchBounds, arrival.Panel);
+        Assert.Contains(arrival.Signals, signal => signal.Contains("the Button \"Menu\" that stayed in the tree", StringComparison.Ordinal) &&
+            signal.Contains("covering it wholly", StringComparison.Ordinal));
+        Assert.DoesNotContain(arrival.Signals, signal => signal.Contains("window state change", StringComparison.Ordinal));
+        Assert.Equal(10, AndroidScrollContainers.Locate(after.App.Items!.Nodes, arrival.PanelNode!, exactBounds: false)?.Index);
+        // A control without words is named by its id.
+        AndroidTreeNode[] Bare() => [.. Holder().Select(node => node.Index == 4 ? node with { Text = null, ViewId = "org.example.synthetic:id/menu" } : node)];
+        var bare = AndroidInWindow.Classify(Snapshot(Bare(), Plain(200)), Snapshot([.. Bare(), .. Branch()], Plain(200)), null);
+        Assert.Contains(bare.Signals, signal => signal.Contains("the Button (menu) that stayed", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("partly covered")]
+    [InlineData("not a control")]
+    [InlineData("changed")]
+    [InlineData("not visible")]
+    [InlineData("drawn over the branch")]
+    [InlineData("an ancestor")]
+    public void ABranchThatCoversNoControlThatStayedWhollyNeedsAWindowStateChange(string kind)
+    {
+        // Each case changes one thing about the menu button, or the holder, so that no control that stayed and that a
+        // person could act on lies wholly under the new branch.
+        AndroidTreeNode Changed(AndroidTreeNode node) => (kind, node.Index) switch
+        {
+            ("partly covered", 4) => node with { Bounds = new(290, 100, 350, 160) },
+            ("not a control", 4) => node with { Clickable = false },
+            ("not visible", 4) => node with { VisibleToUser = false },
+            ("drawn over the branch", 4) => node with { DrawingOrder = 4 },
+            ("an ancestor", 4) => node with { Bounds = new(316, 100, 356, 160) },
+            ("an ancestor", 1) => node with { Bounds = BranchBounds, Clickable = true },
+            _ => node
+        };
+        var was = Holder().Select(node => kind == "an ancestor" ? Changed(node) : node).ToArray();
+        var now = Holder().Select(node => kind == "changed" && node.Index == 4 ? node with { Text = "Close" } : Changed(node)).ToArray();
+        var arrival = AndroidInWindow.Classify(Snapshot(was, Plain(200)), Snapshot([.. now, .. Branch()], Plain(200)), null);
+        Assert.Equal(AndroidScreenRelation.None, arrival.Relation);
+        Assert.DoesNotContain(arrival.Signals, signal => signal.Contains("covering it wholly", StringComparison.Ordinal));
     }
 
     [Fact]

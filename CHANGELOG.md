@@ -24,6 +24,19 @@ Changes on `main` since 1.1.0, not yet released.
   channel decides with that reason given; a cap set for asking again
   holds as before. An answer given in the form asked is kept for that
   reading. Only the placement question is asked again this way.
+- A new branch that wholly covers a control that stayed is a panel,
+  without a window state change. On recorded runs the Map layers tap
+  opened a card drawn over the map's own buttons, with no pane title, no
+  dismiss declaration, no window state change and no darkened
+  background, so the tree rules found no panel and only the placement
+  model could say it was an overlay. Now a new branch, holding nodes of
+  its own and drawn over content that stayed, is a panel when a control
+  that stayed in the tree with the same class, id, words and bounds,
+  and that a person could act on, lies wholly inside it and is drawn
+  under it. A control partly covered, changed, not visible, drawn over
+  the branch or holding it does not count. Across seven recorded runs,
+  1018 reads, the rule changed only the reads after the Map layers taps
+  (six taps), each the card.
 
 ### Exploration: fixes from the fifth reports across recordings
 
