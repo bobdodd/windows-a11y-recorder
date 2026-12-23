@@ -270,7 +270,7 @@ internal static class AndroidInteractionScan
                     [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
                         candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Encode(candidate.Picture), candidate.PictureFacts))],
                     AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences,
-                    AndroidPlacementModelAnswer.Waits, PlacementLimits);
+                    AndroidPlacementModelAnswer.Waits, PlacementLimits, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidPlacementVision.Build(profile, request, AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds,
                     AndroidPlacementModelAnswer.Confidences, AndroidPlacementModelAnswer.Waits);
                 var sent = ChatRequest.Sha256(body);
@@ -285,7 +285,8 @@ internal static class AndroidInteractionScan
                         { Content = answer.Content, Request = sent, Question = asked };
                 }
                 var (placed, why) = AndroidPlacementModelAnswer.Parse(answer.Content!, question.Numbers);
-                return new AndroidPlacementModelReply(why, profile.Name) { Answer = placed, Content = answer.Content, Request = sent, Question = asked };
+                return new AndroidPlacementModelReply(why, profile.Name)
+                    { Answer = placed, Content = answer.Content, Request = sent, Question = asked, Malformed = placed is null };
             }, timeout.Token).ConfigureAwait(false);
         }
         catch (ModelServerBusyException)

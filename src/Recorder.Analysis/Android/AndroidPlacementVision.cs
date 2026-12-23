@@ -24,11 +24,14 @@ public static class AndroidPlacementVision
 
     /// <summary>
     /// The request in a form that does not depend on the model's provider. <paramref name="picture"/> is the app's part of
-    /// the screen now, as PNG. The description's test account password is never part of it.
+    /// the screen now, as PNG. The description's test account password is never part of it. When the model's last answer
+    /// to this same question could not be used, <paramref name="lastAnswer"/> is that answer as it gave it and
+    /// <paramref name="lastProblem"/> why, naming the rule it broke and the exact fault; both close the input, and the rest
+    /// of the question is unchanged.
     /// </summary>
     public static ModelRequest Request(ProjectDescription? description, byte[] picture, string tree, string flagKey, string windows,
         IReadOnlyList<string> titles, IReadOnlyList<Place> places, IReadOnlyList<string> answers, IReadOnlyList<string> newKinds,
-        IReadOnlyList<string> confidences, IReadOnlyList<string> waits, Limits limits)
+        IReadOnlyList<string> confidences, IReadOnlyList<string> waits, Limits limits, string? lastAnswer = null, string? lastProblem = null)
     {
         ArgumentNullException.ThrowIfNull(picture);
         ArgumentNullException.ThrowIfNull(places);
@@ -116,6 +119,12 @@ public static class AndroidPlacementVision
         input.Append("Accessibility tree of the app's window now: every node Android reports visible, indented by depth, with its class, view id, ")
             .Append("text, content description, state description, hint, flags and bounds [left,top,right,bottom] in phone pixels. Flags: ")
             .Append(flagKey).Append(".\n").Append(tree);
+        if (lastAnswer is not null && lastProblem is not null)
+        {
+            input.Append("\n\nYour last answer to this same question could not be used, because ").Append(lastProblem)
+                .Append(". Answer the same question again, in the same JSON, keeping every rule and limit. Your last answer was:\n")
+                .Append(lastAnswer);
+        }
 
         return new ModelRequest("live-placement", 1, instructions, input.ToString(),
             [.. pictures.Select((png, at) => new ModelImage(at.ToString(CultureInfo.InvariantCulture), "image/png", png))],

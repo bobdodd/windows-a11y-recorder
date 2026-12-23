@@ -3369,6 +3369,24 @@ drawer was now recognized as Overlay 2, and the run went much further.
   (**checked by test** on a fixture panel whose drag back falls 1 pixel
   short, which skips the tap on the old code; **not checked** on the
   phone).
+- **Later (2026-12-22): a placement answer not in the form asked.**
+  Across seven recorded runs, 6 of 165 placement answers were
+  refused for their form, each 1 or 2 characters over a length limit
+  (**observed** in the recorded answers); 3 were harmless and 3 were a
+  correct new overlay, the map layers panel, that the tree channel
+  then took as the screen beneath (**observed** against the frames).
+  Now the problem names the exact fault (as "entry 1 was 121
+  characters long"), and the host asks the same question again at once
+  with the refused answer and that problem appended, for the same JSON
+  under the same rules and limits. Nothing in an answer is repaired.
+  The no-progress guard: a rule broken again for the same reading
+  (the problem's text before its detail) ends the asking, and the tree
+  channel decides with that reason; as each rule can end it only once,
+  asking again always ends. `AskAgainCap` holds as before. An answer
+  asked again is kept as the plain question's answer for that reading.
+  Only the placement question is asked again; the other model questions
+  are not (**checked by test** with scripted answers; **not checked**
+  on the phone).
 - **Not fixed (not requested).** Issue 7, the keyboard changing the
   visibility of about 31 nodes of the app's tree, is held: with the
   keyboard closed before the scope checks, the trees compared have the

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Recorder.Contracts;
@@ -102,7 +103,8 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         if (root.GetProperty("overlays_open") is not { ValueKind: JsonValueKind.Array } overlayList || overlayList.GetArrayLength() > OverlayLimit ||
             overlayList.EnumerateArray().Any(entry => Words(entry, OverlayWordsLimit, empty: false) is null))
         {
-            return (null, $"the overlays open were not a list of at most {OverlayLimit} entries of up to {OverlayWordsLimit} characters");
+            return (null, $"the overlays open were not a list of at most {OverlayLimit} entries of up to {OverlayWordsLimit} characters" +
+                ListFault(root.GetProperty("overlays_open"), OverlayLimit, entry => Fault(entry, OverlayWordsLimit, empty: false)));
         }
         var overlays = overlayList.EnumerateArray().Select(entry => Words(entry, OverlayWordsLimit, empty: false)!).ToArray();
         var states = new List<StateFact>();
@@ -119,11 +121,13 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
                 return true;
             }))
         {
-            return (null, $"its state was not a list of at most {StateLimit} facts, each with a fact of up to {FactLimit} characters and a value of up to {ValueLimit}");
+            return (null, $"its state was not a list of at most {StateLimit} facts, each with a fact of up to {FactLimit} characters and a value of up to {ValueLimit}" +
+                ListFault(root.GetProperty("state"), StateLimit, StateFault));
         }
         if (Words(root.GetProperty("differs"), DiffersLimit, empty: true) is not { } differs)
         {
-            return (null, $"how it differs was not on one line, or longer than {DiffersLimit} characters");
+            return (null, $"how it differs was not on one line, or longer than {DiffersLimit} characters" +
+                Detail(Fault(root.GetProperty("differs"), DiffersLimit, empty: true)));
         }
         if (Number(root.GetProperty("runner_up"), places) is not { } runnerUp)
         {
@@ -135,7 +139,8 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         }
         if (Words(root.GetProperty("evidence"), EvidenceLimit, empty: false) is not { } evidence)
         {
-            return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters");
+            return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters" +
+                Detail(Fault(root.GetProperty("evidence"), EvidenceLimit, empty: false)));
         }
         if (Choice(root.GetProperty("waiting"), Waits) is not { } waiting)
         {
@@ -144,7 +149,8 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         if (Words(root.GetProperty("indicator"), IndicatorLimit, empty: true) is not { } indicator || (waiting == "none") != (indicator.Length == 0))
         {
             return (null, $"its indicator was not on one line within {IndicatorLimit} characters, given for loading or a transition " +
-                "and empty for none");
+                "and empty for none" + Detail(Fault(root.GetProperty("indicator"), IndicatorLimit, empty: true) ??
+                    (waiting == "none" ? "it was given with nothing waited on" : "it was empty while waiting on " + waiting)));
         }
         if (Box(root.GetProperty("indicator_box")) is not { } box || waiting == "none" && box.Length > 0)
         {
@@ -177,6 +183,68 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
 
     private static int? Number(JsonElement value, IReadOnlySet<int> places) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && (number == 0 || places.Contains(number)) ? number : null;
+
+    /// <summary>
+    /// The rule a problem from <see cref="Parse"/> names, without the detail after its colon: an answer asked again that
+    /// breaks the same rule again has made no progress, whatever its detail.
+    /// </summary>
+    public static string Rule(string problem)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+        var colon = problem.IndexOf(": ", StringComparison.Ordinal);
+        return colon < 0 ? problem : problem[..colon];
+    }
+
+    // The exact fault in words after a colon, or nothing when none is named.
+    private static string Detail(string? fault) => fault is null ? "" : ": " + fault;
+
+    // What is wrong with a list in words after a colon: its length past the limit, or its first entry at fault, counted from 1.
+    private static string ListFault(JsonElement list, int limit, Func<JsonElement, string?> fault)
+    {
+        if (list.ValueKind != JsonValueKind.Array)
+        {
+            return ": it was not a list";
+        }
+        if (list.GetArrayLength() > limit)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $": it had {list.GetArrayLength()} entries");
+        }
+        var at = 0;
+        foreach (var entry in list.EnumerateArray())
+        {
+            at++;
+            if (fault(entry) is { } wrong)
+            {
+                return string.Create(CultureInfo.InvariantCulture, $": entry {at} {wrong}");
+            }
+        }
+        return "";
+    }
+
+    // What is wrong with one state fact in words, or null when nothing is.
+    private static string? StateFault(JsonElement entry)
+    {
+        if (entry.ValueKind != JsonValueKind.Object || entry.EnumerateObject().Count() != 2 ||
+            !entry.TryGetProperty("fact", out var fact) || !entry.TryGetProperty("value", out var value))
+        {
+            return "did not have exactly the fields fact and value";
+        }
+        return Fault(fact, FactLimit, empty: false) is { } factFault ? "had a fact that " + factFault :
+            Fault(value, ValueLimit, empty: true) is { } valueFault ? "had a value that " + valueFault : null;
+    }
+
+    // What is wrong with a text in words, as Words holds it, or null when nothing is.
+    private static string? Fault(JsonElement value, int limit, bool empty)
+    {
+        if (value.ValueKind != JsonValueKind.String || value.GetString() is not { } text)
+        {
+            return "was not text";
+        }
+        text = text.Trim();
+        return text.Length > limit ? string.Create(CultureInfo.InvariantCulture, $"was {text.Length} characters long") :
+            text.Any(char.IsControl) ? "was not on one line" :
+            !empty && !text.Any(char.IsLetterOrDigit) ? "was empty" : null;
+    }
 
     // Text on one line within the limit, trimmed; empty only where allowed. Null when it is not.
     private static string? Words(JsonElement value, int limit, bool empty)
@@ -224,6 +292,12 @@ public sealed record AndroidPlacementQuestion(AndroidLivePreviewFrame Picture, s
     public IReadOnlySet<int> Numbers => Candidates.Select(candidate => candidate.Number).ToHashSet();
 
     /// <summary>
+    /// The model's last answer to this same question and why it could not be used, when the question is asked again
+    /// for that reason, or null for a first ask.
+    /// </summary>
+    public AndroidPlacementCorrection? Correction { get; init; }
+
+    /// <summary>
     /// The windows on the screen in words for the question, front first: each one's type, layer, bounds in phone pixels,
     /// whether it is active, its title, and the package of its first node. Package names are evidence of which app is in
     /// front; nothing here knows any app.
@@ -243,6 +317,12 @@ public sealed record AndroidPlacementQuestion(AndroidLivePreviewFrame Picture, s
 }
 
 /// <summary>
+/// An answer the model gave that was not in the form asked, as it gave it, and the problem in words, naming the rule it
+/// broke and the exact fault, so the model can be asked the same question again with both.
+/// </summary>
+public sealed record AndroidPlacementCorrection(string Content, string Problem);
+
+/// <summary>
 /// The model channel's answer to a placement question, or why there is none: the answer as the model gave it, the model,
 /// the hash of the request as sent, and the hash of the question in a form that does not depend on the model's provider,
 /// so a replay can find the answer again.
@@ -254,6 +334,13 @@ public sealed record AndroidPlacementModelReply(string? Problem, string? Model)
     public string? Content { get; init; }
     public string? Request { get; init; }
     public string? Question { get; init; }
+
+    /// <summary>
+    /// Whether the model answered, but not in the form asked: <see cref="Content"/> is its answer and <see cref="Problem"/>
+    /// names the rule it broke, as <see cref="AndroidPlacementModelAnswer.Parse"/> found it. The same question asked
+    /// again with both can give a usable answer; no other problem can be helped that way.
+    /// </summary>
+    public bool Malformed { get; init; }
 
     /// <summary>The reply for the recording, as one line of JSON. A replay can read the answer back from it.</summary>
     public string ToJson()

@@ -8,6 +8,23 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the sixth reports across recordings
+
+- A placement answer not in the form asked is asked again, with that
+  answer and the exact fault named. Across seven recorded runs, 6 of
+  165 placement answers were refused for their form, each 1 or 2
+  characters over a length limit, and then the tree channel decided
+  alone. Three of those answers were a correct new overlay, the map
+  layers panel, which the tree channel took as the screen it was
+  opened over. Now the problem names the fault exactly, as "entry 1 was
+  121 characters long", and the same question is asked again at once
+  with the refused answer and that problem, asking for the same JSON
+  under the same rules and limits. Nothing in an answer is repaired. A
+  rule broken again for the same reading is no progress, and the tree
+  channel decides with that reason given; a cap set for asking again
+  holds as before. An answer given in the form asked is kept for that
+  reading. Only the placement question is asked again this way.
+
 ### Exploration: fixes from the fifth reports across recordings
 
 - A move of content back to where it was tries a drag correction it

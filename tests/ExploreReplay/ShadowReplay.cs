@@ -248,10 +248,11 @@ public static class ShadowReplay
                 [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
                     candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Png(candidate.Picture), candidate.PictureFacts))],
                 AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences,
-                AndroidPlacementModelAnswer.Waits, Limits);
-            var (hash, content) = model.Get(request, $"where is the phone, decision {Now!.Id}");
+                AndroidPlacementModelAnswer.Waits, Limits, question.Correction?.Content, question.Correction?.Problem);
+            var (hash, content) = model.Get(request, $"where is the phone, decision {Now!.Id}" + (question.Correction is null ? "" : ", asked again"));
             var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers);
-            return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "stored") { Answer = answer, Content = content, Question = hash });
+            return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "stored")
+                { Answer = answer, Content = content, Question = hash, Malformed = answer is null });
         }
 
         public Task<(bool Settled, bool? Still)> SettleAsync(AndroidPlacementObservation seen, CancellationToken token) =>

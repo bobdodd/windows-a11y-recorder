@@ -156,7 +156,10 @@ public sealed record AndroidPlacementWait(string Kind, long From, long To, int R
 /// loading reading is kept on the place as its loading state. A transition ends when the tree and picture are still. When
 /// the model answers unclear, it reads again after the settle wait and asks again, until the model repeats an answer while
 /// the tree channel's verdict and place are the same as at an earlier ask, which is no progress, and the tree channel
-/// decides; <see cref="AndroidPlacementSettings.AskAgainCap"/> caps the asks when set. Whether the tree settled and the
+/// decides; <see cref="AndroidPlacementSettings.AskAgainCap"/> caps the asks when set. An answer not in the form asked is
+/// asked again at once, with that answer and the rule it broke with the exact fault named, until the model gives one in
+/// the form asked or breaks a rule it broke before for the same reading, which is no progress, and the tree channel
+/// decides; the same cap holds. Whether the tree settled and the
 /// picture stayed still is judged only when a decision could keep something that depends on it. A check (not an arrival)
 /// learns only from a known place, and does not make a new one.
 /// </summary>
@@ -202,8 +205,8 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
                 AndroidPictureArea.Changed(last, current, settings.PictureTolerance) : null;
             if (asked is null || Changed(asked, previous, seen, moving, Scaled(indicated, seen.Picture), waitingBefore))
             {
-                reply = await AskAsync(seen, placement, token).ConfigureAwait(false);
-                asks += reply is null ? 0 : 1;
+                (reply, var used) = await AskUsableAsync(seen, placement, asks, token).ConfigureAwait(false);
+                asks += used;
                 asked = seen;
             }
             var decision = resolver.Decide(placement, reply);
@@ -389,19 +392,74 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
         public string? Ended { get; set; }
     }
 
-    private async Task<AndroidPlacementModelReply?> AskAsync(AndroidPlacementObservation seen, AndroidPlacement placement, CancellationToken token)
+    // Asks the model about one reading until it gives an answer in the form asked. An answer that is not is asked again,
+    // with the answer and the rule it broke with the exact fault named, until the model breaks a rule it broke before for
+    // this reading, which is no progress, or the cap set for asking again is reached; then the tree channel decides, and
+    // the problem says why. Nothing in an answer is repaired. Returns the last reply and how many times the model was asked.
+    private async Task<(AndroidPlacementModelReply? Reply, int Asks)> AskUsableAsync(AndroidPlacementObservation seen, AndroidPlacement placement,
+        int before, CancellationToken token)
     {
-        if (seen.Picture is not { } picture || seen.Front is not { } front || seen.Evidence.Package != appPackage)
+        var (reply, reused) = await AskAsync(seen, placement, null, token).ConfigureAwait(false);
+        var asks = reply is null || reused ? 0 : 1;
+        if (reused)
         {
-            return null;
+            return (reply, asks);
         }
-        var question = resolver.Question(seen.Evidence, placement, picture, AndroidScreenBrief.Tree(front),
-            AndroidPlacementQuestion.WindowsText(seen.Windows), AndroidScreenBrief.Titles(front));
+        var broken = new HashSet<string>(StringComparer.Ordinal);
+        var again = false;
+        while (reply is { Answer: null, Malformed: true, Content: { } content, Problem: { } problem })
+        {
+            if (!broken.Add(AndroidPlacementModelAnswer.Rule(problem)))
+            {
+                reply = reply with
+                {
+                    Problem = problem + "; asked again with its answer and the problem named, it broke the same rule again, which is no progress"
+                };
+                break;
+            }
+            if (settings.AskAgainCap is { } cap && before + asks >= cap)
+            {
+                reply = reply with
+                {
+                    Problem = problem + string.Create(CultureInfo.InvariantCulture,
+                        $"; the model was asked {before + asks} times, the cap set for asking again, so it was not asked again")
+                };
+                break;
+            }
+            var (next, _) = await AskAsync(seen, placement, new(content, problem), token).ConfigureAwait(false);
+            if (next is null)
+            {
+                break;
+            }
+            asks++;
+            again = true;
+            reply = next;
+        }
+        if (again && reply is not null && Question(seen, placement, null) is { } plain)
+        {
+            // The same reading asked again later has this answer, as nothing it depends on has changed.
+            last = (Key(plain), reply);
+        }
+        return (reply, asks);
+    }
+
+    private AndroidPlacementQuestion? Question(AndroidPlacementObservation seen, AndroidPlacement placement, AndroidPlacementCorrection? correction) =>
+        seen.Picture is not { } picture || seen.Front is not { } front || seen.Evidence.Package != appPackage ? null :
+            resolver.Question(seen.Evidence, placement, picture, AndroidScreenBrief.Tree(front),
+                AndroidPlacementQuestion.WindowsText(seen.Windows), AndroidScreenBrief.Titles(front)) with { Correction = correction };
+
+    private async Task<(AndroidPlacementModelReply? Reply, bool Reused)> AskAsync(AndroidPlacementObservation seen, AndroidPlacement placement,
+        AndroidPlacementCorrection? correction, CancellationToken token)
+    {
+        if (Question(seen, placement, correction) is not { } question)
+        {
+            return (null, false);
+        }
         var key = Key(question);
         if (last is { } held && held.Key == key)
         {
             Reused++;
-            return held.Reply;
+            return (held.Reply, true);
         }
         var reply = await senses.AskAsync(question, seen, token).ConfigureAwait(false);
         if (reply is not null)
@@ -409,7 +467,7 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
             Asked++;
             last = (key, reply);
         }
-        return reply;
+        return (reply, false);
     }
 
     private async Task<AndroidPlacementOutcome> FinishAsync(AndroidPlacementObservation seen, AndroidPlacement placement,
@@ -439,7 +497,8 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
 
     /// <summary>
     /// The question's key: everything the model is given that can change within a run, the tree brief, the windows, the
-    /// titles, the picture and every place with its name, understanding and reference picture.
+    /// titles, the picture and every place with its name, understanding and reference picture, and for a question asked
+    /// again after an answer not in the form asked, that answer and its problem.
     /// </summary>
     internal static string Key(AndroidPlacementQuestion question)
     {
@@ -469,6 +528,11 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
             Text(candidate.Understanding?.DescriptionJson());
             Text(candidate.PictureFacts);
             Picture(candidate.Picture);
+        }
+        if (question.Correction is { } correction)
+        {
+            Text(correction.Content);
+            Text(correction.Problem);
         }
         return Convert.ToHexString(hash.GetHashAndReset());
     }

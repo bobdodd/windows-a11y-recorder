@@ -489,6 +489,9 @@ public sealed partial class AndroidPlacementTests
     private static AndroidLivePreviewFrame Frame(byte shade, int width = 4, int height = 4) =>
         new(0, width, height, Enumerable.Repeat(shade, width * height * 3).ToArray());
 
+    // A scripted answer that stands for a model that could not be used, with no answer at all.
+    private const string Unavailable = "(unavailable)";
+
     /// <summary>
     /// A phone and model that answer from a script: each question takes the next answer, the last one repeating; reading
     /// again takes the next observation queued, or none; every tree settles and every picture is still.
@@ -499,6 +502,7 @@ public sealed partial class AndroidPlacementTests
         public Queue<AndroidPlacementObservation> Reads { get; } = new();
         public bool NoModel { get; init; }
         public int Asks { get; private set; }
+        public List<AndroidPlacementQuestion> Questions { get; } = [];
         public int Settles { get; private set; }
         public int Understands { get; private set; }
 
@@ -509,9 +513,14 @@ public sealed partial class AndroidPlacementTests
                 return Task.FromResult<AndroidPlacementModelReply?>(null);
             }
             Asks++;
+            Questions.Add(question);
             var content = Answers.Count > 1 ? Answers.Dequeue() : Answers.Peek();
+            if (content == Unavailable)
+            {
+                return Task.FromResult<AndroidPlacementModelReply?>(new("the selected image model could not be used", "scripted"));
+            }
             var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers);
-            return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "scripted") { Answer = answer, Content = content });
+            return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "scripted") { Answer = answer, Content = content, Malformed = answer is null });
         }
 
         public Task<(bool Settled, bool? Still)> SettleAsync(AndroidPlacementObservation seen, CancellationToken token)
