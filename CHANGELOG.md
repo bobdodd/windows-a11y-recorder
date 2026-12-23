@@ -8,6 +8,24 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: ledger round F1, the first fixture run
+
+- The issue ledger adds F1, the first run on the explore fixture, as a
+  fixture round, which shows whether an issue happens on a screen built
+  for it but does not confirm a fix on the real app. A new status, met on
+  the fixture, says a fix acted as designed there.
+- Fixes for L13, L26 and L27 met on the fixture. L21 and L24 came back;
+  L23 and L31 did not. The run stopped on the layers card, so the drawer,
+  prompt, second tab and pages were not reached.
+- Five new open issues: L38, a search row ambiguous with the bar holding
+  it; L39, a card over a map with no way out the rules allow; L40, drags
+  that start above the moving sheet, on the map; L41, a small gap the
+  put-back does not close; and L42, putting a switch back stops testing
+  because its own click is not expected (checked in code). The open count
+  is now 18.
+- A new table lists faults in the fixture itself, starting with the sheet's
+  start position, fixed in 7d4e0dd.
+
 ### Exploration: explore fixture sheet starts down
 
 - The explore fixture's sheet panel now starts at its down position and
