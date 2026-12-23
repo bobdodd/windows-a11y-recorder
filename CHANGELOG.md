@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: issue ledger
+
+- `docs/architecture/android-exploration-issue-ledger.md` lists the 37
+  recorder issues found in nine rounds of real-app exploration reports,
+  with the rounds each was seen in, the 30 fix commits made from them,
+  whether each fix was confirmed on the phone, and the rule register job
+  and conflict each belongs to. After the latest round 13 issues are
+  open and 6 fixes have not met a case on the phone. Content position
+  had an open issue in every round up to the eighth, with 11 fix
+  commits. The ledger names the first fixture screens and how each new
+  round and change is recorded. No behaviour changed.
+
 ### Exploration: rule register and conflict review
 
 - `docs/architecture/android-exploration-rules.md` lists the rules the

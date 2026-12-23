@@ -11,7 +11,9 @@ On 2026-12-23 new situational rules were paused. The rules in force
 and their conflicts are listed in
 [android-exploration-rules.md](android-exploration-rules.md), which
 also gives the order in which they are to be merged, each change driven
-by a fixture screen.
+by a fixture screen. The issues found in the real-app rounds, and which
+are still open, are kept in
+[android-exploration-issue-ledger.md](android-exploration-issue-ledger.md).
 
 Each statement about today's recorder is marked as one of:
 
