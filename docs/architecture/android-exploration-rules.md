@@ -120,14 +120,14 @@ commit replaced.
 
 | ID | Rule | Origin | Where | Status |
 |----|------|--------|-------|--------|
-| D1 | A proposal is matched to the starting tree; when two candidates are close, the match is ambiguous and the target is skipped. | b7d9703 | AndroidProposalTreeMatching, lines 125 to 135 | Checked in code |
+| D1 | A proposal is matched to the starting tree; when two candidates are close, the match is ambiguous and the target is skipped, unless they are one line of nodes, each holding the next: then the proposal matches the one a tap at its centre reaches (AndroidControlIdentity.OneControl, 149f8c4). | b7d9703, 149f8c4 | AndroidProposalTreeMatching.Compare | Checked by test |
 | D2 | Duplicate proposals are merged. | 6cb7b4a | AndroidProposalTreeMatching | Commit text |
 | D3 | A switch's track box is matched to its checkable node. | 440e9a6 | AndroidProposalTreeMatching | Commit text |
 | D4 | On a later visit a single node of the same class is matched by place. | f0fbd55 | AndroidScreenInvestigation | Commit text |
 | D5 | A target on a sliding page is matched by identity apart from position; look-alike nodes by place in the tree; list items by Android's positions; after a scroll, not by bounds or place. | 49d9bf5, eb1a9c9, d0474a7, cc17309, c266768, 1c665ec | Several | Commit text |
-| D6 | Focus credit for swipe, Tab and Explore by Touch goes to the stop that holds the node: itself and nodes under it down to the next focusable or touchable node. | 0c9eb38 | AndroidFocusReach.Holds, used at AndroidScreenInvestigation line 3287 only | Checked in code |
-| D7 | A route control is saved as the node matched, or, when that node does not respond to a touch and cannot be told apart, as its nearest touchable ancestor that can be. | 9d0fc3f | AndroidAppExploration.ControlOf, line 2120 | Checked in code |
-| D8 | A direct-touch click is credited when the click event's source is found uniquely by node key, then by place, and equals the expected node. A click on a holder counts as a click elsewhere. | 440e9a6, 91220a9, 8524a53 | AndroidScreenInvestigation, lines 3411 to 3440 | Checked in code |
+| D6 | Focus credit for swipe, Tab and Explore by Touch goes to the stop that holds the node: itself and nodes under it down to the next focusable or touchable node. | 0c9eb38, 149f8c4 | AndroidControlIdentity.Holds, called through AndroidFocusReach.Holds | Checked in code |
+| D7 | A route control is saved as the node matched, or, when that node does not respond to a touch and cannot be told apart, as its nearest touchable ancestor that can be. | 9d0fc3f, 149f8c4 | AndroidAppExploration.ControlOf, using AndroidControlIdentity.Touched | Checked in code |
+| D8 | A direct-touch click is credited when the click event's source is found uniquely by node key, then by place, and is the expected node or the control holding it, the one a tap on it reaches (AndroidControlIdentity.IsControlOf). When the starting tree has no such node, the source is looked for in the tree read just before the tap. A click on any other node counts as a click elsewhere. | 440e9a6, 91220a9, 8524a53, 149f8c4 | AndroidScreenInvestigation.AttributeClick | Checked by test |
 
 ### E. Swipe pass
 
@@ -293,6 +293,13 @@ click on the holder as a click elsewhere (D8).
   it, used for matching, focus credit, click credit and routes.
 - Fixture: a drawer of unlabelled clickable rows with text children, and a
   prompt whose buttons are clickable holders round a text node.
+- Built in 149f8c4, not yet tried on the fixture or the real app. One class,
+  AndroidControlIdentity, holds the rule: a node that does not respond to a
+  touch belongs to the nearest node at or above it that does, which is where
+  Android sends a tap on it, and a stop holds the nodes under it down to the
+  next stop. Matching (D1), focus credit (D6), route saving (D7) and click
+  credit (D8) all ask it. Checked by test: fixture tests for L38, L6, L43 and
+  L5 fail without the change and pass with it.
 
 ### 2. Two classifiers of where a tap went
 

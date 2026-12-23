@@ -73,10 +73,10 @@ before each round.
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
 | L4 | A swipe, Tab or Explore by Touch stop on a row did not reach the text or icon the row holds. | R1 | 0c9eb38 | Confirmed in R2 | D6 |
-| L5 | A direct-touch click on unlabelled rows is not credited: "the matched Android node was not uniquely identified". In R9 these were the drawer's rows; the R8 report has the same message at 4 points, on a screen not checked. | R8, R9 | none | Open (not reached in F1). Not tested in F2: the fixture's drawer rows sent no click event at all, a fault in the fixture fixed in e9d6746 | D8, conflict 1 |
-| L6 | On a full-screen prompt, a checkbox and a button each had two close candidates, a holder and the control inside it, so both were skipped as ambiguous and got no swipe or Tab credit. | R9 | none | Open (not reached in F1). Not reproduced as ambiguity in F2: the checkbox matched the CheckBox and Continue matched the text inside its holder, each got swipe, Explore by Touch and Tab credit (observed), and Continue's click went to L43 | D1, conflict 1 |
-| L38 | A clickable search row and the bar holding it, which has no click action and is wider, were two close candidates, so the search row was skipped by direct touch and got no swipe or Tab credit. | F1, F2 | none | Open. In F2 it kept the Search page from being reached (observed) | D1, conflict 1 |
-| L43 | A direct tap on a row whose match was the text inside it gave "Click on another control": the row holding the text got the click, and a click on a holder counts as elsewhere. In F2: the 4 sheet rows proposed on home and the prompt's Continue. On the Lines tab the model named both lines of each row, the match was the row itself, and each got Click, so the result depends on the model's wording (observed). | F2 | none | Open | D8, D6, conflict 1 |
+| L5 | A direct-touch click on unlabelled rows is not credited: "the matched Android node was not uniquely identified". In R9 these were the drawer's rows; the R8 report has the same message at 4 points, on a screen not checked. | R8, R9 | 149f8c4 | Not tried. Not reached in F1. Not tested in F2: the fixture's drawer rows sent no click event at all, a fault in the fixture fixed in e9d6746. 149f8c4 looks for the click's source in the tree read just before the tap when the starting tree has no node for it, as after a put-back that left the content a few pixels off; a fixture test fails without it with the same message and passes with it (checked by test). That this was the cause on the phone is inferred, as the recordings were not replayed | D8, conflict 1 |
+| L6 | On a full-screen prompt, a checkbox and a button each had two close candidates, a holder and the control inside it, so both were skipped as ambiguous and got no swipe or Tab credit. | R9 | 149f8c4 | Not tried. Not reached in F1. Not reproduced as ambiguity in F2: the checkbox matched the CheckBox and Continue matched the text inside its holder, each got swipe, Explore by Touch and Tab credit (observed), and Continue's click went to L43. 149f8c4 matches close candidates that are one line of nodes to the one a tap at the proposal's centre reaches; a fixture test with a check box inside its clickable holder fails without it and passes with it (checked by test) | D1, conflict 1 |
+| L38 | A clickable search row and the bar holding it, which has no click action and is wider, were two close candidates, so the search row was skipped by direct touch and got no swipe or Tab credit. | F1, F2 | 149f8c4 | Not tried. In F2 it kept the Search page from being reached (observed). 149f8c4 matches the proposal to the clickable row a tap at its centre reaches; a fixture test with a clickable row inside a bar with no action fails without it and passes with it (checked by test) | D1, conflict 1 |
+| L43 | A direct tap on a row whose match was the text inside it gave "Click on another control": the row holding the text got the click, and a click on a holder counts as elsewhere. In F2: the 4 sheet rows proposed on home and the prompt's Continue. On the Lines tab the model named both lines of each row, the match was the row itself, and each got Click, so the result depends on the model's wording (observed). | F2 | 149f8c4 | Not tried. 149f8c4 credits a click on the control holding the matched node as that control's click; a fixture test with a row holding the matched text fails without it and passes with it, and a click from a container round several rows is still elsewhere (checked by test) | D8, D6, conflict 1 |
 
 ### Where a tap went (register conflict 2)
 
@@ -177,20 +177,22 @@ as issues.
 ### Counts
 
 - 46 issues in nine real-app rounds and two fixture rounds. 30 fix commits
-  were made from the real-app rounds; none yet from F1 or F2, whose fixes
-  were to the fixture.
+  were made from the real-app rounds, and 2 so far for issues from F1 and
+  F2, 933ed90 and 149f8c4. The other changes after F1 and F2 were to the
+  fixture.
 - 11 fixed and confirmed by a later round: L1 to L4, L7, L8, L12, L17, L19,
   L36, and L10's c026755. 2 more partly: L16 and L18, each finished by later
   fixes. L20 is inferred fixed, as no later review reported it.
-- 7 fixes are not tried on the real app: L13, L22, L26, L27, f7326b1 for L21,
-  0f7e838 for L10 and 933ed90 for L42. 933ed90 is not tried on the fixture
-  either. 3 of them, for L13, L26 and L27, met on the fixture in
+- 8 fixes are not tried on the real app: L13, L22, L26, L27, f7326b1 for L21,
+  0f7e838 for L10, 933ed90 for L42 and 149f8c4 for L5, L6, L38 and L43.
+  933ed90 and 149f8c4 are not tried on the fixture either. 3 of them, for L13, L26 and L27, met on the fixture in
   F1, and L26 and L27 again in F2. 4 are not checked in later reports: L25, L33, L34 and L37.
 - 22 are open with no fix or no working fix: L5, L6, L11, L14, L15, L21, L23,
   L24, L28, L29, L30, L31, L35, L38 to L42 from F1, and L43 to L46 from F2.
   L32 needs a fresh assessment. L39 and L44 have a decided rule in the
-  register, not yet built. L42 has a fix, 933ed90, not yet tried, and stays
-  open until a round confirms it.
+  register, not yet built. L42 has a fix, 933ed90, and L5, L6, L38 and L43
+  have one, 149f8c4. Neither is tried yet, and these issues stay open until
+  a round confirms them.
 
 Each round found new issues while fixing earlier ones, so the open count did
 not fall. After R9, 13 were open and 6 fixes waited for a case. F1 added 5
@@ -211,7 +213,7 @@ Issues are not spread evenly. Grouped by the register's jobs:
 | Getting back (conflicts 3, 4, 5, 10, 11) | L11 to L15, L39 | R1 to R4, R7 to R9, F1, F2 | 3 |
 | Drawn content and taps outside (conflicts 8, 9) | L25 to L29, L46 | R1, R7 to R9, F2 | 3 |
 | Where a tap went (conflict 2) | L7 to L10 | R1, R4, R5, R7 | 6 |
-| Which node is the control (conflict 1) | L4 to L6, L38, L43 | R1, R8, R9, F1, F2 | 1 |
+| Which node is the control (conflict 1) | L4 to L6, L38, L43 | R1, R8, R9, F1, F2 | 2 |
 | Putting values back (H4) | L42 | F1, F2 | 1 |
 | Which targets are tapped (H9) | L44 | F2 | 0 |
 | Stop guards and later visits (groups A and N) | L45 | F2 | 0 |
@@ -228,7 +230,7 @@ Three things stand out:
    time until it stopped a visit in R9. Judging it the app's behaviour was right
    for the finding, but the recorder still needed a way to leave such a place.
    It had none, because only Back is used to return (register conflict 4).
-3. Control identity has only one fix, but its open issues (L5, L6, and
+3. Control identity had only one fix until 149f8c4, but its open issues (L5, L6, and
    possibly L30) cost the most coverage in R9: every row of the drawer and the
    prompt's controls went uncredited or untested. In F2 the same job gave
    L38 again and L43, and L43 shows the result turning on the model's
@@ -236,7 +238,7 @@ Three things stand out:
 
 ### Fixes that are not tried
 
-Six fixes have not met a case on the phone. A phone run cannot be planned to
+Eight fixes have not met a case on the phone. A phone run cannot be planned to
 meet them, as the app decides which screens come up in a given state. This is
 the main case for fixture screens: each untried fix gets a fixture screen that
 meets it every time.
