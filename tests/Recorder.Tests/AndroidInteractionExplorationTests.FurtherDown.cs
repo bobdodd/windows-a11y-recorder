@@ -69,7 +69,15 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(investigated >= 0, status);
         Assert.DoesNotContain(rig.Markers.Skip(investigated).Take(stuck - investigated), marker =>
             marker.Contains("going to", StringComparison.Ordinal));
-        Assert.Contains(rig.Markers.Skip(stuck + 1).Take(2), marker => marker.Contains("asked the tester", StringComparison.Ordinal));
+        // The ways off it were tried first (Decision 1): the launcher entry, which left it in front, and a restart, which
+        // this phone cannot do. Only then was the tester asked.
+        var ways = rig.Markers.Skip(stuck + 1).Where(marker => !marker.StartsWith("Recorder placement", StringComparison.Ordinal)).ToList();
+        Assert.True(ways.Count > 4, status);
+        Assert.Contains("opening the app from its launcher entry", ways[0], StringComparison.Ordinal);
+        Assert.Contains("still the place it was to leave", ways[1], StringComparison.Ordinal);
+        Assert.Contains("restarting the app", ways[2], StringComparison.Ordinal);
+        Assert.Contains("could not restart the app", ways[3], StringComparison.Ordinal);
+        Assert.Contains("asked the tester", ways[4], StringComparison.Ordinal);
         // Back was sent on the prompt only by its own investigation, which found it stays; never as a route step.
         Assert.DoesNotContain(graph.Edges, edge => ReferenceEquals(edge.From, prompt) && edge.Method == AndroidNavigationMethod.Back &&
             !ReferenceEquals(edge.To, prompt));
@@ -143,9 +151,14 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(missing >= 0, status);
         var lost = rig.Markers.FindIndex(missing + 1, marker => marker.EndsWith("was not found again (2 of 2).", StringComparison.Ordinal));
         Assert.True(lost > missing, status);
-        // The next step after the placement's own lines is asking the tester.
-        Assert.Contains(rig.Markers.Skip(lost + 1).Where(marker => !marker.StartsWith("Recorder placement", StringComparison.Ordinal)).Take(1),
-            marker => marker.Contains("asked the tester", StringComparison.Ordinal));
+        // After the placement's own lines, the ways off are tried (Decision 1): the launcher entry, which left the prompt in
+        // front, and a restart, which this phone cannot do. Then the tester is asked.
+        var ways = rig.Markers.Skip(lost + 1).Where(marker => !marker.StartsWith("Recorder placement", StringComparison.Ordinal)).ToList();
+        Assert.True(ways.Count > 4, status);
+        Assert.Contains("opening the app from its launcher entry", ways[0], StringComparison.Ordinal);
+        Assert.Contains("still the place it was to leave", ways[1], StringComparison.Ordinal);
+        Assert.Contains("could not restart the app", ways[3], StringComparison.Ordinal);
+        Assert.Contains("asked the tester", ways[4], StringComparison.Ordinal);
         // The close button was tapped once, by the touch pass on the prompt's first visit.
         Assert.Equal(1, graph.Edges.Where(edge => edge.Action == "Fixture close").Sum(edge => edge.Times));
     }

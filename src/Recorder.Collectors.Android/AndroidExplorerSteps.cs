@@ -154,7 +154,7 @@ public sealed partial class AndroidInteractionExploration
     internal static bool IsEvidence(string input, string activity) =>
         activity.StartsWith("testing-", StringComparison.Ordinal) &&
         input is not (AndroidExplorerRecords.TalkBackOn or AndroidExplorerRecords.TalkBackOff or AndroidExplorerRecords.RestoreModes or
-            AndroidExplorerRecords.ReopenApp);
+            AndroidExplorerRecords.ReopenApp or AndroidExplorerRecords.RestartApp);
 
     /// <summary>
     /// The input's intent in one sentence: what the input does, what the work it belongs to is for, and the place, as
@@ -179,6 +179,7 @@ public sealed partial class AndroidInteractionExploration
                 : "Drag slowly",
             AndroidExplorerRecords.AccessibilityAction => $"Send {action ?? "an accessibility action"} to {target ?? "the item"}",
             AndroidExplorerRecords.ReopenApp => "Open the app again",
+            AndroidExplorerRecords.RestartApp => "Close the app fully and open it again",
             AndroidExplorerRecords.TalkBackOn => "Turn TalkBack on",
             AndroidExplorerRecords.TalkBackOff => "Turn TalkBack off",
             AndroidExplorerRecords.RestoreModes => "Put the phone's accessibility modes back as they were",
@@ -356,6 +357,17 @@ public sealed partial class AndroidInteractionExploration
             await owner.StepAsync(AndroidExplorerRecords.ReopenApp, async () =>
             {
                 result = await inner.ReopenAsync(package, cancellation).ConfigureAwait(false);
+                return result.Problem;
+            }).ConfigureAwait(false);
+            return result!;
+        }
+
+        public async Task<AndroidReopenResult> RestartAsync(string package, CancellationToken cancellation)
+        {
+            AndroidReopenResult? result = null;
+            await owner.StepAsync(AndroidExplorerRecords.RestartApp, async () =>
+            {
+                result = await inner.RestartAsync(package, cancellation).ConfigureAwait(false);
                 return result.Problem;
             }).ConfigureAwait(false);
             return result!;

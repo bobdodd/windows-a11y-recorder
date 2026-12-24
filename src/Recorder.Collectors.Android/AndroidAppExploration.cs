@@ -209,6 +209,10 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>The input controls of the exploration running, for reading which task is in front when the tester is asked.</summary>
     private IAndroidInvestigationModes? _exploreModes;
 
+    /// <summary>The exploration's matching of model proposals to the tree, for finding a place's close control again.</summary>
+    private Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidVisionProposal>, CancellationToken, Task<AndroidProposalTreeReport?>>?
+        _exploreRematch;
+
     /// <summary>
     /// Explores the app from the screen the tester left it on, taken as home. Each screen is investigated with the
     /// model's proposals; a tap that opens another screen of the app adds it to the graph, and Back returns, checked
@@ -273,6 +277,9 @@ public sealed partial class AndroidInteractionExploration
         var failed = false;
         var modes = Recorded(_investigationModes?.Invoke());
         _exploreModes = modes;
+        _exploreRematch = rematch;
+        _waysOffFailed.Clear();
+        _waysOffTouchedModes = false;
         var tag = Guid.NewGuid().ToString("N")[..8];
         var status = "Exploration finished: every screen found in the app was investigated.";
         string? restoration = null;
@@ -549,7 +556,7 @@ public sealed partial class AndroidInteractionExploration
             RewriteSlideShowNotes();
             try
             {
-                if (modes is not null && modesTouched)
+                if (modes is not null && (modesTouched || _waysOffTouchedModes))
                 {
                     progress?.Report("Verifying restoration of the original TalkBack setting.");
                     Doing(AndroidExplorerRecords.PreparingModes, "testing is over");
@@ -1706,6 +1713,8 @@ public sealed partial class AndroidInteractionExploration
         var arrived = (await ArriveAsync(graph, snapshot, package, "the launcher entry after Back left the app", token).ConfigureAwait(false)).Screen;
         graph.Record(outside, "Launcher entry", AndroidNavigationMethod.Launcher, arrived);
         graph.ReopenedAfterBack(from, arrived);
+        // The launcher entry has just opened the app on this place, so it is known not to be a way off it.
+        _waysOffFailed.Add((arrived, LauncherWay));
         marker($"Recorder app exploration {tag}: the launcher entry opened {arrived.Name}.");
         return (snapshot, arrived);
     }
@@ -1848,6 +1857,13 @@ public sealed partial class AndroidInteractionExploration
         Doing(AndroidExplorerRecords.FindingPlace, "to ask the tester to put the app on home");
         var home = $"\"{graph.Home.Label}\" ({graph.Home.Name})";
         var (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
+        // Every way off the place the recorder has is tried before the tester is asked (Decision 1).
+        if (await WayOffAsync(graph, stack, snapshot, screen, package, marker, progress, tag, token).ConfigureAwait(false) is { } off)
+        {
+            return off;
+        }
+        Doing(AndroidExplorerRecords.FindingPlace, "to ask the tester to put the app on home");
+        (snapshot, screen) = await LocateAsync(graph, package, token).ConfigureAwait(false);
         var seen = new List<string>();
         for (var attempt = 1; attempt <= TesterAttempts; attempt++)
         {

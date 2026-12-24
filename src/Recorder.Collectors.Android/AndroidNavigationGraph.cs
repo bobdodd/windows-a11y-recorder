@@ -1507,6 +1507,12 @@ public sealed class AndroidNavigationGraph
                 $"again from its launcher entry, and it opened on {arrived.Name}" +
                 (ReferenceEquals(arrived, Home) ? ", home." : $", not {Home.Name}."));
         }
+        foreach (var (from, way, arrived) in _wentOff)
+        {
+            lines.Add($"The recorder had no known way off {from?.Name ?? "a screen of the app not yet known"}; it {way}, and the phone " +
+                $"was then on {arrived.Name}" + (ReferenceEquals(arrived, Home) ? ", home." : ", which has a known route from home.") +
+                " The tester was not asked.");
+        }
         foreach (var (from, problem) in _reopenFailures)
         {
             lines.Add($"Back on {from.Name} left the app, which Back does on the first screen of an app's task; the recorder could not " +
@@ -1626,6 +1632,13 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>Notes that Back on a screen left the app and the launcher entry then opened the app on a screen.</summary>
     public void ReopenedAfterBack(AndroidScreenNode from, AndroidScreenNode arrived) => _reopenedAfterBack.Add((from, arrived));
+
+    /// <summary>
+    /// Notes that the recorder had no known way off a place, null for one not yet known, and took the phone off it without
+    /// the tester by the way given, such as its close control or a restart of the app (Decision 1 of the rule register).
+    /// </summary>
+    public void WentOff(AndroidScreenNode? from, string way, AndroidScreenNode arrived) => _wentOff.Add((from, way, arrived));
+    private readonly List<(AndroidScreenNode? From, string Way, AndroidScreenNode Arrived)> _wentOff = [];
     private readonly List<(AndroidScreenNode From, AndroidScreenNode Arrived)> _reopenedAfterBack = [];
     private readonly List<AndroidScreenNode?> _testerReturns = [];
     private readonly List<(AndroidScreenNode From, string Problem)> _reopenFailures = [];

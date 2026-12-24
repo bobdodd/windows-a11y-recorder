@@ -184,7 +184,7 @@ public sealed partial class AndroidInteractionExplorationTests
             // Saved: values put back or not, value controls, slide shows' runs and notes, and the places (above).
             "_putBack", "_putBackFailed", "_valueControls", "_slideRuns", "_noted", "_places",
             // Given again by the run that carries on: the phone, the model's questions, the timeline and the settings.
-            "_exploreModes", "_judgeFocusWith", "_judgeMovingWith", "_judgePickerWith", "_placeWith", "_placementSettings",
+            "_exploreModes", "_exploreRematch", "_judgeFocusWith", "_judgeMovingWith", "_judgePickerWith", "_placeWith", "_placementSettings",
             "_placementWait", "_findControlWith", "_explorerNow", "_explorerWrite", "_requestTrees", "_preview", "_tree",
             "_signals", "_ready", "_input", "_displayAt", "_dispatch", "_settle", "_investigationDispatch", "_investigationSwipe",
             "_investigationModes", "_investigationSupported", "_modeSettle", "_motionSettle", "_quietWatch", "_watchWait",
@@ -194,6 +194,9 @@ public sealed partial class AndroidInteractionExplorationTests
             // tells the tester first, given again when a new recording starts on the first screen.
             "_exploring", "<Saved>k__BackingField", "_recordingName", "_explorerSteps", "_explorerPlace", "_unknownActivity",
             "_setupWindow",
+            // That run's own: the ways off places that failed, tried again once by a run that carries on, and whether one
+            // turned TalkBack off.
+            "_waysOffFailed", "_waysOffTouchedModes",
             // That run's own: the phone's touch timing, read again once by each run.
             "_touch", "_touchRead",
             // Each investigation's own, cleared as it begins: its taps, TalkBack spans, input times, values and keyboard.

@@ -30,7 +30,7 @@ public static class AndroidExplorerRecords
     public static IReadOnlyList<string> Inputs { get; } =
     [
         Tap, ExploreByTouch, SwipeNext, SwipePrevious, TabKey, ShiftTabKey, BackKey, Drag, AccessibilityAction,
-        ReopenApp, TalkBackOn, TalkBackOff, RestoreModes
+        ReopenApp, RestartApp, TalkBackOn, TalkBackOff, RestoreModes
     ];
 
     /// <summary>A tap on the screen, as a finger would.</summary>
@@ -59,6 +59,9 @@ public static class AndroidExplorerRecords
 
     /// <summary>Opening the app again from its launcher entry, or bringing its task to the front.</summary>
     public const string ReopenApp = "reopen-app";
+
+    /// <summary>Closing the app fully, as Force stop does, and opening it again from its launcher entry.</summary>
+    public const string RestartApp = "restart-app";
 
     public const string TalkBackOn = "talkback-on";
 

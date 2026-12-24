@@ -21,6 +21,13 @@ internal interface IAndroidInvestigationModes
     /// <summary>Sends Shift+Tab as one key combination, Shift held while Tab is pressed; null when Android confirmed it.</summary>
     Task<string?> ShiftTabAsync(CancellationToken cancellation);
     Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation);
+
+    /// <summary>
+    /// Closes the app fully, as Force stop in the phone's settings does, and opens it again from its launcher entry. What
+    /// the app was holding, such as half-filled fields, is lost; its stored data is kept. Exploration uses it only as the
+    /// last way off a place before the tester is asked (Decision 1 of the rule register).
+    /// </summary>
+    Task<AndroidReopenResult> RestartAsync(string package, CancellationToken cancellation);
     Task<string?> BackAsync(CancellationToken cancellation);
 
     /// <summary>
@@ -207,7 +214,8 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
     /// <summary>
     /// Opens the app again with the same intent a launcher icon sends: the main action, the launcher category,
     /// and a new task that is reset only when the app asks for it. Android brings an existing task to the front
-    /// in the state it was last in. Back is not used here, because Back can end an app. The app is never force-stopped.
+    /// in the state it was last in. Back is not used here, because Back can end an app. The app is not force-stopped here;
+    /// only <see cref="RestartAsync"/> does that.
     /// </summary>
     public async Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation)
     {
@@ -238,6 +246,24 @@ internal sealed partial class AndroidInvestigationModes(IAdb adb, string serial)
             "Android delivered the request to the app's existing top activity." :
             "Android started the app's launcher activity; it did not report an existing task.";
         return new(null, detail);
+    }
+
+    public async Task<AndroidReopenResult> RestartAsync(string package, CancellationToken cancellation)
+    {
+        if (!Package().IsMatch(package) || !await UserAsync(cancellation).ConfigureAwait(false))
+        {
+            return new("The active Android user or the app's package was not verified, so the app was not restarted.", "");
+        }
+        var stopped = await ShellAsync($"[ \"$(am get-current-user)\" = '{_user}' ] && am force-stop --user {_user} {package}",
+            cancellation).ConfigureAwait(false);
+        if (stopped.ExitCode != 0 || !string.IsNullOrWhiteSpace(stopped.Text))
+        {
+            return new("Android did not confirm closing the app fully, so it was not opened again.", "");
+        }
+        var opened = await ReopenAsync(package, cancellation).ConfigureAwait(false);
+        return opened.Problem is not null ? opened with { Problem = "Android closed the app fully, but " +
+                char.ToLowerInvariant(opened.Problem[0]) + opened.Problem[1..] } :
+            opened with { Detail = "Android closed the app fully and opened it again from its launcher entry." };
     }
 
     public async Task<string?> RestoreAsync()

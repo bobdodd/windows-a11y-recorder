@@ -3663,7 +3663,10 @@ public sealed partial class AndroidInteractionExplorationTests
         app.ReopensOn = "elsewhere";
         var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
 
+        // The launcher entry, which has just opened the app there, is not tried again as a way off; a restart is, and this
+        // phone cannot do one, so the tester is asked (Decision 1).
         Assert.Single(modes.Reopened);
+        Assert.Equal([PackageName], modes.Restarted);
         Assert.Equal(1, app.Asked);
         var message = Assert.Single(app.Messages);
         Assert.StartsWith("Exploration started on \"Untitled screen\" (Screen 1), so that screen is home", message, StringComparison.Ordinal);
@@ -4074,9 +4077,20 @@ public sealed partial class AndroidInteractionExplorationTests
                     return Task.FromResult(true);
                 }, rig.Marker, null, token, continuing, saveIn);
 
-        private static AndroidScreenDiscovery Discover(AndroidInteractionSnapshot snapshot)
+        /// <summary>Labels of buttons the model's discovery leaves out, as a control it did not propose.</summary>
+        public HashSet<string> Unproposed { get; } = [];
+
+        /// <summary>Marks a button of a screen as not visible to the user, as a control behind a card.</summary>
+        public void Hide(string screen, string label)
         {
-            var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable).ToArray();
+            var buttons = _screens[screen].Buttons;
+            var at = Array.FindIndex(buttons, button => button.Node.Text == label);
+            buttons[at] = (buttons[at].Node with { VisibleToUser = false }, buttons[at].Opens);
+        }
+
+        private AndroidScreenDiscovery Discover(AndroidInteractionSnapshot snapshot)
+        {
+            var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable && !Unproposed.Contains(node.Text ?? "")).ToArray();
             return new(buttons.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
                 new("Fixture tree", buttons.Select(Match).ToArray()), null);
         }
@@ -4291,6 +4305,21 @@ public sealed partial class AndroidInteractionExplorationTests
             return Task.FromResult(new AndroidReopenResult(null, "Android brought the app's existing task to the front."));
         }
 
+        /// <summary>What a restart of the app shows; when unset, the restart fails as on a phone that cannot restart it.</summary>
+        public Action? OnRestart { get; set; }
+        public List<string> Restarted { get; } = [];
+
+        public Task<AndroidReopenResult> RestartAsync(string package, CancellationToken cancellation)
+        {
+            Restarted.Add(package);
+            if (OnRestart is not { } restart)
+            {
+                return Task.FromResult(new AndroidReopenResult("The fixture phone cannot restart the app.", ""));
+            }
+            restart();
+            return Task.FromResult(new AndroidReopenResult(null, "Android closed the app fully and started its launcher activity."));
+        }
+
         public Action? OnBack { get; set; }
         public int Backs { get; private set; }
 
@@ -4340,6 +4369,8 @@ public sealed partial class AndroidInteractionExplorationTests
                 _ when command.StartsWith("""[ "$(am get-current-user)" = '10' ] && cmd package resolve-activity --brief --user 10 """ +
                     "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER ", StringComparison.Ordinal) =>
                     new(0, "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n" + Launcher + "\n", ""),
+                _ when command == $"""[ "$(am get-current-user)" = '10' ] && am force-stop --user 10 {PackageName}""" =>
+                    new(0, "", ""),
                 _ when command.StartsWith("""[ "$(am get-current-user)" = '10' ] && am start --user 10 -W """, StringComparison.Ordinal) =>
                     new(0, "Starting: Intent { act=android.intent.action.MAIN }\nStatus: ok\n",
                         "Warning: Activity not started, its current task has been brought to the front\n"),
