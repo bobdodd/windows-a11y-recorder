@@ -15,6 +15,12 @@ public sealed record AndroidInvestigationCandidate(AndroidInteractionCandidate I
     public string? TapSkipReason { get; init; }
     /// <summary>On a panel drawn over another screen, the name of that screen when this target lies on it, behind the panel.</summary>
     public string? Behind { get; init; }
+
+    /// <summary>
+    /// The tester allowed a direct tap on this target although its label holds a risky word (Decision 2): a tap at a point
+    /// whose every target is allowed is not skipped for a risky word.
+    /// </summary>
+    public bool RiskAllowed { get; init; }
 }
 
 public sealed record AndroidInvestigationInventory(IReadOnlyList<AndroidInvestigationCandidate> Candidates, string Coverage)
@@ -58,6 +64,12 @@ public sealed record AndroidInvestigationFinding(AndroidInteractionCandidate Ite
     public bool? TouchDeclaredAtTap { get; init; }
     /// <summary>On a panel drawn over another screen, the name of that screen when this target lies on it, behind the panel.</summary>
     public string? Behind { get; init; }
+
+    /// <summary>
+    /// The risky word, in its listed form, for which the direct tap of this target was skipped (H9); null when it was not
+    /// skipped for one.
+    /// </summary>
+    public string? RiskWord { get; init; }
 }
 
 /// <summary>What one focus method established for one target. Later values outrank earlier ones.</summary>
@@ -1143,17 +1155,26 @@ public sealed partial class AndroidInteractionExploration
                         NoteTap(targets, "Skipped: the location overlaps a disabled Android item.", AndroidTouchOutcome.Skipped, "the location overlaps a disabled Android item");
                         continue;
                     }
-                    if (overlapping.Any(row => SensitiveAction(row.Candidate.Item.Label) ||
-                        (row.Candidate.VisionLabel is { } label && SensitiveAction(label))))
+                    // A risky word stops the tap unless the tester allowed every target at the point (Decision 2).
+                    var riskAllowed = targets.Length > 0 && targets.All(row => row.Candidate.RiskAllowed);
+                    if (!riskAllowed && overlapping.Select(row => AndroidRiskyWords.Word(row.Candidate.Item.Label) ??
+                        (row.Candidate.VisionLabel is { } label ? AndroidRiskyWords.Word(label) : null)).FirstOrDefault(word => word is not null)
+                        is { } risky)
                     {
                         skipped++;
-                        NoteTap(targets, "Skipped: label suggests a consequential action.", AndroidTouchOutcome.Skipped, "label suggests a consequential action");
+                        var why = $"label suggests a consequential action (the word \"{risky}\")";
+                        NoteTap(targets, $"Skipped: {why}.", AndroidTouchOutcome.Skipped, why);
+                        Array.ForEach(targets, row => row.RiskWord ??= risky);
                         continue;
                     }
-                    if (modelProposalsOnly && TreeTapRestriction(before, at) is { } treeRestriction)
+                    if (modelProposalsOnly && TreeTapRestriction(before, at, riskAllowed) is { } treeRestriction)
                     {
                         skipped++;
-                        NoteTap(targets, $"Skipped: {treeRestriction}.", AndroidTouchOutcome.Skipped, treeRestriction);
+                        NoteTap(targets, $"Skipped: {treeRestriction.Reason}.", AndroidTouchOutcome.Skipped, treeRestriction.Reason);
+                        if (treeRestriction.Word is { } word)
+                        {
+                            Array.ForEach(targets, row => row.RiskWord ??= word);
+                        }
                         continue;
                     }
                     string? TapProblem(AndroidInteractionSnapshot current, out AndroidInteractionPoint tapAt) =>
@@ -3493,7 +3514,12 @@ public sealed partial class AndroidInteractionExploration
             AndroidProposalInputPlan.AcceptsTouch(node) && AndroidInteractionInventory.Contains(node.Bounds, at)) == true;
     }
 
-    private static string? TreeTapRestriction(AndroidInteractionSnapshot start, (int X, int Y) point)
+    /// <summary>
+    /// Why a tap at the point is not sent, from the controls Android lists there: a disabled control, or one whose words hold
+    /// a risky word, unless the tester allowed the tap (Decision 2). The risky word is given with its reason.
+    /// </summary>
+    private static (string Reason, string? Word)? TreeTapRestriction(AndroidInteractionSnapshot start, (int X, int Y) point,
+        bool riskAllowed = false)
     {
         var at = new AndroidNodeBounds(point.X, point.Y, point.X + 1, point.Y + 1);
         foreach (var node in start.App.Items!.Nodes.Where(node => node.VisibleToUser &&
@@ -3501,12 +3527,13 @@ public sealed partial class AndroidInteractionExploration
         {
             if (!node.Enabled)
             {
-                return "Android reports a disabled control at the point";
+                return ("Android reports a disabled control at the point", null);
             }
-            if (new[] { node.Text, node.ContentDescription, node.Hint }.OfType<string>().Any(SensitiveAction) ||
-                node.Actions.Any(action => action.Label is { } label && SensitiveAction(label)))
+            if (!riskAllowed && new[] { node.Text, node.ContentDescription, node.Hint }
+                .Concat(node.Actions.Select(action => action.Label)).OfType<string>().Select(AndroidRiskyWords.Word)
+                .FirstOrDefault(word => word is not null) is { } word)
             {
-                return "an Android control at the point suggests a consequential action";
+                return ($"an Android control at the point suggests a consequential action (the word \"{word}\")", word);
             }
         }
         return null;
@@ -3578,21 +3605,8 @@ public sealed partial class AndroidInteractionExploration
     private static bool UnsafeReply(CompanionNavigationReply reply) => reply.Started > 0 ||
         reply.Status is "scope-changed" or "connection-lost" or "expired-or-busy" or "companion-update-required" or "gesture-cancelled";
 
-    internal static bool SensitiveAction(string label)
-    {
-        var words = string.Concat(label.Select(character => char.IsLetterOrDigit(character) ? character : ' '))
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return words.Any(word => SensitiveWords.Contains(word));
-    }
-
-    private static readonly HashSet<string> SensitiveWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "delete", "erase", "destroy", "purchase", "buy", "pay", "send", "submit", "transfer", "factory", "uninstall",
-        "publish", "checkout", "follow", "following", "unfollow", "subscribe", "subscribed", "unsubscribe", "like",
-        "liked", "unlike", "share", "repost",
-        "post", "favorite", "unfavorite", "block", "unblock", "report", "message", "call", "login", "logout", "approve",
-        "accept", "invite", "donate", "upload", "grant", "allow", "confirm", "bookmark", "save", "remove"
-    };
+    /// <summary>True when the label holds a risky word in any of its forms (AndroidRiskyWords).</summary>
+    internal static bool SensitiveAction(string label) => AndroidRiskyWords.Word(label) is not null;
 
     private sealed class Finding(AndroidInvestigationCandidate candidate)
     {
@@ -3614,6 +3628,9 @@ public sealed partial class AndroidInteractionExploration
         public bool TabReached => _tab.Outcome == AndroidReachOutcome.Reached;
 
         public void TapDeclared(bool declared) => _touchDeclared = _touchDeclared == true || declared;
+
+        /// <summary>The risky word the target's direct tap was skipped for, if any.</summary>
+        public string? RiskWord { get; set; }
 
         // A target sampled at more than one point keeps its strongest result.
         public void Explored(AndroidReachOutcome outcome, string? reason = null) => Raise(ref _explore, outcome, reason);
@@ -3741,7 +3758,8 @@ public sealed partial class AndroidInteractionExploration
                 TabReason = tab.Item2,
                 TouchOutcome = touch.Item1,
                 TouchReason = touch.Item2,
-                TouchDeclaredAtTap = _touchDeclared
+                TouchDeclaredAtTap = _touchDeclared,
+                RiskWord = RiskWord
             };
         }
     }

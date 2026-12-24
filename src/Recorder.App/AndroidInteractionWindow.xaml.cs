@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
+using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
 using Recorder.Analysis;
@@ -19,6 +21,10 @@ public partial class AndroidInteractionWindow : Window
     private string _savedTitle = AndroidInteractionReportDocument.Title;
     private readonly bool _exploreApp;
     private TaskCompletionSource<bool>? _tester;
+    private TaskCompletionSource<IReadOnlyList<bool>?>? _permission;
+
+    private const string ReturnHelp =
+        "Select after you have put the app back on its home screen. The recorder checks the screen before it continues.";
 
     public AndroidInteractionWindow(AndroidLivePreviewFrame? frame,
         AndroidLiveTreeSnapshot tree, IPhoneDisplay? display,
@@ -253,7 +259,7 @@ public partial class AndroidInteractionWindow : Window
             var task = exploration is null
                 ? Task.FromResult(new AndroidAppExplorationReport("No live app viewport was available. No input was sent.", null, [], null))
                 : exploration.ExploreAppAsync(start, (snapshot, token) => DiscoverAsync(snapshot, progress, token), RematchAsync, AskTesterAsync, marker, progress, _closed.Token,
-                    continuing, saveIn);
+                    continuing, saveIn, AskPermissionAsync);
             track(task.ContinueWith(_ => { }, CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
             try
@@ -392,6 +398,7 @@ public partial class AndroidInteractionWindow : Window
     {
         _closed.Cancel();
         _tester?.TrySetResult(false);
+        _permission?.TrySetResult(null);
     }
 
     // Shows the request on the window and waits for Continue. Stop exploration or closing the window ends it.
@@ -410,6 +417,7 @@ public partial class AndroidInteractionWindow : Window
             }
             _tester = answer;
             TesterMessage.Text = message;
+            AutomationProperties.SetHelpText(TesterContinue, ReturnHelp);
             TesterPrompt.Visibility = Visibility.Visible;
             TesterContinue.IsEnabled = true;
             TesterContinue.Focus();
@@ -419,17 +427,62 @@ public partial class AndroidInteractionWindow : Window
         return answer.Task;
     }
 
+    // Shows the request with one check box for each control listed, all unchecked, and waits for Continue, which gives
+    // the boxes checked. Stop exploration or closing the window gives null, which ends the exploration.
+    private Task<IReadOnlyList<bool>?> AskPermissionAsync(string message, IReadOnlyList<string> items, CancellationToken token)
+    {
+        var answer = new TaskCompletionSource<IReadOnlyList<bool>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registration = token.Register(() => answer.TrySetResult(null));
+        _ = answer.Task.ContinueWith(_ => registration.Dispose(), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_isClosed || token.IsCancellationRequested)
+            {
+                answer.TrySetResult(null);
+                return;
+            }
+            _permission = answer;
+            TesterMessage.Text = message;
+            TesterChoices.Children.Clear();
+            foreach (var item in items)
+            {
+                TesterChoices.Children.Add(new CheckBox
+                {
+                    Content = new TextBlock { Text = item, TextWrapping = TextWrapping.Wrap },
+                    MinHeight = 32, Margin = new Thickness(0, 2, 0, 2), VerticalContentAlignment = VerticalAlignment.Center,
+                    IsChecked = false
+                });
+            }
+            TesterChoices.Visibility = Visibility.Visible;
+            AutomationProperties.SetHelpText(TesterContinue,
+                "Select to let the recorder tap the controls checked. A control left unchecked is not tapped.");
+            TesterPrompt.Visibility = Visibility.Visible;
+            TesterContinue.IsEnabled = true;
+            TesterChoices.Children.OfType<CheckBox>().FirstOrDefault()?.Focus();
+            var peer = UIElementAutomationPeer.FromElement(TesterMessage) ?? UIElementAutomationPeer.CreatePeerForElement(TesterMessage);
+            peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }));
+        return answer.Task;
+    }
+
     private void TesterContinue_Click(object sender, RoutedEventArgs e)
     {
         var answer = _tester;
+        var permission = _permission;
+        var checks = TesterChoices.Children.OfType<CheckBox>().Select(box => box.IsChecked == true).ToArray();
         HideTesterPrompt();
         RunStatus.Focus();
         answer?.TrySetResult(true);
+        permission?.TrySetResult(checks);
     }
 
     private void HideTesterPrompt()
     {
         _tester = null;
+        _permission = null;
+        TesterChoices.Children.Clear();
+        TesterChoices.Visibility = Visibility.Collapsed;
         TesterPrompt.Visibility = Visibility.Collapsed;
         TesterMessage.Text = "";
     }

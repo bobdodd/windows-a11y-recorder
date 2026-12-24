@@ -227,7 +227,8 @@ public sealed partial class AndroidInteractionExploration
         Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidVisionProposal>, CancellationToken, Task<AndroidProposalTreeReport?>> rematch,
         Func<string, CancellationToken, Task<bool>> askTester,
         Func<string, bool> marker, IProgress<string>? progress, CancellationToken cancellation,
-        AndroidSavedExploration? continuing = null, string? saveIn = null)
+        AndroidSavedExploration? continuing = null, string? saveIn = null,
+        Func<string, IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<bool>?>>? askPermission = null)
     {
         if (home?.App.Items is null)
         {
@@ -498,6 +499,12 @@ public sealed partial class AndroidInteractionExploration
                     }
                     if (route is null)
                     {
+                        // Nothing else is left: the tester is asked about the targets held back for a risky word, and the
+                        // ones allowed become pending taps of their screens, which are then routed to (Decision 2).
+                        if (await AskHeldAsync(graph, visits, askPermission, marker, progress, tag, token).ConfigureAwait(false))
+                        {
+                            continue;
+                        }
                         break;
                     }
                     var arrived = await FollowAsync(graph, stack, route, modes, package, failures, askTester, marker, progress, tag,
@@ -659,6 +666,90 @@ public sealed partial class AndroidInteractionExploration
         visit.Recording is not null || _recordingName is null ? visit : visit with { Recording = _recordingName };
 
     /// <summary>Whether a screen still has taps, methods, segments or a tap outside its panel left to test.</summary>
+    /// <summary>
+    /// Holds back each target of the visit whose direct tap was skipped for a risky word, and notes each allowed one whose
+    /// tap was sent (Decision 2).
+    /// </summary>
+    private static void HoldRisky(AndroidNavigationGraph graph, AndroidScreenNode screen, AndroidInvestigationReport report)
+    {
+        foreach (var finding in report.Findings)
+        {
+            if (finding.ProposalIndex is not { } index)
+            {
+                continue;
+            }
+            if (finding.RiskWord is { } word && finding.TouchOutcome == AndroidTouchOutcome.Skipped)
+            {
+                graph.Hold(screen, index, finding.Item.Label, word);
+            }
+            else if (screen.Risky.TryGetValue(index, out var held) && held.Allowed == true &&
+                finding.TouchOutcome is not (AndroidTouchOutcome.NotRun or AndroidTouchOutcome.Skipped))
+            {
+                graph.TappedHeld(screen, index);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Asks the tester once about the targets held back for a risky word that the tester has not been asked about, each
+    /// listed with its label, its word and its screen. True when the tester allowed at least one, which is then a pending
+    /// tap of its screen. Stop exploration on the request ends the exploration. With no way to ask, nothing is allowed.
+    /// </summary>
+    private static async Task<bool> AskHeldAsync(AndroidNavigationGraph graph,
+        Dictionary<AndroidScreenNode, AndroidScreenVisit> visits,
+        Func<string, IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<bool>?>>? askPermission,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
+    {
+        var held = graph.Unasked();
+        if (held.Count == 0 || askPermission is null)
+        {
+            return false;
+        }
+        var items = held.Select(entry => $"\"{entry.Label}\" on {entry.Screen.Name}, which holds the risky word \"{entry.Word}\"")
+            .ToArray();
+        var one = held.Count == 1;
+        var message = "Everything else in the app has been explored. " + (one ? "One control was" : $"{held.Count} controls were") +
+            " held back because " + (one ? "its label holds a word" : "their labels hold words") + " that can mark an action with " +
+            "consequences, such as a purchase, a message sent or data deleted. Check each one the recorder may tap, then select " +
+            "Continue. A control left unchecked is not tapped. Select Stop exploration to end it.";
+        marker($"Recorder app exploration {tag}: asked the tester whether to tap {(one ? "1 control" : $"{held.Count} controls")} " +
+            $"held back for a risky word: {string.Join("; ", items)}.");
+        progress?.Report("Waiting for the tester to choose which held controls may be tapped.");
+        var answers = await askPermission(message, items, token).ConfigureAwait(false);
+        if (answers is null)
+        {
+            throw new InvestigationStop("The tester stopped the exploration.");
+        }
+        var allowed = new List<string>();
+        var refused = new List<string>();
+        for (var at = 0; at < held.Count; at++)
+        {
+            var (screen, index, _, _) = held[at];
+            var yes = at < answers.Count && answers[at];
+            graph.Answer(screen, index, yes);
+            (yes ? allowed : refused).Add(items[at]);
+            if (!yes && visits.TryGetValue(screen, out var visit) && visit.Input is { } input)
+            {
+                visits[screen] = visit with
+                {
+                    Input = input with
+                    {
+                        Findings = input.Findings.Select(finding => finding.ProposalIndex == index ? finding with
+                        {
+                            TouchReason = $"{finding.TouchReason}; the tester did not allow the tap",
+                            DirectTouch = [.. finding.DirectTouch,
+                                "Not tapped: the tester did not allow the tap when asked at the end of the exploration."]
+                        } : finding).ToArray()
+                    }
+                };
+            }
+        }
+        marker($"Recorder app exploration {tag}: the tester allowed " +
+            (allowed.Count == 0 ? "none of them" : string.Join("; ", allowed)) +
+            (refused.Count == 0 ? "" : $", and did not allow {string.Join("; ", refused)}") + ".");
+        return allowed.Count > 0;
+    }
+
     private static bool WorkLeft(AndroidScreenNode screen) => screen.Pending.Count > 0 ||
         screen.PendingPasses != AndroidInvestigationPasses.None || screen.SegmentsPending || screen.OutsidePending;
 
@@ -851,8 +942,11 @@ public sealed partial class AndroidInteractionExploration
             (current, tree) = await RematchShownAsync(current, visit.Discovery.Tree, proposals, rematch, progress, token)
                 .ConfigureAwait(false);
             var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, proposals, tree);
+            // A held target the tester allowed is tapped although its label holds a risky word (Decision 2).
             plan = full with { Candidates = full.Candidates.Where(candidate => candidate.Tap &&
-                candidate.ProposalIndex is { } index && screen.Pending.Contains(index)).ToArray(), ProposalFrame = visit.Discovery.Frame };
+                    candidate.ProposalIndex is { } index && screen.Pending.Contains(index))
+                .Select(candidate => screen.Risky.TryGetValue(candidate.ProposalIndex!.Value, out var held) && held.Allowed == true ?
+                    candidate with { RiskAllowed = true } : candidate).ToArray(), ProposalFrame = visit.Discovery.Frame };
         }
         if (screen.Relation == AndroidScreenRelation.Overlay && screen.Panel is { } panel && screen.Parent is { } under)
         {
@@ -884,6 +978,7 @@ public sealed partial class AndroidInteractionExploration
             passes: methods ? later : resume ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.All, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null,
             list: AndroidTestedList.Of(visit.Map)).ConfigureAwait(false);
         graph.SeenInList(screen, report.ListSeen);
+        HoldRisky(graph, screen, report);
         if (visit.Map is { Pieces.Count: > 0, LayoutStep: null } screenMap && report.ListViews.Count > 0)
         {
             // Every view testing scrolled the list to is stitched with mapping's segments, so the stitched screen holds
@@ -1382,6 +1477,7 @@ public sealed partial class AndroidInteractionExploration
                 TouchOutcome = again.TouchOutcome,
                 TouchReason = again.TouchReason,
                 TouchDeclaredAtTap = again.TouchDeclaredAtTap,
+                RiskWord = finding.RiskWord ?? again.RiskWord,
                 TapPictures = [.. finding.TapPictures, .. again.TapPictures]
             } : finding;
         }).ToArray();

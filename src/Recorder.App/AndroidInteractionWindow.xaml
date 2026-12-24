@@ -22,6 +22,8 @@
         <local:SelectableText x:Name="TesterMessage" TextWrapping="Wrap" IsTabStop="True"
                               AutomationProperties.LiveSetting="Assertive"
                               AutomationProperties.Name="Tester help needed" />
+        <StackPanel x:Name="TesterChoices" Visibility="Collapsed" Margin="0,8,0,0"
+                    AutomationProperties.Name="Controls the recorder may tap" />
         <Button x:Name="TesterContinue" MinHeight="44" Padding="14,0" Margin="0,8,0,0" HorizontalAlignment="Left"
                 Content="C_ontinue" Click="TesterContinue_Click"
                 AutomationProperties.HelpText="Select after you have put the app back on its home screen. The recorder checks the screen before it continues." />

@@ -4075,7 +4075,21 @@ public sealed partial class AndroidInteractionExplorationTests
                     Messages.Add(message);
                     Show(TesterLeaves ?? "home");
                     return Task.FromResult(true);
-                }, rig.Marker, null, token, continuing, saveIn);
+                }, rig.Marker, null, token, continuing, saveIn,
+                (message, items, _) =>
+                {
+                    Permissions.Add((message, items));
+                    return Task.FromResult(Permit?.Invoke(items));
+                });
+
+        /// <summary>
+        /// The tester's answer to each request for permission to tap controls with risky words: one choice for each item
+        /// listed, or null for Stop exploration. Every item is refused when unset.
+        /// </summary>
+        public Func<IReadOnlyList<string>, IReadOnlyList<bool>?>? Permit { get; set; } = items => items.Select(_ => false).ToArray();
+
+        /// <summary>Each request for permission to tap controls with risky words, with the items it listed.</summary>
+        public List<(string Message, IReadOnlyList<string> Items)> Permissions { get; } = [];
 
         /// <summary>Labels of buttons the model's discovery leaves out, as a control it did not propose.</summary>
         public HashSet<string> Unproposed { get; } = [];

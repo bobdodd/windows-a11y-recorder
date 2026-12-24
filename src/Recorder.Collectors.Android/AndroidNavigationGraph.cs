@@ -206,6 +206,13 @@ public sealed class AndroidScreenNode
     public bool Restarting { get; internal set; }
 
     /// <summary>
+    /// The targets on this screen whose direct tap was skipped because their label holds a risky word, by proposal index:
+    /// the label, the word in its listed form, the tester's answer (null until the tester is asked, at the end of the
+    /// exploration), and whether an allowed tap was sent (Decision 2 of the rule register).
+    /// </summary>
+    public Dictionary<int, (string Label, string Word, bool? Allowed, bool Tapped)> Risky { get; internal set; } = [];
+
+    /// <summary>
     /// For a screen first found in the same Android window as the screen it was reached from, whether it looks like a
     /// panel over that screen or another tab beside it. Inference, stated in the report; not part of the signature.
     /// </summary>
@@ -1507,6 +1514,20 @@ public sealed class AndroidNavigationGraph
                 $"again from its launcher entry, and it opened on {arrived.Name}" +
                 (ReferenceEquals(arrived, Home) ? ", home." : $", not {Home.Name}."));
         }
+        foreach (var screen in _screens.Where(screen => screen.Risky.Count > 0))
+        {
+            foreach (var (label, word, allowed, tapped) in screen.Risky.Values)
+            {
+                lines.Add($"\"{label}\" on {screen.Name} holds the risky word \"{word}\", so it was held back until nothing else was left " +
+                    "to explore; " + (allowed switch
+                    {
+                        true when tapped => "it was then tapped with the tester's permission.",
+                        true => "the tester allowed the tap, but it was not sent before the exploration ended.",
+                        false => "the tester did not allow the tap, so it was not tapped.",
+                        null => "the exploration ended before it reached that point, so the tester was not asked and it was not tapped."
+                    }));
+            }
+        }
         foreach (var (from, way, arrived) in _wentOff)
         {
             lines.Add($"The recorder had no known way off {from?.Name ?? "a screen of the app not yet known"}; it {way}, and the phone " +
@@ -1629,6 +1650,42 @@ public sealed class AndroidNavigationGraph
     /// <summary>True for the recorder's own returns, by the launcher entry or the tester, which are not the app's actions.</summary>
     private static bool Returns(AndroidNavigationMethod method) =>
         method is AndroidNavigationMethod.Launcher or AndroidNavigationMethod.Tester;
+
+    /// <summary>
+    /// Holds back a target of a screen whose direct tap was skipped for a risky word, until the tester is asked whether to
+    /// tap it (Decision 2). A target already held keeps its answer.
+    /// </summary>
+    public void Hold(AndroidScreenNode screen, int index, string label, string word) =>
+        screen.Risky.TryAdd(index, (label, word, null, false));
+
+    /// <summary>The held targets the tester has not been asked about, in the order their screens were found.</summary>
+    public IReadOnlyList<(AndroidScreenNode Screen, int Index, string Label, string Word)> Unasked() =>
+        [.. _screens.Where(screen => screen.Kind != AndroidScreenKind.OutsideApp)
+            .SelectMany(screen => screen.Risky.Where(entry => entry.Value.Allowed is null).OrderBy(entry => entry.Key)
+                .Select(entry => (screen, entry.Key, entry.Value.Label, entry.Value.Word)))];
+
+    /// <summary>
+    /// Keeps the tester's answer for a held target. An allowed one becomes a pending tap of its screen, which makes the screen
+    /// a route target again, for a visit that sends only its pending taps.
+    /// </summary>
+    public void Answer(AndroidScreenNode screen, int index, bool allowed)
+    {
+        var held = screen.Risky[index];
+        screen.Risky[index] = held with { Allowed = allowed };
+        if (!allowed)
+        {
+            return;
+        }
+        screen.Pending = screen.Pending.Append(index).ToHashSet();
+        if (screen.Progress == AndroidScreenProgress.Investigated)
+        {
+            screen.Progress = AndroidScreenProgress.PartlyInvestigated;
+        }
+    }
+
+    /// <summary>Notes that the allowed tap of a held target was sent.</summary>
+    public void TappedHeld(AndroidScreenNode screen, int index) =>
+        screen.Risky[index] = screen.Risky[index] with { Tapped = true };
 
     /// <summary>Notes that Back on a screen left the app and the launcher entry then opened the app on a screen.</summary>
     public void ReopenedAfterBack(AndroidScreenNode from, AndroidScreenNode arrived) => _reopenedAfterBack.Add((from, arrived));
