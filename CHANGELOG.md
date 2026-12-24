@@ -8,6 +8,37 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: controls with risky words are tapped last, with permission (L44)
+
+- A risky word is now caught by its form, not one spelling: a listed word
+  with a regular ending (s, es, ed, d or ing), in British spelling, or as
+  paid, sent or bought. "Add favourite place", "Saved places" and
+  "Favorites" are now caught; "postcode" and "callback" are not. The skip
+  reason names the word.
+- In an exploration, a control skipped for a risky word is held back on its
+  screen. When nothing else is left to explore, the tester is asked once,
+  in the Explore window, with every held control listed by its label, its
+  word and its screen, each with a check box, unchecked at first. Allowed
+  controls are tapped on a later visit to their screens, and what they open
+  is explored as usual. A later request, at the end again, lists only
+  controls not asked about before. Stop exploration on the request ends the
+  exploration.
+- A control the tester does not allow is never tapped, and its result and
+  the navigation section say so. The report also says when a control was
+  tapped with permission, allowed but not sent before the end, or not asked
+  because the exploration ended first.
+- Held controls and answers are kept in the saved state, so a later
+  recording of the exploration does not ask about them again.
+- The project's instructions still never allow a risky tap on their own.
+  The screen investigation on its own still skips risky controls, as it has
+  no end of an exploration to ask at.
+- Not covered yet: a control on a segment further down a long screen, or on
+  a slide of a slide show, stays skipped and is not held back.
+- In the real app, the "Favorites" tab is now held back until the end and
+  needs the tester's permission (checked by replay of the reports).
+- Checked by fixture tests and a word form test. The prompt in the Explore
+  window is checked by build only. Not checked on the phone.
+
 ### Exploration: every way off a place is tried before the tester (L39, L11)
 
 - Before the tester is asked to bring the phone back, the recorder now

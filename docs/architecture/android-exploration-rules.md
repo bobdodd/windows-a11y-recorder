@@ -174,7 +174,7 @@ commit replaced.
 | H6 | The panel's own node is found to within 1 pixel at each edge; the point is never on a drawing surface. | a644da9 | AndroidInWindowArrival, lines 586 to 613 | Checked in code |
 | H7 | No tap is sent where the item on top is drawn content, in direct touch, the tap outside, or a route step. | 8df9921 | AndroidExplorerSteps line 256 and others | Checked in code |
 | H8 | A proposed target outside the panel is on the screen behind and is not tapped. | 6adbd9b | AndroidScreenInvestigation | Commit text |
-| H9 | Targets are skipped when the match is ambiguous (D1), the label is consequential, or the target is covered by motion. | several | AndroidScreenInvestigation | Commit text |
+| H9 | Targets are skipped when the match is ambiguous (D1), the label holds a risky word in any of its forms (AndroidRiskyWords), or the target is covered by motion. In an exploration a target skipped for a risky word is held back for the tester's permission (J18). | several; word forms in fix 4 (1eb3a07) | AndroidScreenInvestigation, AndroidRiskyWords | Checked by test |
 | H10 | A tap that removes its own panel is "Closed its panel" and is counted by where it went. | 122064d, 3c6681b | AndroidScreenInvestigation | Commit text |
 
 ### J. Leaving and returning
@@ -197,7 +197,8 @@ commit replaced.
 | J14 | A keyboard that testing raised is closed by Back. | 3d9c738 | AndroidKeyboard.CloseKeyboardAsync, line 257 | Checked in code |
 | J15 | The tester is asked to bring the phone home, up to 3 times, only after the ways off of J17. | 9f317b9 | TesterAttempts = 3, AndroidAppExploration line 206 | Checked in code |
 | J16 | Content is moved back once per placement before the tester is asked. | c07814e, 52f1d9a, d022744 | AndroidAppExploration | Commit text |
-| J17 | Before the tester is asked, the ways off the place not yet known to fail there are tried in order: its own close control (a part the model named close, cancel or X, matched to one visible node inside the place that is named Close or Cancel or is an image button with no words in its top right corner, never the opener and never a control that already stayed), then the launcher entry, then a restart (force-stop, then the launcher entry). Each arrival is checked; landing home or on a known screen with a route from home is a way off. A way that failed on a place is not tried there again, nor the launcher entry on a place it has just opened the app on. | Fix 3, not yet committed | AndroidWaysOff.WayOffAsync, AndroidCloseControl, AndroidInvestigationModes.RestartAsync | Checked by test |
+| J17 | Before the tester is asked, the ways off the place not yet known to fail there are tried in order: its own close control (a part the model named close, cancel or X, matched to one visible node inside the place that is named Close or Cancel or is an image button with no words in its top right corner, never the opener and never a control that already stayed), then the launcher entry, then a restart (force-stop, then the launcher entry). Each arrival is checked; landing home or on a known screen with a route from home is a way off. A way that failed on a place is not tried there again, nor the launcher entry on a place it has just opened the app on. | fe0ab82 | AndroidWaysOff.WayOffAsync, AndroidCloseControl, AndroidInvestigationModes.RestartAsync | Checked by test |
+| J18 | In an exploration, a target skipped for a risky word is held back on its screen with its label and word. When no screen is left to route to, the tester is asked once about every held target not asked about before, each listed with its label, word and screen, all unchecked. An allowed target becomes a pending tap of its screen and is tapped on a visit that sends only its pending taps, where every target at the point must be allowed; what it opens is explored as usual, and a later request lists only targets not asked about before. A refused target is never tapped, and its result says so. Held targets and answers are kept in the saved state. Stop exploration on the request ends the exploration. | Fix 4 (1eb3a07) | AndroidAppExploration.AskHeldAsync, AndroidNavigationGraph.Hold and Answer, AndroidInteractionWindow.AskPermissionAsync | Checked by test, except the window's prompt, which is checked by build only |
 
 ### K. Routes
 
@@ -530,8 +531,8 @@ verification" was reported for a prompt's controls.
 
 The decisions below were made by the project owner on 23 December 2026 for
 open issues in the [issue ledger](android-exploration-issue-ledger.md). They
-are rules to build, not rules in force, except Decision 1, built as fix 3 (J17)
-and checked by fixture tests, not yet on the phone. Each is built only
+were rules to build. Decision 1 is built as fix 3 (J17) and Decision 2 as
+fix 4 (1eb3a07; J18, H9), each checked by fixture tests, not yet on the phone. Each is built only
 from a fixture screen that shows it failing, as the ledger requires.
 
 ### Decision 1. Every way out is tried before the tester is asked (L39)
@@ -593,6 +594,45 @@ say close never chosen. Not checked on the phone.
   why.
 - The list is matched by word form, not one spelling: "favourite" is caught as
   "favorite" is, and "saves" as "save" is.
+
+How it is built. A listed word is caught with a regular ending (s, es, ed, d or
+ing, with the doubled consonant or dropped e those endings bring), in British
+spelling (our for or), and as paid, sent or bought. A word that only holds a
+listed word inside it, such as "postcode" or "callback", is not caught. The
+same matcher serves the screen investigation on its own, which has no end of
+an exploration to ask at, so there a risky target stays skipped. In an
+exploration the skip holds the target back on its screen (J18). When no screen
+is left to route to, the tester is asked once, with every held target not
+asked about before listed by its label, its word and its screen, each with a
+check box, unchecked at first. An allowed target is tapped on a later visit
+that sends only that screen's pending taps, and what it opens is explored as
+any other screen; at the end again, a new request lists only targets not asked
+about before. The report gives each held target's outcome: tapped with the
+tester's permission, not allowed, allowed but not sent before the exploration
+ended, or not asked because the exploration ended first. The project's
+instructions play no part in the skip (checked in code).
+
+Two limits, inferred from the design, not yet seen on the phone. A target on a
+segment further down a long screen, or on a slide of a slide show, is tested
+by its own pass and is not held back: it stays skipped, as before. A held
+target on a place that does not come back, such as a prompt shown once, can be
+allowed but not reached again; the report then says the tap was not sent.
+
+The replay check of the matcher, over every label in the three fixture
+recordings and the tour recording, and the quoted labels of 21 explore
+reports, found these newly caught: "Add favourite place", "Saved places",
+"Favorites" (a tab of the real app, a radio button), "Messages notification:",
+"Automatically activate alerts when a vehicle is blocked." and "Points can be
+spent when paying." (checked by replay). In an exploration a tab such as
+"Favorites" is now held back until the end and needs the tester's permission.
+
+Status: built as fix 4, 1eb3a07 (J18, H9). Checked by fixture tests: a held target
+waits until nothing else is left and the tester is asked once; an allowed one
+is tapped last and what it opens is explored; each target is asked about once,
+with a later request listing only new ones; Stop exploration on the request
+ends the run; a held target is kept across recordings and asked about only
+once. The word forms are checked by a test of caught and not caught labels.
+The window's prompt is checked by build only. Not checked on the phone.
 
 ## Superseded rules still described in the plan
 
