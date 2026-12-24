@@ -62,7 +62,7 @@ commit replaced.
 | A2 | Picture tiles that change at least 3 times over at least 1 second are ongoing motion and are left out, up to half the picture. Learning goes on during the investigation, except in the focus band and the tapped target. | def8bc0, 16d1fb7, afe8522 | AndroidPreviewMotion (Changes = 3, MaximumPercent = 50) | Checked in code |
 | A3 | A stop for moved controls needs visible evidence, not the tree alone. | 97da78f | AndroidScreenInvestigation | Commit text |
 | A4 | Focus highlights are left out of the picture check: the TalkBack focus band, an input-focus node up to half the window, and areas focused in the starting tree. | f3ca934, 4b395ba, d6dc157 | AndroidScreenInvestigation | Commit text |
-| A5 | Tiles that change within 0.6 seconds after speech starts are left out as a speech output box. | a3e6158 | AndroidScreenInvestigation | Commit text |
+| A5 | Tiles that change within 0.6 seconds after speech starts are left out as a speech output box. Tiles outside motion that changed are TalkBack's speech output box too when TalkBack began speaking since the last passing check, all lie in the lower half of the app's window and reach its lowest quarter; once taken as the box they stay the box for the investigation (F3 fix for L45). | a3e6158; F3 fix, 7765479 | AndroidInvestigationPicture.Check and SpeechBox | Checked by test |
 | A6 | Tiles that change within 1 second after an input, and never for more than 1 second at a time, are left out as press feedback. | 654f68f | AndroidScreenInvestigation | Commit text |
 | A7 | Watched items and their tiles are left out. | ccdc63b, 0c11c54 | AndroidScreenInvestigation | Commit text |
 | A8 | A scrollbar strip at the edge of a scrolled list is left out. | 78d4480 | AndroidScreenInvestigation | Commit text |
@@ -111,7 +111,7 @@ commit replaced.
 | C5 | A panel is also judged against the screen as first seen. | 841bbd6 | AndroidInWindow.Classify | Commit text |
 | C6 | A panel with the same shape as one seen before is the same overlay over another screen and is not investigated again. | 7410c08 | AndroidNavigationGraph | Commit text |
 | C7 | A place in its own window the model judges an overlay is an overlay over the screen beneath. | 52fdb12 | AndroidPlacement | Commit text |
-| C8 | A full-screen place with its own close control is an overlay; one closed only by Back is a screen (model instruction). | b84a4c2 | Placement prompt | Commit text |
+| C8 | A full-screen place with its own close control is an overlay; one closed only by Back is a screen (model instruction). Android decides first where it can: a new window of the app's resumed activity that is a screen layer is a screen, and a new window of another class over the resumed activity is an overlay; the model's answer is used otherwise (F3 fix for L47). | b84a4c2; F3 fix, 7765479 | Placement prompt; AndroidPlacementResolver.AsksWindow and WithWindow | Checked by test |
 | C9 | A picker is told by class rules under 90% of the display, else by the model; a picker is not explored and is cancelled. | 5b962ea, 1600784 | AndroidExplorationPickers | Commit text |
 | C10 | A tab is a newly selected tab; checked rows count as tabs. | 6adbd9b, 7410c08 | AndroidInWindow | Commit text |
 | C11 | The drawn-content test for panels uses the same drawing-surface definition as B5. | 8df9921 | AndroidInWindow.Drawn and DrawnAbove | Checked in code |
@@ -127,7 +127,7 @@ commit replaced.
 | D5 | A target on a sliding page is matched by identity apart from position; look-alike nodes by place in the tree; list items by Android's positions; after a scroll, not by bounds or place. | 49d9bf5, eb1a9c9, d0474a7, cc17309, c266768, 1c665ec | Several | Commit text |
 | D6 | Focus credit for swipe, Tab and Explore by Touch goes to the stop that holds the node: itself and nodes under it down to the next focusable or touchable node. | 0c9eb38, 149f8c4 | AndroidControlIdentity.Holds, called through AndroidFocusReach.Holds | Checked in code |
 | D7 | A route control is saved as the node matched, or, when that node does not respond to a touch and cannot be told apart, as its nearest touchable ancestor that can be. | 9d0fc3f, 149f8c4 | AndroidAppExploration.ControlOf, using AndroidControlIdentity.Touched | Checked in code |
-| D8 | A direct-touch click is credited when the click event's source is found uniquely by node key, then by place, and is the expected node or the control holding it, the one a tap on it reaches (AndroidControlIdentity.IsControlOf). When the starting tree has no such node, the source is looked for in the tree read just before the tap. A click on any other node counts as a click elsewhere. | 440e9a6, 91220a9, 8524a53, 149f8c4 | AndroidScreenInvestigation.AttributeClick | Checked by test |
+| D8 | A direct-touch click is credited when the click event's source is found uniquely by node key, then by place, and is the expected node or the control holding it, the one a tap on it reaches (AndroidControlIdentity.IsControlOf). When the starting tree has no such node, the source is looked for in the tree read just before the tap. A click on any other node counts as a click elsewhere. A click with no source is tied by window, class and text, and a node with no text of its own matches by its children's text joined in the tree's order (F3 fix for L5). | 440e9a6, 91220a9, 8524a53, 149f8c4; F3 fix, 7765479 | AndroidScreenInvestigation.AttributeClick, AndroidInteractionExploration.ChildText | Checked by test |
 
 ### E. Swipe pass
 
@@ -176,6 +176,7 @@ commit replaced.
 | H8 | A proposed target outside the panel is on the screen behind and is not tapped. | 6adbd9b | AndroidScreenInvestigation | Commit text |
 | H9 | Targets are skipped when the match is ambiguous (D1), the label holds a risky word in any of its forms (AndroidRiskyWords), or the target is covered by motion. In an exploration a target skipped for a risky word is held back for the tester's permission (J18). | several; word forms in fix 4 (1eb3a07) | AndroidScreenInvestigation, AndroidRiskyWords | Checked by test |
 | H10 | A tap that removes its own panel is "Closed its panel" and is counted by where it went. | 122064d, 3c6681b | AndroidScreenInvestigation | Commit text |
+| H11 | Direct touch taps a place's close control last: a target whose label names closing, cancelling or dismissing, or whose node the close-control rule (J17) takes as the place's close control, comes after links and text fields, which come after other controls (F3 fix for L49). | F3 fix, 7765479 | AndroidScreenInvestigation.TapPriority, AndroidCloseControl.NamesWords | Checked by test |
 
 ### J. Leaving and returning
 
@@ -361,6 +362,13 @@ Back on such an overlay, the return fails.
   after Back. Built as fix 3 (J17); checked by test, not on the phone.
 - Fixture: a full-screen prompt in its own window with a close control, with a
   switch for whether Back closes it.
+- Since F3: whether a full-window page is a screen or an overlay is no longer
+  only the model's call. Android decides first where it can, by the class of
+  the new window and the activity its activity manager lists as resumed in
+  front (C8); the model decides the rest. A page judged a screen is left by
+  Back as before; a dialog of another class stays an overlay, so its close
+  control is still a way out. Checked by test and by a replay of the recorded
+  decisions, not on the phone (L47).
 
 ### 5. A tab change is undone by tapping the tab, and also by Back again
 
@@ -526,6 +534,12 @@ verification" was reported for a prompt's controls.
   job records each change with its cause (motion, feedback, speech, response),
   and both checks read it.
 - Fixture: a button with a ripple and a button with no visible feedback.
+- Since F3: TalkBack's speech output box was found to cause the stop in L45.
+  A5 now also leaves out a still change low on the screen that came as
+  TalkBack began speaking, and reports it as speech output (checked by test).
+  The left-out area is not checked for the app's own changes while it is the
+  speech box, so an app change drawn there at the same time is missed by the
+  picture check; the tree checks still apply (inferred from the design).
 
 ## Decisions
 

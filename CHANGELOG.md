@@ -8,6 +8,38 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the third fixture round (L5, L45, L47, L49)
+
+- A direct-touch click whose event came with no source, as when the click
+  closed its window first, is now tied to a row with no text of its own when
+  the row's children's text, joined in order, is the click's text, as
+  Android fills a row's click event. Such a click on a drawer row is now
+  credited instead of "its source could not be tied to the sampled point".
+  A joined text that two rows share, or a row away from the tap, is still
+  not tied (L5).
+- Whether a new full-window place is a screen or an overlay is now decided
+  by Android where it can, before the model's answer is used: a new window
+  of the app's resumed activity that is a screen layer is a screen, and a
+  new window of another class, such as a dialog, over the resumed activity
+  is an overlay. Otherwise the model decides as before. A replay of the
+  recorded placement decisions found the fixture's pages, which the model
+  called overlays in the third fixture round, now taken as screens, and
+  dialogs still taken as overlays (L47).
+- Direct touch now taps a place's close control after its other controls:
+  a control named Close, Cancel or Dismiss, or one the close-control rule
+  takes as the place's close control. Tapping it first had closed the place
+  and needed another visit for the rest (L49).
+- TalkBack's speech output box is now left out of the picture check when it
+  is drawn once rather than seen as motion: a still change in the lower
+  half of the app's window that reaches its lowest quarter, and came as
+  TalkBack began speaking, counts as speech output, and so does a later
+  change in the same area. It had stopped the swipe pass on a page with a
+  long line of text (L45).
+- The explore fixture's drawer now slides away over 250 ms before a row's
+  page opens, as a real drawer does, so a row's click can come after the
+  drawer has begun to close.
+- Checked by tests that fail on the old code. Not checked on the phone.
+
 ### Exploration: controls with risky words are tapped last, with permission (L44)
 
 - A risky word is now caught by its form, not one spelling: a listed word
