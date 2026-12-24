@@ -182,7 +182,7 @@ commit replaced.
 | ID | Rule | Origin | Where | Status |
 |----|------|--------|-------|--------|
 | J1 | The return to the place under test is by Back, never through the launcher's home, and arrival is checked. | 9f317b9 | AndroidAppExploration.ReturnAsync, line 2498 | Checked in code |
-| J2 | When Back closes the app, it is reopened once from the launcher. | 68c7cf9 | AndroidAppExploration | Commit text |
+| J2 | When Back closes the app, it is reopened once from the launcher. The launcher entry and a restart are also ways off a place with no known way off (J17). | 68c7cf9 | AndroidAppExploration | Commit text |
 | J3 | Another app's screen inside the app's task is left by one Back per page. | 3b7f665 | AndroidAppExploration.LeaveOtherAppAsync, line 1720 | Checked in code |
 | J4 | A tab change is undone by tapping the previous tab, never by Back. | 6adbd9b, 2b281ac | AndroidAppExploration | Commit text |
 | J5 | A Back that opens a dialog is a route to that dialog. | eb1a9c9 | AndroidAppExploration | Commit text |
@@ -195,8 +195,9 @@ commit replaced.
 | J12 | A picker's Back is repeated only after a Back that closed another window. | 5b962ea | AndroidExplorationPickers.CancelPickerAsync, line 82 | Checked in code |
 | J13 | A window that mapping opened is closed by Back or by a tap outside. | 6ca4ca5, a72d318 | AndroidAppExploration.UndoSetupWindowAsync, lines 1159 and 1205; OutsideTapAsync, line 1005 | Checked in code |
 | J14 | A keyboard that testing raised is closed by Back. | 3d9c738 | AndroidKeyboard.CloseKeyboardAsync, line 257 | Checked in code |
-| J15 | The tester is asked to bring the phone home, up to 3 times. | 9f317b9 | TesterAttempts = 3, AndroidAppExploration line 206 | Checked in code |
+| J15 | The tester is asked to bring the phone home, up to 3 times, only after the ways off of J17. | 9f317b9 | TesterAttempts = 3, AndroidAppExploration line 206 | Checked in code |
 | J16 | Content is moved back once per placement before the tester is asked. | c07814e, 52f1d9a, d022744 | AndroidAppExploration | Commit text |
+| J17 | Before the tester is asked, the ways off the place not yet known to fail there are tried in order: its own close control (a part the model named close, cancel or X, matched to one visible node inside the place that is named Close or Cancel or is an image button with no words in its top right corner, never the opener and never a control that already stayed), then the launcher entry, then a restart (force-stop, then the launcher entry). Each arrival is checked; landing home or on a known screen with a route from home is a way off. A way that failed on a place is not tried there again, nor the launcher entry on a place it has just opened the app on. | Fix 3, not yet committed | AndroidWaysOff.WayOffAsync, AndroidCloseControl, AndroidInvestigationModes.RestartAsync | Checked by test |
 
 ### K. Routes
 
@@ -208,7 +209,7 @@ commit replaced.
 | K4 | Two route failures give up a target screen. | 9f317b9 and later | RouteFailureLimit = 2, AndroidAppExploration lines 201 and 2098 | Checked in code |
 | K5 | A route step on drawn content gives up the route. | 8df9921 | AndroidAppExploration | Commit text |
 | K6 | A route step that lands somewhere else is left by Back. | 9f317b9 | AndroidAppExploration.FollowAsync, line 1964 | Checked in code |
-| K7 | The route planner never plans a step known to be unusable: no Back on a place whose Back already went somewhere other than the step expects, and taps only on controls tapped on that same place, as visible targets, and not lost there. A place left with no such way off gets no route; the tester is asked at once. | 90a5650 | AndroidNavigationGraph.NextRoute, AndroidAppExploration route loop | Checked by test |
+| K7 | The route planner never plans a step known to be unusable: no Back on a place whose Back already went somewhere other than the step expects, and taps only on controls tapped on that same place, as visible targets, and not lost there. A place left with no such way off gets no route; the ways off of J17 are tried, then the tester is asked. | 90a5650 | AndroidNavigationGraph.NextRoute, AndroidAppExploration route loop | Checked by test |
 
 ### L. Scroll mapping and stitching
 
@@ -356,7 +357,7 @@ Back on such an overlay, the return fails.
   control when the place is an overlay that has one, and Back otherwise or when
   that fails.
 - Decided: Decision 1 sets the order of every way out, with the close control
-  after Back.
+  after Back. Built as fix 3 (J17); checked by test, not on the phone.
 - Fixture: a full-screen prompt in its own window with a close control, with a
   switch for whether Back closes it.
 
@@ -436,7 +437,8 @@ tapping outside it, and they do not share their point rules.
 - Evidence: commit text for H5 and H8; checked in code for H6.
 - Proposal: a model-proposed target outside the panel is passed to the tap
   outside rule, which decides whether its point is safe.
-- Decided: where no point outside is safe, Decision 1 gives the next ways out.
+- Decided: where no point outside is safe, Decision 1 gives the next ways out,
+  built as fix 3 (J17).
 - Fixture: a drawer with a dimmed backdrop that has no node, and one that has a
   node.
 
@@ -528,7 +530,8 @@ verification" was reported for a prompt's controls.
 
 The decisions below were made by the project owner on 23 December 2026 for
 open issues in the [issue ledger](android-exploration-issue-ledger.md). They
-are rules to build, not rules in force: none is built yet. Each is built only
+are rules to build, not rules in force, except Decision 1, built as fix 3 (J17)
+and checked by fixture tests, not yet on the phone. Each is built only
 from a fixture screen that shows it failing, as the ledger requires.
 
 ### Decision 1. Every way out is tried before the tester is asked (L39)
@@ -538,9 +541,19 @@ a place and Back does not do it, it tries every way out it has, in this order,
 and checks the arrival after each:
 
 1. Back, and for a state that Back only changes, Back again (J11).
-2. The place's own close control, where it has one: a control the model named
-   as closing the place, or one whose direct tap already gave "Closed its
-   panel".
+2. The place's own close control, where it has one. It is a part the model
+   named on the place whose name or role says close or cancel, or an X, and
+   it must match exactly one node of the tree, taken as the control that
+   node's tap reaches (fix 2), shown inside the place's panel or window. The
+   node must also be named Close or Cancel, by its own words or by words held
+   by a node below it, or be an image button with no words in the top right
+   corner of the place, as close buttons are placed in left-to-right
+   languages. The top left corner for right-to-left languages is inferred,
+   not built, as the tree gives no layout direction. A control already
+   tapped on the place that stayed on it is not tapped again for this.
+   Tapping the control that opened the place again is never a way out:
+   openers are not toggles. A part that is hidden, unnamed or not in the
+   tree is never chosen.
 3. A tap outside the panel, at a point clear of controls and of drawn content
    (H5, H6, H7).
 4. The app's launcher entry, then the known route back to the place.
@@ -549,14 +562,26 @@ and checks the arrival after each:
 6. Only then, the tester is asked to bring the phone back (J15).
 
 Every way out belongs in the choice of route, not in a refusal when the route
-is sent: a step known not to work is never chosen (K7). Until steps 2 to 5 are
-built, a place with no known way off goes straight to step 6.
+is sent: a step known not to work is never chosen (K7). A way out that has
+already failed on a place is not tried there again, so the sequence cannot go
+round without end. An overlay is transient, so a way out that lands on the
+screen below it, or on any known screen with a route from home, has worked:
+the exploration goes on from there by the known routes. Steps 2, 4 and 5 run
+before the tester is asked whenever the app is in front and home is a screen.
+Step 3 is the tap outside the panel tried on every overlay visit (H5), whose
+result the route planner already uses. The launcher entry is not tried on a
+place it has just opened the app on, as it would bring the same place back.
 
 This changes J1 and J2, which allow the launcher only when Back has closed the
 app, and settles conflict 4 and the way out in conflict 9. On the explore
 fixture's layers card with its default switches, step 2 does not apply, as the
 card has no close control, and step 3 finds no clear point, so step 4 or 5 is
 the one expected to get out.
+
+Status: built as fix 3 (J17). Checked by fixture tests: a prompt left by its
+close control, a card left by a restart, the tester asked only after the
+launcher entry and a restart, and a hidden close control or a part that does not
+say close never chosen. Not checked on the phone.
 
 ### Decision 2. Controls with risky words are tapped last, with the tester's permission (L44)
 

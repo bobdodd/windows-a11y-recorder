@@ -8,6 +8,36 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: every way off a place is tried before the tester (L39, L11)
+
+- Before the tester is asked to bring the phone back, the recorder now
+  tries the ways off the place it is on that are not yet known to fail
+  there, in this order, checking where the phone lands after each
+  (Decision 1 in the rule register, rule J17):
+  1. The place's own close control. This is a part the model named on the
+     place as close, cancel or an X, matched to one node of the tree. That
+     node must be visible inside the place, and either be named Close or
+     Cancel (by its own words or a node below it) or be an image button
+     with no words in the place's top right corner. The control that
+     opened the place, and any control already tapped there that left the
+     phone where it was, are never chosen. A tap that leaves the place is
+     recorded, so later routes take it.
+  2. The app's launcher entry, except on a place the launcher entry has
+     just opened the app on.
+  3. A restart of the app: Android's force-stop, then the launcher entry.
+     Whatever the app was holding, such as half-filled fields, is lost;
+     its stored data is kept.
+- Landing on the first screen, or on any known screen with a route from
+  it, counts as a way off: overlays are transient, so the exploration goes
+  on from there. A way that fails on a place is not tried there again.
+- The report says which way took the phone off a place with no known way
+  off, and the timeline records the restart as its own step, "Close the
+  app fully and open it again".
+- Checked by fixture tests: a prompt left by its close control, a card
+  left by a restart, the tester asked only after the launcher entry and a
+  restart, and a hidden close control or a part that does not say close
+  never chosen. Not checked on the phone.
+
 ### Exploration: routes never plan a step known to be unusable (L39)
 
 - The route planner now leaves out any step it already knows cannot be
@@ -29,9 +59,8 @@ Changes on `main` since 1.1.0, not yet released.
 - The route follower no longer has its own refusal for such a Back, since
   the planner never chooses one. The check that Back is never sent on the
   app's first screen stays.
-- Decision 1's other ways out (close control, tap outside, launcher,
-  restart) are not built yet; this change only stops the dead Back being
-  chosen.
+- Decision 1's close control, launcher entry and restart ways out are
+  built in the change above; tapping outside a place stays rule H5.
 
 ### Exploration: one rule for which node is the control (L5, L6, L38, L43)
 
