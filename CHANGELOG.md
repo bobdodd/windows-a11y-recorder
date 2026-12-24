@@ -8,6 +8,31 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: routes never plan a step known to be unusable (L39)
+
+- The route planner now leaves out any step it already knows cannot be
+  used. It never plans Back on a place where Back already went somewhere
+  other than the step expects. A tap is only ever planned on a control the
+  recorder tapped on that same place, where it was a visible target, and
+  that has not been lost there since; a control hidden under a panel or in
+  another window is never chosen. Before, with no control known to leave
+  such a place, the planner still planned Back, and the route follower
+  then refused to send it and asked the tester, as at 473.5 s in F1.
+- A place with no known way off: when the only places left to investigate
+  are past a place whose Back went elsewhere and from which no tap is known
+  to lead off, no route is planned. The report says the place "has no
+  known way off", and the tester is asked to return the app to its first
+  screen straight away. Places that the stuck place itself opens are still
+  routed to first.
+- A Back that once found a place but has since gone somewhere else is no
+  longer planned as the way to reach that place.
+- The route follower no longer has its own refusal for such a Back, since
+  the planner never chooses one. The check that Back is never sent on the
+  app's first screen stays.
+- Decision 1's other ways out (close control, tap outside, launcher,
+  restart) are not built yet; this change only stops the dead Back being
+  chosen.
+
 ### Exploration: one rule for which node is the control (L5, L6, L38, L43)
 
 - A node that does not respond to a touch now belongs to the nearest node

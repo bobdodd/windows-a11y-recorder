@@ -208,6 +208,7 @@ commit replaced.
 | K4 | Two route failures give up a target screen. | 9f317b9 and later | RouteFailureLimit = 2, AndroidAppExploration lines 201 and 2098 | Checked in code |
 | K5 | A route step on drawn content gives up the route. | 8df9921 | AndroidAppExploration | Commit text |
 | K6 | A route step that lands somewhere else is left by Back. | 9f317b9 | AndroidAppExploration.FollowAsync, line 1964 | Checked in code |
+| K7 | The route planner never plans a step known to be unusable: no Back on a place whose Back already went somewhere other than the step expects, and taps only on controls tapped on that same place, as visible targets, and not lost there. A place left with no such way off gets no route; the tester is asked at once. | 90a5650 | AndroidNavigationGraph.NextRoute, AndroidAppExploration route loop | Checked by test |
 
 ### L. Scroll mapping and stitching
 
@@ -546,6 +547,10 @@ and checks the arrival after each:
 5. A restart of the app, closing it fully and opening it again, then the known
    route. This loses whatever the app was holding, such as half-filled fields.
 6. Only then, the tester is asked to bring the phone back (J15).
+
+Every way out belongs in the choice of route, not in a refusal when the route
+is sent: a step known not to work is never chosen (K7). Until steps 2 to 5 are
+built, a place with no known way off goes straight to step 6.
 
 This changes J1 and J2, which allow the launcher only when Back has closed the
 app, and settles conflict 4 and the way out in conflict 9. On the explore
