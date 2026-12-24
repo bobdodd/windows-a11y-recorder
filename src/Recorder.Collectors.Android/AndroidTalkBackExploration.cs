@@ -121,10 +121,31 @@ internal sealed class AndroidTalkBackSignals
     /// </summary>
     internal const string Selected = "TYPE_VIEW_SELECTED";
 
+    // The class Android named each window by when it showed it, by window id, from the window state event that opened the
+    // window (one with no content change type, as a pane's own change has); the oldest is dropped beyond the capacity.
+    private readonly Dictionary<int, (long Index, string Class)> _windowClasses = [];
+
+    /// <summary>The class Android named the window by when it last showed it, or null when no such event was observed.</summary>
+    public string? WindowClass(int window)
+    {
+        lock (_gate)
+        {
+            return _windowClasses.TryGetValue(window, out var named) ? named.Class : null;
+        }
+    }
+
     public void Observe(AndroidAccessibilityEvent? item)
     {
         lock (_gate)
         {
+            if (item is { EventTypeName: AndroidAccessibilityRecords.WindowStateChangedName, ContentChangeTypes: 0, ClassName: { Length: > 0 } named })
+            {
+                if (_windowClasses.Count >= Capacity && !_windowClasses.ContainsKey(item.WindowId))
+                {
+                    _windowClasses.Remove(_windowClasses.MinBy(entry => entry.Value.Index).Key);
+                }
+                _windowClasses[item.WindowId] = (item.Index, named);
+            }
             if (!_started)
             {
                 (_started, _startMissed) = (true, item is null || item.Index != 1);

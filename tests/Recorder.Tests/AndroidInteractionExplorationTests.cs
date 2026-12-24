@@ -2471,6 +2471,110 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Theory]
+    [InlineData("unique")]
+    [InlineData("ambiguous")]
+    [InlineData("elsewhere")]
+    public async Task AClickWhoseWindowClosedFirstIsMatchedByTheTextItsChildrenGaveIt(string kind)
+    {
+        // A row with no text of its own: Android fills its click event with the text of the row's children, in order,
+        // so the event's text is the child's, not the row's.
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var row = Node(1, new(20, 200, 280, 260)) with { ClassName = "android.widget.LinearLayout", Clickable = true, Parent = 0 };
+        var icon = Node(2, new(20, 200, 80, 260)) with { ClassName = "android.widget.ImageView", Parent = 1 };
+        var label = Node(3, new(90, 200, 280, 260)) with { ClassName = "android.widget.TextView", Text = "Fixture notices",
+            Parent = 1 };
+        var other = Node(4, new(20, 300, 280, 360)) with { ClassName = "android.widget.LinearLayout", Clickable = true, Parent = 0 };
+        var otherLabel = Node(5, new(90, 300, 280, 360)) with { ClassName = "android.widget.TextView", Parent = 4,
+            Text = kind == "ambiguous" ? "Fixture notices" : "Fixture other" };
+        rig.Publish(2, nodes: [root, row, icon, label, other, otherLabel]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        AndroidVisionProposal[] proposals = [Proposal("Fixture notices", row.Bounds)];
+        // The match names the row by the text inside it, as a match to a row with no label of its own does.
+        var match = new AndroidProposalTreeMatch(AndroidProposalTreeMatchKind.Matched,
+            [new(new("Fixture notices", "Activate", [row.Bounds], row.Enabled, row.Index), row.Bounds)]);
+        var plan = AndroidProposalInputPlan.Build(start, proposals, new("Fixture tree", [match]));
+        service.ConfigureInvestigation((_, _, input, _) =>
+        {
+            if (input == AndroidInvestigationInput.Tap)
+            {
+                // The panel is gone before Android can read the clicked row, so the event has no source.
+                rig.Event("TYPE_VIEW_CLICKED", null, Started + 200_000_000, className: "android.widget.LinearLayout",
+                    text: [kind == "elsewhere" ? "Fixture other" : "Fixture notices"]);
+                rig.PublishInFront(3, 30, PackageName);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, input == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => new ModeRig(), _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        var finding = Assert.Single(report.Findings);
+        if (kind == "unique")
+        {
+            Assert.Equal(AndroidTouchOutcome.Click, finding.TouchOutcome);
+            Assert.Contains("The event had no source node, so this is matched", finding.DirectTouch[0]);
+            Assert.Contains("matched by the event's window, class and the text its children hold, not by the node itself",
+                finding.DirectTouch[0]);
+        }
+        else
+        {
+            Assert.Equal(AndroidTouchOutcome.LeftScreen, finding.TouchOutcome);
+            Assert.Contains("Android reported a click, but its source could not be tied to the sampled point. After the tap ",
+                finding.DirectTouch[0]);
+        }
+    }
+
+    [Theory]
+    [InlineData("named")]
+    [InlineData("cross")]
+    [InlineData("corner-image")]
+    [InlineData("plain")]
+    public async Task APlacesCloseControlIsTappedAfterItsOtherControls(string kind)
+    {
+        // A tap on a close control ends the visit, as it closes the place; its other controls are tapped first. A close
+        // control is a button named close or cancel, one the model named as an X, or an image button with no words in the
+        // place's top right corner (register H, L49). The order of everything else is kept.
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var first = (kind == "corner-image" ? Node(1, new(240, 10, 290, 60)) with { ClassName = "android.widget.ImageButton" } :
+            Node(1, new(20, 40, 200, 90)) with { ClassName = "android.widget.Button", Text = kind switch
+            {
+                "named" => "Fixture cancel",
+                "cross" => null,
+                _ => "Fixture first"
+            } }) with { Clickable = true };
+        var ok = Node(2, new(20, 200, 200, 250)) with { ClassName = "android.widget.Button", Text = "Fixture ok", Clickable = true };
+        rig.Publish(2, nodes: [root, first, ok]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var firstName = kind switch { "cross" => "X", "corner-image" => "Fixture image", _ => first.Text! };
+        AndroidVisionProposal[] proposals = [Proposal(firstName, first.Bounds), Proposal(ok.Text, ok.Bounds)];
+        var plan = AndroidProposalInputPlan.Build(start, proposals, new("Fixture tree", [
+            new(AndroidProposalTreeMatchKind.Matched, [new(new(firstName, "Activate", [first.Bounds], true, first.Index), first.Bounds)]),
+            Match(ok)]));
+        var taps = new List<int>();
+        service.ConfigureInvestigation((_, point, input, _) =>
+        {
+            if (input == AndroidInvestigationInput.Tap)
+            {
+                taps.Add(point.Y);
+                rig.Event("TYPE_VIEW_CLICKED", point.Y < 100 ? first : ok, Started + 200_000_000);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, input == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => new ModeRig(), _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+
+        var firstY = (first.Bounds.Top + first.Bounds.Bottom) / 2;
+        var okY = (ok.Bounds.Top + ok.Bounds.Bottom) / 2;
+        Assert.Equal(kind == "plain" ? [firstY, okY] : [okY, firstY], taps);
+    }
+
+    [Theory]
     [InlineData("late")]
     [InlineData("early-selected")]
     [InlineData("early-unselected")]

@@ -17,6 +17,10 @@ internal static partial class AndroidCloseControl
     internal static bool Names(AndroidScreenUnderstanding.Part part) =>
         part.Picture == 0 && part.InTree && (Closing().IsMatch(part.Name) || Closing().IsMatch(part.Role) || Cross().IsMatch(part.Name));
 
+    /// <summary>Whether words the model gave a part name a close control: close or cancel as whole words, or an X.</summary>
+    internal static bool NamesWords(string? words) =>
+        !string.IsNullOrWhiteSpace(words) && (Closing().IsMatch(words) || Cross().IsMatch(words));
+
     /// <summary>
     /// Why the node is the place's close control, in words, or null when it is not one. <paramref name="place"/> is the
     /// place's panel, or its window for a place with no panel.

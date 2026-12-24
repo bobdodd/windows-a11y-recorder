@@ -70,7 +70,8 @@ public sealed partial class AndroidInteractionExploration
             _valueControls.UnionWith(continuing.ValueControls);
         }
         var senses = new AndroidLivePlacementSenses(_placeWith, ObserveNow, (span, wait) => _placementWait(span, wait), PlacementNow,
-            _placementSettings);
+            _placementSettings, _signals.WindowClass,
+            _exploreModes is { } modes ? wait => modes.FrontTaskAsync(wait) : null);
         // With the model asked where the phone is, each new place is understood as soon as its arrival is recorded, so the
         // next question has its name and description; otherwise on its first visit, as before.
         Func<AndroidScreenNode, AndroidInteractionSnapshot, CancellationToken, Task>? name = _placeWith is null ? null :

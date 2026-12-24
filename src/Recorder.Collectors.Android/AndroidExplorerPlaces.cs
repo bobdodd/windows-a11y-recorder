@@ -341,9 +341,32 @@ internal sealed class AndroidExplorerPlaces
 /// wait. Times are in ticks of a clock that a test can drive.
 /// </summary>
 internal sealed class AndroidLivePlacementSenses(Func<AndroidPlacementQuestion, CancellationToken, Task<AndroidPlacementModelReply>>? ask,
-    Func<AndroidPlacementObservation?> read, Func<TimeSpan, CancellationToken, Task> wait, Func<long> now, AndroidPlacementSettings settings)
+    Func<AndroidPlacementObservation?> read, Func<TimeSpan, CancellationToken, Task> wait, Func<long> now, AndroidPlacementSettings settings,
+    Func<int, string?>? windowClass = null, Func<CancellationToken, Task<AndroidFrontTask?>>? frontTask = null)
     : IAndroidPlacementSenses
 {
+    /// <summary>
+    /// The class Android named the window in front by when it showed it, and the activity its activity manager lists as
+    /// resumed in front, read once the window's class is known; null when Android named no class for the window.
+    /// </summary>
+    public async Task<AndroidWindowOrigin?> OriginAsync(AndroidPlacementObservation seen, CancellationToken token)
+    {
+        if (seen.Evidence.WindowId is not { } window || windowClass?.Invoke(window) is not { Length: > 0 } named)
+        {
+            return null;
+        }
+        AndroidFrontTask? task = null;
+        try
+        {
+            task = frontTask is null ? null : await frontTask(token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+        {
+            task = null;
+        }
+        return new(named, task?.TopActivity);
+    }
+
     public async Task<AndroidPlacementModelReply?> AskAsync(AndroidPlacementQuestion question, AndroidPlacementObservation seen, CancellationToken token)
     {
         if (ask is null)

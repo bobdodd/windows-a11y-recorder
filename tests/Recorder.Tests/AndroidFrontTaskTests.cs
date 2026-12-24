@@ -36,6 +36,18 @@ public sealed class AndroidFrontTaskTests
     }
 
     [Fact]
+    public void TheResumedActivitysClassIsReadInFullWhetherAndroidShortensItOrNot()
+    {
+        // Android prints a class in the app's own package from its dot, and any other in full.
+        Assert.Equal("org.example.browser.CustomTabActivity", AndroidFrontTask.Parse(InsideTask)!.TopActivity);
+        Assert.Equal("org.example.app.MainActivity", AndroidFrontTask.Parse("""
+              * Task{4e1c2d0 #23 type=standard sz=1}
+                * Hist  #0: ActivityRecord{9c8d7e6 u0 org.example.app/.MainActivity t23}
+              ResumedActivity: ActivityRecord{9c8d7e6 u0 org.example.app/.MainActivity t23}
+            """)!.TopActivity);
+    }
+
+    [Fact]
     public void AnotherAppInItsOwnTaskIsNotOpenedInsideTheApp()
     {
         var task = AndroidFrontTask.Parse("""

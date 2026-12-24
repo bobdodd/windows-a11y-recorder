@@ -467,10 +467,13 @@ public sealed partial class AndroidInteractionExploration
             var explorePoints = Points(rows.Where(row => row.Candidate.SampleByTouch))
                 .OrderBy(entry => !entry.Row.Candidate.Tap).GroupBy(entry => Center(entry.Box))
                 .Select(group => (Box: group.First().Box, Rows: group.Select(entry => entry.Row).Distinct().ToArray())).ToArray();
+            var closeArea = viewport.Panel ?? start.App.Window.Bounds;
             var tapPoints = Points(rows.Where(row => row.Candidate.Tap && row.Candidate.Item.Enabled != false))
                 // Leave known links and text-entry areas until after buttons;
                 // navigation or the soft keyboard can invalidate other targets.
-                .OrderBy(entry => TapPriority(entry.Row.Candidate.Item))
+                // The place's close control comes last of all, as its tap ends
+                // the visit by closing the place (register H).
+                .OrderBy(entry => TapPriority(entry.Row.Candidate, start.App.Items?.Nodes, closeArea))
                 .GroupBy(entry => Center(entry.Box)).Select(group =>
                     (Box: group.First().Box, Rows: group.Select(entry => entry.Row).Distinct().ToArray())).ToArray();
             var clickCountLabel = modelProposalsOnly ? "clicks at sampled points" : "matched clicks";
@@ -3054,9 +3057,11 @@ public sealed partial class AndroidInteractionExploration
                 ? $"whose source's reported bounds [{moved.Left}, {moved.Top}, {moved.Right}, {moved.Bottom}] no longer covered " +
                     "the point, as when its window is sliding away"
                 : "without its source node, as when the click closes its window first";
-            return new($"Android reported a click (event {unplaced[0].Index}) {how}; its window, class and text match only " +
+            var byChildren = string.IsNullOrEmpty(labelled.Text) && unplaced[0].Text.Count > 0;
+            return new($"Android reported a click (event {unplaced[0].Index}) {how}; its window, class and " +
+                $"{(byChildren ? "the text node " + labelled.Index + "'s children hold" : "text")} match only " +
                 $"node {labelled.Index}, which covers the point.", unplaced[0].Index)
-                { LabelledNode = labelled.Index, MovedSource = unplaced[0].Source is not null };
+                { LabelledNode = labelled.Index, MovedSource = unplaced[0].Source is not null, ByChildText = byChildren };
         }
         if (explicitProposal && events.Any(entry => entry.EventTypeName == "TYPE_VIEW_CLICKED" && Timed(entry, started)))
         {
@@ -3134,8 +3139,16 @@ public sealed partial class AndroidInteractionExploration
         rows.SelectMany(row => row.Candidate.Item.Boxes.Select(box => (Row: row, Box: box)))
             .OrderBy(entry => entry.Box.Top).ThenBy(entry => entry.Box.Left);
 
-    private static int TapPriority(AndroidInteractionCandidate item) =>
-        item.Role == "Inline link" || item.Evidence.Split(", ").Contains("Editable", StringComparer.Ordinal) ? 1 : 0;
+    private static int TapPriority(AndroidInvestigationCandidate candidate, IReadOnlyList<AndroidTreeNode>? nodes, AndroidNodeBounds area)
+    {
+        var item = candidate.Item;
+        var node = item.NodeIndex is { } index ? nodes?.FirstOrDefault(each => each.Index == index) : null;
+        if (AndroidCloseControl.NamesWords(candidate.VisionLabel) || node is not null && AndroidCloseControl.Why(node, nodes!, area) is not null)
+        {
+            return 2;
+        }
+        return item.Role == "Inline link" || item.Evidence.Split(", ").Contains("Editable", StringComparer.Ordinal) ? 1 : 0;
+    }
 
     /// <summary>
     /// The node of the starting tree that <paramref name="focused"/>, in <paramref name="tree"/>, is by Android's item
@@ -3425,7 +3438,7 @@ public sealed partial class AndroidInteractionExploration
                     AndroidTouchOutcome.Unclear);
             }
             var byFields = $" The event {(result.MovedSource ? "source's bounds had moved off the point" : "had no source node")}, so this is " +
-                "matched by the event's window, class and text, not by the node itself.";
+                $"matched by the event's window, class and {(result.ByChildText ? "the text its children hold" : "text")}, not by the node itself.";
             return labelled == wanted ?
                 ($"Android reported a click on the matched node (event {clicked}).{byFields}", AndroidTouchOutcome.Click) :
                 HoldsExpected(labelled, wanted, original.Nodes) ?

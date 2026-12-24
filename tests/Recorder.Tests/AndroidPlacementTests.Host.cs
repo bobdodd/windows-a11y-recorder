@@ -447,6 +447,70 @@ public sealed partial class AndroidPlacementTests
         Assert.Equal("tree", stays.Decision.By);
     }
 
+    [Theory]
+    [InlineData("activity-page", "full_screen_overlay")]
+    [InlineData("activity-page", "screen")]
+    [InlineData("dialog", "screen")]
+    [InlineData("dialog", "full_screen_overlay")]
+    [InlineData("same-window", "screen")]
+    [InlineData("unsaid", "full_screen_overlay")]
+    public async Task AndroidDecidesWhetherANewWindowIsAScreenOrAnOverlayWhereItSays(string kind, string modelKind)
+    {
+        // Android names the class of each window it shows: an activity's own class for an activity, which its activity
+        // manager then lists as resumed, and another class, such as a dialog's, for a window shown over the activity. Where
+        // Android says nothing, or the new place is in a window a known place is in, the model's kind stands.
+        var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]"), Answer("new", 0, 0, modelKind, state: "[]"))
+        {
+            Origins = new()
+            {
+                [1] = new("org.example.fixture.MainActivity", "org.example.fixture.MainActivity"),
+                [2] = kind switch
+                {
+                    "activity-page" => new("org.example.fixture.PageActivity", "org.example.fixture.PageActivity"),
+                    "dialog" => new("android.app.Dialog", "org.example.fixture.MainActivity"),
+                    _ => null
+                }
+            }
+        };
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+        var home = await host.PlaceAsync(Seen(Screen("alpha", "Alpha points"), 10), arrive: true, "first", CancellationToken.None);
+        Assert.Equal(AndroidPlaceKind.Screen, home.Place!.Kind);
+        var page = Window(kind == "same-window" ? 1 : 2, "Fixture page", [
+            Node(0, null, "android.widget.FrameLayout", Display, window: kind == "same-window" ? 1 : 2),
+            Node(1, 0, "android.widget.TextView", new(40, 200, 1040, 300), window: kind == "same-window" ? 1 : 2) with { Text = "Fixture page" },
+            Node(2, 0, "android.widget.Button", new(40, 400, 400, 500), window: kind == "same-window" ? 1 : 2) with { Text = "Return", Clickable = true }]);
+
+        var next = await host.PlaceAsync(Seen(page, 20), arrive: true, "tap", CancellationToken.None);
+
+        Assert.Equal(AndroidPlacementVerdict.New, next.Decision.Verdict);
+        var expected = kind switch
+        {
+            "activity-page" => AndroidPlaceKind.Screen,
+            "dialog" => AndroidPlaceKind.Overlay,
+            _ => modelKind == "screen" ? AndroidPlaceKind.Screen : AndroidPlaceKind.Overlay
+        };
+        Assert.Equal(expected, next.Decision.NewKind);
+        Assert.Equal(expected, next.Place!.Kind);
+        if (kind == "activity-page")
+        {
+            Assert.Contains("Android showed it in a new window of the activity org.example.fixture.PageActivity, which its activity " +
+                "manager lists as resumed in front (observation), so it is a new screen", next.Decision.Reason);
+            Assert.Null(next.Place.Over);
+        }
+        else if (kind == "dialog")
+        {
+            Assert.Contains("Android showed it in a new window of android.app.Dialog, not of org.example.fixture.MainActivity, the " +
+                "activity its activity manager lists as resumed in front (observation), so it is a new overlay", next.Decision.Reason);
+            Assert.Equal(home.Place.Number, next.Place.Over);
+        }
+        else
+        {
+            Assert.DoesNotContain("Android showed it", next.Decision.Reason);
+        }
+        Assert.Contains(modelKind == "screen" ? "the model found a new screen" : "the model found a new full screen overlay", next.Decision.Reason);
+        Assert.Equal(kind is "activity-page" or "dialog" ? "android" : "model", next.Decision.KindBy);
+    }
+
     private static AndroidPlacementObservation Seen(AndroidLiveWindowSnapshot window, byte shade, long time = 0) =>
         Seen(window, Frame(shade), time);
 
@@ -545,6 +609,12 @@ public sealed partial class AndroidPlacementTests
             token.ThrowIfCancellationRequested();
             return Task.FromResult(Reads.Count > 0 ? Reads.Dequeue() : Repeat);
         }
+
+        /// <summary>What Android says of each window, by its id: its class and the activity resumed in front.</summary>
+        public Dictionary<int, AndroidWindowOrigin?> Origins { get; init; } = [];
+
+        public Task<AndroidWindowOrigin?> OriginAsync(AndroidPlacementObservation seen, CancellationToken token) =>
+            Task.FromResult(seen.Evidence.WindowId is { } id ? Origins.GetValueOrDefault(id) : null);
 
         public Task UnderstandAsync(AndroidPlace place, AndroidPlacementObservation seen, IReadOnlyList<AndroidPlace> places, CancellationToken token)
         {

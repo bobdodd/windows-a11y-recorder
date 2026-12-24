@@ -192,6 +192,12 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
 {
     private readonly byte[]? _reference = AndroidPreviewSample.Read(start)?.Rgb;
 
+    /// <summary>Phone time of the picture the last passing check compared, or of the start picture.</summary>
+    private long _passed = start.PhoneNanoseconds.GetValueOrDefault();
+
+    /// <summary>Samples once taken as TalkBack's speech output box (<see cref="SpeechBox"/>).</summary>
+    private readonly bool[] _speechBox = new bool[AndroidPreviewSample.Across * AndroidPreviewSample.Down];
+
     public bool MotionAllowed { get; private set; }
 
     /// <summary>Largest share of sampled app points excluded as motion when motion changed the picture.</summary>
@@ -356,6 +362,7 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         int samples = 0, changed = 0, moving = 0, paced = 0, responding = 0;
         int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
         bool ignoredChange = false, ignoredSpeech = false, ignoredInput = false, watchedChange = false;
+        var still = new List<(int Index, int X, int Y)>();
         var compared = new bool[AndroidPreviewSample.Across * AndroidPreviewSample.Down];
         for (int row = 0; row < AndroidPreviewSample.Down; row++)
         {
@@ -405,11 +412,22 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
                     }
                     else
                     {
-                        changed++;
-                        (left, top, right, bottom) = (Math.Min(left, x), Math.Min(top, y), Math.Max(right, x + 1), Math.Max(bottom, y + 1));
+                        still.Add((row * AndroidPreviewSample.Across + col, x, y));
                     }
                 }
             }
+        }
+        var box = SpeechBox(still, window, spoken, frame.Time);
+        foreach (var (index, x, y) in still)
+        {
+            if (box.Contains(index))
+            {
+                ignoredSpeech = true;
+                paced++;
+                continue;
+            }
+            changed++;
+            (left, top, right, bottom) = (Math.Min(left, x), Math.Min(top, y), Math.Max(right, x + 1), Math.Max(bottom, y + 1));
         }
         if (changed >= 8 && changed * 100 >= samples * 6)
         {
@@ -418,6 +436,11 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         }
         LastChange = null;
         WatchedChange |= watchedChange;
+        _passed = frame.Time;
+        foreach (var index in box)
+        {
+            _speechBox[index] = true;
+        }
         if (ignoredChange && samples > 0)
         {
             MotionAllowed = true;
@@ -446,13 +469,50 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
             }
         }
         return true;
+    }
 
-        static bool InWatched(int x, int y, IReadOnlyList<AndroidNodeBounds>? areas) => areas is not null &&
+    /// <summary>
+    /// The changed samples outside motion that are TalkBack's speech output box, which TalkBack draws at the bottom of the
+    /// screen and grows upward with the text it speaks. A box drawn once does not change again while it shows, so the motion
+    /// watch never takes it as motion. A sample once taken as the box stays the box while TalkBack's speech is collected.
+    /// The other changed samples are the box only together and only when TalkBack began speaking after the picture the last
+    /// passing check compared and no later than this picture, every one of them lies in the lower half of
+    /// <paramref name="window"/>, and they reach its lowest quarter; otherwise none are.
+    /// </summary>
+    private HashSet<int> SpeechBox(List<(int Index, int X, int Y)> still, AndroidNodeBounds window, IReadOnlyList<long>? spoken, long time)
+    {
+        var box = new HashSet<int>();
+        if (spoken is null)
+        {
+            return box;
+        }
+        var fresh = new List<(int Index, int X, int Y)>();
+        foreach (var sample in still)
+        {
+            if (_speechBox[sample.Index])
+            {
+                box.Add(sample.Index);
+            }
+            else
+            {
+                fresh.Add(sample);
+            }
+        }
+        var height = window.Bottom - window.Top;
+        if (fresh.Count > 0 && spoken.Any(start => start > _passed && start <= time) &&
+            fresh.All(sample => (sample.Y - window.Top) * 2 >= height) &&
+            fresh.Any(sample => (sample.Y - window.Top) * 4 >= height * 3))
+        {
+            box.UnionWith(fresh.Select(sample => sample.Index));
+        }
+        return box;
+    }
+
+    private static bool InWatched(int x, int y, IReadOnlyList<AndroidNodeBounds>? areas) => areas is not null &&
             areas.Any(area => x >= area.Left && x < area.Right && y >= area.Top && y < area.Bottom);
 
-        static bool InTap(int x, int y, AndroidNodeBounds? box) => box is { } region &&
+    private static bool InTap(int x, int y, AndroidNodeBounds? box) => box is { } region &&
             x >= region.Left - 8 && x < region.Right + 8 && y >= region.Top - 8 && y < region.Bottom + 8;
-    }
 }
 
 /// <summary>

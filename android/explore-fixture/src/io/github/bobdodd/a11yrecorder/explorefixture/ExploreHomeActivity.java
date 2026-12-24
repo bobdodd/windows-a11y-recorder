@@ -44,7 +44,8 @@ import android.window.OnBackInvokedDispatcher;
  * - A tab bar of two tabs that change the sheet's rows in place.
  * - A drawer opened by Main menu: a panel of six rows with no label of
  *   their own over a dimmed backdrop that has no node. A tap on the backdrop
- *   or Back closes it. Five rows open a screen; Account opens a prompt.
+ *   or Back closes it, sliding the panel out over 250 ms. Five rows open a
+ *   screen once it has closed; Account opens a prompt.
  * - The account prompt, in its own full-screen window. Back leaves it shown
  *   unless prompt_back_closes is set; its Close button closes it. Its
  *   checkbox and Continue button are each a clickable holder with the
@@ -68,6 +69,8 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
     private LinearLayout card;
     private FrameLayout drawer;
     private LinearLayout drawerPanel;
+    private boolean drawerClosing;
+    private static final long CLOSE_MS = 250;
     private OnBackInvokedCallback backCallback;
 
     @Override
@@ -425,12 +428,12 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         text.setTextColor(Color.BLACK);
         text.setPadding(dp(16), 0, 0, 0);
         row.addView(text);
-        // The drawer closes after the click, as a real drawer does with its
-        // closing animation. View.performClick sends TYPE_VIEW_CLICKED after
-        // onClick returns, and a view no longer attached sends no event, so
-        // removing the drawer inside onClick would drop the row's click.
-        row.setOnClickListener(view -> root.post(() -> {
-            closeDrawer();
+        // The drawer closes after the click with a closing animation, as a
+        // real drawer does: the row is still attached while the panel slides
+        // away, so Android can still read the clicked row when its click
+        // event is sent, after onClick returns. The page opens once the
+        // drawer has gone.
+        row.setOnClickListener(view -> closeDrawer(() -> {
             if (words.equals("Account")) {
                 showPrompt();
             } else {
@@ -444,13 +447,34 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
     }
 
     private void closeDrawer() {
-        if (drawer == null) {
+        closeDrawer(null);
+    }
+
+    /**
+     * Slides the panel out and fades the backdrop over CLOSE_MS, then removes
+     * the drawer and runs after, if given. A second close while it is
+     * closing does nothing, so a second row tap opens nothing more.
+     */
+    private void closeDrawer(Runnable after) {
+        if (drawer == null || drawerClosing) {
             return;
         }
-        root.removeView(drawer);
-        drawer = null;
-        drawerPanel = null;
-        updateBack();
+        drawerClosing = true;
+        FrameLayout closing = drawer;
+        View panel = drawerPanel;
+        closing.getChildAt(0).animate().alpha(0f).setDuration(CLOSE_MS).start();
+        panel.animate().translationX(-panel.getWidth()).setDuration(CLOSE_MS).withEndAction(() -> {
+            root.removeView(closing);
+            if (drawer == closing) {
+                drawer = null;
+                drawerPanel = null;
+            }
+            drawerClosing = false;
+            updateBack();
+            if (after != null) {
+                after.run();
+            }
+        }).start();
     }
 
     // The account prompt, in its own window.

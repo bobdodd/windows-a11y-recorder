@@ -10,6 +10,12 @@ namespace Recorder.Collectors.Android;
 /// </summary>
 internal sealed partial record AndroidFrontTask(int Id, IReadOnlyList<string> Packages)
 {
+    /// <summary>
+    /// The class of the activity resumed in front, in full: Android prints a class in the activity's own package from its
+    /// dot, which is read as that package's.
+    /// </summary>
+    public string? TopActivity { get; init; }
+
     /// <summary>The package of the activity on top of the task, the one in front.</summary>
     public string Top => Packages[0];
 
@@ -48,10 +54,13 @@ internal sealed partial record AndroidFrontTask(int Id, IReadOnlyList<string> Pa
             packages.Add(entry.Groups["package"].Value);
         }
         // The resumed activity is the top of its task; a list that does not start with it is not read as the task in front.
-        return packages.Count > 0 && packages[0] == resumed.Groups["package"].Value ? new(id, packages) : null;
+        var package = resumed.Groups["package"].Value;
+        var name = resumed.Groups["class"].Value;
+        return packages.Count > 0 && packages[0] == package ?
+            new(id, packages) { TopActivity = name.StartsWith('.') ? package + name : name } : null;
     }
 
-    [GeneratedRegex(@"ActivityRecord\{(?<hash>[0-9a-f]+) u\d+ (?<package>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)/[A-Za-z0-9_.$]+ t(?<task>\d+)(?<finishing> f\})?\}?",
+    [GeneratedRegex(@"ActivityRecord\{(?<hash>[0-9a-f]+) u\d+ (?<package>[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)/(?<class>[A-Za-z0-9_.$]+) t(?<task>\d+)(?<finishing> f\})?\}?",
         RegexOptions.CultureInvariant)]
     private static partial Regex Record();
 

@@ -68,6 +68,12 @@ public interface IAndroidPlacementSenses
     /// <summary>The tree and picture read again after the settle wait, or null when they cannot be read again.</summary>
     Task<AndroidPlacementObservation?> AgainAsync(AndroidPlacementObservation seen, CancellationToken token);
 
+    /// <summary>
+    /// What Android says of the app window in front: the class it named the window by and the activity resumed in front, or
+    /// null when Android said nothing that was read, as in a recording made before this was read.
+    /// </summary>
+    Task<AndroidWindowOrigin?> OriginAsync(AndroidPlacementObservation seen, CancellationToken token) => Task.FromResult<AndroidWindowOrigin?>(null);
+
     /// <summary>Understands and names a new place, as step 2 does, setting its understanding and name when the model answers.</summary>
     Task UnderstandAsync(AndroidPlace place, AndroidPlacementObservation seen, IReadOnlyList<AndroidPlace> places, CancellationToken token);
 }
@@ -291,6 +297,10 @@ public sealed class AndroidPlacementHost(string appPackage, AndroidPlacementSett
             {
                 wait.To = seen.Time;
                 wait.Ended = wait.Kind == "loading" ? "it loaded" : "the view was in place";
+            }
+            if (resolver.AsksWindow(decision, seen.Evidence))
+            {
+                decision = resolver.WithWindow(decision, seen.Evidence, await senses.OriginAsync(seen, token).ConfigureAwait(false));
             }
             decision = resolver.WithTrees(placement, decision, trees);
             var outcome = await FinishAsync(seen, placement, decision, reply, arrive, reason, asks, again, token).ConfigureAwait(false);

@@ -57,6 +57,12 @@ public sealed record AndroidInteractionTapResult(string Evidence, long? ClickEve
     /// <summary>True when the event had a source whose reported bounds no longer covered the point.</summary>
     public bool MovedSource { get; init; }
 
+    /// <summary>
+    /// True when <see cref="LabelledNode"/> has no text of its own and was matched by the text its children hold, as
+    /// Android fills a view group's click event with its children's text.
+    /// </summary>
+    public bool ByChildText { get; init; }
+
     public AndroidTouchOutcome Outcome { get; init; } = ClickEvent.HasValue ? AndroidTouchOutcome.Click :
         AfterFrame.HasValue ? AndroidTouchOutcome.PictureOnly : AndroidTouchOutcome.NoResponse;
 }
@@ -296,7 +302,9 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// A click event whose source cannot place it at the point, matched to the one visible starting node in the same
-    /// window with the event's class and text (or description) that covers the point. The event either has no source, as
+    /// window with the event's class and text (or description) that covers the point. A node with no text of its own
+    /// matches by the text its children hold, joined in the tree's order, as Android fills a view group's click event
+    /// with the text of its children (<see cref="ChildText"/>). The event either has no source, as
     /// when the click closed its window first, or a source with the same window, class, text, description and view ID as
     /// that node whose reported bounds no longer cover the point, as when the window is sliding away. Null when the source
     /// covers the point, the event lacks a label, or the fields match no node or several.
@@ -322,7 +330,8 @@ public sealed partial class AndroidInteractionExploration
         }
         var labelled = items.Nodes.Where(node => node.VisibleToUser && !node.Password && node.WindowId == change.WindowId &&
             string.Equals(node.ClassName, change.ClassName, StringComparison.Ordinal) &&
-            (string.IsNullOrWhiteSpace(text) || string.Equals(node.Text, text, StringComparison.Ordinal)) &&
+            (string.IsNullOrWhiteSpace(text) || string.Equals(node.Text, text, StringComparison.Ordinal) ||
+                string.IsNullOrEmpty(node.Text) && string.Equals(ChildText(node, items.Nodes), text, StringComparison.Ordinal)) &&
             (string.IsNullOrWhiteSpace(description) || string.Equals(node.ContentDescription, description, StringComparison.Ordinal)))
             .Take(2).ToArray();
         if (labelled.Length != 1 || !AndroidInteractionInventory.Contains(labelled[0].Bounds, point))
@@ -335,6 +344,34 @@ public sealed partial class AndroidInteractionExploration
             string.Equals(source.Text, node.Text, StringComparison.Ordinal) &&
             string.Equals(source.ContentDescription, node.ContentDescription, StringComparison.Ordinal) &&
             string.Equals(source.ViewId, node.ViewId, StringComparison.Ordinal) ? node : null;
+    }
+
+    /// <summary>
+    /// The text Android puts in a click event for a view group with no text of its own: the text of each node below it
+    /// in the window's tree, in the tree's order, joined by spaces. Null when a node below it is a password field, whose
+    /// text Android leaves out, or none holds text.
+    /// </summary>
+    internal static string? ChildText(AndroidTreeNode node, IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var below = new HashSet<int> { node.Index };
+        var parts = new List<string>();
+        foreach (var entry in nodes.Where(entry => entry.WindowId == node.WindowId).OrderBy(entry => entry.Index))
+        {
+            if (entry.Index == node.Index || entry.Parent is not { } parent || !below.Contains(parent))
+            {
+                continue;
+            }
+            below.Add(entry.Index);
+            if (entry.Password)
+            {
+                return null;
+            }
+            if (!string.IsNullOrEmpty(entry.Text))
+            {
+                parts.Add(entry.Text);
+            }
+        }
+        return parts.Count == 0 ? null : string.Join(" ", parts);
     }
 
     private static AndroidNodeBounds PointPictureRegion(AndroidNodeBounds box)

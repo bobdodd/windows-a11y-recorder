@@ -642,6 +642,24 @@ public sealed record AndroidPlacementDecision(AndroidPlacementVerdict Verdict, A
     /// <summary>The loading indicator or the moving view in words, and its area in thousandths of the picture, where given.</summary>
     public string Indicator { get; init; } = "";
     public IReadOnlyList<int>? IndicatorBox { get; init; }
+
+    /// <summary>
+    /// Who gave a new place its kind, screen or overlay: <c>android</c> when Android's window and activity manager said
+    /// (<see cref="AndroidPlacementResolver.WithWindow"/>), <c>model</c> when the model's kind stands; null otherwise.
+    /// </summary>
+    public string? KindBy { get; init; }
+}
+
+/// <summary>
+/// What Android says of the app window in front: the class it named for the window when it showed it, in the window state
+/// event that opened the window, and the class of the activity its activity manager lists as resumed in front, or null
+/// when that could not be read. An activity's window is named by the activity's own class; a window the activity shows
+/// over itself, as a dialog or popup is, by another class.
+/// </summary>
+public sealed record AndroidWindowOrigin(string WindowClass, string? Resumed)
+{
+    /// <summary>Whether the window is the resumed activity's own.</summary>
+    public bool Activity => Resumed is not null && WindowClass == Resumed;
 }
 
 /// <summary>
@@ -809,7 +827,7 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
                 var over = kind == AndroidPlaceKind.Overlay ? answer.Over ?? lastScreen?.Number : null;
                 return new(AndroidPlacementVerdict.New, null, kind, over, "model",
                     tree.Verdict == AndroidPlacementVerdict.New ? "agrees" : tree.Verdict == AndroidPlacementVerdict.Known ? "differs" : "tree undecided",
-                    $"the model found {answer.Summary} (inference); the tree channel says {treeSays}.");
+                    $"the model found {answer.Summary} (inference); the tree channel says {treeSays}.") { KindBy = "model" };
             case "other_app":
                 return new(AndroidPlacementVerdict.Undecided, null, null, null, "model", "differs",
                     $"the model answered another app, but the app's own package is in front (observation); the tree channel says {treeSays}.");
@@ -817,6 +835,47 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
                 return new(AndroidPlacementVerdict.Undecided, null, null, null, "model", "tree " + (tree.Verdict == AndroidPlacementVerdict.Undecided ? "undecided" : "decided"),
                     $"the model found it unclear (inference); the tree channel says {treeSays}.");
         }
+    }
+
+    /// <summary>
+    /// Whether Android's word on the window in front can give a new place its kind: the model found a new place, and the
+    /// tree is in a window none of the known places was read in. A new place in a known place's window, as a panel or
+    /// drawer is, is in a window Android opened before, so its window says nothing of it.
+    /// </summary>
+    public bool AsksWindow(AndroidPlacementDecision decision, AndroidPlaceEvidence tree) =>
+        decision is { Verdict: AndroidPlacementVerdict.New, By: "model" } && tree.Package == appPackage && tree.WindowId is { } window &&
+        !places.Any(place => place.References.Any(reference => reference.Evidence.WindowId == window));
+
+    /// <summary>
+    /// A new place's kind as Android gives it, where it does (register C8): a new window of the activity Android lists as
+    /// resumed in front is a new screen, when the window is not over another window of the app; a new window of another
+    /// class, as a dialog or popup the activity shows over itself, is a new overlay over the screen below. Otherwise, with
+    /// no window class or no resumed activity read, or an activity's window over another, the model's kind stands.
+    /// </summary>
+    public AndroidPlacementDecision WithWindow(AndroidPlacementDecision decision, AndroidPlaceEvidence tree, AndroidWindowOrigin? origin)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        ArgumentNullException.ThrowIfNull(tree);
+        if (origin is not { Resumed: { } resumed } || !AsksWindow(decision, tree) ||
+            origin.Activity && tree.WindowKind != AndroidScreenKind.Screen)
+        {
+            return decision;
+        }
+        var reason = decision.Reason.TrimEnd('.');
+        return origin.Activity ?
+            decision with
+            {
+                NewKind = AndroidPlaceKind.Screen, Over = null, KindBy = "android",
+                Reason = $"Android showed it in a new window of the activity {resumed}, which its activity manager lists as resumed in " +
+                    $"front (observation), so it is a new screen; {reason}."
+            } :
+            decision with
+            {
+                NewKind = AndroidPlaceKind.Overlay, Over = decision.NewKind == AndroidPlaceKind.Overlay ? decision.Over ?? lastScreen?.Number : lastScreen?.Number,
+                KindBy = "android",
+                Reason = $"Android showed it in a new window of {origin.WindowClass}, not of {resumed}, the activity its activity manager " +
+                    $"lists as resumed in front (observation), so it is a new overlay; {reason}."
+            };
     }
 
     /// <summary>
@@ -945,6 +1004,9 @@ public sealed class AndroidPlacementResolver(string appPackage, AndroidPlacement
         };
         var kindByModel = verdict == AndroidPlacementVerdict.New && decision.By is "model" or "trees" && decision.NewKind is { } newKind ?
             (newKind, decision.Over, decision.By == "trees" ? "the trees show a panel that opened over the place below (observation from the trees)." :
+                decision.KindBy == "android" ? (newKind == AndroidPlaceKind.Screen ?
+                    "Android showed it in a new window of the activity resumed in front (observation)." :
+                    "Android showed it in a new window that is not the resumed activity's own, over it (observation).") :
                 "the model found it to be " + (newKind == AndroidPlaceKind.Screen ? "a new screen" : "a new overlay") + " (inference).") :
             ((AndroidPlaceKind, int?, string)?)null;
         var known = chosen?.References.Count;

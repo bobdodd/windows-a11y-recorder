@@ -433,6 +433,54 @@ public sealed class AndroidLivePreviewTests
         Assert.Equal(!withSpeech, guard.MotionPercent > 0);
     }
 
+    [Theory]
+    [InlineData("box at the bottom as speech begins", true)]
+    [InlineData("box seen again without new speech", true)]
+    [InlineData("speech began before the last check", false)]
+    [InlineData("box in the top half", false)]
+    [InlineData("box that does not reach the bottom quarter", false)]
+    [InlineData("speech not collected", false)]
+    public void AStillChangeLowOnTheScreenAsTalkBackBeginsSpeakingIsTakenAsItsSpeechBox(string pattern, bool asSpeech)
+    {
+        var window = new AndroidNodeBounds(0, 0, 80, 128);
+        var preview = new AndroidLivePreview();
+        preview.BeginSession(1);
+        preview.Publish(1, 1, 80, 128, Solid(0), 1_000_000_000);
+        var guard = new AndroidInvestigationPicture(preview.Current.Frame!);
+        preview.Publish(1, 2, 80, 128, Solid(0), 1_200_000_000);
+        Assert.True(guard.Check(preview.MotionAt(preview.Current), window, null, spoken: []));
+
+        // TalkBack's speech output box drawn once, not in motion.
+        var box = pattern switch
+        {
+            "box in the top half" => new AndroidNodeBounds(8, 4, 72, 32),
+            "box that does not reach the bottom quarter" => new AndroidNodeBounds(8, 66, 72, 90),
+            _ => new AndroidNodeBounds(8, 96, 72, 124)
+        };
+        var rgb = Solid(0);
+        Paint(rgb, 80, box, 220);
+        preview.Publish(1, 3, 80, 128, rgb, 2_000_000_000);
+        long[]? spoken = pattern switch
+        {
+            "speech began before the last check" => [1_100_000_000],
+            "speech not collected" => null,
+            _ => [1_700_000_000]
+        };
+        var first = guard.Check(preview.MotionAt(preview.Current), window, null, spoken: spoken);
+        if (pattern == "box seen again without new speech")
+        {
+            Assert.True(first);
+            var taller = Solid(0);
+            Paint(taller, 80, new AndroidNodeBounds(8, 100, 72, 124), 220);
+            Paint(taller, 80, new AndroidNodeBounds(8, 96, 72, 100), 90);
+            preview.Publish(1, 4, 80, 128, taller, 4_000_000_000);
+            first = guard.Check(preview.MotionAt(preview.Current), window, null, spoken: spoken);
+        }
+        Assert.Equal(asSpeech, first);
+        Assert.Equal(asSpeech, guard.SpeechChangeAllowed);
+        Assert.False(guard.MotionAllowed);
+    }
+
     [Fact]
     public void AChangeCountsAsAfterSpeechOnlyWithinTheLeadAfterTheLatestEarlierSpeech()
     {
