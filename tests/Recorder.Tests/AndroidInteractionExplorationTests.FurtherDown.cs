@@ -42,6 +42,42 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
+    /// A prompt whose Back leaves it in front and that has no control the recorder knows to leave it, opened from a menu
+    /// with another screen not yet investigated: no route step is planned off the prompt, so Back is not planned there
+    /// again. The tester is asked to return to the first screen straight away, and the route goes on from there.
+    /// </summary>
+    [Fact]
+    public async Task AScreenWithNoKnownWayOffHasNoRoutePlannedOffItAndTheTesterIsAsked()
+    {
+        var (rig, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("menu", "Fixture open menu", "menu"));
+        app.Add("menu", 31, Viewport, null, "home", ("prompt", "Fixture open prompt", "prompt"), ("other", "Fixture open other", "other"));
+        app.Add("prompt", 32, Viewport, null, "prompt", ("stay", "Fixture stay on prompt", null));
+        app.Add("other", 33, Viewport, null, "menu", ("stay_other", "Fixture stay other", null));
+        app.Show("home");
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var graph = report.Graph!;
+        var status = string.Join("\n", rig.Markers) + "\nBack on: " + string.Join(", ", app.BackOn);
+        Assert.True(app.Asked == 1, status);
+        Assert.All(graph.Screens, screen => Assert.True(screen.Progress == AndroidScreenProgress.Investigated, status));
+        var prompt = graph.Screens.Single(screen => screen.Signature.Nodes.Any(node => node.Text == "Fixture stay on prompt"));
+        // The tester was asked because the prompt has no known way off, with no route planned before it.
+        var stuck = rig.Markers.FindIndex(marker => marker.Contains($"{prompt.Name} has no known way off", StringComparison.Ordinal));
+        Assert.True(stuck >= 0, status);
+        var investigated = rig.Markers.FindLastIndex(stuck, marker => marker.Contains($"investigating {prompt.Name}.", StringComparison.Ordinal));
+        Assert.True(investigated >= 0, status);
+        Assert.DoesNotContain(rig.Markers.Skip(investigated).Take(stuck - investigated), marker =>
+            marker.Contains("going to", StringComparison.Ordinal));
+        Assert.Contains(rig.Markers.Skip(stuck + 1).Take(2), marker => marker.Contains("asked the tester", StringComparison.Ordinal));
+        // Back was sent on the prompt only by its own investigation, which found it stays; never as a route step.
+        Assert.DoesNotContain(graph.Edges, edge => ReferenceEquals(edge.From, prompt) && edge.Method == AndroidNavigationMethod.Back &&
+            !ReferenceEquals(edge.To, prompt));
+        Assert.True(app.BackOn.Count(on => on == "prompt") == graph.Edges.Where(edge => ReferenceEquals(edge.From, prompt) &&
+            edge.Method == AndroidNavigationMethod.Back).Sum(edge => edge.Times), status);
+    }
+
+    /// <summary>
     /// Pages opened from a menu whose Back goes to the app's first screen, not to the menu, and which have no control
     /// back of their own: the route from one of them to a page not yet investigated leaves it by Back, expecting the
     /// first screen, and goes on from there, without the tester.

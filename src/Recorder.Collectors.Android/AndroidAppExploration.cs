@@ -471,7 +471,24 @@ public sealed partial class AndroidInteractionExploration
                 AndroidNavigationRoute? route;
                 while (true)
                 {
-                    route = graph.NextRoute(stack);
+                    route = graph.NextRoute(stack, out var noWayOff);
+                    if (route is null && noWayOff is not null)
+                    {
+                        // The screens left are past a screen with no known way off: its Back went elsewhere and no tap on it
+                        // is known to lead down. No step is planned there; the tester is asked to return to home, from
+                        // where the screens left are routed to.
+                        marker($"Recorder app exploration {tag}: {noWayOff.Name} has no known way off: Back on it went elsewhere " +
+                            "and no tap on it is known to lead off it, so no route step was planned there.");
+                        modesTouched = true;
+                        if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+                        {
+                            throw new InvestigationStop(off + " The exploration needs TalkBack off to move between screens.");
+                        }
+                        await _modeSettle(token).ConfigureAwait(false);
+                        current = await AskForHomeAsync(graph, stack, noWayOff, package, askTester, marker, progress, tag, token)
+                            .ConfigureAwait(false);
+                        continue;
+                    }
                     if (route is null)
                     {
                         break;
@@ -1911,8 +1928,9 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>
-    /// Takes each step of a route with TalkBack off, checking the screen on arrival. Back is never sent on home, and
-    /// not on a screen whose Back already went somewhere other than the step expects; the tester is asked instead.
+    /// Takes each step of a route with TalkBack off, checking the screen on arrival. Back is never sent on home. The route
+    /// holds no step known to be unusable, such as a Back that already went somewhere other than the step expects: the
+    /// route planner leaves those out when it chooses the route.
     /// </summary>
     private async Task<(bool Reached, AndroidInteractionSnapshot Snapshot)> FollowAsync(AndroidNavigationGraph graph,
         List<AndroidScreenNode> stack, AndroidNavigationRoute route, IAndroidInvestigationModes modes, string package,
@@ -1956,7 +1974,7 @@ public sealed partial class AndroidInteractionExploration
             }
             if (step.Method == AndroidNavigationMethod.Back)
             {
-                if (ReferenceEquals(top, graph.Home) || graph.BackLeadsElsewhere(top, step.Expected))
+                if (ReferenceEquals(top, graph.Home))
                 {
                     return (false, await AskForHomeAsync(graph, stack, top, package, askTester, marker, progress, tag, token).ConfigureAwait(false));
                 }

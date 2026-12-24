@@ -1155,12 +1155,25 @@ public sealed class AndroidNavigationGraph
     /// investigated, or partly investigated with taps, methods or segments pending, or null when none is left. The stack must start at home; after an unexpected arrival the
     /// caller asks the tester to return to home and passes home alone.
     /// </summary>
-    public AndroidNavigationRoute? NextRoute(IReadOnlyList<AndroidScreenNode> stack)
+    public AndroidNavigationRoute? NextRoute(IReadOnlyList<AndroidScreenNode> stack) => NextRoute(stack, out _);
+
+    /// <summary>
+    /// The next route, as <see cref="NextRoute(IReadOnlyList{AndroidScreenNode})"/>, choosing only steps not known to be
+    /// unusable. Back is taken only on a screen where Back has not gone somewhere other than the screen the step expects,
+    /// and a tap only on a control the recorder tapped on that same screen, where it was a visible target, and that was
+    /// not lost there since; a hidden control, under a panel or another window, is never one of them. A screen not
+    /// reachable by such steps is not a route's target. When none is left and the only screens left need a way off a
+    /// screen of the stack whose Back went elsewhere and from which no tap is known to lead down,
+    /// <paramref name="noWayOff"/> is that screen, the highest on the stack, so the caller asks the tester without
+    /// planning a step that cannot be used; otherwise it is null.
+    /// </summary>
+    public AndroidNavigationRoute? NextRoute(IReadOnlyList<AndroidScreenNode> stack, out AndroidScreenNode? noWayOff)
     {
         if (stack.Count == 0 || !ReferenceEquals(stack[0], Home))
         {
             throw new ArgumentException("The route must start from home.", nameof(stack));
         }
+        noWayOff = null;
         AndroidNavigationRoute? best = null;
         foreach (var target in _screens.Where(screen => screen.Progress == AndroidScreenProgress.NotInvestigated ||
             screen.Progress == AndroidScreenProgress.PartlyInvestigated &&
@@ -1181,7 +1194,8 @@ public sealed class AndroidNavigationGraph
             // The first screen of the path the route goes forward to: after the screens it shares with the stack, or,
             // when a known tap reaches a screen further down the stack than those, after that screen.
             var onward = shared;
-            for (var at = stack.Count - 1; at >= shared; at--)
+            AndroidScreenNode? stuck = null;
+            for (var at = stack.Count - 1; at >= shared && stuck is null; at--)
             {
                 if (stack[at].Relation == AndroidScreenRelation.Slide && ReferenceEquals(stack[at].Parent, stack[at - 1]))
                 {
@@ -1216,28 +1230,72 @@ public sealed class AndroidNavigationGraph
                 // Back on a tab would leave the screen the tabs are on; a person taps the tab selected before instead.
                 // Where Back already went somewhere other than the screen below, a person uses a control there that
                 // is known to reach it.
-                steps.Add(stack[at] is { Relation: AndroidScreenRelation.Tab, ReturnControl: { } tab } sibling &&
-                    ReferenceEquals(sibling.Parent, stack[at - 1]) ?
-                    new(AndroidNavigationMethod.Touch, tab.Label, stack[at - 1]) { Control = tab } :
-                    BackLeadsElsewhere(stack[at], stack[at - 1]) && ControlTo(stack[at], stack[at - 1]) is { } known ?
-                    new(AndroidNavigationMethod.Touch, known.Action, stack[at - 1]) { Control = known.Control } :
-                    new(AndroidNavigationMethod.Back, "Back", stack[at - 1]));
+                // Back that already went somewhere other than the screen below is never planned: with no control known to
+                // lead off the screen, it has no known way off, and no target past it is routed to.
+                if (stack[at] is { Relation: AndroidScreenRelation.Tab, ReturnControl: { } tab } sibling &&
+                    ReferenceEquals(sibling.Parent, stack[at - 1]))
+                {
+                    steps.Add(new(AndroidNavigationMethod.Touch, tab.Label, stack[at - 1]) { Control = tab });
+                }
+                else if (!BackLeadsElsewhere(stack[at], stack[at - 1]))
+                {
+                    steps.Add(new(AndroidNavigationMethod.Back, "Back", stack[at - 1]));
+                }
+                else if (ControlTo(stack[at], stack[at - 1]) is { } known)
+                {
+                    steps.Add(new(AndroidNavigationMethod.Touch, known.Action, stack[at - 1]) { Control = known.Control });
+                }
+                else
+                {
+                    stuck = stack[at];
+                }
             }
-            for (var at = onward; at < path.Count; at++)
+            for (var at = onward; at < path.Count && stuck is null; at++)
             {
                 if (path[at].FoundBy is not { } edge)
                 {
                     steps.Add(new(AndroidNavigationMethod.Touch, $"Show {path[at].Name}", path[at]) { Slide = path[at] });
                     continue;
                 }
+                if (edge.Method == AndroidNavigationMethod.Back && BackLeadsElsewhere(edge.From, path[at]))
+                {
+                    // A Back that reached this screen once but has since gone elsewhere is not a step known to reach it.
+                    stuck = edge.From;
+                    break;
+                }
                 steps.Add(new(edge.Method, edge.Action, path[at]) { Control = edge.Control });
+            }
+            if (stuck is not null)
+            {
+                // The highest screen of the stack with no known way off is the one the tester is asked to leave.
+                if (Depth(stuck) >= 0 && (noWayOff is null || Depth(stuck) > Depth(noWayOff)))
+                {
+                    noWayOff = stuck;
+                }
+                continue;
             }
             if (best is null || steps.Count < best.Steps.Count)
             {
                 best = new(target, steps);
             }
         }
+        if (best is not null)
+        {
+            noWayOff = null;
+        }
         return best;
+
+        int Depth(AndroidScreenNode screen)
+        {
+            for (var at = stack.Count - 1; at >= 0; at--)
+            {
+                if (ReferenceEquals(stack[at], screen))
+                {
+                    return at;
+                }
+            }
+            return -1;
+        }
     }
 
     /// <summary>

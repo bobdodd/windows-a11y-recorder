@@ -266,8 +266,10 @@ public sealed class AndroidNavigationGraphTests
         graph.Finish(home);
         graph.Finish(next);
         graph.Finish(ask);
-        // Without a known control, the return is still Back, which the route then declines to send.
-        Assert.Equal(AndroidNavigationMethod.Back, graph.NextRoute([home, next])!.Steps[0].Method);
+        // Without a known control, Back is known not to return, so no route is planned off the screen: it has no
+        // known way off, and the tester is asked instead.
+        Assert.Null(graph.NextRoute([home, next], out var noWayOff));
+        Assert.Same(next, noWayOff);
         Assert.True(graph.BackLeadsElsewhere(next, home));
         Assert.False(graph.BackLeadsElsewhere(next, ask));
         var up = new AndroidNavigationControl("Up", new(0, 0, 100, 100));
@@ -284,8 +286,9 @@ public sealed class AndroidNavigationGraphTests
     public void AScreenWhoseBackWentElsewhereIsLeftByAKnownTapToAScreenFurtherDownAndTheRouteGoesOnFromThere()
     {
         var (graph, home, menu, prompt, other) = Prompted();
-        // Without a known tap off the prompt, the first step is still Back, which the route then declines to send.
-        Assert.Equal(AndroidNavigationMethod.Back, graph.NextRoute([home, menu, prompt])!.Steps[0].Method);
+        // Without a known tap off the prompt, Back is known not to leave it, so no route is planned off it.
+        Assert.Null(graph.NextRoute([home, menu, prompt], out var noWayOff));
+        Assert.Same(prompt, noWayOff);
         var close = new AndroidNavigationControl("Close", new(0, 0, 100, 100));
         graph.Record(prompt, "Close", AndroidNavigationMethod.Touch, home, control: close);
         var route = graph.NextRoute([home, menu, prompt])!;
@@ -297,7 +300,7 @@ public sealed class AndroidNavigationGraphTests
     }
 
     [Fact]
-    public void AKnownTapOffAScreenNotFoundThereAgainTwiceIsNoLongerTakenAndBackIsPlannedInstead()
+    public void AKnownTapOffAScreenNotFoundThereAgainTwiceIsNoLongerTakenAndNothingIsPlannedOffTheScreen()
     {
         var (graph, home, menu, prompt, other) = Prompted();
         var close = new AndroidNavigationControl("Close", new(0, 0, 100, 100));
@@ -311,11 +314,89 @@ public sealed class AndroidNavigationGraphTests
         Assert.Equal(2, graph.NotFound(prompt, close));
         Assert.True(graph.Lost(prompt, close));
         Assert.False(graph.Lost(menu, close));
-        // The first step is Back again, which the route then declines to send, asking the tester instead.
-        var route = graph.NextRoute([home, menu, prompt])!;
-        Assert.Same(other, route.Target);
-        Assert.Equal(AndroidNavigationMethod.Back, route.Steps[0].Method);
-        Assert.Null(route.Steps[0].Control);
+        // With the tap lost and Back known not to leave the prompt, nothing is planned off it: it has no known way off.
+        Assert.Null(graph.NextRoute([home, menu, prompt], out var noWayOff));
+        Assert.Same(prompt, noWayOff);
+    }
+
+    [Fact]
+    public void AScreenWithNoKnownWayOffStillHasTheScreensItOpensRoutedTo()
+    {
+        var (graph, home, menu, prompt, _) = Prompted();
+        var more = new AndroidNavigationControl("More", new(0, 0, 100, 100));
+        var (detail, _) = graph.Arrive(Sig("detail"), "Detail");
+        graph.Record(prompt, "More", AndroidNavigationMethod.Touch, detail, control: more);
+        // The prompt opens a screen not yet investigated: the route goes on from it, with nothing planned off it.
+        var route = graph.NextRoute([home, menu, prompt], out var noWayOff)!;
+        Assert.Same(detail, route.Target);
+        Assert.Equal([(AndroidNavigationMethod.Touch, "More")], route.Steps.Select(step => (step.Method, step.Action)));
+        Assert.Same(more, route.Steps[0].Control);
+        Assert.Null(noWayOff);
+        // Once it is investigated, the screen left past the prompt has no known way to it.
+        graph.Finish(detail);
+        Assert.Null(graph.NextRoute([home, menu, prompt], out noWayOff));
+        Assert.Same(prompt, noWayOff);
+    }
+
+    [Fact]
+    public void ABackThatFoundAScreenButHasSinceGoneElsewhereIsNotPlannedToReachIt()
+    {
+        var (graph, home, next, dialog) = Explored();
+        var (ask, _) = graph.Arrive(Sig("ask", AndroidScreenKind.Dialog), "Leave this screen?");
+        graph.Record(next, "Back", AndroidNavigationMethod.Back, ask, expected: home);
+        Assert.Same(next, ask.FoundBy!.From);
+        // Back on the screen later returned to home: it is not known to open the dialog again, so no route plans it.
+        graph.Record(next, "Back", AndroidNavigationMethod.Back, home, expected: home);
+        graph.Finish(home);
+        graph.Finish(next);
+        graph.Finish(dialog);
+        Assert.Null(graph.NextRoute([home], out var noWayOff));
+        // Home has a way off, so no screen of the stack is left with none; the dialog is simply not reachable.
+        Assert.Null(noWayOff);
+    }
+
+    [Fact]
+    public void ARouteTakesOnlyBackNotKnownToGoElsewhereAndTapsOnControlsTappedOnTheScreenItIsOn()
+    {
+        // The rule for every route planned: no Back on a screen whose Back went somewhere other than the step expects,
+        // and every tap is on a control the recorder tapped on that same screen, so never one hidden or on another screen.
+        var (graph, home, menu, prompt, other) = Prompted();
+        var hidden = new AndroidNavigationControl("Behind the prompt", new(0, 500, 100, 600));
+        graph.Record(menu, "Behind the prompt", AndroidNavigationMethod.Touch, other, control: hidden);
+        var stacks = new AndroidScreenNode[][] { [home], [home, menu], [home, menu, prompt] };
+        // Before a way off the prompt is known, and after its close control was tapped there.
+        Every();
+        var close = new AndroidNavigationControl("Close", new(900, 100, 1000, 200));
+        graph.Record(prompt, "Close", AndroidNavigationMethod.Touch, menu, control: close);
+        Every();
+        // From the prompt the route leaves by Close, the tap known there, not by Back.
+        Assert.Same(close, graph.NextRoute([home, menu, prompt])!.Steps[0].Control);
+
+        void Every()
+        {
+            foreach (var stack in stacks)
+            {
+                if (graph.NextRoute(stack) is not { } route)
+                {
+                    continue;
+                }
+                var on = stack[^1];
+                foreach (var step in route.Steps)
+                {
+                    if (step.Method == AndroidNavigationMethod.Back)
+                    {
+                        Assert.False(graph.BackLeadsElsewhere(on, step.Expected));
+                    }
+                    else if (step.Control is { } control)
+                    {
+                        Assert.Contains(graph.Edges, edge => ReferenceEquals(edge.From, on) && ReferenceEquals(edge.Control, control) &&
+                            ReferenceEquals(edge.To, step.Expected));
+                        Assert.False(graph.Lost(on, control));
+                    }
+                    on = step.Expected;
+                }
+            }
+        }
     }
 
     [Fact]
@@ -439,25 +520,25 @@ public sealed class AndroidNavigationGraphTests
     [Fact]
     public void BackThatWentToMoreThanOneScreenOrStayedIsNotTakenToAScreenFurtherDown()
     {
-        // Back went to home once and to the middle screen once: neither is where it goes, so the step stays Back to
-        // the menu, which the route then declines to send.
+        // Back went to home once and to the middle screen once: neither is where it goes, and it is known not to return
+        // to the menu, so no step is planned off the page: it has no known way off.
         var (graph, home, middle, menu, page, _) = Paged();
         graph.Record(page, "Back", AndroidNavigationMethod.Back, home, expected: menu);
         graph.Record(page, "Back", AndroidNavigationMethod.Back, middle, expected: menu);
-        var step = graph.NextRoute([home, middle, menu, page])!.Steps[0];
-        Assert.Equal((AndroidNavigationMethod.Back, menu), (step.Method, step.Expected));
-        Assert.True(graph.BackLeadsElsewhere(page, step.Expected));
+        Assert.Null(graph.NextRoute([home, middle, menu, page], out var noWayOff));
+        Assert.Same(page, noWayOff);
+        Assert.True(graph.BackLeadsElsewhere(page, menu));
 
-        // Back that left the page in front goes to no screen down the stack.
+        // Back that left the page in front goes to no screen down the stack, and is not planned either.
         (graph, home, middle, menu, page, _) = Paged();
         graph.Record(page, "Back", AndroidNavigationMethod.Back, page, expected: menu);
-        step = graph.NextRoute([home, middle, menu, page])!.Steps[0];
-        Assert.Equal((AndroidNavigationMethod.Back, menu), (step.Method, step.Expected));
+        Assert.Null(graph.NextRoute([home, middle, menu, page], out noWayOff));
+        Assert.Same(page, noWayOff);
 
         // Back that went where the stack expects is the usual return.
         (graph, home, middle, menu, page, _) = Paged();
         graph.Record(page, "Back", AndroidNavigationMethod.Back, menu, expected: menu);
-        step = graph.NextRoute([home, middle, menu, page])!.Steps[0];
+        var step = graph.NextRoute([home, middle, menu, page])!.Steps[0];
         Assert.Equal((AndroidNavigationMethod.Back, menu), (step.Method, step.Expected));
         Assert.False(graph.BackLeadsElsewhere(page, menu));
     }

@@ -4047,8 +4047,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>Called after each tap that lands on a button, with the button's label.</summary>
         public Action<string>? Tapped { get; set; }
 
+        /// <summary>The screen in front at each Back sent, in order.</summary>
+        public List<string> BackOn { get; } = [];
+
         public void Back()
         {
+            BackOn.Add(Current);
             if (Current == "home")
             {
                 BackOnHome++;
