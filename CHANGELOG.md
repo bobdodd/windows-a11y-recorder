@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: model use per question and per run (phase P, third part)
+
+- Each Explore model question's note "ended" in the recording gives the
+  tokens its answers used: input, of which read from the prompt cache and
+  written to it, and output, as the service counted them.
+- The run's totals, overall and by kind of question, are a last note in the
+  recording and a line of the exploration report's summary.
+- An answer that gave no counts is said to have given none; nothing is
+  estimated. Only answers received are counted.
+- The tally is checked by unit tests; the app's wiring by building it.
+
 ### Models: the placement question in the caching order (phase P, second part)
 
 - The Explore app asks where the phone is in the order chosen on 19 Dec:

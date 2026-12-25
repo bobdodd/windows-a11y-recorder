@@ -86,7 +86,7 @@ internal static class AndroidInteractionReportDocument
     /// the tester chose New exploration; null when not known.
     /// </param>
     public static InvestigationReport ComposeExploration(AndroidAppExplorationReport exploration, DateTimeOffset created,
-        ProjectDescription? description = null, string? lookup = null)
+        ProjectDescription? description = null, string? lookup = null, string? modelUse = null)
     {
         var blocks = new InvestigationReport();
         blocks.Heading(1, ExplorationTitle);
@@ -106,6 +106,11 @@ internal static class AndroidInteractionReportDocument
         }
         blocks.Heading(2, "Summary");
         blocks.Paragraph($"Run status: {exploration.Status}");
+        if (modelUse is not null)
+        {
+            // As the service counted each answer, never estimated; this run's questions only, not an earlier recording's.
+            blocks.Paragraph($"Model use in this run: {modelUse}");
+        }
         if (exploration.Restoration is { } restoration)
         {
             blocks.Paragraph(restoration);

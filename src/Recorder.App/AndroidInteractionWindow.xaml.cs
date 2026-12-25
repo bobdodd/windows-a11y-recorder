@@ -54,6 +54,15 @@ public partial class AndroidInteractionWindow : Window
             CloseReport.SetValue(System.Windows.Automation.AutomationProperties.HelpTextProperty,
                 "Stops exploring and shows a report of what was tested so far, marked as stopped manually. Closing the window instead discards the report.");
         }
+        // The model's use in this window's run, question by question, as each answer counted it (phase P): each question's
+        // own use ends its note in the recording, and the run's total by kind of question is in the report and a last note.
+        var spent = new ModelUsageTally();
+        string Spent(string kind, ModelUsageTally used)
+        {
+            var total = used.Total;
+            spent.Add(kind, total);
+            return "model use: " + total.Words();
+        }
         Closed += (_, _) =>
         {
             _isClosed = true;
@@ -145,13 +154,14 @@ public partial class AndroidInteractionWindow : Window
                 {
                     return new("the recording no longer accepts annotations", null);
                 }
+                var used = new ModelUsageTally();
                 try
                 {
-                    return await AndroidInteractionScan.UnderstandAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                    return await AndroidInteractionScan.UnderstandAsync(question, described, vision, progress, token, used).ConfigureAwait(false);
                 }
                 finally
                 {
-                    marker($"Recorder model screen understanding {tag}: ended.");
+                    marker($"Recorder model screen understanding {tag}: ended; {Spent("screen understanding", used)}.");
                 }
             });
             // At every placement decision in the app, the model is asked where the phone is (step 3 part 4c).
@@ -162,13 +172,14 @@ public partial class AndroidInteractionWindow : Window
                 {
                     return new("the recording no longer accepts annotations", null);
                 }
+                var used = new ModelUsageTally();
                 try
                 {
-                    return await AndroidInteractionScan.PlaceAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                    return await AndroidInteractionScan.PlaceAsync(question, described, vision, progress, token, used).ConfigureAwait(false);
                 }
                 finally
                 {
-                    marker($"Recorder model placement question {tag}: ended.");
+                    marker($"Recorder model placement question {tag}: ended; {Spent("placement", used)}.");
                 }
             });
             // When a route's control is not in the tree after its screen was brought back, the model is asked where it is.
@@ -179,13 +190,14 @@ public partial class AndroidInteractionWindow : Window
                 {
                     return new("the recording no longer accepts annotations", null);
                 }
+                var used = new ModelUsageTally();
                 try
                 {
-                    return await AndroidInteractionScan.FindControlAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                    return await AndroidInteractionScan.FindControlAsync(question, described, vision, progress, token, used).ConfigureAwait(false);
                 }
                 finally
                 {
-                    marker($"Recorder model route control question {tag}: ended.");
+                    marker($"Recorder model route control question {tag}: ended; {Spent("route control", used)}.");
                 }
             });
             // Before an area that changed by itself is named a slide show, the model is asked what it is.
@@ -196,13 +208,14 @@ public partial class AndroidInteractionWindow : Window
                 {
                     return new("the recording no longer accepts annotations", null);
                 }
+                var used = new ModelUsageTally();
                 try
                 {
-                    return await AndroidInteractionScan.JudgeMovingAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                    return await AndroidInteractionScan.JudgeMovingAsync(question, described, vision, progress, token, used).ConfigureAwait(false);
                 }
                 finally
                 {
-                    marker($"Recorder model moving content question {tag}: ended.");
+                    marker($"Recorder model moving content question {tag}: ended; {Spent("moving content", used)}.");
                 }
             });
             // When a screen's focus order departs from its visual order, the model is asked whether each departure harms meaning.
@@ -213,13 +226,14 @@ public partial class AndroidInteractionWindow : Window
                 {
                     return new("the recording no longer accepts annotations", null);
                 }
+                var used = new ModelUsageTally();
                 try
                 {
-                    return await AndroidInteractionScan.JudgeFocusAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                    return await AndroidInteractionScan.JudgeFocusAsync(question, described, vision, progress, token, used).ConfigureAwait(false);
                 }
                 finally
                 {
-                    marker($"Recorder model focus order question {tag}: ended.");
+                    marker($"Recorder model focus order question {tag}: ended; {Spent("focus order", used)}.");
                 }
             });
             // When a tap opens a window the tree does not show to be a picker, the model is asked whether it is one (stage 3a).
@@ -230,13 +244,14 @@ public partial class AndroidInteractionWindow : Window
                 {
                     return new("the recording no longer accepts annotations", null);
                 }
+                var used = new ModelUsageTally();
                 try
                 {
-                    return await AndroidInteractionScan.JudgePickerAsync(question, described, vision, progress, token).ConfigureAwait(false);
+                    return await AndroidInteractionScan.JudgePickerAsync(question, described, vision, progress, token, used).ConfigureAwait(false);
                 }
                 finally
                 {
-                    marker($"Recorder model picker question {tag}: ended.");
+                    marker($"Recorder model picker question {tag}: ended; {Spent("picker", used)}.");
                 }
             });
             // While a screen is mapped, the model is asked whether its list keeps loading more (stage 3, step 3).
@@ -247,13 +262,14 @@ public partial class AndroidInteractionWindow : Window
                 {
                     return new("the recording no longer accepts annotations", null);
                 }
+                var used = new ModelUsageTally();
                 try
                 {
-                    return await AndroidInteractionScan.AskListAsync(question, vision, progress, token).ConfigureAwait(false);
+                    return await AndroidInteractionScan.AskListAsync(question, vision, progress, token, used).ConfigureAwait(false);
                 }
                 finally
                 {
-                    marker($"Recorder model list question {tag}: ended.");
+                    marker($"Recorder model list question {tag}: ended; {Spent("list", used)}.");
                 }
             });
             var task = exploration is null
@@ -268,7 +284,7 @@ public partial class AndroidInteractionWindow : Window
                 if (!_isClosed)
                 {
                     var created = DateTimeOffset.Now;
-                    var composed = AndroidInteractionReportDocument.ComposeExploration(result, created, described, lookup);
+                    var composed = AndroidInteractionReportDocument.ComposeExploration(result, created, described, lookup, spent.RunWords());
                     Report.Document = AndroidInteractionReportDocument.Render(composed);
                     _saved = composed;
                     _savedTitle = AndroidInteractionReportDocument.ExplorationTitle;
@@ -296,6 +312,7 @@ public partial class AndroidInteractionWindow : Window
             }
             finally
             {
+                marker($"Recorder model use in this exploration: {spent.RunWords()}");
                 _running = false;
                 if (!_isClosed)
                 {
@@ -319,9 +336,10 @@ public partial class AndroidInteractionWindow : Window
                 return new(null, null, "Visual discovery not assessed. The recording no longer accepts annotations.");
             }
             AndroidModelDiscoveryReport discovered;
+            var used = new ModelUsageTally();
             try
             {
-                discovered = await AndroidInteractionScan.ReadAsync(shown, vision, progress, token).ConfigureAwait(false);
+                discovered = await AndroidInteractionScan.ReadAsync(shown, vision, progress, token, used).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (discovered.Proposals is { } modelProposals)
                 {
@@ -332,7 +350,7 @@ public partial class AndroidInteractionWindow : Window
             }
             finally
             {
-                marker($"Recorder model discovery {tag}: ended; frame {shown.Sequence}.");
+                marker($"Recorder model discovery {tag}: ended; frame {shown.Sequence}; {Spent("discovery", used)}.");
             }
             return new(discovered.Proposals, discovered.Tree, discovered.Proposals is null ? discovered.Status : null)
             {
@@ -360,9 +378,10 @@ public partial class AndroidInteractionWindow : Window
             }
             var token = _closed.Token;
             AndroidModelDiscoveryReport discovered;
+            var used = new ModelUsageTally();
             try
             {
-                discovered = await AndroidInteractionScan.ReadAsync(frame, vision, progress, token).ConfigureAwait(false);
+                discovered = await AndroidInteractionScan.ReadAsync(frame, vision, progress, token, used).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (discovered.Proposals is { } modelProposals)
                 {
@@ -374,7 +393,7 @@ public partial class AndroidInteractionWindow : Window
             }
             finally
             {
-                marker($"Recorder model discovery {tag}: ended; frame {frame.Sequence}.");
+                marker($"Recorder model discovery {tag}: ended; frame {frame.Sequence}; {Spent("discovery", used)}.");
             }
             if (discovered.Proposals is not { Count: > 0 } proposals)
             {

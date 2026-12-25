@@ -23,7 +23,7 @@ internal static class AndroidInteractionScan
 
     public static async Task<AndroidModelDiscoveryReport> ReadAsync(AndroidLivePreviewFrame source,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
-        IProgress<string> progress, CancellationToken token)
+        IProgress<string> progress, CancellationToken token, ModelUsageTally? usage = null)
     {
         if (source.Width <= 0 || source.Height <= 0 ||
             source.Rgb.Length % 3 != 0 || (long)source.Width * source.Height != source.Rgb.Length / 3)
@@ -45,7 +45,7 @@ internal static class AndroidInteractionScan
             progress.Report($"Reading one Android app screenshot with the complex vision model, {model}.");
             // Each ask, the first and any asked again after an answer out of form, has the whole budget (L50).
             return await Task.Run(() => ProposeAsync(source, profile, server, targetCap, answerCap, () => timeout.CancelAfter(VisionBudget),
-                    timeout.Token), timeout.Token)
+                    timeout.Token, usage), timeout.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
@@ -70,7 +70,7 @@ internal static class AndroidInteractionScan
 
     private static async Task<AndroidModelDiscoveryReport> ProposeAsync(
         AndroidLivePreviewFrame source, ModelProfile profile, LocalServerSettings? server, int targetCap, int answerCap, Action restart,
-        CancellationToken token)
+        CancellationToken token, ModelUsageTally? usage = null)
     {
         using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
@@ -97,6 +97,7 @@ internal static class AndroidInteractionScan
             var answer = await endpoint.CompleteAsync(profile, body,
                 content => content.Length > answerCap ? $"The control list was longer than the project's answer cap of {answerCap:N0} characters." : null,
                 ct).ConfigureAwait(false);
+            usage?.Add(answer);
             ct.ThrowIfCancellationRequested();
             var tooLong = (answer.Content is { } text && text.Length > answerCap) || answer.StoppedBecause is not null;
             if (!AndroidInteractionVision.Usable(answer, answerCap))
@@ -125,7 +126,7 @@ internal static class AndroidInteractionScan
     /// </summary>
     public static async Task<AndroidListAnswer> AskListAsync(AndroidListQuestion question,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
-        IProgress<string>? progress, CancellationToken token)
+        IProgress<string>? progress, CancellationToken token, ModelUsageTally? usage = null)
     {
         string? model = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -156,6 +157,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
+                usage?.Add(answer);
                 timeout.Token.ThrowIfCancellationRequested();
                 return AndroidInteractionVision.Usable(answer, answerCap) ? AndroidListAnswer.Parse(answer.Content!, profile.Name) :
                     new AndroidListAnswer("its answer was empty, cut off, refused, or longer than the project's answer cap", profile.Name);
@@ -185,7 +187,7 @@ internal static class AndroidInteractionScan
     /// </summary>
     public static async Task<AndroidUnderstandingAnswer> UnderstandAsync(AndroidUnderstandingQuestion question, ProjectDescription? description,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
-        IProgress<string>? progress, CancellationToken token)
+        IProgress<string>? progress, CancellationToken token, ModelUsageTally? usage = null)
     {
         // No time limit of its own: the answer is long, and the model reads several pictures; Stop ends the question.
         string? model = null;
@@ -224,6 +226,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
+                usage?.Add(answer);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -260,7 +263,7 @@ internal static class AndroidInteractionScan
     /// </summary>
     public static async Task<AndroidPlacementModelReply> PlaceAsync(AndroidPlacementQuestion question, ProjectDescription? description,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
-        IProgress<string>? progress, CancellationToken token)
+        IProgress<string>? progress, CancellationToken token, ModelUsageTally? usage = null)
     {
         // No time limit of its own: the model reads several pictures; Stop ends the question.
         string? model = null;
@@ -299,6 +302,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
+                usage?.Add(answer);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -331,7 +335,7 @@ internal static class AndroidInteractionScan
     /// </summary>
     public static async Task<AndroidControlReply> FindControlAsync(AndroidControlQuestion question, ProjectDescription? description,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
-        IProgress<string>? progress, CancellationToken token)
+        IProgress<string>? progress, CancellationToken token, ModelUsageTally? usage = null)
     {
         // No time limit of its own: Stop ends the question.
         string? model = null;
@@ -369,6 +373,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
+                usage?.Add(answer);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -401,7 +406,7 @@ internal static class AndroidInteractionScan
     /// </summary>
     public static async Task<AndroidMovingReply> JudgeMovingAsync(AndroidMovingQuestion question, ProjectDescription? description,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
-        IProgress<string>? progress, CancellationToken token)
+        IProgress<string>? progress, CancellationToken token, ModelUsageTally? usage = null)
     {
         // No time limit of its own: Stop ends the question.
         string? model = null;
@@ -439,6 +444,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
+                usage?.Add(answer);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -471,7 +477,7 @@ internal static class AndroidInteractionScan
     /// </summary>
     public static async Task<AndroidFocusReply> JudgeFocusAsync(AndroidFocusQuestion question, ProjectDescription? description,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
-        IProgress<string>? progress, CancellationToken token)
+        IProgress<string>? progress, CancellationToken token, ModelUsageTally? usage = null)
     {
         // No time limit of its own: Stop ends the question.
         string? model = null;
@@ -510,6 +516,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
+                usage?.Add(answer);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -542,7 +549,7 @@ internal static class AndroidInteractionScan
     /// </summary>
     public static async Task<AndroidPickerReply> JudgePickerAsync(AndroidPickerQuestion question, ProjectDescription? description,
         Func<CancellationToken, Task<(ModelProfile? Profile, LocalServerSettings? Server, string? Problem, int TargetCap, int AnswerCap)>> selection,
-        IProgress<string>? progress, CancellationToken token)
+        IProgress<string>? progress, CancellationToken token, ModelUsageTally? usage = null)
     {
         // No time limit of its own: Stop ends the question.
         string? model = null;
@@ -578,6 +585,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
+                usage?.Add(answer);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {

@@ -482,11 +482,30 @@ stand-in for Anthropic's API; not yet sent to Anthropic.
   option is temporary, until the corpus is asked again after Phase 1. A
   question the replay writes out for an answer gives its input in the order
   sent, with each picture and cache point in place.
-- **Not built yet.** The other Explore questions are not in parts yet. The
-  cache reads and writes are to be recorded per question and per run, and
-  the cost estimated at the cache prices (writes at 1.25 times the input
-  price, reads at 0.05 times for Opus 5.5 and Sonnet 5.5, from the same
-  page).
+- **Model use per question and per run (third part).** Every Explore model
+  question (discovery, screen understanding, placement, route control,
+  moving content, focus order, picker and list) adds each answer's token
+  counts, as the service gave them, to a tally for that question. Each
+  question's note "ended" in the recording then gives its use: the answers,
+  the input tokens, of which those read from the prompt cache and those
+  written to it, and the output tokens. The run's totals, overall and by
+  kind of question, are a last note in the recording, "Recorder model use
+  in this exploration", and a line of the exploration report's summary,
+  "Model use in this run". Only answers received are counted: a call that
+  failed before its answer gave no counts. An answer without counts, such
+  as one stopped as it arrived, is counted as an answer and said to have
+  given none; an answer without cache counts, such as a local model's, is
+  said to have given none, not taken as no caching; nothing is estimated. A
+  question asked again after an answer not in the form asked is asked
+  through the same call, so it is a time asked of its own, except
+  discovery's, which asks again within one time. The run is the one Explore
+  window's run, so a continued exploration's earlier recordings are not in
+  it. The tally is checked by unit tests; the wiring into the app is
+  checked by building it, as no test drives the app's window.
+- **Not built yet.** The other Explore questions are not in parts yet, and
+  the cost is not yet estimated at the cache prices (writes at 1.25 times
+  the input price, reads at 0.05 times for Opus 5.5 and Sonnet 5.5, from
+  the same page).
 
 ## Not covered here
 
