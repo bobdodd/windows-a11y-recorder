@@ -99,14 +99,20 @@ public static class AnthropicSettings
     /// 2026-11-11 (https://platform.claude.com/docs/en/about-claude/pricing),
     /// and the model IDs of its models overview that day
     /// (https://platform.claude.com/docs/en/models/overview). Haiku 5.5
-    /// costs more for a prompt over 100,000 tokens. Prices change; each
-    /// profile holds its own, which can be edited.
+    /// costs more for a prompt over 100,000 tokens. The prompt cache's
+    /// prices, a five-minute write and a read, are from the same page as it
+    /// gave them on 2026-12-25. Prices change; each profile holds its own,
+    /// which can be edited.
     /// </summary>
     public static IReadOnlyList<ClaudeModel> Models { get; } =
     [
-        new("Claude Opus 5.5", "claude-opus-5-5", new ServicePrices(4, 20)),
-        new("Claude Sonnet 5.5", "claude-sonnet-5-5", new ServicePrices(2, 10)),
-        new("Claude Haiku 5.5", "claude-haiku-5-5", new ServicePrices(0.10, 0.50) { LongPrompt = new LongPromptPrices(100_000, 0.50, 2.50) })
+        new("Claude Opus 5.5", "claude-opus-5-5", new ServicePrices(4, 20) { Cache = new CachePrices(5, 0.20) }),
+        new("Claude Sonnet 5.5", "claude-sonnet-5-5", new ServicePrices(2, 10) { Cache = new CachePrices(2.50, 0.10) }),
+        new("Claude Haiku 5.5", "claude-haiku-5-5", new ServicePrices(0.10, 0.50)
+        {
+            Cache = new CachePrices(0.125, 0.01),
+            LongPrompt = new LongPromptPrices(100_000, 0.50, 2.50) { Cache = new CachePrices(0.625, 0.05) }
+        })
     ];
 
     /// <summary>
@@ -154,6 +160,33 @@ public sealed record ServicePrices(double InputPerMillion, double OutputPerMilli
     /// <summary>Other prices for a request whose prompt is over a number of tokens, or null.</summary>
     public LongPromptPrices? LongPrompt { get; init; }
 
+    /// <summary>The prompt cache's prices, or null where the profile holds none.</summary>
+    public CachePrices? Cache { get; init; }
+
+    /// <summary>
+    /// The estimated cost of one request whose input tokens hold some read from the prompt cache and some written to it,
+    /// in US dollars: the rest of the input at the input price, the reads and writes at the cache's prices, and the
+    /// output at the output price, with the long prompt's prices over their threshold of input tokens. Null where the
+    /// request read from or wrote to the cache and the prices hold no cache prices for it.
+    /// </summary>
+    public double? Cost(int inputTokens, int outputTokens, int cacheReadTokens, int cacheWriteTokens)
+    {
+        var (input, output, cache) = LongPrompt is { } longPrompt && inputTokens > longPrompt.OverTokens
+            ? (longPrompt.InputPerMillion, longPrompt.OutputPerMillion, longPrompt.Cache)
+            : (InputPerMillion, OutputPerMillion, Cache);
+        if (cacheReadTokens == 0 && cacheWriteTokens == 0)
+        {
+            return ((inputTokens * input) + (outputTokens * output)) / 1_000_000;
+        }
+        if (cache is null)
+        {
+            return null;
+        }
+        var rest = Math.Max(0, inputTokens - cacheReadTokens - cacheWriteTokens);
+        return ((rest * input) + (cacheReadTokens * cache.ReadPerMillion) + (cacheWriteTokens * cache.WritePerMillion) +
+            (outputTokens * output)) / 1_000_000;
+    }
+
     /// <summary>The estimated cost of one request, in US dollars.</summary>
     public double Cost(int inputTokens, int outputTokens)
     {
@@ -171,14 +204,25 @@ public sealed record ServicePrices(double InputPerMillion, double OutputPerMilli
             ["inputPerMillion"] = InputPerMillion,
             ["outputPerMillion"] = OutputPerMillion
         };
+        if (Cache is { } cache)
+        {
+            prices["cache"] = cache.ToJson();
+        }
+
         if (LongPrompt is { } longPrompt)
         {
-            prices["longPrompt"] = new JsonObject
+            var longPrices = new JsonObject
             {
                 ["overTokens"] = longPrompt.OverTokens,
                 ["inputPerMillion"] = longPrompt.InputPerMillion,
                 ["outputPerMillion"] = longPrompt.OutputPerMillion
             };
+            if (longPrompt.Cache is { } longCache)
+            {
+                longPrices["cache"] = longCache.ToJson();
+            }
+
+            prices["longPrompt"] = longPrices;
         }
 
         return prices;
@@ -194,21 +238,51 @@ public sealed record ServicePrices(double InputPerMillion, double OutputPerMilli
             return null;
         }
 
+        if (!CacheFrom(prices, out var cache))
+        {
+            return null;
+        }
+
         if (prices["longPrompt"] is null)
         {
-            return new ServicePrices(input, output);
+            return new ServicePrices(input, output) { Cache = cache };
         }
 
         if (prices["longPrompt"] is not JsonObject longPrompt ||
             Number(longPrompt, "overTokens") is not { } overTokens ||
             overTokens < 1 || overTokens > int.MaxValue || overTokens != Math.Floor(overTokens) ||
             Price(longPrompt, "inputPerMillion") is not { } longInput ||
-            Price(longPrompt, "outputPerMillion") is not { } longOutput)
+            Price(longPrompt, "outputPerMillion") is not { } longOutput ||
+            !CacheFrom(longPrompt, out var longCache))
         {
             return null;
         }
 
-        return new ServicePrices(input, output) { LongPrompt = new LongPromptPrices((int)overTokens, longInput, longOutput) };
+        return new ServicePrices(input, output)
+        {
+            Cache = cache,
+            LongPrompt = new LongPromptPrices((int)overTokens, longInput, longOutput) { Cache = longCache }
+        };
+    }
+
+    // The cache prices a node holds: none where it has no "cache", and false where its "cache" is not two prices.
+    private static bool CacheFrom(JsonObject node, out CachePrices? cache)
+    {
+        cache = null;
+        if (node["cache"] is null)
+        {
+            return true;
+        }
+
+        if (node["cache"] is not JsonObject prices ||
+            Price(prices, "writePerMillion") is not { } write ||
+            Price(prices, "readPerMillion") is not { } read)
+        {
+            return false;
+        }
+
+        cache = new CachePrices(write, read);
+        return true;
     }
 
     // A number however the node holds it, read from its JSON text, so that
@@ -224,7 +298,21 @@ public sealed record ServicePrices(double InputPerMillion, double OutputPerMilli
 }
 
 /// <summary>The prices of a request whose prompt is over <paramref name="OverTokens"/> tokens.</summary>
-public sealed record LongPromptPrices(int OverTokens, double InputPerMillion, double OutputPerMillion);
+public sealed record LongPromptPrices(int OverTokens, double InputPerMillion, double OutputPerMillion)
+{
+    /// <summary>The prompt cache's prices for such a request, or null where the profile holds none.</summary>
+    public CachePrices? Cache { get; init; }
+}
+
+/// <summary>
+/// The prompt cache's prices, in US dollars per million tokens: a write to the cache for its default five minutes, and a
+/// read from it.
+/// </summary>
+public sealed record CachePrices(double WritePerMillion, double ReadPerMillion)
+{
+    /// <summary>The prices as the settings file and an attempt's record hold them.</summary>
+    public JsonObject ToJson() => new() { ["writePerMillion"] = WritePerMillion, ["readPerMillion"] = ReadPerMillion };
+}
 
 /// <summary>
 /// One model at one endpoint. A profile with <see cref="Local"/> is served
@@ -564,7 +652,7 @@ public static class AnalysisSettingsFile
             if (prices is null)
             {
                 problems.Add($"Profile \"{name}\" gives prices that are not inputPerMillion and outputPerMillion of at least 0, " +
-                    "with longPrompt, where given, also having overTokens of at least 1.");
+                    "with longPrompt, where given, also having overTokens of at least 1, and cache, where given, writePerMillion and readPerMillion of at least 0.");
                 return null;
             }
         }

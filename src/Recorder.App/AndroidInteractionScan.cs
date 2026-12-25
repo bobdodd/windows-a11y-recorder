@@ -97,7 +97,7 @@ internal static class AndroidInteractionScan
             var answer = await endpoint.CompleteAsync(profile, body,
                 content => content.Length > answerCap ? $"The control list was longer than the project's answer cap of {answerCap:N0} characters." : null,
                 ct).ConfigureAwait(false);
-            usage?.Add(answer);
+            usage?.Add(answer, profile);
             ct.ThrowIfCancellationRequested();
             var tooLong = (answer.Content is { } text && text.Length > answerCap) || answer.StoppedBecause is not null;
             if (!AndroidInteractionVision.Usable(answer, answerCap))
@@ -157,7 +157,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
-                usage?.Add(answer);
+                usage?.Add(answer, profile);
                 timeout.Token.ThrowIfCancellationRequested();
                 return AndroidInteractionVision.Usable(answer, answerCap) ? AndroidListAnswer.Parse(answer.Content!, profile.Name) :
                     new AndroidListAnswer("its answer was empty, cut off, refused, or longer than the project's answer cap", profile.Name);
@@ -226,7 +226,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
-                usage?.Add(answer);
+                usage?.Add(answer, profile);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -302,7 +302,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
-                usage?.Add(answer);
+                usage?.Add(answer, profile);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -373,7 +373,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
-                usage?.Add(answer);
+                usage?.Add(answer, profile);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -444,7 +444,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
-                usage?.Add(answer);
+                usage?.Add(answer, profile);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -516,7 +516,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
-                usage?.Add(answer);
+                usage?.Add(answer, profile);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {
@@ -585,7 +585,7 @@ internal static class AndroidInteractionScan
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
-                usage?.Add(answer);
+                usage?.Add(answer, profile);
                 timeout.Token.ThrowIfCancellationRequested();
                 if (!AndroidInteractionVision.Usable(answer, answerCap))
                 {

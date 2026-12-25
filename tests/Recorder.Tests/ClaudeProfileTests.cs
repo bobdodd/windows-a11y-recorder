@@ -39,7 +39,7 @@ public sealed class ClaudeProfileTests
         Assert.Equal([ModelCapabilities.Text, ModelCapabilities.Image], profile.Capabilities);
         Assert.Equal("high", profile.Effort);
         Assert.Equal(32000, profile.Generation.MaxTokens);
-        Assert.Equal(new ServicePrices(4, 20), profile.Prices);
+        Assert.Equal(new ServicePrices(4, 20) { Cache = new CachePrices(5, 0.20) }, profile.Prices);
         Assert.Equal("protected-key", profile.ProtectedApiKey);
     }
 
@@ -100,6 +100,9 @@ public sealed class ClaudeProfileTests
     [InlineData("""{ "inputPerMillion": "4", "outputPerMillion": 20 }""")]
     [InlineData("""{ "inputPerMillion": 0.1, "outputPerMillion": 0.5, "longPrompt": { "overTokens": 0, "inputPerMillion": 0.5, "outputPerMillion": 2.5 } }""")]
     [InlineData("""{ "inputPerMillion": 0.1, "outputPerMillion": 0.5, "longPrompt": { "inputPerMillion": 0.5, "outputPerMillion": 2.5 } }""")]
+    [InlineData("""{ "inputPerMillion": 4, "outputPerMillion": 20, "cache": { "writePerMillion": 5 } }""")]
+    [InlineData("""{ "inputPerMillion": 4, "outputPerMillion": 20, "cache": { "writePerMillion": 5, "readPerMillion": -0.2 } }""")]
+    [InlineData("""{ "inputPerMillion": 0.1, "outputPerMillion": 0.5, "longPrompt": { "overTokens": 100000, "inputPerMillion": 0.5, "outputPerMillion": 2.5, "cache": 1 } }""")]
     public void Prices_that_are_not_prices_are_reported(string prices)
     {
         var profile = Opus();
@@ -141,7 +144,7 @@ public sealed class ClaudeProfileTests
 
         var described = AnalysisSettingsFile.Describe(profile);
 
-        Assert.Equal(new ServicePrices(4, 20), ServicePrices.FromJson(described["prices"]));
+        Assert.Equal(new ServicePrices(4, 20) { Cache = new CachePrices(5, 0.20) }, ServicePrices.FromJson(described["prices"]));
         Assert.DoesNotContain("protected-key", described.ToJsonString(), StringComparison.Ordinal);
     }
 
@@ -151,7 +154,7 @@ public sealed class ClaudeProfileTests
         Assert.Equal(
             ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
             AnthropicSettings.Models.Select(model => model.Id));
-        Assert.Equal(new ServicePrices(2, 10), AnthropicSettings.Model("claude-sonnet-5-5")!.Prices);
+        Assert.Equal(new ServicePrices(2, 10) { Cache = new CachePrices(2.50, 0.10) }, AnthropicSettings.Model("claude-sonnet-5-5")!.Prices);
         Assert.Null(AnthropicSettings.Model("claude-fable-5-2"));
     }
 

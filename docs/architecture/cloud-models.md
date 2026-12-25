@@ -351,6 +351,14 @@ of what was built.
   [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing)
   of 2026-11-11: Opus 5.5 $4 and $20, Sonnet 5.5 $2 and $10, Haiku 5.5
   $0.10 and $0.50, or $0.50 and $2.50 for a prompt over 100,000 tokens.
+  The prices may hold `"cache"`, with `writePerMillion` and
+  `readPerMillion`, and so may the long-prompt prices. The offered models
+  hold them, from the same page read on 2026-12-25: Opus 5.5 $5 and
+  $0.20, Sonnet 5.5 $2.50 and $0.10, Haiku 5.5 $0.125 and $0.01, or
+  $0.625 and $0.05 over 100,000 tokens. The write price is the
+  five-minute one (1.25 times the input price), as the recorder asks for
+  no longer cache life; the one-hour price is not held. A cache entry
+  without both prices, or with one below zero, makes the prices invalid.
   A model ID typed in has no prices until they are entered. Prices are
   recorded with each attempt, so a later change of price does not
   change an earlier task's estimate.
@@ -495,17 +503,33 @@ stand-in for Anthropic's API; not yet sent to Anthropic.
   failed before its answer gave no counts. An answer without counts, such
   as one stopped as it arrived, is counted as an answer and said to have
   given none; an answer without cache counts, such as a local model's, is
-  said to have given none, not taken as no caching; nothing is estimated. A
+  said to have given none, not taken as no caching; nothing is made up. A
   question asked again after an answer not in the form asked is asked
   through the same call, so it is a time asked of its own, except
   discovery's, which asks again within one time. The run is the one Explore
   window's run, so a continued exploration's earlier recordings are not in
   it. The tally is checked by unit tests; the wiring into the app is
   checked by building it, as no test drives the app's window.
-- **Not built yet.** The other Explore questions are not in parts yet, and
-  the cost is not yet estimated at the cache prices (writes at 1.25 times
-  the input price, reads at 0.05 times for Opus 5.5 and Sonnet 5.5, from
-  the same page).
+- **The cost estimate.** Each answer counted is priced at its profile's
+  prices: the input read from the cache at the read price, the input
+  written to it at the write price, the rest of the input at the input
+  price, and the output at the output price, all at the long-prompt prices
+  when the input is over their `overTokens`. Beside it is what the same
+  answers would have cost with no prompt cache, every input token at the
+  input price, so the saving is shown. Both are given in each question's
+  note "ended" and in the run's totals, to 4 decimal places under US$1 and
+  to cents above. A profile with no cache prices, whose model is one the
+  recorder offers and whose input, output and long-prompt prices are the
+  recorder's for it, is a profile made before cache prices were listed:
+  its answers are priced with the recorder's cache prices for the model,
+  and the words say for how many. Otherwise an answer that read from or
+  wrote to the cache under a profile without cache prices, or any answer
+  under a profile without prices, is not priced, and the words say how
+  many answers counted were not. An answer with no token counts is not
+  priced. It is an estimate from the service's counts, not the bill.
+  Checked by unit tests (`ModelUsageTests`, `ClaudeProfileTests`); the
+  app's wiring by building it.
+- **Not built yet.** The other Explore questions are not in parts yet.
 
 ## Not covered here
 

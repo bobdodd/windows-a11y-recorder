@@ -8,6 +8,29 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: the cost estimate at the cache prices (phase P, fourth part)
+
+- A Claude profile's prices may hold `"cache"`, with `writePerMillion` and
+  `readPerMillion` in US dollars, and so may Haiku 5.5's long-prompt
+  prices. The offered models hold them, from Anthropic's pricing page read
+  on 25 Dec: Opus 5.5 $5 and $0.20, Sonnet 5.5 $2.50 and $0.10, Haiku 5.5
+  $0.125 and $0.01, or $0.625 and $0.05 for a prompt over 100,000 tokens.
+  Writes are priced at the five-minute rate, the only one the recorder
+  asks for.
+- Each Explore model question's note "ended", and the run's totals, now
+  give an estimated cost at the profile's prices, with what the same
+  answers would have cost with no prompt cache. Input read from the cache
+  is priced at the read price, input written to it at the write price, and
+  the rest at the input price.
+- A profile made before cache prices were listed, whose model and other
+  prices are the recorder's own, is priced with the recorder's cache
+  prices, and the note says so. An answer that used the cache under a
+  profile with no cache prices otherwise, or under a profile with no
+  prices, is not priced, and the note says how many were not.
+- It is an estimate from the service's token counts; the service's bill is
+  the record of what was charged.
+- Checked by unit tests; the app's wiring by building it.
+
 ### Exploration: model use per question and per run (phase P, third part)
 
 - Each Explore model question's note "ended" in the recording gives the
@@ -16,7 +39,7 @@ Changes on `main` since 1.1.0, not yet released.
 - The run's totals, overall and by kind of question, are a last note in the
   recording and a line of the exploration report's summary.
 - An answer that gave no counts is said to have given none; nothing is
-  estimated. Only answers received are counted.
+  made up for it. Only answers received are counted.
 - The tally is checked by unit tests; the app's wiring by building it.
 
 ### Models: the placement question in the caching order (phase P, second part)
