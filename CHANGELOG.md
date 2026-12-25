@@ -8,6 +8,38 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: corpus checks and the fifth fixture round (L54 to L60)
+
+- The replay tool has a checks mode, `ExploreReplay checks RECORDING_FILE
+  OUTPUT_FILE [--allowance PIXELS]`. It runs eight checks over a recording's
+  trees, Android events and the explorer's own records, and knows no app:
+  drags that reach nothing that scrolls or move nothing, the same point
+  reaching different items, taps on drawn content, clicks from another node,
+  test input sent while returning or outside an investigation, input with no
+  activity, and put-backs that went on after coming close enough or ended
+  further than their closest layout. Its touch routing is its own: the
+  highest window at the point, then the children drawn last, to the deepest
+  node shown there that takes the touch. On F1 to F5 it agreed with Android's
+  click event on every tap whose click source was in the tree. The allowance
+  is a setting of the check, 8 pixels by default.
+- Run over F1 to F5, the checks found issue shapes the reports did not show:
+  drags on a drawer's backdrop since F2 (L56), drags on the map above a
+  sheet's panel in every round (L40), and returns recorded as tests since F1
+  (L59). The results are in the new page of issues grouped by cause, which
+  files L1 to L60 under nine causes, each with its rule, code shape and
+  check.
+- The ledger and register add F5's issues, L54 to L60, all open: a held tap
+  sent at a stored point (L54), the report crediting the planned target
+  (L55), put-back drags on a backdrop (L56), a put-back a few pixels off not
+  taken as back (L57), a failed put-back left at its last layout (L58),
+  returns recorded as tests (L59), and a put-back measured against the
+  place's first layout (L60). The F5 review proposes four rules for them,
+  not built: input placed from what is on top now (A), results credited from
+  what happened (B), put-backs judged by where content ends (C), and each
+  input stating its own purpose (D). The register adds conflict 15 for D.
+- In F5, L14, L39, L44, L51 and L53 met on the fixture; L11, L28 and L40 were
+  reproduced; and L45 failed again.
+
 ### Exploration: a tab Back moved is tapped back (L14)
 
 - When Back on a panel leaves the panel open and moves the tab selected under

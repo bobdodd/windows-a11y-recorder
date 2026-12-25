@@ -325,6 +325,13 @@ in some cases (A18). Rules keep being added on the tree side (6adbd9b, e7de46e,
   host.
 - Fixture: a screen whose tap opens a sheet the tree rules call a panel and the
   model calls an overlay, with a switch for each answer.
+- Since F5: a held tap was sent at the point stored on its target's first
+  visit, after the content had moved, and reached another control (L54). The
+  report then credited the planned target with the tap (L55). Neither
+  classifier is told that the tap reached another control, as each step names
+  the item on top at its point, not the planned target (observed in the step
+  records). Rules A and B of the [F5 review](android-exploration-failure-review-f5.md)
+  address this; not built.
 
 ### 3. Back is sent from eight places, each with its own success test
 
@@ -419,6 +426,15 @@ rebase rules in M7.
   and rebases in one place. M2, M3, M7 and M11 become cases of it.
 - Fixture: a list whose fling overshoots by a switchable amount, with an edge
   and a header that collapses.
+- Since F5: three more faults of this job (observed in the F5 trees, causes
+  checked in code for L57 and L58). The test after a scroll step is exact, so a
+  put-back 4 pixels off went on (L57). A failed put-back kept its last layout,
+  not its closest (L58). A put-back after an investigation measured against
+  the place's first-seen layout, not the investigation's start, and moved
+  content already back (L60; cause inferred). Rule C of the
+  [F5 review](android-exploration-failure-review-f5.md) is this proposal's
+  one measure and one allowance, with the investigation's start as the
+  reference; not built.
 
 ### 7. Layered exceptions to the layout-change stop
 
@@ -450,6 +466,14 @@ with no child nodes. G3 still touches drawn points while H7 never taps them.
   should say so.
 - Fixture: a map drawing surface with floating buttons and a card over it, and a
   custom view that draws a carousel with no child nodes.
+- Since F5: drags have no rule of what is on top at their start. Put-back drags
+  started on a drawer's backdrop drawn in the app's window (L56, found in F2 to
+  F5 by the corpus checks), and on the map above a sheet's panel inside the
+  sheet's container (L40, F1 to F5). Drag starts leave out other windows only
+  (checked in code in part). Rule A of the
+  [F5 review](android-exploration-failure-review-f5.md) places every tap, Explore
+  by Touch point, Tab start and drag from what is on top now, by the tree and
+  the picture; not built.
 
 ### 9. Two paths for tapping outside a panel
 
@@ -559,6 +583,24 @@ verification" was reported for a prompt's controls.
   check between, so the speech box is now judged by speech within 0.6 seconds before the picture, whatever
   checks passed between, and a box that grows upward stays the box (A5,
   checked by test).
+
+### 15. An input's purpose is taken from the work around it
+
+Each input takes its activity, and so its evidence flag and intent, from the
+work in progress, set once where that work starts and held for the code it
+calls. An input sent by other work inside it, such as a return inside a
+direct-touch test, inherits that label (L59: the Back again of 0feffcc since
+F1, and the tab tap of cc89abe in F5, recorded as tests). Input sent before
+any work sets its activity has none (L52).
+
+- Evidence: checked in code (`AsyncLocal` activity); observed in the F1, F4 and
+  F5 step records, found by the corpus checks.
+- Proposal: Rule D of the [F5 review](android-exploration-failure-review-f5.md).
+  Each send states its activity and its planned target as required arguments,
+  so a send that states none fails to build.
+- Fixture: none needed. The test-side twin can check that no input is recorded
+  as evidence while returning, as the corpus checks do for recordings (not
+  built in the twin).
 
 ## Decisions
 
@@ -687,6 +729,8 @@ some of them in its slices as built:
 2. Conflict 2, the single placement authority.
 3. Conflicts 8, 9, 13 and 14.
 4. Conflict 12, the fixed counts.
+5. Since F5: Rules A to D of the [F5 review](android-exploration-failure-review-f5.md),
+   in its build order, which take in parts of conflicts 2, 6, 8 and 15.
 
 Each change starts from a failing fixture screen and ends with the fixture
 passing and the recorded explorations replayed with no new difference.
