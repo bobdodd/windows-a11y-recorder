@@ -430,7 +430,8 @@ based interface."
 
 Phase P of the [plan before the next phone test](android-exploration-pre-retest-plan.md),
 first part: the request and the answer. Checked by unit tests against a
-stand-in for Anthropic's API; not yet sent to Anthropic.
+stand-in for Anthropic's API, and first sent to Anthropic on 25 December;
+see "Measured on 25 December" below.
 
 - **A request may be in parts.** `ModelRequest.InParts` takes the input as
   texts and pictures in the order they are sent, each with or without a
@@ -480,8 +481,8 @@ stand-in for Anthropic's API; not yet sent to Anthropic.
   third cache point is set, as placement asks one question per screen. The
   question is prompt version 2, and its hash differs from the old order's.
   Checked by unit tests, including the body sent to a stand-in for
-  Anthropic; not yet sent to Anthropic, and not yet built from a real
-  recording, so the sizes of the cached parts are not measured.
+  Anthropic, and measured on one exploration sent to Anthropic (see
+  "Measured on 25 December" below).
 - **The old order, for replay.** Without the new order the placement
   question is byte for byte as before (checked by a test that pins its hash
   on the code before the change), so the stored answers of past recordings
@@ -552,25 +553,62 @@ stand-in for Anthropic's API; not yet sent to Anthropic.
   order; the replay tool's `--cached-order` option selects it for screen
   understanding and for focus order in the focus replay. Checked by unit
   tests (`AndroidQuestionCachingTests`), which fail with the caching order
-  forced off; the app's wiring by building it; not yet sent to Anthropic.
+  forced off; the app's wiring by building it; screen understanding,
+  picker, discovery and focus order measured on one exploration sent to
+  Anthropic (see "Measured on 25 December" below).
 - **Limits of the fifth part.** The focus question names the passes that
   ran in its instructions and its answer schema, as the answer is held to
   them; a change to either empties the cache, so its cache is read only
-  when the same passes ran as at the last ask (checked in code). The
-  cached start of each question, estimated at about 4 characters a token
-  with the short project description of the tests, is about 240 tokens for
-  the list question, under the 512-token minimum of the
+  when the same passes ran as at the last ask (checked in code). Before
+  any was sent, the cached start of each question was estimated from its
+  length at about 4 characters a token, with the short project description
+  of the tests: about 240 tokens for the list question, under the 512-token
+  minimum of the
   [prompt caching documentation](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
   below which nothing is cached and no error is given; about 490 to 600
   for picker, discovery, moving content and route control, near it; and
-  about 970 and 1,190 for screen understanding and focus order (inferred,
-  not measured; a real project description is longer, and the schema's
-  share is not known). A question asked less often than every five minutes
-  pays the write price, 1.25 times the input price, with no read; the
-  estimate beside each cost, with no prompt cache, will show where that
-  costs more. Questions of different kinds do not share a cached start, as
-  their instructions and schemas differ; one shared answer schema, as the
-  plan suggests, is not built.
+  about 970 and 1,190 for screen understanding and focus order. Those
+  estimates were low by about half (see "Measured on 25 December"
+  below). A question asked less often than every five minutes pays the
+  write price, 1.25 times the input price, with no read. Questions of
+  different kinds do not share a cached start, as their instructions and
+  schemas differ; one shared answer schema, as the plan suggests, is not
+  built.
+- **Measured on 25 December.** One exploration of the Explore Fixture,
+  about 5.5 minutes, stopped by hand, with the build of `63e1b8a` and
+  Claude Opus 5.5. The figures are from the recording's notes "ended"
+  and its last note (observed); the costs are the recorder's estimate
+  from the service's counts at list prices, not the bill, and the
+  arithmetic was checked by hand.
+  - **The run.** 20 questions, 20 answers: 125,535 input tokens, of which
+    39,117 read from the cache and 14,483 written to it, and 10,911 output
+    tokens. US$0.5862, against US$0.7204 with no prompt cache: about 19%
+    less in all, and about 27% less on the input. The output, about 30% of
+    the cost with no prompt cache, is not cached.
+  - **Placement**, asked 10 times: US$0.2996 against US$0.4041, about 26%
+    less, above the 21% estimated offline on 18 December. Both cache
+    points worked: the first ask wrote 2,490 tokens; every later ask read
+    the 2,481 tokens up to the description; an ask with the same known
+    places as the last also read them, 3,848 tokens with 3 places and
+    4,408 with 4; and an ask after a place was added or described wrote
+    only the known places again, 43 to 1,927 tokens.
+  - **Screen understanding**, asked 4 times, wrote its 2,198-token start
+    once and read it at the other 3 asks: about 16% less. **Picker**, 3
+    times, 1,044 tokens: about 12% less. **Discovery**, twice, four minutes
+    apart, 958 tokens: about 9% less.
+  - **Focus order**, asked once, only wrote its 2,771-token start, and
+    cost about 3.5% more (US$0.0832 against US$0.0804).
+  - **Not measured.** The list, route control and moving content questions
+    were not asked in the run.
+  - **What it changes.** The measured starts were about 1.6 to 2.3 times
+    the estimates from length, so picker and discovery are well over the
+    512-token minimum, not near it. Route control and moving content,
+    estimated at up to 600 tokens, are likely over it, and the list
+    question, estimated at 240, may be either side of it (inferred, not
+    measured). Why the estimates were low is not checked; the answer
+    schema, which the estimates left out, is likely the larger part, as
+    discovery has no project description and was still about 1.7 times
+    its estimate (inferred).
 
 ## Not covered here
 
