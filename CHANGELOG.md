@@ -10,6 +10,13 @@ Changes on `main` since 1.1.0, not yet released.
 
 ### Exploration: the model's reading of a place (Phase 1, step 1)
 
+- The plan's Phase 2 section now says what the reading gives that phase
+  (where it is kept, what it answers and how each Phase 2 item uses it)
+  and what is still to settle there: a control's own layer, a reading
+  gone stale after content moves, the latest reading against the arrival
+  reading, what a site does with no reading, and that only visible parts
+  are read.
+
 - The placement question in the caching order now also asks for the
   model's reading of the place, judged from picture 0 with the tree only
   where it agrees: the layers over the place's own content, from the top

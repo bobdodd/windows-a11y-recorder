@@ -96,6 +96,30 @@ Status of step 1 on 25 Dec: built, not yet checked on the phone or by replay. Th
 
 Every send site in the F5 review's audit (19 call sites in 11 files, plus 5 drags) is changed to use Phase 1. Each site is listed with its answer in the audit table, including sites that need no change.
 
+### What the model's reading gives this phase
+
+Built in Phase 1, step 1 (`caea9e0`). Nothing decides from it yet.
+
+- **The reading.** Each placement answer in the caching order carries the model's reading of picture 0: the layers over the place's own content, top first, each with its kind, name, box and whether it is modal; and the areas the app draws itself, each with the layer it is drawn on and whether it is a map. Checked by unit tests.
+- **Where it is kept.** The latest placement decision holds its reading. Each visit also keeps the reading of the placement it began from, taken before any setup input, when that placement put the phone on the same screen; it is saved with the exploration. Checked by unit tests and a scripted exploration.
+- **What it answers.** Boxes in phone pixels over the app's rows; what is on top at a point (the top layer there, then what is drawn on it, then the place's own content, with whether the point is on a map or outside the app's rows); and the layers over a box, top first. Checked by unit tests.
+- **In the recording.** Every placement line ends with the reading in words, so a decision record can name the reading it used.
+
+How the items below use it:
+
+- Tap outside a panel: the point from the panel's layer and its backdrop, with map areas ruled out.
+- Covered controls: a control's box against the layers over it, so a covered control is never chosen.
+- Drag starts: refused over a drawer, or over a map showing through a sheet.
+- A panel the model sees counts as on top: the reading's layers are the model's view, whatever the tree's flags.
+
+Still to settle in this phase:
+
+- **A control's own layer** (inferred). The layers over a box include the layer the control is on: a control on a sheet overlaps the sheet without being covered by it. A rule is needed for which layer a control belongs to, such as the layer holding its node, checked against the picture.
+- **A reading goes stale** (checked in code). It is of the picture at its placement. After an input that moves content, such as a sheet that moved, it is used only once the next placement or picture relocation (Phase 1, step 2) confirms it.
+- **Latest or arrival.** Decisions use the latest placement's reading for the screen. The visit's arrival reading is the record of how the visit began; later checks do not refresh it.
+- **No reading.** A reading is absent when the model gave no usable answer, answered the old question, or placed the phone on another screen. Ground rule 1 rules out the tree alone, so each site must say whether it asks again, holds the input or reports it.
+- **Visible parts only.** Boxes are the part shown in picture 0; content scrolled out of view is not read.
+
 - Direct touch, pending taps and remaining-methods visits: the stored point is used only if the picture still matches the model's reading (L54, HR4).
 - Route steps and the tab tap of L14: the model's location of the control, checked by relocation. A control the model sees covered is not tapped, and this is not counted as the route failing (HR3).
 - Tap outside a panel: the point comes from the model's reading of the panel and its backdrop. It may land on the backdrop, on plain screen, or on a drawing area that is not a map, and never on a map. The tap is judged by its outcome (HR13, HR14; L28, L29).
