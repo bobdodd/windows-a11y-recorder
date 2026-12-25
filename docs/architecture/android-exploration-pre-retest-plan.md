@@ -1,0 +1,203 @@
+# Android exploration: plan before the next phone test
+
+This plan lists the outstanding work and how it is tested on the phone: three paid rounds on the explore fixture, F6 to F8, each after its own phases, then the real app. It brings together:
+
+- the 36 open issues in the [issue ledger](android-exploration-issue-ledger.md);
+- Rules A to D and the build order of the [F5 failure review](android-exploration-failure-review-f5.md);
+- the cause groups G1 to G9 and corpus checks K1 to K8 in [issues grouped by cause](android-exploration-issue-groups.md);
+- the additions HR1 to HR23 of the [fixture hazard review](android-explore-fixture-hazard-review.md);
+- the order of work in the [rule register](android-exploration-rules.md).
+
+Nothing here is built yet. Each phase lists its ledger issues, so every open issue has a place. The phases are built in the order of the rounds: 0, P, 1 and 2 before F6; 3 and 4 before F7; 5 and 6 before F8. Phase 7 is split between the rounds.
+
+## Ground rules for all phases
+
+1. The tree is never used alone. Every input is placed from the model's reading of the screen picture, matched to the tree where they agree, and judged by its outcome. Where they disagree, the picture reading is used and the disagreement is reported.
+2. No tap or drag lands on a map for now. The model's reading decides whether a drawing area shows a map. Map handling is later work.
+3. Every fix is a general rule for any app. None names the fixture or the real app.
+4. Tests come first, and each fails on the current main before the fix.
+5. Each phase ends with the full test suite showing no new failures (the Linux baseline is 173), and a replay difference report on F1 to F5 and the real-app recordings in which every difference is explained.
+6. One local commit per phase, after your review. Pushes only on your approval, after a fetch check.
+
+## Changes to earlier plans
+
+Three earlier plans need changing to fit ground rule 1. These are corrections, not new work.
+
+- **F5 Rule A2 (the point is on top).** It checks the tree's touch routing, then the picture for panels and dimming. Under the ground rule, what is on top comes from the model's reading. The tree check stays only as a veto that can refuse a tap, never allow one.
+- **F5 Rule C1 (one measure for put-backs).** It measures items with nodes by the tree alone. Under the ground rule, the picture must agree, so a moved part with no node, such as a sheet's handle, is also seen.
+- **The register's step-naming rule.** It names a step's target as the item on top by the tree's drawing order. It becomes the model's reading at the point, with the tree's words where they agree (HR2).
+
+One error of mine was corrected in the hazard review: HR8 had the wrong reference for a put-back. It now matches F5 Rule C0, the layout the investigation started from (L60). The hazard review's additions were also renamed from A1 to A23 to HR1 to HR23, so they are not confused with Rule A's sub-rules A1 to A3. Both changes are uncommitted.
+
+## Phase 0: records and predicted issues
+
+Before any code, so each later fix has an issue to close.
+
+- Add a ledger status "Predicted, not seen on the phone" (decided 25 Dec), so the exploration's failures are predicted, not only reacted to. A predicted issue counts as open. It keeps its number when a round shows it, and its status then says which round. The ledger's counts give predicted issues separately.
+- Add the new hazard-review findings to the ledger with that status, except where a recording already shows them:
+  - a route tap through the raised sheet onto a covered button (HR3; inferred);
+  - a menu or row tap sent within the drawer's closing animation (HR15; inferred);
+  - steps naming a holder "Unlabelled" though it shows words (HR2; observed in F5, so an ordinary issue);
+  - a map drawn with no surface node, which today's L27 rule cannot see (HR22; checked in code);
+  - an unlabelled close control in the top right corner (HR18; checked in code).
+- Record in the ledger that the cause of L28 and L29 is now checked in code: the tap-outside rule counts the drawer's backdrop as a control behind the drawer, and the map under it as drawn content.
+- Add the two decisions of 25 Dec to the register: the drawing area and map distinction, and where a tap outside a panel may land.
+- Correct the fixture's README and code comment: the drawer's backdrop has a node (HR16).
+
+## Phase P: prompt caching (first, decided 25 Dec)
+
+Every model question in the Explore app goes to the complex vision model, and the model client sends no caching instruction today, so every call pays the full input price (checked in code: the client reads the cache token counts from the answer, but never asks for caching). Caching comes before the other phases, to lower the cost of the phone rounds and of re-asking the replay corpus.
+
+- Use the question order chosen on 19 Dec: fixed system text, then the project description and a cache point, then the known places (without the per-place picture notes that change at almost every decision) and a cache point, then the current screen, then this question's pictures, with the question last.
+- Add a third cache point after the screen only when more than one question will be asked about that screen.
+- All questions about one screen share one answer schema, because the schema is cached ahead of the rest.
+- Report the cache reads and writes per question and per run, from the counts the client already reads, so the saving is measured, not estimated.
+- Tests, with a stub server: the order, the cache points, a question that changes only after the last cache point, and the counts in the report.
+- The offline estimate on the 18 Dec real-app run was about 21% less for placement questions (inferred from measured cache reads on another route to the model). The recorder's own client must confirm it.
+
+The new order changes every question's hash, so the replay corpus's stored answers must be asked again, and the replay must score as before. Phase 1 may also change what the model is asked. So the corpus is re-asked once, after Phase 1's question changes, not after each phase. This is the plan's one paid step before the phone. Its cost is stated before it runs.
+
+## Phase 1: the shared means
+
+Everything later uses these three things, so they come first and are tested on their own.
+
+1. **The model's reading of a place.** It is laid out in the Phase P question order. At each investigation, the model already judges overlays, whether they are modal, and what hides each focus stop (observed in the F5 report). This step makes that reading a stored record for input: the panels, cards, sheets and backdrops it sees, the controls they cover, and each drawing area marked map or not (HR12, HR22). Tests use stub model answers. No new model question is added if the existing answers can carry it. If they cannot, the extra question and its cost are stated before it is built.
+2. **Picture relocation** (F5 build step 1). One function finds a box from an earlier picture in the current one, by its look and the words the model read in it (HR10). It answers "found here", "not unique" or "not found". This is how a stored model reading is checked before reuse, with no model call when the screen has not changed. Synthetic-picture tests: a control moved in a sheet, one of several look-alike rows, a control covered by a panel, and a control no longer shown.
+3. **A decision record for every input** (Rule D, HR5). The activity becomes a required argument of every send, so a send with none fails to build. Each step records:
+   - its purpose (the activity);
+   - the rule that placed it, and whether the old or the new rule was used (see "Debugging and round size");
+   - the evidence used: the model reading it relied on, the picture match and its score, and any refusal by the tree;
+   - the planned target, beside what was on top at the point;
+   - for a put-back, its reference layout and its closest layout;
+   - the outcome.
+
+   Issues: L59, and the records whose lack left the causes of L55 and L60 unchecked.
+
+## Phase 2: every input placed from the current screen (Rule A)
+
+Every send site in the F5 review's audit (19 call sites in 11 files, plus 5 drags) is changed to use Phase 1. Each site is listed with its answer in the audit table, including sites that need no change.
+
+- Direct touch, pending taps and remaining-methods visits: the stored point is used only if the picture still matches the model's reading (L54, HR4).
+- Route steps and the tab tap of L14: the model's location of the control, checked by relocation. A control the model sees covered is not tapped, and this is not counted as the route failing (HR3).
+- Tap outside a panel: the point comes from the model's reading of the panel and its backdrop. It may land on the backdrop, on plain screen, or on a drawing area that is not a map, and never on a map. The tap is judged by its outcome (HR13, HR14; L28, L29).
+- Drags in mapping, return to start, approach and put-back: a drag starts only where the model sees the content that should move, and is judged by the picture (HR6; L40, L46, L56).
+- Explore by Touch points, Tab starts, slide taps, ways off and value put-backs: the same check, with the site's own answer recorded.
+- A panel or card the model sees counts as on top, whatever the tree's flags (HR12; L53's covered-node rule is then the tree veto only).
+
+Fixture tests that must fail first: the held tap after the sheet moved, for a target with a node and one without; a target under a backdrop with a node and one without; a drag start over the drawer and over the map showing through the sheet's container.
+
+## Phase 3: results credited from what happened (Rule B)
+
+- A tap that reached another control is filed as that, naming what was on top, and no graph edge is credited (L55).
+- A target with no node is credited only from a change at the target or a new place, always as inferred.
+- The unlabelled-row and holder cases are rechecked under this rule: L5, L6, L38, L43 (each "not tried" on the phone).
+- Names: steps and the tester's permission question name targets from the model's reading, with the tree's words where they agree (HR2, L51).
+
+## Phase 4: put-backs judged by where the content ends (Rule C)
+
+- The reference is the layout the investigation started from; a layout already back sends nothing (C0, HR8; L60).
+- One measure over tree and picture, and one settable tolerance at every comparison: the start test, the near test and the put-back's own end test (C1, C2, HR7; L57).
+- The closest layout is kept and returned to when a put-back fails (C3; L58).
+- After each pass that may move content, the layout is compared with the reference and put back before the next pass (HR9; L58).
+- A layout that cannot be restored is marked as changed for later visits (C4).
+- Also in this phase: the small gap no drag can close (L41), the number of setup inputs per put-back (L24), and the earlier put-back fixes not yet tried on the phone (L22).
+
+## Phase 5: returns and ways off
+
+- Wait for the tree and the picture to settle after Back and taps; never send Back again before the first is judged (HR15; L59's Back-again shape).
+- Use the place's close control in the normal return when Back did not leave it, before the launcher entry or a restart (HR17; L11, L48).
+- Find a close control by its place as well as its name: a wordless image button near the top right corner of a panel, top left for right-to-left languages, confirmed by the model (HR18).
+- After a restart or the launcher entry, place the phone by its tab state as the model sees it, checked against the tree (HR11; L39).
+- The tab that Back changed is tapped back, with the J11 fallback when it cannot be, and the moved-tab check at the other places Back is sent (L14, and the F5 review's "still open" items).
+- The unsafe "Open" panel-closed check from the F5 review's "still open" list.
+- Return counting by its actual way, not "from the launcher entry" (L35).
+- Each drawer item needing its own visit (L15). This is efficiency, and it may be left open if the rest of the phase is done.
+- TalkBack turned off with its own activity before a way off (L52).
+- A model-named close control tapped before the place's other controls (L49, not tried).
+
+## Phase 6: other open issues
+
+- **TalkBack's speech box (L45).** In F5 the box kept changing 3 s after speech began, outside the F4 rule's 600 ms. The frames must be checked in the F5 recording first, to find the cause before any change.
+- **Swipe on a sheet with no scroll event (L23).** Recheck after Phases 2 and 4, as the targets it skips may then be placed correctly.
+- **Explore by Touch reaching only a whole-app view (L30, L31).** Causes not checked. Investigate in replay first, then decide.
+- **A model answer refused for its form (L50).** The F4 fix is not checked on the phone. Add a replay test from F5's model answers.
+- **Risky words (L44)** stay as decided: held until the end and asked once. The held tap's placement is fixed in Phase 2.
+- **A switch put back after its tap (L42, not tried)** and **a full-window page as screen or overlay (L47, not tried):** no new work. They are checked on the next round.
+- **Results that depend on other state (HR19):** record the state with the result, such as a checkbox before Continue.
+
+## Phase 7: fixture, test copy and corpus checks
+
+- **Fixture switches:**
+  - a map that pans under a drag (HR1);
+  - a drawing area that is not a map, such as a chart (HR23);
+  - a backdrop with no node at all;
+  - a control drawn with no node in the sheet;
+  - an unlabelled X close control in the top right corner (HR18).
+- **The stub-model test copy:** touch-taking views with no click flag, a container that refuses touches above its content, the 250 ms close animation, and a scroll action that stops short (HR21). It runs each place in each state: sheet down and raised, either tab, drawer open and closed, and a layout changed between visits.
+- **A plain-setting baseline:** every hazard switch off, run in the test copy (HR20). On the phone it is part of the round.
+- **Corpus checks from the picture.** K1, K2 and K4 use the tree's touch routing, so by ground rule 1 they can miss what the tree hides. Add picture-based checks:
+  - K9: a drag after which the picture of the content did not move;
+  - K10: a tap where the planned target was not seen at the point in the picture.
+
+## Debugging and round size
+
+Decided on 25 Dec: three paid phone rounds, each testing one family of rules, rather than one round after all phases. The aim is that every issue a round finds has its cause found from the recording. A round that finds an issue whose cause cannot be found has not made progress.
+
+The record so far supports this:
+
+- F5's new issues came from old code reaching a new state, not from new code. The code at fault in L54 to L58 and L60 dates from 30 November to 15 December (checked with git blame). The L14 fix changed the order of testing, so the drawer was first tested over the Lines tab, and that state showed them (observed in the F5 review).
+- Where a cause stayed unknown, a record was missing. L55's cause is not checked because steps do not record the planned target. L60's is only inferred because the put-back's reference layout is not recorded. L30, L31 and L46 are "cause not checked" for the same kind of reason.
+
+So each round has these rules:
+
+1. **Decision records first.** Every input carries the decision record of Phase 1, so a new issue names its rule from the recording.
+2. **Old and new rules behind a temporary setting.** Each rule family changed in a round can be switched back to its old form for replay, so the same recording can be replayed both ways and the difference read step by step. The old form is removed once the new one is confirmed on the phone. This is a setting for debugging, not a fixture switch.
+3. **A replay difference report after each phase.** Replays of F1 to F5 and the real-app recordings list which steps changed and why. The report is reviewed before the next phase builds on it.
+4. **New states found offline.** The test copy runs every state the fixture can reach (Phase 7), so a state a fix newly reaches shows up before the phone.
+5. **A stop rule.** When a round finds an issue whose cause cannot be found from its recording, the next work is the missing record, not a fix.
+
+## The three rounds
+
+| Round | Phases | What changes on the phone | Gate |
+|-------|--------|---------------------------|------|
+| F6 | 0, P, 1, 2, with their parts of 7 | Placement of every input (Rule A), and the cached question order | Gate F6 below |
+| F7 | 3 and 4, with their parts of 7 | Crediting of results (Rule B) and put-backs (Rule C) | Gate F7 below |
+| F8 | 5 and 6, with their parts of 7 | Returns, ways off and the other open issues | Gate F8 below |
+
+Why this order:
+
+- Prompt caching is proved offline before F6: the corpus re-ask must score as before. So a difference on the phone in F6 comes from Rule A, and each one has its decision record.
+- Rule A makes failures safe before put-backs are fixed: a target that is covered because a put-back failed is refused with a reason, not tapped in the wrong place. So F6 is readable even while L56 to L60 are open.
+- Rule B depends on the planned target being recorded (Phase 1), and Rule C's measure depends on the model reading and picture relocation (Phases 1 and 2).
+- Returns (Phase 5) depend on the settled-state wait and the close control found by the model, which use all of the above.
+
+Each round is short recordings forming one exploration of the fixture, from home with the app restarted, as in earlier rounds. The real app is tested after F8 has been reviewed, unless a round's review says otherwise.
+
+## The gates
+
+Every round's gate:
+
+1. The full suite shows no new failures against the baseline, and every new test failed on the old code.
+2. The test copy runs a whole exploration of the fixture in every state, with each hazard on and with all off, and meets the answer key with no unexplained difference.
+3. Replays of F1 to F5 and the real-app recordings show no difference that the difference report does not explain.
+4. The corpus checks, old and new, find none of the shapes the round's phases fixed. Any that remain are listed with a reason.
+5. The ledger, register, CHANGELOG and wiki are updated, with predicted issues counted separately.
+
+Gate F6 also needs:
+
+- the replay corpus re-asked once in the cached question order, scoring as before, with the share of input read from the cache in its report;
+- on the F5 replay: the held tap placed on "Add favourite place", the drawer's put-back drags not sent, and a tap outside the drawer tried on the backdrop.
+
+Gate F7 also needs, on the F5 replay: the mis-tap of L54 not credited to its planned target (L55), and no put-back that passes within the tolerance and goes on, or ends further than its closest layout (K8 finds none).
+
+Gate F8 also needs, on the F4 and F5 replays: the prompt left by its close control in the normal return (L11, L48), and no Back sent again before the first was judged.
+
+After each round, its review states for each new issue whether its cause was found from the recording. That count is the round's measure of progress, beside the open count.
+
+## Decisions
+
+Made on 25 Dec:
+
+- Prompt caching is built first (Phase P), to lower the cost of testing.
+- The ledger takes the status "Predicted, not seen on the phone" (Phase 0).
+- Three paid phone rounds, F6 to F8, each testing one family of rules, as set out above. All phases are built, in the order of the rounds.

@@ -9,7 +9,7 @@ Each entry gives:
 - what the recorder has now, with its evidence status;
 - the gap and what to add.
 
-Evidence status terms: observed (seen in a recording or report), checked in code, checked by test, inferred, not checked. Ledger issues are named L1 to L60, cause groups G1 to G9 and corpus checks K1 to K8, as in the issue ledger. Additions to build are A1 to A23.
+Evidence status terms: observed (seen in a recording or report), checked in code, checked by test, inferred, not checked. Ledger issues are named L1 to L60, cause groups G1 to G9 and corpus checks K1 to K8, as in the issue ledger. Additions to build are HR1 to HR23 (HR for hazard review, so they are not confused with the sub-rules A1 to A3 of the F5 review).
 
 ## The principle
 
@@ -69,9 +69,9 @@ Decision (25 Dec): a drawing area and a map drawn on a drawing area are differen
 - A map is content drawn on one. Maps from the common map providers are likely to respond at least to a direct tap, so the exploration does not tap or drag on a map for now, including for a tap outside a panel. Map handling is planned for later work.
 - The model's reading of the picture decides whether a drawing area shows a map. The tree's surface type is only a hint, because a map can also be drawn in a web view or by ordinary views, and a surface can show something that is not a map.
 
-- A1. Add a fixture switch that makes the map pan under a drag. Then test that no drag starts on the map, that a drag that reaches it by accident (as in L40) is never counted as moving the sheet or a list, and that the picture change is put down to the drag, not to the app changing by itself. (Not checked.)
-- A22. The model's reading of a place says, for each drawing area it sees, whether it shows a map. The point checks for every input use that: no input lands on a map. The current rule refuses taps on any tree surface (L27), which misses a map with no surface node and refuses every surface the same way. (Checked in code.)
-- A23. Add a fixture drawing area that is not a map, such as a chart, with a switch, so the map and non-map cases are both tested.
+- HR1. Add a fixture switch that makes the map pan under a drag. Then test that no drag starts on the map, that a drag that reaches it by accident (as in L40) is never counted as moving the sheet or a list, and that the picture change is put down to the drag, not to the app changing by itself. (Not checked.)
+- HR22. The model's reading of a place says, for each drawing area it sees, whether it shows a map. The point checks for every input use that: no input lands on a map. The current rule refuses taps on any tree surface (L27), which misses a map with no surface node and refuses every surface the same way. (Checked in code.)
+- HR23. Add a fixture drawing area that is not a map, such as a chart, with a switch, so the map and non-map cases are both tested.
 
 ## Home: the top bar
 
@@ -90,7 +90,7 @@ What we have:
 
 Gaps and what to add:
 
-- A2. Name a step's target from what the model sees at the point, using the tree's words where they agree: a holder is named by the words it shows. Where the model reads words the tree does not give, use the model's words and report the missing label. This replaces the earlier rule that names the item on top by the tree's drawing order. It is also a report wording fix (group G7) and a new candidate issue. (Inferred cause, observed effect.)
+- HR2. Name a step's target from what the model sees at the point, using the tree's words where they agree: a holder is named by the words it shows. Where the model reads words the tree does not give, use the model's words and report the missing label. This replaces the earlier rule that names the item on top by the tree's drawing order. It is also a report wording fix (group G7) and a new candidate issue. (Inferred cause, observed effect.)
 
 ## Home: the round buttons (layers and location)
 
@@ -114,9 +114,9 @@ What we have:
 
 Gaps and what to add:
 
-- A3. Route follower: a route step taps where the model located the control when the route was learnt. Before the tap, the picture there must still match what the model saw. If it does not, ask the model where the control is now. If the model sees it covered or cannot find it, do not tap: put the screen back (A9), try again, and do not count it as the route failing. The tree refines the point only where it agrees with the model. (Not built.)
-- A4. The same for pending taps on later visits (the L54 fix): the stored point is used only if the picture still matches the model's reading there.
-- A5. Record the planned target in every explorer step, beside the item on top (the gap from the F5 review). Then the corpus checks can see a tap that reached something else.
+- HR3. Route follower: a route step taps where the model located the control when the route was learnt. Before the tap, the picture there must still match what the model saw. If it does not, ask the model where the control is now. If the model sees it covered or cannot find it, do not tap: put the screen back (HR9), try again, and do not count it as the route failing. The tree refines the point only where it agrees with the model. (Not built.)
+- HR4. The same for pending taps on later visits (the L54 fix): the stored point is used only if the picture still matches the model's reading there.
+- HR5. Record the planned target in every explorer step, beside the item on top (the gap from the F5 review). Then the corpus checks can see a tap that reached something else.
 
 ## Home: the bottom sheet
 
@@ -146,10 +146,10 @@ What we have:
 
 Gaps and what to add:
 
-- A6. Start a drag only where the model sees the content that should move. The tree's scroll container is used only where it agrees. Judge the drag by the picture: the content moved by about the drag's length (Rules A and B). A start that moved nothing is not used again on that screen (K2 becomes a guard, not only a check).
-- A7. Use one tolerance for "back where it was", settable, at every comparison that decides a put-back: AtStart, NearAsync and the put-back's own end test (L57). Each comparison uses the picture as well as the tree, so content with no node, such as a sheet's handle, is also compared.
-- A8. The reference for a put-back is the state at the start of the place's first investigation, kept per place. It is never the state the current visit started from (L60).
-- A9. After every pass that may move content (Tab, swipe, scroll actions), compare the tree and the picture with the place's reference before the next pass. If it moved, put it back then, not at the end (L58).
+- HR6. Start a drag only where the model sees the content that should move. The tree's scroll container is used only where it agrees. Judge the drag by the picture: the content moved by about the drag's length (Rules A and B). A start that moved nothing is not used again on that screen (K2 becomes a guard, not only a check).
+- HR7. Use one tolerance for "back where it was", settable, at every comparison that decides a put-back: AtStart, NearAsync and the put-back's own end test (L57). Each comparison uses the picture as well as the tree, so content with no node, such as a sheet's handle, is also compared.
+- HR8. The reference for a put-back after an investigation is the layout that investigation started from, measured before its first step, as Rule C0 of the F5 review sets out. It is not the place's first-seen layout. A layout already back sends nothing (L60).
+- HR9. After every pass that may move content (Tab, swipe, scroll actions), compare the tree and the picture with the place's reference before the next pass. If it moved, put it back then, not at the end (L58).
 
 ## Home: the tabs
 
@@ -172,8 +172,8 @@ What we have:
 
 Gaps and what to add:
 
-- A10. When a control is found again in the picture, match by the words the model read in it, not only by look. If more than one place matches, ask the model. If it is still not unique, do not tap (Rule A).
-- A11. After a restart or the launcher entry, place the phone by its tab state as well as its screen, from the tab the model sees selected, checked against the tree's selected tab. Add a test where the tab state is lost (not checked).
+- HR10. When a control is found again in the picture, match by the words the model read in it, not only by look. If more than one place matches, ask the model. If it is still not unique, do not tap (Rule A).
+- HR11. After a restart or the launcher entry, place the phone by its tab state as well as its screen, from the tab the model sees selected, checked against the tree's selected tab. Add a test where the tab state is lost (not checked).
 
 ## The layers card
 
@@ -200,8 +200,8 @@ What we have:
 
 Gaps and what to add:
 
-- A12. The item on top at any point comes from the model's reading of the picture, not from TopAt. The model's reading of a place names the panels, cards and sheets it sees and the controls they cover, and the tree's nodes are matched to it. A node under a panel the model sees is covered, whatever the tree's flags say. Where TopAt and the model disagree, the model is used and the disagreement is reported. Every input in this list uses this reading.
-- A13. Tap outside a panel with no backdrop. Decision (25 Dec): never onto a map, so the layers card keeps its present ways off (the launcher entry, then a restart). Onto a drawing area the model judges is not a map, or onto plain screen behind, the model chooses a point far from anything it sees as a control, and the tap is judged by its outcome (the panel closed, nothing else opened). If something else opened, record it and put it back. Taps onto plain screen or a non-map drawing area were confirmed on 25 Dec.
+- HR12. The item on top at any point comes from the model's reading of the picture, not from TopAt. The model's reading of a place names the panels, cards and sheets it sees and the controls they cover, and the tree's nodes are matched to it. A node under a panel the model sees is covered, whatever the tree's flags say. Where TopAt and the model disagree, the model is used and the disagreement is reported. Every input in this list uses this reading.
+- HR13. Tap outside a panel with no backdrop. Decision (25 Dec): never onto a map, so the layers card keeps its present ways off (the launcher entry, then a restart). Onto a drawing area the model judges is not a map, or onto plain screen behind, the model chooses a point far from anything it sees as a control, and the tap is judged by its outcome (the panel closed, nothing else opened). If something else opened, record it and put it back. Taps onto plain screen or a non-map drawing area were confirmed on 25 Dec.
 
 ## The drawer
 
@@ -227,9 +227,9 @@ What we have:
 
 Gaps and what to add:
 
-- A14. The tap-outside point is chosen from the model's reading: the model marks the panel and any backdrop it sees, such as a dimmed area, and the point is on the backdrop, far from anything the model sees as a control. The tree is used only to refuse a point where it shows a control that the model also sees there. The outcome is checked: the panel closed and nothing else opened. Test with the drawer from F5, where the tree alone refused every point (fails on the old code). This fixes L28 and L29.
-- A15. After Back, a menu tap or a row tap, wait until both the tree and the picture stop changing before judging the result or sending the next input. Never send a second Back until the first is judged (L59).
-- A16. Correct the fixture README and the code comment: the backdrop has a node in the recorder's tree.
+- HR14. The tap-outside point is chosen from the model's reading: the model marks the panel and any backdrop it sees, such as a dimmed area, and the point is on the backdrop, far from anything the model sees as a control. The tree is used only to refuse a point where it shows a control that the model also sees there. The outcome is checked: the panel closed and nothing else opened. Test with the drawer from F5, where the tree alone refused every point (fails on the old code). This fixes L28 and L29.
+- HR15. After Back, a menu tap or a row tap, wait until both the tree and the picture stop changing before judging the result or sending the next input. Never send a second Back until the first is judged (L59).
+- HR16. Correct the fixture README and the code comment: the backdrop has a node in the recorder's tree.
 
 ## The account prompt
 
@@ -255,9 +255,9 @@ What we have:
 
 Gaps and what to add:
 
-- A17. Use the place's close control in the normal return, before the launcher entry or a restart, when Back did not leave the place (Decision 1 from L39). Whether ReturnAsync tries it is not checked.
-- A18. Find a close control by its place too: an image button with no words near the top right corner of a panel (top left for right-to-left languages), confirmed by the model from the picture. Add a fixture switch for an unlabelled X in the top right corner.
-- A19. When a control's result depends on other state, record that state with the result, and do not judge two visits against each other without it. (Inferred.)
+- HR17. Use the place's close control in the normal return, before the launcher entry or a restart, when Back did not leave the place (Decision 1 from L39). Whether ReturnAsync tries it is not checked.
+- HR18. Find a close control by its place too: an image button with no words near the top right corner of a panel (top left for right-to-left languages), confirmed by the model from the picture. Add a fixture switch for an unlabelled X in the top right corner.
+- HR19. When a control's result depends on other state, record that state with the result, and do not judge two visits against each other without it. (Inferred.)
 
 ## The pages
 
@@ -288,27 +288,27 @@ How it may fail:
 
 Gaps and what to add:
 
-- A20. Run the plain settings once in the test copy, then once on the phone, and record the results as a baseline.
-- A21. Add to the test copy: touch-taking views with no click flag (the card and the panels), a container that refuses touches above its content, the 250 ms close animation, and a scroll action that stops short. Each one fails on the old code.
+- HR20. Run the plain settings once in the test copy, then once on the phone, and record the results as a baseline.
+- HR21. Add to the test copy: touch-taking views with no click flag (the card and the panels), a container that refuses touches above its content, the 250 ms close animation, and a scroll action that stops short. Each one fails on the old code.
 
 ## The list to add
 
 In the order I would build them. All are general rules; none names the fixture. The first item is the base for the rest: no input is decided from the tree alone.
 
-1. A12: the item on top comes from the model's reading of the picture, matched to the tree, with disagreements reported.
-2. A3 and A4: route taps and pending taps use the model's location, checked against the picture before the tap (L54, Rule C).
-3. A14: the tap-outside point is chosen from the model's reading of the panel and backdrop (fixes L28 and L29).
-4. A5: record the planned target in each explorer step.
-5. A15: wait for the tree and picture to settle after Back and taps; never repeat Back before judging (L59).
-6. A7, A8 and A9: one settable tolerance over tree and picture, one reference per place, and a put-back after each pass that moves content (L56 to L58, L60).
-7. A6: drag starts placed by the model and judged by the picture (L40, Rules A and B).
-8. A10: find a control again by the words the model read, and refuse look-alikes.
-9. A11: place the phone by the tab state the model sees after a restart (L39).
-10. A17 and A18: the close control in the normal return, and a close control found by the model from its place.
-11. A2: steps named from what the model sees, with the tree's words where they agree.
-12. A19: record the state a result depends on.
-13. A22 and A13: the model marks which drawing areas show maps, and no input lands on a map; a tap outside a panel with no backdrop only onto plain screen or a non-map drawing area.
-14. A1, A16, A20, A21 and A23: fixture and test-copy work: a panning map switch, the README fix, the plain-setting baseline, the new test-copy hazards and a non-map drawing area.
+1. HR12: the item on top comes from the model's reading of the picture, matched to the tree, with disagreements reported.
+2. HR3 and HR4: route taps and pending taps use the model's location, checked against the picture before the tap (L54, Rule C).
+3. HR14: the tap-outside point is chosen from the model's reading of the panel and backdrop (fixes L28 and L29).
+4. HR5: record the planned target in each explorer step.
+5. HR15: wait for the tree and picture to settle after Back and taps; never repeat Back before judging (L59).
+6. HR7, HR8 and HR9: one settable tolerance over tree and picture, the investigation's own start layout as the reference, and a put-back after each pass that moves content (L56 to L58, L60).
+7. HR6: drag starts placed by the model and judged by the picture (L40, Rules A and B).
+8. HR10: find a control again by the words the model read, and refuse look-alikes.
+9. HR11: place the phone by the tab state the model sees after a restart (L39).
+10. HR17 and HR18: the close control in the normal return, and a close control found by the model from its place.
+11. HR2: steps named from what the model sees, with the tree's words where they agree.
+12. HR19: record the state a result depends on.
+13. HR22 and HR13: the model marks which drawing areas show maps, and no input lands on a map; a tap outside a panel with no backdrop only onto plain screen or a non-map drawing area.
+14. HR1, HR16, HR20, HR21 and HR23: fixture and test-copy work: a panning map switch, the README fix, the plain-setting baseline, the new test-copy hazards and a non-map drawing area.
 15. Later work, not now: map handling.
 
 ## Model cost
