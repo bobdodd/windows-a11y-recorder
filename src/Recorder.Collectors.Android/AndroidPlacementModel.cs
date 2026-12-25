@@ -34,6 +34,42 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
     /// <summary>A fact about the place's state, as the model read it.</summary>
     public sealed record StateFact(string Fact, string Value);
 
+    /// <summary>
+    /// The layers the model sees over the place's own content, top first, or null when the question did not ask for them
+    /// (the question in the order before caching). An empty list is a reading: nothing is over the place's content.
+    /// Phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md.
+    /// </summary>
+    public IReadOnlyList<Layer>? Layers { get; init; }
+
+    /// <summary>
+    /// The areas the model sees the app draw itself, such as a map or a chart, each marked map or not, or null when the
+    /// question did not ask for them. An empty list is a reading: nothing is drawn.
+    /// </summary>
+    public IReadOnlyList<DrawingArea>? DrawingAreas { get; init; }
+
+    /// <summary>
+    /// A layer over the place's own content as the model read the picture: its kind, a short name, its box in picture 0 as
+    /// left, top, right and bottom in thousandths of the picture's width and height, and whether it is modal. A backdrop
+    /// takes the answer of the layer it belongs to. All model inference.
+    /// </summary>
+    public sealed record Layer(string Kind, string Name, IReadOnlyList<int> Box, string Modal);
+
+    /// <summary>
+    /// An area the app draws itself as the model read the picture: a short name, its box in picture 0 in thousandths, the
+    /// layer it is drawn on as its number in <see cref="Layers"/> counting from 1, or 0 for the place's own content, and
+    /// whether it shows a map. All model inference.
+    /// </summary>
+    public sealed record DrawingArea(string Name, IReadOnlyList<int> Box, int On, string Map);
+
+    /// <summary>The kinds of layer the model chooses from.</summary>
+    public static readonly IReadOnlyList<string> LayerKinds = ["panel", "card", "sheet", "drawer", "menu", "dialog", "banner", "keyboard", "backdrop", "other"];
+
+    /// <summary>Whether a layer is modal, as the model reads it.</summary>
+    public static readonly IReadOnlyList<string> Modals = ["modal", "not_modal", "unclear"];
+
+    /// <summary>Whether a drawing area shows a map, as the model reads it.</summary>
+    public static readonly IReadOnlyList<string> Maps = ["map", "not_map", "unclear"];
+
     /// <summary>The answers the model chooses from.</summary>
     public static readonly IReadOnlyList<string> Answers = ["known", "new", "other_app", "unclear"];
 
@@ -54,13 +90,19 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
     public const int DiffersLimit = 400;
     public const int EvidenceLimit = 600;
     public const int IndicatorLimit = 200;
+    public const int LayerLimit = 10;
+    public const int LayerWordsLimit = 120;
+    public const int DrawingAreaLimit = 10;
+    public const int DrawingAreaWordsLimit = 120;
 
     /// <summary>
     /// Reads the model's JSON answer, held to the schema the model is given, for a question about the places numbered in
     /// <paramref name="places"/>. An answer of any other form, past a limit, or naming a place the question did not give, is
-    /// not used: the problem names what was wrong, and nothing in it is repaired.
+    /// not used: the problem names what was wrong, and nothing in it is repaired. With <paramref name="layers"/> the answer is
+    /// to the question in the caching order, which also asks for the model's reading of the place: the layers and drawing
+    /// areas it sees. The fields are exactly those asked for, so an answer to the other form of the question is not used.
     /// </summary>
-    public static (AndroidPlacementModelAnswer? Answer, string? Problem) Parse(string content, IReadOnlySet<int> places)
+    public static (AndroidPlacementModelAnswer? Answer, string? Problem) Parse(string content, IReadOnlySet<int> places, bool layers = false)
     {
         ArgumentNullException.ThrowIfNull(places);
         JsonElement root;
@@ -74,7 +116,7 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
             return (null, "its answer was not JSON");
         }
         string[] fields = ["answer", "place", "over", "new_kind", "overlays_open", "state", "differs", "runner_up", "confidence", "evidence",
-            "waiting", "indicator", "indicator_box"];
+            "waiting", "indicator", "indicator_box", .. layers ? (string[])["layers", "drawing_areas"] : []];
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != fields.Length ||
             fields.Any(field => !root.TryGetProperty(field, out _)))
         {
@@ -157,13 +199,73 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
             return (null, "its indicator_box was not empty or four numbers from 0 to 1000 with left below right and top below bottom, " +
                 "or was given with nothing waited on");
         }
+        List<Layer>? read = null;
+        List<DrawingArea>? drawn = null;
+        if (layers)
+        {
+            read = [];
+            var layerList = root.GetProperty("layers");
+            if (layerList.ValueKind != JsonValueKind.Array || layerList.GetArrayLength() > LayerLimit ||
+                layerList.EnumerateArray().Any(entry => LayerFault(entry) is not null))
+            {
+                return (null, $"its layers were not a list of at most {LayerLimit}, top first, each with exactly the fields kind, name, box " +
+                    $"and modal: kind one of {string.Join(", ", LayerKinds)}, a name of up to {LayerWordsLimit} characters, a box of four " +
+                    $"numbers from 0 to 1000 with left below right and top below bottom, and modal one of {string.Join(", ", Modals)}" +
+                    AndroidAnswerFaults.ListFault(layerList, LayerLimit, LayerFault));
+            }
+            read.AddRange(layerList.EnumerateArray().Select(entry => new Layer(entry.GetProperty("kind").GetString()!,
+                Words(entry.GetProperty("name"), LayerWordsLimit, empty: false)!, Box(entry.GetProperty("box"))!,
+                entry.GetProperty("modal").GetString()!)));
+            var areaList = root.GetProperty("drawing_areas");
+            if (areaList.ValueKind != JsonValueKind.Array || areaList.GetArrayLength() > DrawingAreaLimit ||
+                areaList.EnumerateArray().Any(entry => AreaFault(entry, read.Count) is not null))
+            {
+                return (null, $"its drawing areas were not a list of at most {DrawingAreaLimit}, each with exactly the fields name, box, " +
+                    $"layer and map: a name of up to {DrawingAreaWordsLimit} characters, a box of four numbers from 0 to 1000 with left " +
+                    "below right and top below bottom, layer 0 for the place's own content or the number of a layer given, counting " +
+                    $"from 1, and map one of {string.Join(", ", Maps)}" +
+                    AndroidAnswerFaults.ListFault(areaList, DrawingAreaLimit, entry => AreaFault(entry, read.Count)));
+            }
+            drawn = [.. areaList.EnumerateArray().Select(entry => new DrawingArea(Words(entry.GetProperty("name"), DrawingAreaWordsLimit, empty: false)!,
+                Box(entry.GetProperty("box"))!, entry.GetProperty("layer").GetInt32(), entry.GetProperty("map").GetString()!))];
+        }
         return (new(answer, place == 0 ? null : place, over == 0 ? null : over, newKind == "none" ? null : newKind, overlays, states,
             differs, runnerUp == 0 ? null : runnerUp, confidence, evidence)
         {
             Waiting = waiting == "none" ? null : waiting,
             Indicator = indicator,
-            IndicatorBox = box.Length == 0 ? null : box
+            IndicatorBox = box.Length == 0 ? null : box,
+            Layers = read,
+            DrawingAreas = drawn
         }, null);
+    }
+
+    // What is wrong with one layer in words, or null when nothing is.
+    private static string? LayerFault(JsonElement entry)
+    {
+        if (AndroidAnswerFaults.FieldsFault(entry, ["kind", "name", "box", "modal"]) is { } fields)
+        {
+            return fields;
+        }
+        return Choice(entry.GetProperty("kind"), LayerKinds) is null ? "had a kind" + AndroidAnswerFaults.Choice(entry.GetProperty("kind"), "that").TrimStart(':') :
+            AndroidAnswerFaults.Fault(entry.GetProperty("name"), LayerWordsLimit, empty: false) is { } name ? "had a name that " + name :
+            Box(entry.GetProperty("box")) is not { Length: 4 } ? "had a box that was not four numbers from 0 to 1000 with left below right and top below bottom" :
+            Choice(entry.GetProperty("modal"), Modals) is null ? "had a modal" + AndroidAnswerFaults.Choice(entry.GetProperty("modal"), "that").TrimStart(':') : null;
+    }
+
+    // What is wrong with one drawing area in words, or null when nothing is; it may be drawn on any of the layers given.
+    private static string? AreaFault(JsonElement entry, int layers)
+    {
+        if (AndroidAnswerFaults.FieldsFault(entry, ["name", "box", "layer", "map"]) is { } fields)
+        {
+            return fields;
+        }
+        var on = entry.GetProperty("layer");
+        return AndroidAnswerFaults.Fault(entry.GetProperty("name"), DrawingAreaWordsLimit, empty: false) is { } name ? "had a name that " + name :
+            Box(entry.GetProperty("box")) is not { Length: 4 } ? "had a box that was not four numbers from 0 to 1000 with left below right and top below bottom" :
+            on.ValueKind != JsonValueKind.Number || !on.TryGetInt32(out var number) || number < 0 || number > layers ?
+                string.Create(CultureInfo.InvariantCulture, $"had a layer that was not 0 or from 1 to {layers}") :
+            Choice(entry.GetProperty("map"), Maps) is null ? "had a map" + AndroidAnswerFaults.Choice(entry.GetProperty("map"), "that").TrimStart(':') : null;
     }
 
     // An empty list, or left, top, right and bottom in thousandths, with left below right and top below bottom. Null otherwise.

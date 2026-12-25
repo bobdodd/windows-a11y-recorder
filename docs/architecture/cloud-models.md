@@ -480,6 +480,8 @@ see "Measured on 25 December" below.
   are fixed for a run, so one point after the description covers both. No
   third cache point is set, as placement asks one question per screen. The
   question is prompt version 2, and its hash differs from the old order's.
+  Version 3 adds the model's reading of the place (see "As built: the
+  model's reading of a place" below).
   Checked by unit tests, including the body sent to a stand-in for
   Anthropic, and measured on one exploration sent to Anthropic (see
   "Measured on 25 December" below).
@@ -609,6 +611,37 @@ see "Measured on 25 December" below.
     schema, which the estimates left out, is likely the larger part, as
     discovery has no project description and was still about 1.7 times
     its estimate (inferred).
+
+## As built: the model's reading of a place (2026-12-25)
+
+Phase 1, step 1 of the
+[plan before the next phone test](android-exploration-pre-retest-plan.md).
+
+- **The question.** The placement question in the caching order is prompt
+  version 3. Its fixed instructions also ask for `layers`, from the top
+  down, each with a kind (panel, card, sheet, drawer, menu, dialog, banner,
+  keyboard, backdrop or other), a name, a box and `modal` (modal,
+  not_modal or unclear; a backdrop takes its layer's answer), and
+  `drawing_areas`, each with a name, a box, the layer it is drawn on (0 for
+  the place's own content) and `map` (map, not_map or unclear). Boxes are
+  the visible part in thousandths of picture 0. The schema requires both.
+  The words do not change between asks, so they sit in the cached start,
+  before the first cache point. The words added are about 1,700
+  characters; the cost added is estimated at about US$0.002 to 0.005 per
+  answer, mostly the longer answer (inferred, not measured). Checked by
+  unit tests.
+- **The old order.** Without the caching order the question, its schema
+  and its pinned hash are as before. The replay tool's `--cached-order`
+  asks version 3, so the version 2 answers of the 25 Dec run are not
+  found in that order.
+- **The answer.** The reader takes both lists when asked in the caching
+  order and refuses a list out of form or past its limits, naming it, so
+  the model is asked again with the problem. Checked by unit tests.
+- **The record.** The reading gives boxes in phone pixels over the app's
+  rows, what is on top at a point and the layers over a box. It is in each
+  placement decision and its line, and each visit keeps the reading of
+  the placement it began from when that put the phone on the same screen.
+  Checked by unit tests and a scripted exploration.
 
 ## Not covered here
 

@@ -318,6 +318,13 @@ internal sealed class AndroidExplorerPlaces
         }
     }
 
+    /// <summary>
+    /// The model's reading of the place from the last placement, when that placement put the phone on
+    /// <paramref name="screen"/>; null when it put the phone elsewhere or carried no reading, so no screen is given another's.
+    /// </summary>
+    public AndroidPlaceReading? ReadingOn(AndroidScreenNode screen) =>
+        Last is { Place: { } place } outcome && NodeOf(place, outcome) is { } node && ReferenceEquals(node, screen) ? outcome.Reading : null;
+
     private AndroidScreenNode? NodeOf(AndroidPlace place, AndroidPlacementOutcome outcome) =>
         Tabs(outcome.Seen.Evidence) is { } selected && tabs.TryGetValue((place, selected), out var tab) ? tab :
             nodes.TryGetValue(place, out var bound) ? bound.Node : null;

@@ -119,7 +119,7 @@ public sealed partial class AnthropicTests
         Assert.Null(await EndpointPolicy.RefusalAfterResolvingAsync(EndpointPolicy.AnthropicEndpoint, ModelProviders.Anthropic, Token));
     }
 
-    private static ModelProfile Claude(string? effort = "high") =>
+    internal static ModelProfile Claude(string? effort = "high") =>
         AnalysisSettingsFile.Parse(Settings(ClaudeProfile)).Settings.Profiles[0] with { Effort = effort };
 
     private static ModelRequest Request(params ModelImage[] images) =>

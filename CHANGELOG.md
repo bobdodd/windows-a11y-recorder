@@ -8,6 +8,39 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: the model's reading of a place (Phase 1, step 1)
+
+- The placement question in the caching order now also asks for the
+  model's reading of the place, judged from picture 0 with the tree only
+  where it agrees: the layers over the place's own content, from the top
+  down, each a panel, card, sheet, drawer, menu, dialog, banner, keyboard,
+  backdrop or other, with a name, a box and whether it is modal; and the
+  areas the app draws itself, each with a name, a box, the layer it is
+  drawn on and whether it is a map. No new question is asked. The words
+  are fixed, so the cached start does not change between asks. The
+  question is prompt version 3; the old order is byte for byte as before,
+  pinned by its hash. Checked by unit tests.
+- The answer's reader takes both lists and refuses a list out of form or
+  past its limits (10 entries, 120 characters a name, as settings), naming
+  the list, so the model is asked again. Checked by unit tests.
+- A new reading record gives the boxes in phone pixels over the app's rows,
+  what is on top at a point (the top layer there, then what is drawn on
+  it, then the place's own content) and the layers over a box. Which
+  controls a layer covers is worked out from the boxes, not asked for.
+  Each placement line in the recording now ends with the reading in
+  words. Checked by unit tests.
+- Each visit keeps the reading from the last placement before it began,
+  when that placement put the phone on the same screen, taken before any
+  setup input; it is empty otherwise, never carried over from another
+  screen or an earlier visit. It is saved with the exploration; a state
+  saved before this change still loads, with no reading (checked in code).
+  Checked by unit tests and a scripted exploration.
+- The replay tool's `--cached-order` now asks version 3, so answers to
+  version 2 from the 25 Dec caching run are not replayed in that order.
+  Nothing decides from the reading yet; Phase 2 does. The extra cost is
+  estimated at about US$0.002 to 0.005 per placement answer (inferred,
+  not measured). Not checked on the phone or by replay.
+
 ### Exploration: prompt caching measured on the first exploration sent to Anthropic (phase P)
 
 - The plan's Phase P status and the cloud models doc now give the caching

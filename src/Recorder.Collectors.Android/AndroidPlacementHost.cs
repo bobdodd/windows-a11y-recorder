@@ -89,6 +89,15 @@ public sealed record AndroidPlacementOutcome(AndroidPlacementObservation Seen, A
     /// <summary>The wait for the place to load or move into place, or null when it was neither.</summary>
     public AndroidPlacementWait? Wait { get; init; }
 
+    /// <summary>
+    /// The model's reading of the place at this decision, from its last answer, with boxes in phone pixels: the layers it
+    /// saw over the place's own content and the areas the app draws itself, marked map or not. Null when the answer carried
+    /// no reading, as an answer to the question in the order before caching, when the model gave no usable answer, or
+    /// when the windows do not give the app's rows. Phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md.
+    /// </summary>
+    public AndroidPlaceReading? Reading => Reply?.Answer is { } answer ?
+        AndroidPlaceReading.Of(answer, [.. Seen.Windows.Select(entry => entry.Window)]) : null;
+
     /// <summary>Whether the phone is on <paramref name="place"/>, in any of its states.</summary>
     public bool On(AndroidPlace place) => Decision.Verdict == AndroidPlacementVerdict.Known && ReferenceEquals(Place, place);
 
@@ -113,6 +122,10 @@ public sealed record AndroidPlacementOutcome(AndroidPlacementObservation Seen, A
                 if (answer.Overlays.Count > 0)
                 {
                     text.Append(", with overlays ").Append(string.Join(", ", answer.Overlays));
+                }
+                if (Reading is { } reading)
+                {
+                    text.Append("; ").Append(reading.Line);
                 }
             }
             else if (Reply?.Problem is { } problem)

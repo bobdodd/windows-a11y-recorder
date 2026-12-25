@@ -115,6 +115,17 @@ public sealed record AndroidScreenDiscovery(IReadOnlyList<AndroidVisionProposal>
 /// </summary>
 public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenDiscovery Discovery)
 {
+    /// <summary>
+    /// The model's reading of the place when this visit began (phase 1, step 1 of
+    /// docs/architecture/android-exploration-pre-retest-plan.md): the layers it saw over the screen's own content, top first,
+    /// and the areas the app draws itself, marked map or not, from the last placement before the visit, when that placement
+    /// put the phone on this screen. Null when it put the phone elsewhere, when the model gave no usable answer or answered
+    /// the question in the order before caching, or when no model was asked; never carried over from another screen or an
+    /// earlier visit. A later visit to the screen keeps its own. Later checks during the visit are in their placement lines.
+    /// All of it is model inference.
+    /// </summary>
+    public AndroidPlaceReading? Arrival { get; init; }
+
     public AndroidInvestigationReport? Input { get; init; }
     public string? InputUnavailable { get; init; }
 
@@ -343,6 +354,8 @@ public sealed partial class AndroidInteractionExploration
                         progress?.Report($"Returning to {screen.Name} to test the segments further down that are left.");
                         marker($"Recorder app exploration {tag}: investigating {screen.Name}, remaining segments only.");
                         screen.Visits++;
+                        // This visit's own reading, from the placement it began from, before any setup input.
+                        var segmentsArrival = ArrivalOf(screen);
                         var within = screen.Relation == AndroidScreenRelation.Overlay ? screen.Panel : null;
                         marker($"Recorder app exploration {tag}: scrolling {screen.Name} back to the start; this input is setup, not test evidence.");
                         var (_, toStart) = await ToStartAsync(current, within, token, within is null ? null : screen.PanelNode).ConfigureAwait(false);
@@ -352,7 +365,7 @@ public sealed partial class AndroidInteractionExploration
                         }
                         var (segmentVisit, segmentAppeared) = await SegmentsAsync(screen, held, navigator, modes, rematch, package, marker, progress,
                             tag, () => modesTouched = true, token).ConfigureAwait(false);
-                        visits[screen] = segmentVisit;
+                        visits[screen] = segmentVisit with { Arrival = segmentsArrival };
                         // A stop keeps what the visit got; nothing more is sent.
                         token.ThrowIfCancellationRequested();
                         if (segmentAppeared is { } appeared && navigator.Unconfirmed is null)
@@ -369,9 +382,11 @@ public sealed partial class AndroidInteractionExploration
                     }
                     else
                     {
+                        // The model's reading from the placement this visit begins from, taken before mapping's setup input.
+                        var arrival = ArrivalOf(screen);
                         var visit = await VisitAsync(screen, current, visits, navigator, discover, rematch, marker, progress, tag, token,
                                 modes, () => modesTouched = true)
-                            .ConfigureAwait(false);
+                            .ConfigureAwait(false) with { Arrival = arrival };
                         // A visit that mapping left the screen on tested nothing and is not kept: the screen is still to be
                         // investigated, and the route to it brings the phone back for that.
                         if (!visit.LeftByMapping)
@@ -770,6 +785,12 @@ public sealed partial class AndroidInteractionExploration
         var message = string.Join(" ", error.Message.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)).Trim().TrimEnd('.');
         return $"{error.GetType().FullName}: {message}" + (frames.Length == 0 ? "." : $", raised in {string.Join(", called from ", frames)}.");
     }
+
+    /// <summary>
+    /// The model's reading of the place from the last placement, when that placement put the phone on
+    /// <paramref name="screen"/> (see <see cref="AndroidScreenVisit.Arrival"/>); null without the placement host.
+    /// </summary>
+    private AndroidPlaceReading? ArrivalOf(AndroidScreenNode screen) => _places?.ReadingOn(screen);
 
     /// <summary>
     /// The first visit to a screen runs every pass. A later visit runs only the methods that had not begun when a check

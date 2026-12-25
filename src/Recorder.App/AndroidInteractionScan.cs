@@ -255,7 +255,8 @@ internal static class AndroidInteractionScan
     private static readonly AndroidPlacementVision.Limits PlacementLimits = new(AndroidPlacementModelAnswer.OverlayLimit,
         AndroidPlacementModelAnswer.OverlayWordsLimit, AndroidPlacementModelAnswer.StateLimit, AndroidPlacementModelAnswer.FactLimit,
         AndroidPlacementModelAnswer.ValueLimit, AndroidPlacementModelAnswer.DiffersLimit, AndroidPlacementModelAnswer.EvidenceLimit,
-        AndroidPlacementModelAnswer.IndicatorLimit);
+        AndroidPlacementModelAnswer.IndicatorLimit, AndroidPlacementModelAnswer.LayerLimit, AndroidPlacementModelAnswer.LayerWordsLimit,
+        AndroidPlacementModelAnswer.DrawingAreaLimit, AndroidPlacementModelAnswer.DrawingAreaWordsLimit);
 
     /// <summary>
     /// Asks the complex vision model where the phone is (step 3 part 4c): the app's part of the screen now, its tree, the
@@ -310,7 +311,8 @@ internal static class AndroidInteractionScan
                     return new AndroidPlacementModelReply("its answer was empty, cut off, refused, or longer than the project's answer cap", profile.Name)
                         { Content = answer.Content, Request = sent, Question = asked };
                 }
-                var (placed, why) = AndroidPlacementModelAnswer.Parse(answer.Content!, question.Numbers);
+                // Asked in the caching order, so the answer also carries the model's reading of the place.
+                var (placed, why) = AndroidPlacementModelAnswer.Parse(answer.Content!, question.Numbers, layers: true);
                 return new AndroidPlacementModelReply(why, profile.Name)
                     { Answer = placed, Content = answer.Content, Request = sent, Question = asked, Malformed = placed is null };
             }, timeout.Token).ConfigureAwait(false);

@@ -254,7 +254,7 @@ public static class ShadowReplay
                 AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences,
                 AndroidPlacementModelAnswer.Waits, Limits, question.Correction?.Content, question.Correction?.Problem, cached);
             var (hash, content) = model.Get(request, $"where is the phone, decision {Now!.Id}" + (question.Correction is null ? "" : ", asked again"));
-            var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers);
+            var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers, layers: cached);
             return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "stored")
                 { Answer = answer, Content = content, Question = hash, Malformed = answer is null });
         }

@@ -251,7 +251,7 @@ public sealed partial class AndroidInteractionExploration
                 marker($"Recorder app exploration {tag}: investigating {slide.Name}.");
                 var found = await discover(shown, token).ConfigureAwait(false);
                 var (discovery, outside) = InsideArea(found with { Frame = shown.Frame }, shown.Frame, run.Region);
-                var slideVisit = new AndroidScreenVisit(slide, discovery) { OutsideArea = outside };
+                var slideVisit = new AndroidScreenVisit(slide, discovery) { OutsideArea = outside, Arrival = ArrivalOf(slide) };
                 if (!visits.ContainsKey(slide))
                 {
                     order.Add(slide);

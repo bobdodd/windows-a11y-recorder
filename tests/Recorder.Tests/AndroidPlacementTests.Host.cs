@@ -50,6 +50,31 @@ public sealed partial class AndroidPlacementTests
     }
 
     [Fact]
+    public async Task TheModelsReadingOfThePlaceIsKeptWithTheDecisionInPhonePixelsAndInItsLine()
+    {
+        // Phase 1, step 1: the reading the placement answer carries is the decision's record for later inputs.
+        var answer = System.Text.Json.Nodes.JsonNode.Parse(Answer("new", 0, 0, "screen", state: "[]"))!.AsObject();
+        answer["layers"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"kind":"sheet","name":"Nearby stops","box":[0,500,1000,1000],"modal":"not_modal"}]""");
+        answer["drawing_areas"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"name":"Street map","box":[0,0,1000,1000],"layer":0,"map":"map"}]""");
+        var phone = new ScriptedPhone(answer.ToJsonString(), Answer("known", 1, state: "[]"));
+        var host = new AndroidPlacementHost(PackageName, new(), phone);
+
+        var outcome = await host.PlaceAsync(Seen(Screen("alpha", "Alpha points"), 10), arrive: true, "first", CancellationToken.None);
+
+        var reading = outcome.Reading!;
+        Assert.Equal("Nearby stops", reading.At(540, 2000).Layer!.Name);
+        Assert.True(reading.At(540, 300).OnMap);
+        Assert.Contains("; the model read 1 layer, top first: sheet \"Nearby stops\" [0,1200,1080,2400], not modal; 1 drawing area: " +
+            "\"Street map\" [0,0,1080,2400] on the place's own content, a map", outcome.Line, StringComparison.Ordinal);
+
+        // An answer to the question in the order before caching carries no reading, and its line is as it was.
+        var old = await new AndroidPlacementHost(PackageName, new(), new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]")))
+            .PlaceAsync(Seen(Screen("alpha", "Alpha points"), 10), arrive: true, "first", CancellationToken.None);
+        Assert.Null(old.Reading);
+        Assert.DoesNotContain("the model read", old.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task TheSameQuestionAsTheLastHasTheLastAnswer()
     {
         var phone = new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]"), Answer("known", 1, state: "[]"));
@@ -583,7 +608,8 @@ public sealed partial class AndroidPlacementTests
             {
                 return Task.FromResult<AndroidPlacementModelReply?>(new("the selected image model could not be used", "scripted"));
             }
-            var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers);
+            // A scripted answer with the model's reading of the place answers the question in the caching order.
+            var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers, layers: content.Contains("\"layers\"", StringComparison.Ordinal));
             return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "scripted") { Answer = answer, Content = content, Malformed = answer is null });
         }
 

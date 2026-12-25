@@ -86,6 +86,12 @@ Everything later uses these three things, so they come first and are tested on t
 
    Issues: L59, and the records whose lack left the causes of L55 and L60 unchecked.
 
+Status of step 1 on 25 Dec: built, not yet checked on the phone or by replay. The existing answers could not carry the reading, so the placement answer was extended rather than a new question added (the choice made on 25 Dec, at an estimated US$0.002 to 0.005 more per placement answer, inferred). See [cloud models](cloud-models.md), "As built: the model's reading of a place".
+
+- **What the model is asked.** In the caching order only, the placement question asks for the layers over the place's own content, top first, each with its kind, name, box and whether it is modal, and the drawing areas, each with its name, box, the layer it is drawn on and whether it is a map. The words say that a layer may have no node and a node may be drawn under another layer, so picture 0 decides. Checked by unit tests.
+- **What is kept.** A reading record with the boxes in phone pixels, what is on top at a point and the layers over a box; the controls a layer covers are worked out from the boxes. Every placement line ends with the reading in words, and each visit keeps the reading from the placement it began from, when that put the phone on the same screen. Checked by unit tests and a scripted exploration.
+- **Not done.** Nothing decides from the reading: Phase 2 does. A reading from a later check during a visit is only in that check's placement line. The corpus re-ask for Gate F6 now asks this version.
+
 ## Phase 2: every input placed from the current screen (Rule A)
 
 Every send site in the F5 review's audit (19 call sites in 11 files, plus 5 drags) is changed to use Phase 1. Each site is listed with its answer in the audit table, including sites that need no change.
