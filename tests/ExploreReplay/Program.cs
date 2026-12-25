@@ -13,7 +13,8 @@ using Recorder.ExploreReplay;
 // With "decisions" first, it writes one line per decision the explorer recorded instead (see DecisionsReplay); with
 // "shadow" first, it runs the placement resolver in shadow at each decision (see ShadowReplay); with "nodes" first, it
 // writes every node of the app window at the given trees, for diagnosing identity rules; with "focus" first, it
-// estimates each investigation's swipe and Tab orders against the screen's layout (see FocusReplay).
+// estimates each investigation's swipe and Tab orders against the screen's layout (see FocusReplay); with "checks"
+// first, it checks every input against the trees and events recorded with it (see CorpusChecks).
 if (args.Length > 0 && args[0] == "decisions")
 {
     return DecisionsReplay.Run(args[1..]);
@@ -25,6 +26,10 @@ if (args.Length > 0 && args[0] == "shadow")
 if (args.Length > 0 && args[0] == "focus")
 {
     return FocusReplay.Run(args[1..]);
+}
+if (args.Length > 0 && args[0] == "checks")
+{
+    return CorpusChecks.Run(args[1..]);
 }
 if (args.Length > 0 && args[0] == "nodes")
 {
@@ -72,6 +77,7 @@ if (args.Length is < 2 or > 3)
 {
     Console.Error.WriteLine("Usage: ExploreReplay RECORDING_FILE OUTPUT_FILE [PACKAGE]");
     Console.Error.WriteLine("       ExploreReplay decisions RECORDING_FILE OUTPUT_FILE");
+    Console.Error.WriteLine("       ExploreReplay checks RECORDING_FILE OUTPUT_FILE [--allowance PIXELS]");
     Console.Error.WriteLine("       ExploreReplay focus RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE]]");
     return 2;
 }
