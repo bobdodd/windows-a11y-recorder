@@ -8,23 +8,51 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: prompt caching measured on the first exploration sent to Anthropic (phase P)
+
+- The plan's Phase P status and the cloud models doc now give the caching
+  measured on 25 Dec, on one Explore Fixture exploration of about 5.5
+  minutes, stopped by hand, with the build of `63e1b8a`. The figures are
+  from the recording's notes (observed); the costs are the recorder's
+  estimate from the service's counts at list prices, not the bill.
+- 20 questions: 125,535 input tokens, of which 39,117 read from the cache
+  and 14,483 written to it, and 10,911 output tokens. US$0.5862, against
+  US$0.7204 with no prompt cache: about 19% less in all and about 27% less
+  on the input. The output, about 30% of the cost, is not cached.
+- Placement was about 26% less, with both of its cache points read.
+  Screen understanding, picker and discovery wrote their start once and
+  read it at every later ask, about 16%, 12% and 9% less. Focus order,
+  asked once, only wrote, and cost about 3.5% more.
+- The cached starts estimated from length were low by about half: picker
+  and discovery, at 1,044 and 958 tokens, are well over the 512-token
+  minimum, not near it, as the docs said. The list, route control and
+  moving content questions were not asked in the run, so they are still
+  not measured.
+- The cloud models doc's lines saying the first, second and fifth parts
+  were not yet sent to Anthropic now point to the measured figures.
+- Docs only (`2320ff8`).
+
 ### Exploration: the plan's status for prompt caching (phase P)
 
 - The plan before the next phone test now gives Phase P's status as a list:
-  all five parts built, each with what checked it; the old question forms
-  kept for replay, and which questions the replay tool's `--cached-order`
-  option covers (placement and screen understanding in the shadow replay,
-  focus order in the focus replay); what is not built, the third cache
-  point after the screen and one shared answer schema; and what is not
-  settled.
-- Not settled: nothing has yet been sent to Anthropic, so no cache read or
-  write is measured. The list question's cached start is likely under the
-  512-token minimum, and four others are near it (estimated from length,
-  not measured). The focus question's cache is read only when the same
-  passes ran as at the last ask.
+  the five parts in the order they were pushed, each with its commit and
+  what checked it: the request and the answer (`25f9243`), placement
+  (`ff0f010`), model use per question and per run (`066c537`), the cost
+  estimate (`8219c98`) and the other Explore questions (`44766f7`).
+- It also gives the old question forms kept for replay, and which
+  questions the replay tool's `--cached-order` option covers (placement
+  and screen understanding in the shadow replay, focus order in the focus
+  replay); what is not built, the third cache point after the screen and
+  one shared answer schema; and what is not settled.
+- Not settled when it was written: nothing had been sent to Anthropic, so
+  no cache read or write was measured, and the cached starts were
+  estimated from length, the list question's under the 512-token minimum
+  and four others near it. The entry above gives the measured figures and
+  corrects the estimate. The focus question's cache is read only when the
+  same passes ran as at the last ask.
 - The section no longer says the model client sends no caching
   instruction; that was true only before Phase P.
-- Docs only.
+- Docs only (`7a94ca9`; the commit list added in `2320ff8`).
 
 ### Exploration: the other Explore questions in the caching order (phase P, fifth part)
 
