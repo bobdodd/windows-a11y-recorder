@@ -113,7 +113,13 @@ internal static class AndroidPickers
 /// of its own.
 /// </param>
 public sealed record AndroidPickerQuestion(AndroidLivePreviewFrame Picture, string Tree, (int Top, int Bottom, int Width, int Height) Rows,
-    string Control, string Place, string? Description, string? Panel = null);
+    string Control, string Place, string? Description, string? Panel = null) : IAndroidCorrectableQuestion<AndroidPickerQuestion>
+{
+    /// <summary>The last answer to this question and the rule it broke with the exact fault, when it is asked again (L50).</summary>
+    public (string Content, string Problem)? Correction { get; init; }
+
+    public AndroidPickerQuestion Corrected(string content, string problem) => this with { Correction = (content, problem) };
+}
 
 /// <summary>The model's answer to whether a window a tap opened is a picker. All of it is model inference.</summary>
 public sealed record AndroidPickerAnswer(string Kind, string Confidence, string Evidence)
@@ -166,16 +172,18 @@ public sealed record AndroidPickerAnswer(string Kind, string Confidence, string 
         }
         if (Choice(root.GetProperty("kind"), Kinds) is not { } kind)
         {
-            return (null, "its kind was not one of " + string.Join(", ", Kinds));
+            return (null, "its kind was not one of " + string.Join(", ", Kinds) + AndroidAnswerFaults.Choice(root.GetProperty("kind")));
         }
         if (Choice(root.GetProperty("confidence"), Confidences) is not { } confidence)
         {
-            return (null, "its confidence was not one of " + string.Join(", ", Confidences));
+            return (null, "its confidence was not one of " + string.Join(", ", Confidences) +
+                AndroidAnswerFaults.Choice(root.GetProperty("confidence")));
         }
         if (root.GetProperty("evidence") is not { ValueKind: JsonValueKind.String } evidenceValue || evidenceValue.GetString()?.Trim() is not { } evidence ||
             evidence.Length > EvidenceLimit || evidence.Any(char.IsControl) || !evidence.Any(char.IsLetterOrDigit))
         {
-            return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters");
+            return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters" +
+                AndroidAnswerFaults.Text(root.GetProperty("evidence"), EvidenceLimit, empty: false));
         }
         return (new(kind, confidence, evidence), null);
     }
@@ -185,8 +193,13 @@ public sealed record AndroidPickerAnswer(string Kind, string Confidence, string 
 }
 
 /// <summary>The model's reply to a picker question, or why there is none, with the hashes a replay finds it by.</summary>
-public sealed record AndroidPickerReply(string? Problem, string? Model)
+public sealed record AndroidPickerReply(string? Problem, string? Model) : IAndroidFormedReply<AndroidPickerReply>
 {
+    /// <summary>Whether the model answered but its answer broke a rule of its form (L50).</summary>
+    public bool Malformed { get; init; }
+
+    public AndroidPickerReply WithProblem(string problem) => this with { Problem = problem };
+
     public AndroidPickerAnswer? Answer { get; init; }
     public string? Content { get; init; }
     public string? Request { get; init; }

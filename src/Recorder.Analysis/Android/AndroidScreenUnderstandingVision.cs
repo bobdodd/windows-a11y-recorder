@@ -29,15 +29,19 @@ public static class AndroidScreenUnderstandingVision
     /// <summary>
     /// The request. <paramref name="pictures"/> are PNGs: the screenshot first, then each screen-long part of the stitched
     /// picture. <paramref name="repeated"/> is set for the question asked again because the name given was another
-    /// place's: that name, the other place, and its understanding as JSON. The description's test account password is
+    /// place's: that name, the other place, and its understanding as JSON. When the last answer to this same question
+    /// could not be used, <paramref name="lastAnswer"/> is that answer as it gave it and <paramref name="lastProblem"/> why,
+    /// naming the rule it broke and the exact fault; both close the input. The description's test account password is
     /// never part of it.
     /// </summary>
     public static string Build(ModelProfile profile, ProjectDescription? description, string place, string tree, string flagKey,
         IReadOnlyList<string> titles, string reached, IReadOnlyList<string> namesUsed, IReadOnlyList<byte[]> pictures,
-        IReadOnlyList<string> kinds, Limits limits, (string Name, string Place, string Understanding)? repeated = null)
+        IReadOnlyList<string> kinds, Limits limits, (string Name, string Place, string Understanding)? repeated = null,
+        string? lastAnswer = null, string? lastProblem = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        var request = Request(description, place, tree, flagKey, titles, reached, namesUsed, pictures, kinds, limits, repeated);
+        var request = Request(description, place, tree, flagKey, titles, reached, namesUsed, pictures, kinds, limits, repeated,
+            lastAnswer, lastProblem);
         var body = JsonNode.Parse(ChatRequest.Build(profile, request))!.AsObject();
         // Kept simple across providers; the explorer's reader holds the answer to every limit and range.
         var box = """{"type":"array","items":{"type":"integer"}}""";
@@ -75,7 +79,8 @@ public static class AndroidScreenUnderstandingVision
     /// </summary>
     public static ModelRequest Request(ProjectDescription? description, string place, string tree, string flagKey,
         IReadOnlyList<string> titles, string reached, IReadOnlyList<string> namesUsed, IReadOnlyList<byte[]> pictures,
-        IReadOnlyList<string> kinds, Limits limits, (string Name, string Place, string Understanding)? repeated = null)
+        IReadOnlyList<string> kinds, Limits limits, (string Name, string Place, string Understanding)? repeated = null,
+        string? lastAnswer = null, string? lastProblem = null)
     {
         if (pictures.Count == 0)
         {
@@ -143,6 +148,13 @@ public static class AndroidScreenUnderstandingVision
         input.Append("Accessibility tree of the app's window: every node Android reports visible, indented by depth, with its class, view id, ")
             .Append("text, content description, state description, hint, flags and bounds [left,top,right,bottom] in phone pixels. Flags: ")
             .Append(flagKey).Append(".\n").Append(tree);
+        if (lastAnswer is not null && lastProblem is not null)
+        {
+            // Asked again because the last answer broke a rule of its form (L50), as the placement question is.
+            input.Append("\n\nYour last answer to this same question could not be used, because ").Append(lastProblem)
+                .Append(". Answer the same question again, in the same JSON, keeping every rule and limit. Your last answer was:\n")
+                .Append(lastAnswer);
+        }
 
         var request = new ModelRequest("live-screen-understanding", 1, instructions, input.ToString(),
             [.. pictures.Select((png, index) => new ModelImage(index.ToString(System.Globalization.CultureInfo.InvariantCulture), "image/png", png))],

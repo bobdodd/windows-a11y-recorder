@@ -35,7 +35,7 @@ public sealed partial class AndroidInteractionExplorationTests
         IReadOnlyList<AndroidTreeNode> Targets(AndroidInteractionSnapshot snapshot, bool first) => first || !further ? [] :
             snapshot.App.Items!.Nodes.Where(node => node.Text?.StartsWith("Item ", StringComparison.Ordinal) == true).ToArray();
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 read.Add(list.Offset);
                 var targets = Targets(snapshot, read.Count == 1);
@@ -44,7 +44,7 @@ public sealed partial class AndroidInteractionExplorationTests
             },
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", proposals.Select(proposal =>
                 snapshot.App.Items!.Nodes.FirstOrDefault(node => node.Text == proposal.Label) is { } node ? Match(node) : NoMatch).ToArray())),
-            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token));
 
         var visit = Assert.Single(report.Screens);
         var map = Assert.IsType<AndroidScreenMap>(visit.Map);
@@ -104,13 +104,13 @@ public sealed partial class AndroidInteractionExplorationTests
             }, () => new ModeRig(), _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
         var read = 0;
 
-        var report = await service.ExploreAppAsync(service.Capture(), (_, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (_, _) =>
             {
                 read++;
                 return Task.FromResult(new AndroidScreenDiscovery([], new("Fixture tree", []), null));
             },
             (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", [])),
-            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token));
 
         var visit = Assert.Single(report.Screens);
         Assert.Equal(1, read);
@@ -139,13 +139,13 @@ public sealed partial class AndroidInteractionExplorationTests
             });
         var read = 0;
 
-        var report = await service.ExploreAppAsync(service.Capture(), (_, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (_, _) =>
             {
                 read++;
                 return Task.FromResult(new AndroidScreenDiscovery([], new("Fixture tree", []), null));
             },
             (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", [])),
-            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token));
 
         var visit = Assert.Single(report.Screens);
         var map = Assert.IsType<AndroidScreenMap>(visit.Map);

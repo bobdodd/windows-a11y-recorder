@@ -59,6 +59,17 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private static void Doing(string activity, string? purpose = null) => CurrentDoing.Value = new(activity, purpose);
 
+    /// <summary>
+    /// Turns TalkBack off for the activity given, which ends with this call, so a long method that needs TalkBack off for one
+    /// step does not lend that step's activity to the inputs it sends later (L52). The failure words, or null.
+    /// </summary>
+    private static async Task<string?> TalkBackOffAsync(IAndroidInvestigationModes modes, string activity, string purpose,
+        CancellationToken token)
+    {
+        Doing(activity, purpose);
+        return await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
+    }
+
     /// <summary>Records the place the explorer decided the phone is on, and writes the decision.</summary>
     internal void Placed(AndroidPlacementOutcome outcome, bool arrival, string reason, string? node, string detail)
     {
@@ -269,11 +280,7 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     internal static AndroidTreeNode? TopAt(IReadOnlyList<AndroidTreeNode> nodes, int x, int y)
     {
-        var byIndex = new Dictionary<int, AndroidTreeNode>();
-        foreach (var node in nodes)
-        {
-            byIndex.TryAdd(node.Index, node);
-        }
+        var byIndex = ByIndex(nodes);
         AndroidTreeNode? best = null;
         List<(int Order, int Index)>? bestPath = null;
         foreach (var node in nodes)
@@ -285,41 +292,95 @@ public sealed partial class AndroidInteractionExploration
             {
                 continue;
             }
-            var path = Path(node);
+            var path = DrawingPath(node, byIndex);
             if (bestPath is null || Over(path, bestPath))
             {
                 (best, bestPath) = (node, path);
             }
         }
         return best;
+    }
 
-        // The node's place in the drawing, from the root down: each step's drawing order among its siblings, then its
-        // index, as siblings with the same drawing order are drawn in the order they are held.
-        List<(int Order, int Index)> Path(AndroidTreeNode node)
-        {
-            var steps = new List<(int, int)>();
-            var seen = new HashSet<int>();
-            for (AndroidTreeNode? at = node; at is not null && seen.Add(at.Index);
-                at = at.Parent is { } up && byIndex.TryGetValue(up, out var parent) ? parent : null)
-            {
-                steps.Add((at.DrawingOrder, at.Index));
-            }
-            steps.Reverse();
-            return steps;
-        }
+    /// <summary>
+    /// The nodes at the point that pass <paramref name="which"/> and that a tap there may reach: all of them but those the
+    /// tree shows drawn under the item on top (see <see cref="TopAt"/>). A node is shown drawn under it only when the two
+    /// share a parent in the tree and, where their branches part, the top item's branch has the greater drawing order; the
+    /// items that hold the top item get the tap it does not take. With no shared parent, or the same drawing order, the
+    /// tree does not say which is drawn over the other, so the node is kept: a check of what a tap may reach does not
+    /// leave out a control that may get it.
+    /// </summary>
+    internal static IEnumerable<AndroidTreeNode> MayReachAt(IReadOnlyList<AndroidTreeNode> nodes, int x, int y,
+        Func<AndroidTreeNode, bool> which)
+    {
+        var top = TopAt(nodes, x, y);
+        var byIndex = ByIndex(nodes);
+        var topPath = top is null ? null : DrawingPath(top, byIndex);
+        return nodes.Where(node => node.VisibleToUser && x >= node.Bounds.Left && x < node.Bounds.Right && y >= node.Bounds.Top &&
+            y < node.Bounds.Bottom && which(node) && !(topPath is not null && DrawnUnder(DrawingPath(node, byIndex), topPath)));
+    }
 
-        // Whether the first is drawn over the second: inside it, or in a branch drawn after its branch.
-        static bool Over(List<(int Order, int Index)> first, List<(int Order, int Index)> second)
+    /// <summary>The nodes at the point the tree shows drawn under the item on top there (see <see cref="MayReachAt"/>).</summary>
+    internal static HashSet<int> DrawnUnderAt(IReadOnlyList<AndroidTreeNode> nodes, int x, int y)
+    {
+        var reached = MayReachAt(nodes, x, y, _ => true).Select(node => node.Index).ToHashSet();
+        return nodes.Where(node => node.VisibleToUser && x >= node.Bounds.Left && x < node.Bounds.Right && y >= node.Bounds.Top &&
+            y < node.Bounds.Bottom && !reached.Contains(node.Index)).Select(node => node.Index).ToHashSet();
+    }
+
+    private static Dictionary<int, AndroidTreeNode> ByIndex(IReadOnlyList<AndroidTreeNode> nodes)
+    {
+        var byIndex = new Dictionary<int, AndroidTreeNode>();
+        foreach (var node in nodes)
         {
-            for (var i = 0; i < Math.Min(first.Count, second.Count); i++)
-            {
-                if (first[i] != second[i])
-                {
-                    return first[i].CompareTo(second[i]) > 0;
-                }
-            }
-            return first.Count > second.Count;
+            byIndex.TryAdd(node.Index, node);
         }
+        return byIndex;
+    }
+
+    // The node's place in the drawing, from the root down: each step's drawing order among its siblings, then its index, as
+    // siblings with the same drawing order are drawn in the order they are held.
+    private static List<(int Order, int Index)> DrawingPath(AndroidTreeNode node, Dictionary<int, AndroidTreeNode> byIndex)
+    {
+        var steps = new List<(int, int)>();
+        var seen = new HashSet<int>();
+        for (AndroidTreeNode? at = node; at is not null && seen.Add(at.Index);
+            at = at.Parent is { } up && byIndex.TryGetValue(up, out var parent) ? parent : null)
+        {
+            steps.Add((at.DrawingOrder, at.Index));
+        }
+        steps.Reverse();
+        return steps;
+    }
+
+    // Whether the first is drawn over the second: inside it, or in a branch drawn after its branch.
+    private static bool Over(List<(int Order, int Index)> first, List<(int Order, int Index)> second)
+    {
+        for (var i = 0; i < Math.Min(first.Count, second.Count); i++)
+        {
+            if (first[i] != second[i])
+            {
+                return first[i].CompareTo(second[i]) > 0;
+            }
+        }
+        return first.Count > second.Count;
+    }
+
+    // Whether the tree shows the node drawn under the top item: below a shared parent, the top item's branch has the greater
+    // drawing order where the branches part. Not the top item itself, and not an item that holds it.
+    private static bool DrawnUnder(List<(int Order, int Index)> node, List<(int Order, int Index)> top)
+    {
+        if (node.Count == 0 || top.Count == 0 || node[0] != top[0])
+        {
+            return false;
+        }
+        for (var i = 1; i < Math.Min(node.Count, top.Count); i++)
+        {
+            if (node[i] != top[i])
+            {
+                return top[i].Order > node[i].Order;
+            }
+        }
+        return false;
     }
 
     private static string? StepWords(AndroidTreeNode node)

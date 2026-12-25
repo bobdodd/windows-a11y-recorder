@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Recorder.Contracts;
 
@@ -22,12 +23,32 @@ internal sealed record AndroidListItem(string Shape, string Text, AndroidNodeBou
 /// </summary>
 /// <param name="Views">How many segment pictures the sheet holds.</param>
 /// <param name="Columns">How many pictures each row of the sheet holds.</param>
-public sealed record AndroidListQuestion(AndroidLivePreviewFrame Sheet, int Views, int Columns);
+public sealed record AndroidListQuestion(AndroidLivePreviewFrame Sheet, int Views, int Columns) : IAndroidCorrectableQuestion<AndroidListQuestion>
+{
+    /// <summary>The last answer to this question and the rule it broke with the exact fault, when it is asked again (L50).</summary>
+    public (string Content, string Problem)? Correction { get; init; }
+
+    public AndroidListQuestion Corrected(string content, string problem) => this with { Correction = (content, problem) };
+}
 
 /// <summary>The model's answer about a list, which is inference, or why there is none.</summary>
 /// <param name="Problem">Why the model gave no usable answer, or null when it did.</param>
-public sealed record AndroidListAnswer(string? Problem, string? Model)
+public sealed record AndroidListAnswer(string? Problem, string? Model) : IAndroidFormedReply<AndroidListAnswer>
 {
+    /// <summary>The model's answer as it came, when there was one.</summary>
+    public string? Content { get; init; }
+
+    /// <summary>Whether the model answered but its answer broke a rule of its form (L50).</summary>
+    public bool Malformed { get; init; }
+
+    /// <summary>Why each earlier answer to the same question was not used, when it was asked again (L50).</summary>
+    public IReadOnlyList<string> Rejected { get; init; } = [];
+
+    public AndroidListAnswer WithProblem(string problem) => this with { Problem = problem };
+
+    /// <summary>The answer as one line of JSON.</summary>
+    public string ToJson() => JsonSerializer.Serialize(new { model = Model, problem = Problem, content = Content });
+
     /// <summary>Whether the model judged that the list keeps loading more items of the same kinds; null when it could not tell.</summary>
     public bool? LoadsMore { get; init; }
 
@@ -50,7 +71,9 @@ public sealed record AndroidListAnswer(string? Problem, string? Model)
     /// </summary>
     public static AndroidListAnswer Parse(string content, string? model)
     {
-        AndroidListAnswer Unusable(string why) => new(why, model);
+        // The rule an answer broke comes before the colon and the exact fault after it (L50), so that the question can be
+        // asked again with both, and an answer that breaks the same rule again is seen as no progress.
+        AndroidListAnswer Unusable(string why) => new(why, model) { Content = content, Malformed = true };
         JsonElement root;
         try
         {
@@ -61,55 +84,69 @@ public sealed record AndroidListAnswer(string? Problem, string? Model)
         {
             return Unusable("its answer was not JSON");
         }
-        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3 ||
-            !root.TryGetProperty("loads_more", out var said) || said.ValueKind != JsonValueKind.String ||
-            !root.TryGetProperty("kinds", out var kinds) || kinds.ValueKind != JsonValueKind.Array ||
-            !root.TryGetProperty("after_list", out var after) || after.ValueKind != JsonValueKind.String)
+        const string form = "its answer did not have the form asked for, loads_more as text, kinds as a list and after_list as text, and nothing else";
+        if (root.ValueKind != JsonValueKind.Object)
         {
-            return Unusable("its answer did not have the form asked for: loads_more, kinds and after_list, and nothing else");
+            return Unusable(form + ": it was not an object");
+        }
+        if (root.EnumerateObject().Count() != 3 || !root.TryGetProperty("loads_more", out var said) || !root.TryGetProperty("kinds", out var kinds) ||
+            !root.TryGetProperty("after_list", out var after))
+        {
+            return Unusable(form + ": it had the fields " + string.Join(", ", root.EnumerateObject().Select(field => field.Name)));
+        }
+        if (said.ValueKind != JsonValueKind.String || kinds.ValueKind != JsonValueKind.Array || after.ValueKind != JsonValueKind.String)
+        {
+            return Unusable(form + ": its " + (said.ValueKind != JsonValueKind.String ? "loads_more was not text" :
+                kinds.ValueKind != JsonValueKind.Array ? "kinds was not a list" : "after_list was not text"));
         }
         if (said.GetString() is not ("yes" or "no" or "unclear") || said.GetString() is not { } word)
         {
-            return Unusable("its answer gave loads_more as something other than yes, no or unclear");
+            return Unusable($"its answer gave loads_more as something other than yes, no or unclear: it was \"{said.GetString()}\"");
         }
         if (kinds.GetArrayLength() > KindLimit)
         {
-            return Unusable($"its answer named {kinds.GetArrayLength()} kinds of item, more than the {KindLimit} it was asked for at most");
+            return Unusable(string.Create(CultureInfo.InvariantCulture,
+                $"its answer named more kinds of item than the {KindLimit} it was asked for at most: it named {kinds.GetArrayLength()}"));
         }
         bool? loadsMore = word switch { "yes" => true, "no" => false, _ => null };
         var names = new List<string>();
+        var at = 0;
         foreach (var kind in kinds.EnumerateArray())
         {
+            at++;
+            var entry = string.Create(CultureInfo.InvariantCulture, $": entry {at}");
             if (kind.ValueKind != JsonValueKind.String)
             {
-                return Unusable("its answer gave a kind of item that was not words");
+                return Unusable("its answer gave a kind of item that was not words" + entry + " was not text");
             }
             var name = kind.GetString()!.Trim();
             if (name.Length > WordsLimit)
             {
-                return Unusable($"its answer gave a kind of item {name.Length} characters long, more than the {WordsLimit} it was asked for at most");
+                return Unusable(string.Create(CultureInfo.InvariantCulture,
+                    $"its answer gave a kind of item longer than the {WordsLimit} characters it was asked for at most{entry} was {name.Length} characters long"));
             }
             if (name.Any(char.IsControl))
             {
-                return Unusable("its answer gave a kind of item on more than one line or with control characters");
+                return Unusable("its answer gave a kind of item on more than one line or with control characters" + entry + " was not on one line");
             }
             if (!name.Any(char.IsLetterOrDigit))
             {
-                return Unusable("its answer gave a kind of item with no letters or digits");
+                return Unusable("its answer gave a kind of item with no letters or digits" + entry + " had none");
             }
             names.Add(name);
         }
         var footer = after.GetString()!.Trim();
         if (footer.Length > WordsLimit)
         {
-            return Unusable($"its words for the content after the list were {footer.Length} characters long, more than the {WordsLimit} " +
-                "it was asked for at most");
+            return Unusable(string.Create(CultureInfo.InvariantCulture,
+                $"its words for the content after the list were longer than the {WordsLimit} characters they were asked for at most: " +
+                $"they were {footer.Length} characters long"));
         }
         if (footer.Any(char.IsControl))
         {
-            return Unusable("its words for the content after the list were on more than one line or had control characters");
+            return Unusable("its words for the content after the list were on more than one line or had control characters: they were not on one line");
         }
-        return new(null, model) { LoadsMore = loadsMore, Kinds = names, After = footer.Length > 0 ? footer : null };
+        return new(null, model) { LoadsMore = loadsMore, Kinds = names, After = footer.Length > 0 ? footer : null, Content = content };
     }
 }
 
@@ -186,6 +223,11 @@ public sealed record AndroidListFindings
         foreach (var answer in Answers)
         {
             var when = $"After {Plural(answer.Segments, "segment")}";
+            foreach (var fault in answer.Rejected)
+            {
+                lines.Add($"{when}, an answer from the model about whether the list keeps loading more was not used because {fault}, so it " +
+                    "was asked again with that answer and the fault named.");
+            }
             if (answer.Problem is { } problem)
             {
                 lines.Add($"{when}, the model was asked whether the list keeps loading more, but no answer could be used: {problem.TrimEnd('.')}.");

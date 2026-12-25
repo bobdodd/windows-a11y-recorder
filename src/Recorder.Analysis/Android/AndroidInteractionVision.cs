@@ -23,7 +23,7 @@ public static class AndroidInteractionVision
         return problem is null ? (choices.Profile(name), null) : (null, problem);
     }
 
-    public static string Build(ModelProfile profile, byte[] picture, int proposalLimit)
+    public static string Build(ModelProfile profile, byte[] picture, int proposalLimit, string? lastAnswer = null, string? lastProblem = null)
     {
         var request = new ModelRequest("live-control-proposals", 5,
             "This screenshot shows an Android app on a phone. Look at it as someone using the app by touch. " +
@@ -49,6 +49,8 @@ public static class AndroidInteractionVision
             $"Use integer coordinates 0 to 1000 relative to the screenshot; at most {proposalLimit} targets, or an empty list if none.",
             "Identify likely touch targets in this Android app screenshot.", [new("app viewport", "image/png", picture)], [],
             new HashSet<string>()) { Use = ModelUse };
+        // Asked again after an answer out of form, the input ends with that answer and its fault (L50).
+        request = AndroidAnswerCorrection.Appended(request, lastAnswer, lastProblem);
         var body = JsonNode.Parse(ChatRequest.Build(profile, request))!.AsObject();
         // Keep the wire schema simple across providers. The collector validates
         // exact properties, cardinality, string limits and all coordinates.

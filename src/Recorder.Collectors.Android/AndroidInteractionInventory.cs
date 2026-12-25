@@ -80,7 +80,7 @@ public static class AndroidInteractionInventory
                 First(node.ContentDescription, node.Text, string.Join(" ", linkedLabels), node.Hint);
             if (actions.Count > 0 || (includeWithoutActions && (name.Length > 0 || node.ChildCount == 0)))
             {
-                result.Add(new(First(name, node.ViewId, "Unnamed item"),
+                result.Add(new(First(name, node.ViewId, Unnamed),
                     string.Join(", ", actions.Distinct()), [box], node.Enabled, node.Index, node.ClassName));
             }
             foreach (var link in protect ? [] : node.Links ?? [])
@@ -99,6 +99,16 @@ public static class AndroidInteractionInventory
         }
         return result;
     }
+
+    /// <summary>The stand-in label of an item the tree gives no words and no view id.</summary>
+    public const string Unnamed = "Unnamed item";
+
+    /// <summary>
+    /// The candidate's label when the tree gives it in words, or null when the label is a stand-in: the node's view id,
+    /// which Android writes as package, ":id/" and a name, or <see cref="Unnamed"/>.
+    /// </summary>
+    public static string? WordsOf(AndroidInteractionCandidate item) =>
+        item.Label is { Length: > 0 } label && label != Unnamed && !label.Contains(":id/", StringComparison.Ordinal) ? label : null;
 
     internal static string Normalized(string value) => string.Concat(value.Normalize(NormalizationForm.FormKC)
         .Where(char.IsLetterOrDigit)).ToUpperInvariant();

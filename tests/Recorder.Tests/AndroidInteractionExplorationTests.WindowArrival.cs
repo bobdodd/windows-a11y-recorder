@@ -106,7 +106,7 @@ public sealed partial class AndroidInteractionExplorationTests
             await Task.Delay(20, token);
         });
         var asked = 0;
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 var found = ArrivalApp.Discover(snapshot);
                 Arrive(ArrivalPhase.ModelCall);
@@ -118,7 +118,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 asked++;
                 app.Show("home");
                 return Task.FromResult(true);
-            }, rig.Marker, null, TestContext.Current.CancellationToken);
+            }, rig.Marker, null, TestContext.Current.CancellationToken));
 
         var graph = report.Graph!;
         var status = $"{report.Status} | {string.Join(" | ", report.Screens.Select(visit => visit.Input?.Status ?? visit.InputUnavailable))}" +
@@ -178,13 +178,13 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             await Task.Delay(20, token);
         });
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(ArrivalApp.Discover(snapshot)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(ArrivalApp.Discover(snapshot)),
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
             (_, _) =>
             {
                 app.Show("home");
                 return Task.FromResult(true);
-            }, rig.Marker, null, TestContext.Current.CancellationToken);
+            }, rig.Marker, null, TestContext.Current.CancellationToken));
 
         var graph = report.Graph!;
         Assert.Equal(["Screen 1", "Dialog 2", "Screen 3"], graph.Screens.Select(screen => screen.Name));

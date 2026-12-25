@@ -37,7 +37,7 @@ public sealed partial class AndroidInteractionExploration
                 continue;
             }
             progress?.Report($"Asking the model what {item.Name} on {parent.Name} is.");
-            var reply = await ask(question, token).ConfigureAwait(false);
+            var reply = await AskInFormAsync(ask, question, $"about what {item.Name} on {parent.Name} is", marker, tag, token).ConfigureAwait(false);
             show.Judgement = reply.Answer;
             marker($"Recorder app exploration {tag}: asked the model what {item.Name} on {parent.Name} is, before naming it a slide show: " +
                 (reply.Answer is { } said ? $"{AndroidMovingAnswer.Words(said.Kind)} ({said.Confidence} confidence), {said.Evidence}" :

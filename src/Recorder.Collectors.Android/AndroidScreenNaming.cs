@@ -58,8 +58,7 @@ public sealed partial class AndroidInteractionExploration
         var question = new AndroidUnderstandingQuestion(place, pictures, AndroidScreenBrief.Tree(shown.App), AndroidScreenBrief.Titles(shown.App),
             Reached(graph, screen), graph.Screens.Where(other => other.Given is not null).Select(other => other.Given!).ToArray());
         progress?.Report($"Asking the complex vision model to understand and name {place}.");
-        var answer = await AskUnderstandingAsync(question, token).ConfigureAwait(false);
-        marker($"Recorder screen understanding {tag}: {place}: {AnswerJson(answer, "first")}");
+        var answer = await AskInFormAsync(question, "first", place, marker, progress, tag, token).ConfigureAwait(false);
         screen.UnderstandingModel = answer.Model;
         if (answer.Understanding is not { } understanding)
         {
@@ -73,8 +72,8 @@ public sealed partial class AndroidInteractionExploration
             AndroidScreenUnderstanding.SameName(other.Given, name)) is { Understanding: { } theirs } like)
         {
             progress?.Report($"Asking the model again to name {place}, as it gave the name of {like.Name}.");
-            var again = await AskUnderstandingAsync(question with { Repeated = (name, like.Name, theirs) }, token).ConfigureAwait(false);
-            marker($"Recorder screen understanding {tag}: {place}: {AnswerJson(again, "again")}");
+            var again = await AskInFormAsync(question with { Repeated = (name, like.Name, theirs) }, "again", place, marker, progress, tag, token)
+                .ConfigureAwait(false);
             if (again.Understanding is { Name: var other } renamed && !graph.Screens.Any(known => !ReferenceEquals(known, screen) &&
                 AndroidScreenUnderstanding.SameName(known.Given, other)))
             {
@@ -91,6 +90,31 @@ public sealed partial class AndroidInteractionExploration
         screen.Given = name;
         _places?.Named(screen);
         marker($"Recorder app exploration {tag}: {place} is named \"{name}\" by the model; this is inference.");
+    }
+
+    /// <summary>
+    /// Asks the question, and asks it again at once while the answer breaks a rule of its form, with that answer and the
+    /// rule it broke with the exact fault named, as the placement question is (L50), until the model gives an answer in the
+    /// form asked or breaks a rule it broke before for this question, which is no progress; the problem then says so. The
+    /// rules are few, so the asks are bounded. Each answer is written to the recording. Nothing in an answer is repaired.
+    /// </summary>
+    private async Task<AndroidUnderstandingAnswer> AskInFormAsync(AndroidUnderstandingQuestion question, string label, string place,
+        Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
+    {
+        var answer = await AskUnderstandingAsync(question, token).ConfigureAwait(false);
+        marker($"Recorder screen understanding {tag}: {place}: {AnswerJson(answer, label)}");
+        var broken = new HashSet<string>(StringComparer.Ordinal);
+        while (answer is { Understanding: null, Malformed: true, Content: { } content, Problem: { } problem } && !token.IsCancellationRequested)
+        {
+            if (!broken.Add(AndroidPlacementModelAnswer.Rule(problem)))
+            {
+                return answer with { Problem = problem + AndroidAnswerForm.NoFormProgress };
+            }
+            progress?.Report($"Asking the model again about {place}, as its answer broke a rule of its form: {problem}.");
+            answer = await AskUnderstandingAsync(question with { Correction = (content, problem) }, token).ConfigureAwait(false);
+            marker($"Recorder screen understanding {tag}: {place}: {AnswerJson(answer, label + ", corrected")}");
+        }
+        return answer;
     }
 
     private async Task<AndroidUnderstandingAnswer> AskUnderstandingAsync(AndroidUnderstandingQuestion question, CancellationToken token)

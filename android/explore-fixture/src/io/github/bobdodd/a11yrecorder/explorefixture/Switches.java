@@ -30,11 +30,26 @@ final class Switches {
     static final String DRAWER_ROWS_LABELLED = "drawer_rows_labelled";
     /** The prompt's checkbox and button are single controls, not a holder with the control inside; off by default. */
     static final String PROMPT_SINGLE_CONTROLS = "prompt_single_controls";
+    /**
+     * Back on the layers card switches the tab each time; off by default, so
+     * Back moves the tab one way only, from Nearby to Lines, and a second Back
+     * leaves it on Lines.
+     */
+    static final String BACK_TAB_TOGGLES = "back_tab_toggles";
+    /**
+     * Add favourite place opens a page; off by default, so it opens the
+     * account prompt, as an app that asks for an account to save places does,
+     * and the prompt has a second way in.
+     */
+    static final String FAVOURITE_OPENS_PAGE = "favourite_opens_page";
+    /** Pixels between the places the sheet's panel can rest at once moved; 7 by default, 0 for any pixel. */
+    static final String PANEL_STEP_PX = "panel_step_px";
 
     private static final String FILE = "switches";
     private static final String[] FLAGS = {
-        BACK_CLOSES_CARD, SHEET_SCROLL_EVENTS, PROMPT_BACK_CLOSES, DRAWER_ROWS_LABELLED, PROMPT_SINGLE_CONTROLS };
-    private static final String[] NUMBERS = { DRAG_LOSS_PX, FLING_PX };
+        BACK_CLOSES_CARD, SHEET_SCROLL_EVENTS, PROMPT_BACK_CLOSES, DRAWER_ROWS_LABELLED, PROMPT_SINGLE_CONTROLS,
+        BACK_TAB_TOGGLES, FAVOURITE_OPENS_PAGE };
+    private static final String[] NUMBERS = { DRAG_LOSS_PX, FLING_PX, PANEL_STEP_PX };
 
     private final SharedPreferences saved;
 
@@ -76,6 +91,10 @@ final class Switches {
         return saved.getInt(FLING_PX, 10);
     }
 
+    int panelStep() {
+        return saved.getInt(PANEL_STEP_PX, 7);
+    }
+
     /** One line naming every switch and its setting, for the home screen's status. */
     String describe() {
         StringBuilder line = new StringBuilder();
@@ -83,7 +102,8 @@ final class Switches {
             line.append(flag).append('=').append(on(flag)).append(' ');
         }
         line.append(DRAG_LOSS_PX).append('=').append(dragLoss()).append(' ');
-        line.append(FLING_PX).append('=').append(fling());
+        line.append(FLING_PX).append('=').append(fling()).append(' ');
+        line.append(PANEL_STEP_PX).append('=').append(panelStep());
         return line.toString();
     }
 }

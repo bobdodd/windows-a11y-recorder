@@ -58,6 +58,12 @@ public sealed record AndroidInteractionTapResult(string Evidence, long? ClickEve
     public bool MovedSource { get; init; }
 
     /// <summary>
+    /// True when the event's source covered the point but no node of the tree read before the tap had its bounds and
+    /// identity, as when its control was moving, such as a drawer sliding away, when Android read it.
+    /// </summary>
+    public bool ShiftedSource { get; init; }
+
+    /// <summary>
     /// True when <see cref="LabelledNode"/> has no text of its own and was matched by the text its children hold, as
     /// Android fills a view group's click event with its children's text.
     /// </summary>
@@ -306,15 +312,17 @@ public sealed partial class AndroidInteractionExploration
     /// matches by the text its children hold, joined in the tree's order, as Android fills a view group's click event
     /// with the text of its children (<see cref="ChildText"/>). The event either has no source, as
     /// when the click closed its window first, or a source with the same window, class, text, description and view ID as
-    /// that node whose reported bounds no longer cover the point, as when the window is sliding away. Null when the source
-    /// covers the point, the event lacks a label, or the fields match no node or several.
+    /// that node whose reported bounds no longer cover the point, as when the window is sliding away. With
+    /// <paramref name="covering"/>, the source may cover the point, for a source whose bounds match no node because its
+    /// control was moving when Android read it. Null when the source covers the point and <paramref name="covering"/> is
+    /// not set, the event lacks a label, or the fields match no node or several.
     /// </summary>
     internal static AndroidTreeNode? LabelledClickNode(AndroidAccessibilityEvent change, AndroidInteractionSnapshot before,
-        long started, int x, int y)
+        long started, int x, int y, bool covering = false)
     {
         var point = new AndroidNodeBounds(x, y, x + 1, y + 1);
         if (change.EventTypeName != "TYPE_VIEW_CLICKED" || change.WindowId != before.Scope.Window.Id ||
-            change.Source is { } covering && AndroidInteractionInventory.Contains(covering.Bounds, point) ||
+            !covering && change.Source is { } over && AndroidInteractionInventory.Contains(over.Bounds, point) ||
             change.DisplayId is not (null or 0) || !string.Equals(change.PackageName, before.PackageName, StringComparison.Ordinal) ||
             change.ReceivedPhoneNanoseconds < started || change.ReceivedPhoneNanoseconds - started > 1_700_000_000 ||
             change.EventTimeMilliseconds < (started - 500_000) / 1_000_000 || string.IsNullOrEmpty(change.ClassName) ||

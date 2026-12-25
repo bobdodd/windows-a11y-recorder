@@ -737,8 +737,8 @@ public sealed partial class AndroidInteractionExplorationTests
             return Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started));
         }, () => modes, _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
 
-        var report = await service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
-            (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(null), (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
+            (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(null), (_, _) => Task.FromResult(false), list.Rig.Marker, null, token));
 
         var visit = Assert.Single(report.Screens);
         Assert.NotNull(visit.Map);

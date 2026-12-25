@@ -564,13 +564,13 @@ public sealed partial class AndroidInteractionExplorationTests
             () => modes, _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
         var discovered = new List<IReadOnlyList<string>>();
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 discovered.Add(Texts(snapshot));
                 return Task.FromResult(new AndroidScreenDiscovery([], null, null));
             },
             (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(null), (_, _) => Task.FromResult(false), list.Rig.Marker, null,
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken));
 
         var visit = Assert.Single(report.Screens);
         Assert.NotNull(visit.Map);
@@ -621,7 +621,7 @@ public sealed partial class AndroidInteractionExplorationTests
         static IReadOnlyList<AndroidTreeNode> Targets(AndroidInteractionSnapshot snapshot) => snapshot.App.Items!.Nodes
             .Where(node => node.Text is "Compare" || node.Text?.StartsWith("Item ", StringComparison.Ordinal) == true).ToArray();
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 read.Add(list.Offset);
                 var targets = Targets(snapshot);
@@ -630,7 +630,7 @@ public sealed partial class AndroidInteractionExplorationTests
             },
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", proposals.Select(proposal =>
                 Targets(snapshot).FirstOrDefault(node => node.Text == proposal.Label) is { } node ? Match(node) : NoMatch).ToArray())),
-            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token));
 
         var visit = Assert.Single(report.Screens);
         var map = Assert.IsType<AndroidScreenMap>(visit.Map);
@@ -744,7 +744,7 @@ public sealed partial class AndroidInteractionExplorationTests
         static IReadOnlyList<AndroidTreeNode> Targets(AndroidInteractionSnapshot snapshot) => snapshot.App.Items!.Nodes
             .Where(node => node.Text?.StartsWith("Item ", StringComparison.Ordinal) == true).ToArray();
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 var targets = Targets(snapshot);
                 return Task.FromResult(new AndroidScreenDiscovery(targets.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
@@ -752,7 +752,7 @@ public sealed partial class AndroidInteractionExplorationTests
             },
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", proposals.Select(proposal =>
                 Targets(snapshot).FirstOrDefault(node => node.Text == proposal.Label) is { } node ? Match(node) : NoMatch).ToArray())),
-            (_, _) => { list.Return(); return Task.FromResult(true); }, list.Rig.Marker, null, token);
+            (_, _) => { list.Return(); return Task.FromResult(true); }, list.Rig.Marker, null, token));
 
         var status = string.Join("\n", list.Rig.Markers);
         Assert.True(reported, status);
@@ -820,7 +820,7 @@ public sealed partial class AndroidInteractionExplorationTests
             list.FocusOn(at = 0);
         }
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 var targets = Targets(snapshot);
                 return Task.FromResult(new AndroidScreenDiscovery(targets.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
@@ -829,7 +829,7 @@ public sealed partial class AndroidInteractionExplorationTests
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", proposals.Select(proposal =>
                 Targets(snapshot).Where(node => node.Text == proposal.Label).ToArray() is { Length: > 0 } nodes ?
                     Match(nodes.MinBy(node => Math.Abs(node.Bounds.Top * 2 - proposal.NormalizedBox.Top))!) : NoMatch).ToArray())),
-            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token));
 
         var visit = Assert.Single(report.Screens);
         Assert.True(visit.Segments.Count > 1, $"{visit.Segments.Count} segments");
@@ -1006,14 +1006,14 @@ public sealed partial class AndroidInteractionExplorationTests
             kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
             settleMotion: _ => Task.CompletedTask);
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 var compare = snapshot.App.Items!.Nodes.Single(node => node.Text == "Compare");
                 return Task.FromResult(new AndroidScreenDiscovery([Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]), null));
             },
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree",
                 [Match(snapshot.App.Items!.Nodes.Single(node => node.Text == "Compare"))])),
-            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token);
+            (_, _) => Task.FromResult(false), list.Rig.Marker, null, token));
 
         var map = Assert.IsType<AndroidScreenMap>(report.Screens[0].Map);
         Assert.Equal(AndroidMapEnd.LoadsMore, map.End);
@@ -2371,10 +2371,12 @@ public sealed partial class AndroidInteractionExplorationTests
         var longKind = AndroidListAnswer.Parse($$"""{"loads_more":"yes","kinds":["{{footer}}"],"after_list":""}""", "test model");
         var atLimit = AndroidListAnswer.Parse($$"""{"loads_more":"yes","kinds":[],"after_list":"{{footer[1..]}}"}""", "test model");
 
-        Assert.Equal("its answer named 13 kinds of item, more than the 12 it was asked for at most", many.Problem);
-        Assert.Equal("its words for the content after the list were 121 characters long, more than the 120 it was asked for at most",
-            longAfter.Problem);
-        Assert.Equal("its answer gave a kind of item 121 characters long, more than the 120 it was asked for at most", longKind.Problem);
+        // The rule comes before the colon and the exact fault after it (L50).
+        Assert.Equal("its answer named more kinds of item than the 12 it was asked for at most: it named 13", many.Problem);
+        Assert.Equal("its words for the content after the list were longer than the 120 characters they were asked for at most: " +
+            "they were 121 characters long", longAfter.Problem);
+        Assert.Equal("its answer gave a kind of item longer than the 120 characters it was asked for at most: entry 1 was 121 characters long",
+            longKind.Problem);
         Assert.Null(atLimit.Problem);
         Assert.Equal(footer[1..], atLimit.After);
     }
@@ -3301,7 +3303,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var asked = new List<string>();
         var movedOn = false;
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 var compare = snapshot.App.Items!.Nodes.Single(node => node.Text == "Compare");
                 return Task.FromResult(new AndroidScreenDiscovery([Proposal("Compare", compare.Bounds)], new("Fixture tree", [Match(compare)]), null));
@@ -3330,7 +3332,7 @@ public sealed partial class AndroidInteractionExplorationTests
                     list.Move(-50);
                 }
                 return kept;
-            }, null, token);
+            }, null, token));
 
         Assert.Contains("the recorder could not return to the start", report.Screens[0].Input!.Status);
         if (!movesOn)

@@ -32,8 +32,13 @@ public sealed record AndroidFocusPicture(AndroidLivePreviewFrame Picture, (int T
 /// <param name="Asked">The departures asked about, as pass and stop number.</param>
 public sealed record AndroidFocusQuestion(IReadOnlyList<(string Pass, AndroidLivePreviewFrame Picture)> Pictures, string Tree,
     (int Top, int Bottom, int Width, int Height) Rows, string Place, string? Description, string Passes,
-    IReadOnlyList<(string Pass, int Stop)> Asked)
+    IReadOnlyList<(string Pass, int Stop)> Asked) : IAndroidCorrectableQuestion<AndroidFocusQuestion>
 {
+    /// <summary>The last answer to this question and the rule it broke with the exact fault, when it is asked again (L50).</summary>
+    public (string Content, string Problem)? Correction { get; init; }
+
+    public AndroidFocusQuestion Corrected(string content, string problem) => this with { Correction = (content, problem) };
+
     /// <summary>The stops asked about as possibly hidden or outside an open overlay, as pass and stop number.</summary>
     public IReadOnlyList<(string Pass, int Stop)> AskedHidden { get; init; } = [];
 
@@ -141,116 +146,146 @@ public sealed record AndroidFocusAnswer(IReadOnlyList<AndroidFocusVerdict> Verdi
         }
         var passes = asked.Concat(hidden).Select(item => item.Pass).Distinct().ToArray();
         var verdicts = new List<AndroidFocusVerdict>();
+        var departureAt = 0;
         foreach (var item in root.GetProperty("departures").EnumerateArray())
         {
+            departureAt++;
             if (Fields(item, "pass", "stop", "judgement", "confidence", "evidence") is { } wrong)
             {
-                return (null, $"a departure in its answer did not have exactly the fields {wrong}");
+                return (null, $"a departure in its answer did not have exactly the fields {wrong}" + AndroidAnswerFaults.Detail($"entry {departureAt} did not"));
             }
             if (Choice(item.GetProperty("pass"), passes) is not { } pass)
             {
-                return (null, "a departure's pass was not one of " + string.Join(", ", passes));
+                return (null, "a departure's pass was not one of " + string.Join(", ", passes) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("pass"), $"entry {departureAt}'s pass"));
             }
             if (Whole(item.GetProperty("stop")) is not { } stop)
             {
-                return (null, "a departure's stop was not a whole number");
+                return (null, "a departure's stop was not a whole number" + AndroidAnswerFaults.Detail($"entry {departureAt}'s stop was {item.GetProperty("stop").GetRawText()}"));
             }
             if (Choice(item.GetProperty("judgement"), Judgements) is not { } judgement)
             {
-                return (null, "a departure's judgement was not one of " + string.Join(", ", Judgements));
+                return (null, "a departure's judgement was not one of " + string.Join(", ", Judgements) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("judgement"), $"entry {departureAt}'s judgement"));
             }
             if (Choice(item.GetProperty("confidence"), Confidences) is not { } confidence)
             {
-                return (null, "a departure's confidence was not one of " + string.Join(", ", Confidences));
+                return (null, "a departure's confidence was not one of " + string.Join(", ", Confidences) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("confidence"), $"entry {departureAt}'s confidence"));
             }
             if (Line(item.GetProperty("evidence"), EvidenceLimit) is not { } evidence)
             {
-                return (null, $"a departure's evidence was empty, not on one line, or longer than {EvidenceLimit} characters");
+                return (null, $"a departure's evidence was empty, not on one line, or longer than {EvidenceLimit} characters" +
+                    AndroidAnswerFaults.Text(item.GetProperty("evidence"), EvidenceLimit, empty: false, $"entry {departureAt}'s evidence"));
             }
             verdicts.Add(new(pass, stop, judgement, confidence, evidence));
         }
         var given = verdicts.Select(verdict => (verdict.Pass, verdict.Stop)).ToArray();
         if (!Exactly(given, asked))
         {
-            return (null, "its answer did not give exactly one judgement for each departure asked about");
+            return (null, "its answer did not give exactly one judgement for each departure asked about" +
+                AndroidAnswerFaults.Detail($"it gave {Stops(given)} for {Stops(asked)}"));
         }
         var covered = new List<AndroidFocusHiddenVerdict>();
+        var hiddenAt = 0;
         foreach (var item in root.GetProperty("hidden").EnumerateArray())
         {
+            hiddenAt++;
             if (Fields(item, "pass", "stop", "visibility", "hidden_by", "overlay", "confidence", "evidence") is { } wrong)
             {
-                return (null, $"a hidden stop in its answer did not have exactly the fields {wrong}");
+                return (null, $"a hidden stop in its answer did not have exactly the fields {wrong}" + AndroidAnswerFaults.Detail($"entry {hiddenAt} did not"));
             }
             if (Choice(item.GetProperty("pass"), passes) is not { } pass)
             {
-                return (null, "a hidden stop's pass was not one of " + string.Join(", ", passes));
+                return (null, "a hidden stop's pass was not one of " + string.Join(", ", passes) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("pass"), $"entry {hiddenAt}'s pass"));
             }
             if (Whole(item.GetProperty("stop")) is not { } stop)
             {
-                return (null, "a hidden stop's stop was not a whole number");
+                return (null, "a hidden stop's stop was not a whole number" + AndroidAnswerFaults.Detail($"entry {hiddenAt}'s stop was {item.GetProperty("stop").GetRawText()}"));
             }
             if (Choice(item.GetProperty("visibility"), Visibilities) is not { } visibility)
             {
-                return (null, "a hidden stop's visibility was not one of " + string.Join(", ", Visibilities));
+                return (null, "a hidden stop's visibility was not one of " + string.Join(", ", Visibilities) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("visibility"), $"entry {hiddenAt}'s visibility"));
             }
             if (item.GetProperty("hidden_by") is not { ValueKind: JsonValueKind.String } byValue || byValue.GetString()!.Trim() is var by &&
                 (by.Length > HiddenByLimit || by.Any(char.IsControl) || visibility != "visible" && !by.Any(char.IsLetterOrDigit)))
             {
-                return (null, $"a hidden stop's hidden_by was not on one line within {HiddenByLimit} characters, or was empty for a stop not visible");
+                return (null, $"a hidden stop's hidden_by was not on one line within {HiddenByLimit} characters, or was empty for a stop not visible" +
+                    AndroidAnswerFaults.Detail($"entry {hiddenAt}'s hidden_by " + (AndroidAnswerFaults.Fault(item.GetProperty("hidden_by"), HiddenByLimit, empty: true) ??
+                        $"was empty for a stop that was {visibility}")));
             }
             if (Choice(item.GetProperty("overlay"), Overlays) is not { } overlay)
             {
-                return (null, "a hidden stop's overlay was not one of " + string.Join(", ", Overlays));
+                return (null, "a hidden stop's overlay was not one of " + string.Join(", ", Overlays) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("overlay"), $"entry {hiddenAt}'s overlay"));
             }
             if (Choice(item.GetProperty("confidence"), Confidences) is not { } confidence)
             {
-                return (null, "a hidden stop's confidence was not one of " + string.Join(", ", Confidences));
+                return (null, "a hidden stop's confidence was not one of " + string.Join(", ", Confidences) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("confidence"), $"entry {hiddenAt}'s confidence"));
             }
             if (Line(item.GetProperty("evidence"), EvidenceLimit) is not { } evidence)
             {
-                return (null, $"a hidden stop's evidence was empty, not on one line, or longer than {EvidenceLimit} characters");
+                return (null, $"a hidden stop's evidence was empty, not on one line, or longer than {EvidenceLimit} characters" +
+                    AndroidAnswerFaults.Text(item.GetProperty("evidence"), EvidenceLimit, empty: false, $"entry {hiddenAt}'s evidence"));
             }
             covered.Add(new(pass, stop, visibility, by, overlay, confidence, evidence));
         }
         if (!Exactly([.. covered.Select(verdict => (verdict.Pass, verdict.Stop))], hidden))
         {
-            return (null, "its answer did not give exactly one judgement for each stop asked about as possibly hidden");
+            return (null, "its answer did not give exactly one judgement for each stop asked about as possibly hidden" +
+                AndroidAnswerFaults.Detail($"it gave {Stops([.. covered.Select(verdict => (verdict.Pass, verdict.Stop))])} for {Stops(hidden)}"));
         }
         var texts = new List<AndroidFocusTextVerdict>();
+        var unreachedAt = 0;
         foreach (var item in root.GetProperty("unreached").EnumerateArray())
         {
+            unreachedAt++;
             if (Fields(item, "item", "overlay", "information", "confidence", "evidence") is { } wrong)
             {
-                return (null, $"an unreached text in its answer did not have exactly the fields {wrong}");
+                return (null, $"an unreached text in its answer did not have exactly the fields {wrong}" + AndroidAnswerFaults.Detail($"entry {unreachedAt} did not"));
             }
             if (Whole(item.GetProperty("item")) is not { } number)
             {
-                return (null, "an unreached text's item was not a whole number");
+                return (null, "an unreached text's item was not a whole number" + AndroidAnswerFaults.Detail($"entry {unreachedAt}'s item was {item.GetProperty("item").GetRawText()}"));
             }
             if (Choice(item.GetProperty("overlay"), Overlays) is not { } textOverlay)
             {
-                return (null, "an unreached text's overlay was not one of " + string.Join(", ", Overlays));
+                return (null, "an unreached text's overlay was not one of " + string.Join(", ", Overlays) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("overlay"), $"entry {unreachedAt}'s overlay"));
             }
             if (Choice(item.GetProperty("information"), Informations) is not { } information)
             {
-                return (null, "an unreached text's information was not one of " + string.Join(", ", Informations));
+                return (null, "an unreached text's information was not one of " + string.Join(", ", Informations) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("information"), $"entry {unreachedAt}'s information"));
             }
             if (Choice(item.GetProperty("confidence"), Confidences) is not { } confidence)
             {
-                return (null, "an unreached text's confidence was not one of " + string.Join(", ", Confidences));
+                return (null, "an unreached text's confidence was not one of " + string.Join(", ", Confidences) +
+                    AndroidAnswerFaults.Choice(item.GetProperty("confidence"), $"entry {unreachedAt}'s confidence"));
             }
             if (Line(item.GetProperty("evidence"), EvidenceLimit) is not { } evidence)
             {
-                return (null, $"an unreached text's evidence was empty, not on one line, or longer than {EvidenceLimit} characters");
+                return (null, $"an unreached text's evidence was empty, not on one line, or longer than {EvidenceLimit} characters" +
+                    AndroidAnswerFaults.Text(item.GetProperty("evidence"), EvidenceLimit, empty: false, $"entry {unreachedAt}'s evidence"));
             }
             texts.Add(new(number, textOverlay, information, confidence, evidence));
         }
         if (!Exactly([.. texts.Select(text => ("", text.Item))], [.. unreached.Select(number => ("", number))]))
         {
-            return (null, "its answer did not give exactly one judgement for each unreached text asked about");
+            return (null, "its answer did not give exactly one judgement for each unreached text asked about" +
+                AndroidAnswerFaults.Detail($"it gave items {Items(texts.Select(text => text.Item))} for items {Items(unreached)}"));
         }
         return (new(verdicts) { Hidden = covered, Unreached = texts }, null);
     }
+
+    // The stops in words for a fault: each pass and stop number, or none.
+    private static string Stops(IReadOnlyList<(string Pass, int Stop)> stops) =>
+        stops.Count == 0 ? "none" : string.Join(", ", stops.Select(stop => $"{stop.Pass} stop {stop.Stop}"));
+
+    private static string Items(IEnumerable<int> items) => items.Any() ? string.Join(", ", items) : "none";
 
     private static string? Fields(JsonElement item, params string[] fields) =>
         item.ValueKind == JsonValueKind.Object && item.EnumerateObject().Count() == fields.Length && fields.All(field => item.TryGetProperty(field, out _))
@@ -271,8 +306,13 @@ public sealed record AndroidFocusAnswer(IReadOnlyList<AndroidFocusVerdict> Verdi
 }
 
 /// <summary>The model's reply to a focus order question, or why there is none, with the hashes a replay finds it by.</summary>
-public sealed record AndroidFocusReply(string? Problem, string? Model)
+public sealed record AndroidFocusReply(string? Problem, string? Model) : IAndroidFormedReply<AndroidFocusReply>
 {
+    /// <summary>Whether the model answered but its answer broke a rule of its form (L50).</summary>
+    public bool Malformed { get; init; }
+
+    public AndroidFocusReply WithProblem(string problem) => this with { Problem = problem };
+
     public AndroidFocusAnswer? Answer { get; init; }
     public string? Content { get; init; }
     public string? Request { get; init; }

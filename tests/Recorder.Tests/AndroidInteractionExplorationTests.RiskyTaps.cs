@@ -169,20 +169,63 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     /// <summary>
-    /// A risky word is caught in any of its regular forms and in British spelling, and in the irregular past forms of
-    /// pay, send and buy. A word that only holds a risky word inside it is not caught.
+    /// A held control is named for the tester by the model's name for it, as the tree may give the control no words of
+    /// its own and only its view id; its risky word is the word as the control shows it, so the tester finds it there.
+    /// </summary>
+    [Fact]
+    public async Task AHeldControlTheTreeGivesNoWordsIsNamedByTheModelsNameAndItsWordAsShown()
+    {
+        var (rig, app, service, _) = ExplorationRig();
+        app.Add("home", 11, Viewport, null, null, ("saved", "Saved places", "saved"), ("menu", "Fixture open menu", "menu"));
+        app.Add("saved", 21, Viewport, null, "home", ("stay_saved", "Fixture stay saved", null));
+        app.Add("menu", 31, Viewport, null, "home", ("stay_menu", "Fixture stay menu", null));
+        app.Unword("home", "Saved places");
+        app.Show("home");
+
+        var report = await app.ExploreAsync(service, TestContext.Current.CancellationToken);
+
+        var status = string.Join("\n", rig.Markers);
+        var (_, items) = Assert.Single(app.Permissions);
+        var item = Assert.Single(items);
+        Assert.True(item.StartsWith("\"Saved places\" on ", StringComparison.Ordinal), item + "\n" + status);
+        Assert.DoesNotContain(":id/", item, StringComparison.Ordinal);
+        Assert.Contains("the risky word \"Saved\"", item, StringComparison.Ordinal);
+        Assert.Equal(AndroidTouchOutcome.Skipped, report.Screens.Single(visit => ReferenceEquals(visit.Screen, report.Graph!.Home))
+            .Input!.Findings.Single(finding => finding.VisionLabel == "Saved places").TouchOutcome);
+    }
+
+    /// <summary>
+    /// A finding is named by the model's name, with the tree's label after it only when the tree gives other words of its
+    /// own; a view id or the stand-in for an unnamed item is not a name. With no model name, the tree's label is used.
     /// </summary>
     [Theory]
-    [InlineData("Add favourite place", "favorite")]
-    [InlineData("Favorites", "favorite")]
-    [InlineData("Saved places", "save")]
-    [InlineData("Saving", "save")]
-    [InlineData("Accepted", "accept")]
-    [InlineData("Submitting the form", "submit")]
-    [InlineData("Deleted items", "delete")]
-    [InlineData("Messages", "message")]
-    [InlineData("Paid", "pay")]
-    [InlineData("Sent", "send")]
+    [InlineData("Saved places", "fixture:id/drawer_row", "Saved places")]
+    [InlineData("Saved places", "Unnamed item", "Saved places")]
+    [InlineData("Saved places", "Saved places", "Saved places")]
+    [InlineData("Saved places", "saved  places", "Saved places")]
+    [InlineData("Saved places", "Favourites", "Saved places (Android label \"Favourites\")")]
+    [InlineData(null, "fixture:id/drawer_row", "fixture:id/drawer_row")]
+    [InlineData("  ", "Favourites", "Favourites")]
+    public void AFindingIsNamedByTheModelsNameWithTheTreesWordsWhenTheyDiffer(string? vision, string label, string expected) =>
+        Assert.Equal(expected, new AndroidInvestigationFinding(new(label, "Activate", [new(0, 0, 10, 10)], true, 1), [], [], [])
+            { VisionLabel = vision }.Named);
+
+    /// <summary>
+    /// A risky word is caught in any of its regular forms and in British spelling, and in the irregular past forms of
+    /// pay, send and buy, and is reported as the label spells it, so a person finds it in the label. A word that only
+    /// holds a risky word inside it is not caught.
+    /// </summary>
+    [Theory]
+    [InlineData("Add favourite place", "favourite")]
+    [InlineData("Favorites", "Favorites")]
+    [InlineData("Saved places", "Saved")]
+    [InlineData("Saving", "Saving")]
+    [InlineData("Accepted", "Accepted")]
+    [InlineData("Submitting the form", "Submitting")]
+    [InlineData("Deleted items", "Deleted")]
+    [InlineData("Messages", "Messages")]
+    [InlineData("Paid", "Paid")]
+    [InlineData("Sent", "Sent")]
     [InlineData("I accept the terms", "accept")]
     [InlineData("Likely arrival", null)]
     [InlineData("Postcode", null)]

@@ -437,6 +437,10 @@ public sealed class AndroidLivePreviewTests
     [InlineData("box at the bottom as speech begins", true)]
     [InlineData("box seen again without new speech", true)]
     [InlineData("speech began before the last check", false)]
+    [InlineData("a check passed between speech and the box", true)]
+    [InlineData("box later than the lead after speech", false)]
+    [InlineData("speech began after the picture", false)]
+    [InlineData("box grows for new speech", true)]
     [InlineData("box in the top half", false)]
     [InlineData("box that does not reach the bottom quarter", false)]
     [InlineData("speech not collected", false)]
@@ -457,23 +461,41 @@ public sealed class AndroidLivePreviewTests
             "box that does not reach the bottom quarter" => new AndroidNodeBounds(8, 66, 72, 90),
             _ => new AndroidNodeBounds(8, 96, 72, 124)
         };
-        var rgb = Solid(0);
-        Paint(rgb, 80, box, 220);
-        preview.Publish(1, 3, 80, 128, rgb, 2_000_000_000);
         long[]? spoken = pattern switch
         {
             "speech began before the last check" => [1_100_000_000],
+            "box later than the lead after speech" => [1_300_000_000],
+            "speech began after the picture" => [2_100_000_000],
+            "box grows for new speech" => [1_700_000_000, 3_800_000_000],
             "speech not collected" => null,
             _ => [1_700_000_000]
         };
+        if (pattern == "a check passed between speech and the box")
+        {
+            // TalkBack began speaking at 1.7 s; a picture at 1.75 s, before its box is drawn, passes the check.
+            preview.Publish(1, 3, 80, 128, Solid(0), 1_750_000_000);
+            Assert.True(guard.Check(preview.MotionAt(preview.Current), window, null, spoken: spoken));
+        }
+        var rgb = Solid(0);
+        Paint(rgb, 80, box, 220);
+        preview.Publish(1, 4, 80, 128, rgb, 2_000_000_000);
         var first = guard.Check(preview.MotionAt(preview.Current), window, null, spoken: spoken);
+        if (pattern == "box grows for new speech")
+        {
+            // A second line spoken at 3.8 s grows the box upward into samples it never covered.
+            Assert.True(first);
+            var taller = Solid(0);
+            Paint(taller, 80, new AndroidNodeBounds(8, 70, 72, 124), 220);
+            preview.Publish(1, 5, 80, 128, taller, 4_000_000_000);
+            first = guard.Check(preview.MotionAt(preview.Current), window, null, spoken: spoken);
+        }
         if (pattern == "box seen again without new speech")
         {
             Assert.True(first);
             var taller = Solid(0);
             Paint(taller, 80, new AndroidNodeBounds(8, 100, 72, 124), 220);
             Paint(taller, 80, new AndroidNodeBounds(8, 96, 72, 100), 90);
-            preview.Publish(1, 4, 80, 128, taller, 4_000_000_000);
+            preview.Publish(1, 5, 80, 128, taller, 4_000_000_000);
             first = guard.Check(preview.MotionAt(preview.Current), window, null, spoken: spoken);
         }
         Assert.Equal(asSpeech, first);

@@ -104,7 +104,7 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
             overlayList.EnumerateArray().Any(entry => Words(entry, OverlayWordsLimit, empty: false) is null))
         {
             return (null, $"the overlays open were not a list of at most {OverlayLimit} entries of up to {OverlayWordsLimit} characters" +
-                ListFault(root.GetProperty("overlays_open"), OverlayLimit, entry => Fault(entry, OverlayWordsLimit, empty: false)));
+                AndroidAnswerFaults.ListFault(root.GetProperty("overlays_open"), OverlayLimit, entry => AndroidAnswerFaults.Fault(entry, OverlayWordsLimit, empty: false)));
         }
         var overlays = overlayList.EnumerateArray().Select(entry => Words(entry, OverlayWordsLimit, empty: false)!).ToArray();
         var states = new List<StateFact>();
@@ -122,12 +122,12 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
             }))
         {
             return (null, $"its state was not a list of at most {StateLimit} facts, each with a fact of up to {FactLimit} characters and a value of up to {ValueLimit}" +
-                ListFault(root.GetProperty("state"), StateLimit, StateFault));
+                AndroidAnswerFaults.ListFault(root.GetProperty("state"), StateLimit, StateFault));
         }
         if (Words(root.GetProperty("differs"), DiffersLimit, empty: true) is not { } differs)
         {
             return (null, $"how it differs was not on one line, or longer than {DiffersLimit} characters" +
-                Detail(Fault(root.GetProperty("differs"), DiffersLimit, empty: true)));
+                AndroidAnswerFaults.Detail(AndroidAnswerFaults.Fault(root.GetProperty("differs"), DiffersLimit, empty: true)));
         }
         if (Number(root.GetProperty("runner_up"), places) is not { } runnerUp)
         {
@@ -140,7 +140,7 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         if (Words(root.GetProperty("evidence"), EvidenceLimit, empty: false) is not { } evidence)
         {
             return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters" +
-                Detail(Fault(root.GetProperty("evidence"), EvidenceLimit, empty: false)));
+                AndroidAnswerFaults.Detail(AndroidAnswerFaults.Fault(root.GetProperty("evidence"), EvidenceLimit, empty: false)));
         }
         if (Choice(root.GetProperty("waiting"), Waits) is not { } waiting)
         {
@@ -149,7 +149,7 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         if (Words(root.GetProperty("indicator"), IndicatorLimit, empty: true) is not { } indicator || (waiting == "none") != (indicator.Length == 0))
         {
             return (null, $"its indicator was not on one line within {IndicatorLimit} characters, given for loading or a transition " +
-                "and empty for none" + Detail(Fault(root.GetProperty("indicator"), IndicatorLimit, empty: true) ??
+                "and empty for none" + AndroidAnswerFaults.Detail(AndroidAnswerFaults.Fault(root.GetProperty("indicator"), IndicatorLimit, empty: true) ??
                     (waiting == "none" ? "it was given with nothing waited on" : "it was empty while waiting on " + waiting)));
         }
         if (Box(root.GetProperty("indicator_box")) is not { } box || waiting == "none" && box.Length > 0)
@@ -195,32 +195,6 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         return colon < 0 ? problem : problem[..colon];
     }
 
-    // The exact fault in words after a colon, or nothing when none is named.
-    private static string Detail(string? fault) => fault is null ? "" : ": " + fault;
-
-    // What is wrong with a list in words after a colon: its length past the limit, or its first entry at fault, counted from 1.
-    private static string ListFault(JsonElement list, int limit, Func<JsonElement, string?> fault)
-    {
-        if (list.ValueKind != JsonValueKind.Array)
-        {
-            return ": it was not a list";
-        }
-        if (list.GetArrayLength() > limit)
-        {
-            return string.Create(CultureInfo.InvariantCulture, $": it had {list.GetArrayLength()} entries");
-        }
-        var at = 0;
-        foreach (var entry in list.EnumerateArray())
-        {
-            at++;
-            if (fault(entry) is { } wrong)
-            {
-                return string.Create(CultureInfo.InvariantCulture, $": entry {at} {wrong}");
-            }
-        }
-        return "";
-    }
-
     // What is wrong with one state fact in words, or null when nothing is.
     private static string? StateFault(JsonElement entry)
     {
@@ -229,21 +203,8 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
         {
             return "did not have exactly the fields fact and value";
         }
-        return Fault(fact, FactLimit, empty: false) is { } factFault ? "had a fact that " + factFault :
-            Fault(value, ValueLimit, empty: true) is { } valueFault ? "had a value that " + valueFault : null;
-    }
-
-    // What is wrong with a text in words, as Words holds it, or null when nothing is.
-    private static string? Fault(JsonElement value, int limit, bool empty)
-    {
-        if (value.ValueKind != JsonValueKind.String || value.GetString() is not { } text)
-        {
-            return "was not text";
-        }
-        text = text.Trim();
-        return text.Length > limit ? string.Create(CultureInfo.InvariantCulture, $"was {text.Length} characters long") :
-            text.Any(char.IsControl) ? "was not on one line" :
-            !empty && !text.Any(char.IsLetterOrDigit) ? "was empty" : null;
+        return AndroidAnswerFaults.Fault(fact, FactLimit, empty: false) is { } factFault ? "had a fact that " + factFault :
+            AndroidAnswerFaults.Fault(value, ValueLimit, empty: true) is { } valueFault ? "had a value that " + valueFault : null;
     }
 
     // Text on one line within the limit, trimmed; empty only where allowed. Null when it is not.

@@ -43,13 +43,13 @@ public sealed partial class AndroidInteractionExplorationTests
             var content = $"{{\"kind\":\"{kind}\",\"confidence\":\"high\",\"evidence\":\"The fixture's cue.\"}}";
             return Task.FromResult(new AndroidMovingReply(null, "fixture") { Answer = AndroidMovingAnswer.Parse(content).Answer, Content = content });
         });
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
             (_, _) =>
             {
                 app.Go("home");
                 return Task.FromResult(true);
-            }, app.Rig.Marker, null, TestContext.Current.CancellationToken);
+            }, app.Rig.Marker, null, TestContext.Current.CancellationToken));
 
         var graph = report.Graph!;
         var status = $"{report.Status} | {string.Join(" | ", graph.Describe())} | {string.Join(" | ", app.Rig.Markers.Where(marker =>

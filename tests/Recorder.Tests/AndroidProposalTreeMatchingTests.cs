@@ -93,6 +93,87 @@ public sealed class AndroidProposalTreeMatchingTests
         }
     }
 
+    [Theory]
+    [InlineData("box round the holder", "Search places", 3)]
+    [InlineData("box round the control", "Search places", 3)]
+    [InlineData("box round both", "Search places", 3)]
+    [InlineData("box round the words", "Search places", 3)]
+    [InlineData("box round the holder", "Search places bar", 3)]
+    [InlineData("box round the holder", "Main menu", null)]
+    [InlineData("box round the holder", "", null)]
+    [InlineData("tab bar", "Tabs", null)]
+    [InlineData("tab bar", "Nearby", 7)]
+    [InlineData("heading row", "Fixture heading", 9)]
+    [InlineData("heading row", "Other words", null)]
+    public void AProposalIsNeverMatchedToANodeAPersonCannotReachOnItsOwn(string fixture, string name, int? expected)
+    {
+        // A holder with no action, no words of its own and no focus is no control a person reaches: TalkBack skips
+        // it and a tap on it goes to the control under the finger. A proposal whose box best fits such a holder is
+        // the control a tap at the proposal's centre reaches, or the node TalkBack reads there, when that node's
+        // words agree with the proposal's; otherwise it has no clear match. It is never the holder.
+        var bar = new AndroidTreeNode
+        {
+            Checked = "unchecked",
+            Index = 1, Bounds = new(10, 90, 490, 190), VisibleToUser = true, Enabled = true, ChildCount = 2,
+            Actions = Plain, ClassName = "android.widget.LinearLayout"
+        };
+        var menu = new AndroidTreeNode
+        {
+            Checked = "unchecked",
+            Index = 2, Parent = 1, Depth = 1, Bounds = new(20, 100, 100, 180), ContentDescription = "Main menu",
+            Clickable = true, Focusable = true, VisibleToUser = true, Enabled = true, ClassName = "android.widget.ImageButton"
+        };
+        var row = new AndroidTreeNode
+        {
+            Checked = "unchecked",
+            Index = 3, Parent = 1, Depth = 1, Bounds = new(110, 100, 480, 180), Clickable = true, Focusable = true,
+            ChildCount = 1, VisibleToUser = true, Enabled = true, ClassName = "android.widget.LinearLayout"
+        };
+        var words = Node(4, "Search places", 115, 125, 225, 150) with { Parent = 3, Depth = 2 };
+        var strip = new AndroidTreeNode
+        {
+            Checked = "unchecked",
+            Index = 5, Bounds = new(0, 900, 500, 1000), VisibleToUser = true, Enabled = true, ChildCount = 3,
+            Actions = Plain, ClassName = "android.widget.LinearLayout"
+        };
+        var tabs = new[] { (6, "Stops", 0), (7, "Nearby", 167), (8, "Lines", 334) }.Select(tab =>
+            Node(tab.Item1, tab.Item2, tab.Item3, 900, tab.Item3 + 166, 1000) with
+            {
+                Parent = 5, Depth = 1, Clickable = true, Focusable = true, Selected = tab.Item1 == 6
+            }).ToArray();
+        var holder = new AndroidTreeNode
+        {
+            Checked = "unchecked",
+            Index = 10, Bounds = new(0, 400, 500, 520), VisibleToUser = true, Enabled = true, ChildCount = 1,
+            Actions = Plain, ClassName = "android.widget.FrameLayout"
+        };
+        var heading = Node(9, "Fixture heading", 150, 430, 350, 490) with { Parent = 10, Depth = 1, Heading = true };
+        AndroidVisionProposal proposal = fixture switch
+        {
+            "box round the holder" => new(name, new(20, 90, 980, 190)),
+            "box round the control" => new(name, new(220, 100, 960, 180)),
+            "box round both" => new(name, new(120, 92, 970, 186)),
+            "box round the words" => new(name, new(230, 125, 450, 150)),
+            "tab bar" => new(name, new(0, 900, 1000, 1000)),
+            _ => new(name, new(0, 400, 1000, 520))
+        };
+
+        var report = Compare(Tree([bar, menu, row, words, strip, .. tabs, holder, heading]), [proposal]);
+
+        var match = Assert.Single(report.Matches);
+        Assert.DoesNotContain(match.Candidates, entry => entry.Item.NodeIndex is 1 or 5 or 10 && match.Kind == AndroidProposalTreeMatchKind.Matched);
+        if (expected is { } index)
+        {
+            Assert.Equal(AndroidProposalTreeMatchKind.Matched, match.Kind);
+            Assert.Equal(index, Assert.Single(match.Candidates).Item.NodeIndex);
+        }
+        else
+        {
+            Assert.Equal(AndroidProposalTreeMatchKind.NoMatch, match.Kind);
+            Assert.Equal(AndroidProposalTreeMatching.Unreachable, match.Note);
+        }
+    }
+
     [Fact]
     public void SmallCenteredIconCanMatchItsDeclaredHitAreaButNotAFullScreenContainer()
     {
@@ -268,6 +349,9 @@ public sealed class AndroidProposalTreeMatchingTests
         Assert.Contains("duplicate node identifiers", report.Summary);
         Assert.Empty(report.Matches);
     }
+
+    // The actions every view declares, which a holder with nothing of its own still reports.
+    private static readonly AndroidNodeAction[] Plain = [new(4, null), new(8, null), new(64, null), new(16908342, null)];
 
     private static AndroidProposalTreeReport Compare(AndroidLiveTreeSnapshot tree, IReadOnlyList<AndroidVisionProposal> proposals) =>
         AndroidProposalTreeMatching.Compare(Frame, tree, new TestDisplay(_ => Portrait), proposals,

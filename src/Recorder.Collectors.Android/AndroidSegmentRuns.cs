@@ -391,7 +391,8 @@ public sealed partial class AndroidInteractionExploration
                     break;
                 }
                 touched();
-                if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+                if (await TalkBackOffAsync(modes, AndroidExplorerRecords.ScrollingToSegment, "to scroll the list to a segment to test",
+                    token).ConfigureAwait(false) is { } off)
                 {
                     segments[at] = segment with { Done = true, InputUnavailable = "The recorder could not scroll the list to this segment, " +
                         $"because TalkBack could not be turned off for the drags that bring it there: {off}" };

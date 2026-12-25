@@ -140,7 +140,7 @@ public sealed partial class AndroidInteractionExplorationTests
             await Task.Delay(15, token);
         });
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
             (_, _) =>
             {
@@ -153,7 +153,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 onSlide |= slides && marker.StartsWith("Recorder screen investigation ", StringComparison.Ordinal) &&
                     marker.Contains(": started;", StringComparison.Ordinal);
                 return app.Rig.Marker(marker);
-            }, null, TestContext.Current.CancellationToken);
+            }, null, TestContext.Current.CancellationToken));
 
         var status = $"{report.Status} | {string.Join(" | ", report.Graph!.Describe())} ## {string.Join(" | ", app.Rig.Markers)}";
         Assert.True(report.Status.StartsWith("The exploration stopped at an error in the recorder (InvalidOperationException).",

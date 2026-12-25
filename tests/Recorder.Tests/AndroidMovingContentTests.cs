@@ -135,10 +135,11 @@ public sealed class AndroidMovingContentTests
     [InlineData("not json", "its answer was not JSON")]
     [InlineData("{\"kind\":\"map_content\",\"confidence\":\"high\"}", "its answer did not have exactly the fields kind, confidence, evidence")]
     [InlineData("{\"kind\":\"map_content\",\"confidence\":\"high\",\"evidence\":\"x\",\"more\":1}", "its answer did not have exactly the fields kind, confidence, evidence")]
-    [InlineData("{\"kind\":\"carousel\",\"confidence\":\"high\",\"evidence\":\"x\"}", "its kind was not one of slide_show, map_content, video, animation, loading, covered, other, unclear")]
-    [InlineData("{\"kind\":\"video\",\"confidence\":\"certain\",\"evidence\":\"x\"}", "its confidence was not one of high, medium, low")]
-    [InlineData("{\"kind\":\"video\",\"confidence\":\"low\",\"evidence\":\"two\\nlines\"}", "its evidence was empty, not on one line, or longer than 600 characters")]
-    [InlineData("{\"kind\":\"video\",\"confidence\":\"low\",\"evidence\":\" \"}", "its evidence was empty, not on one line, or longer than 600 characters")]
+    [InlineData("{\"kind\":\"carousel\",\"confidence\":\"high\",\"evidence\":\"x\"}", "its kind was not one of slide_show, map_content, video, animation, loading, covered, other, unclear: it was \"carousel\"")]
+    [InlineData("{\"kind\":\"video\",\"confidence\":\"certain\",\"evidence\":\"x\"}", "its confidence was not one of high, medium, low: it was \"certain\"")]
+    [InlineData("{\"kind\":\"video\",\"confidence\":\"low\",\"evidence\":\"two\\nlines\"}", "its evidence was empty, not on one line, or longer than 600 characters: it was not on one line")]
+    [InlineData("{\"kind\":\"video\",\"confidence\":\"low\",\"evidence\":\" \"}", "its evidence was empty, not on one line, or longer than 600 characters: it was empty")]
+    // The rule comes before the colon and the exact fault after it (L50).
     public void TheModelsAnswerIsHeldToItsSchemaAndNothingIsRepaired(string content, string? problem)
     {
         var (answer, why) = AndroidMovingAnswer.Parse(content);

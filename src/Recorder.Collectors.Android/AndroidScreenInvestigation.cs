@@ -66,10 +66,24 @@ public sealed record AndroidInvestigationFinding(AndroidInteractionCandidate Ite
     public string? Behind { get; init; }
 
     /// <summary>
-    /// The risky word, in its listed form, for which the direct tap of this target was skipped (H9); null when it was not
-    /// skipped for one.
+    /// The risky word, as the label spells it, for which the direct tap of this target was skipped (H9); null when it was
+    /// not skipped for one.
     /// </summary>
     public string? RiskWord { get; init; }
+
+    /// <summary>The model's name for the target it proposed, when it gave one.</summary>
+    public string? VisionLabel { get; init; }
+
+    /// <summary>
+    /// The target's name for a person: the model's name for it, with the tree's label after it when the tree gives the
+    /// node other words of its own; the tree's label when the model gave none. A label the tree does not give in words,
+    /// such as a view id or the stand-in for an unnamed item, is not a name (see
+    /// <see cref="AndroidInteractionInventory.WordsOf"/>).
+    /// </summary>
+    public string Named => VisionLabel?.Trim() is not { Length: > 0 } vision ? Item.Label :
+        AndroidInteractionInventory.WordsOf(Item) is { } words &&
+            AndroidInteractionInventory.Normalized(words) != AndroidInteractionInventory.Normalized(vision)
+            ? $"{vision} (Android label \"{words}\")" : vision;
 }
 
 /// <summary>What one focus method established for one target. Later values outrank earlier ones.</summary>
@@ -1141,10 +1155,14 @@ public sealed partial class AndroidInteractionExploration
                     var before = await VerifyAsync(viewport, phase.Cursor, token, pictureBaseline: phase.Frame).ConfigureAwait(false);
                     var at = Center(box);
                     var plannedAt = Center(planned);
+                    // Another target whose node the tree shows drawn under another item at the point does not get the tap,
+                    // so its restrictions and words do not decide it. A target of this tap keeps its own.
+                    var under = AndroidInteractionExploration.DrawnUnderAt(original.Nodes, plannedAt.X, plannedAt.Y);
                     var overlapping = rows.Where(row => (row.Candidate.OriginalProposalBox is { } originalBox
                         ? new[] { originalBox }
                         : row.Candidate.Item.Boxes).Any(bounds =>
-                        plannedAt.X >= bounds.Left && plannedAt.X < bounds.Right && plannedAt.Y >= bounds.Top && plannedAt.Y < bounds.Bottom));
+                        plannedAt.X >= bounds.Left && plannedAt.X < bounds.Right && plannedAt.Y >= bounds.Top && plannedAt.Y < bounds.Bottom) &&
+                        (targets.Contains(row) || !(row.Candidate.Item.NodeIndex is { } index && under.Contains(index))));
                     if (overlapping.Select(row => row.Candidate.DuplicateTapRestriction).FirstOrDefault(reason => reason is not null)
                         is { } restriction)
                     {
@@ -1160,8 +1178,12 @@ public sealed partial class AndroidInteractionExploration
                     }
                     // A risky word stops the tap unless the tester allowed every target at the point (Decision 2).
                     var riskAllowed = targets.Length > 0 && targets.All(row => row.Candidate.RiskAllowed);
-                    if (!riskAllowed && overlapping.Select(row => AndroidRiskyWords.Word(row.Candidate.Item.Label) ??
-                        (row.Candidate.VisionLabel is { } label ? AndroidRiskyWords.Word(label) : null)).FirstOrDefault(word => word is not null)
+                    // The word is looked for first in the words a person sees, the tree's and then the model's, and only
+                    // then in a label the tree gives as a view id, so the word reported is one the tester can find (L51).
+                    if (!riskAllowed && overlapping.Select(row =>
+                            (AndroidInteractionInventory.WordsOf(row.Candidate.Item) is { } words ? AndroidRiskyWords.Word(words) : null) ??
+                            (row.Candidate.VisionLabel is { } label ? AndroidRiskyWords.Word(label) : null) ??
+                            AndroidRiskyWords.Word(row.Candidate.Item.Label)).FirstOrDefault(word => word is not null)
                         is { } risky)
                     {
                         skipped++;
@@ -3044,6 +3066,22 @@ public sealed partial class AndroidInteractionExploration
         var clicks = events.Where(entry => MatchesClick(entry, before.Scope, started, point.X, point.Y)).Take(2).ToArray();
         if (clicks.Length == 1)
         {
+            // A control that is moving when Android reads the click's source, such as a drawer sliding away after its row's
+            // click, gives bounds a few pixels from any node's in the tree read before the tap, though they still cover the
+            // point. It is then tied by its window, class and text, as a source that moved off the point is.
+            if (clicks[0].Source is { } covering && before.App.Items is { } items &&
+                !items.Nodes.Any(node => node.VisibleToUser && NodeKey.Of(node) == NodeKey.Of(covering)) &&
+                LabelledClickNode(clicks[0], before, started, point.X, point.Y, covering: true) is { } shifted)
+            {
+                var moved = covering.Bounds;
+                var byText = string.IsNullOrEmpty(shifted.Text) && clicks[0].Text.Count > 0;
+                return new($"Android click source covered the point (event {clicks[0].Index}), but its reported bounds " +
+                    $"[{moved.Left}, {moved.Top}, {moved.Right}, {moved.Bottom}] are no node's in the tree read before the tap, as " +
+                    $"when its control is moving; its window, class and " +
+                    $"{(byText ? "the text node " + shifted.Index + "'s children hold" : "text")} match only node {shifted.Index}, " +
+                    "which covers the point.", clicks[0].Index)
+                    { LabelledNode = shifted.Index, ShiftedSource = true, ByChildText = byText };
+            }
             return new($"Android click source covered the point (event {clicks[0].Index}).", clicks[0].Index);
         }
         if (clicks.Length > 1)
@@ -3430,14 +3468,16 @@ public sealed partial class AndroidInteractionExploration
         AndroidAccessibilityEvent[] events, AndroidLiveTreeItems original, AndroidInvestigationCandidate candidate,
         AndroidLiveTreeItems? before = null, InvestigationViewport? viewport = null)
     {
-        if (result is { ClickEvent: { } clicked, LabelledNode: { } labelled })
+        if (result is { ClickEvent: { } clicked, LabelledNode: { } labelled } && !(result.ShiftedSource &&
+            events.FirstOrDefault(item => item.Index == clicked)?.Source is { } exact &&
+            original.Nodes.Count(node => node.VisibleToUser && NodeKey.Of(node) == NodeKey.Of(exact)) == 1))
         {
             if (candidate.Item.NodeIndex is not { } wanted || candidate.Item.Role == "Inline link")
             {
                 return ($"{result.Evidence} This establishes a click at the sampled point, not the identity of a separate control.",
                     AndroidTouchOutcome.Unclear);
             }
-            var byFields = $" The event {(result.MovedSource ? "source's bounds had moved off the point" : "had no source node")}, so this is " +
+            var byFields = $" The event {(result.ShiftedSource ? "source's bounds were no node's, as when its control is moving" : result.MovedSource ? "source's bounds had moved off the point" : "had no source node")}, so this is " +
                 $"matched by the event's window, class and {(result.ByChildText ? "the text its children hold" : "text")}, not by the node itself.";
             return labelled == wanted ?
                 ($"Android reported a click on the matched node (event {clicked}).{byFields}", AndroidTouchOutcome.Click) :
@@ -3520,23 +3560,21 @@ public sealed partial class AndroidInteractionExploration
     private const string HolderWords = "the control that holds the matched node, which does not respond to a touch itself, so a tap on " +
         "the matched node reaches that control (measurement from the tree)";
 
-    private static bool TouchDeclaredAt(AndroidInteractionSnapshot current, (int X, int Y) point)
-    {
-        var at = new AndroidNodeBounds(point.X, point.Y, point.X + 1, point.Y + 1);
-        return current.App.Items?.Nodes.Any(node => node.VisibleToUser &&
-            AndroidProposalInputPlan.AcceptsTouch(node) && AndroidInteractionInventory.Contains(node.Bounds, at)) == true;
-    }
+    /// <summary>Whether a control a tap at the point may reach declares a touch: not one the tree shows drawn under another item.</summary>
+    private static bool TouchDeclaredAt(AndroidInteractionSnapshot current, (int X, int Y) point) =>
+        current.App.Items?.Nodes is { } nodes &&
+        AndroidInteractionExploration.MayReachAt(nodes, point.X, point.Y, AndroidProposalInputPlan.AcceptsTouch).Any();
 
     /// <summary>
-    /// Why a tap at the point is not sent, from the controls Android lists there: a disabled control, or one whose words hold
-    /// a risky word, unless the tester allowed the tap (Decision 2). The risky word is given with its reason.
+    /// Why a tap at the point is not sent, from the controls Android lists there that the tap may reach, not those the tree
+    /// shows drawn under another item: a disabled control, or one whose words hold a risky word, unless the tester allowed
+    /// the tap (Decision 2). The risky word is given with its reason.
     /// </summary>
     private static (string Reason, string? Word)? TreeTapRestriction(AndroidInteractionSnapshot start, (int X, int Y) point,
         bool riskAllowed = false)
     {
-        var at = new AndroidNodeBounds(point.X, point.Y, point.X + 1, point.Y + 1);
-        foreach (var node in start.App.Items!.Nodes.Where(node => node.VisibleToUser &&
-            AndroidProposalInputPlan.AcceptsTouch(node) && AndroidInteractionInventory.Contains(node.Bounds, at)))
+        foreach (var node in AndroidInteractionExploration.MayReachAt(start.App.Items!.Nodes, point.X, point.Y,
+            AndroidProposalInputPlan.AcceptsTouch))
         {
             if (!node.Enabled)
             {
@@ -3772,7 +3810,8 @@ public sealed partial class AndroidInteractionExploration
                 TouchOutcome = touch.Item1,
                 TouchReason = touch.Item2,
                 TouchDeclaredAtTap = _touchDeclared,
-                RiskWord = RiskWord
+                RiskWord = RiskWord,
+                VisionLabel = Candidate.VisionLabel
             };
         }
     }

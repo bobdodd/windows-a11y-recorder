@@ -43,7 +43,9 @@ internal static class AndroidInteractionScan
             }
             model = profile.Name;
             progress.Report($"Reading one Android app screenshot with the complex vision model, {model}.");
-            return await Task.Run(() => ProposeAsync(source, profile, server, targetCap, answerCap, timeout.Token), timeout.Token)
+            // Each ask, the first and any asked again after an answer out of form, has the whole budget (L50).
+            return await Task.Run(() => ProposeAsync(source, profile, server, targetCap, answerCap, () => timeout.CancelAfter(VisionBudget),
+                    timeout.Token), timeout.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
@@ -67,7 +69,7 @@ internal static class AndroidInteractionScan
     }
 
     private static async Task<AndroidModelDiscoveryReport> ProposeAsync(
-        AndroidLivePreviewFrame source, ModelProfile profile, LocalServerSettings? server, int targetCap, int answerCap,
+        AndroidLivePreviewFrame source, ModelProfile profile, LocalServerSettings? server, int targetCap, int answerCap, Action restart,
         CancellationToken token)
     {
         using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
@@ -83,17 +85,35 @@ internal static class AndroidInteractionScan
             await endpoint.LoadAsync(profile, token).ConfigureAwait(false);
         }
         var picture = Encode(source);
-        var body = AndroidInteractionVision.Build(profile, picture, targetCap);
-        var answer = await endpoint.CompleteAsync(profile, body,
-            content => content.Length > answerCap ? $"The control list was longer than the project's answer cap of {answerCap:N0} characters." : null,
-            token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        var tooLong = answer.Content is { } text && text.Length > answerCap;
-        var proposals = AndroidInteractionVision.Usable(answer, answerCap) ? AndroidVisionProposals.Parse(answer.Content!, targetCap) : null;
-        var status = proposals is null ? "Visual discovery not assessed. The model did not return a usable proposal list." +
-                (tooLong || answer.StoppedBecause is not null ? $" Its answer was longer than the project's answer cap of {answerCap:N0} characters, " +
+        var asks = 0;
+        var rejected = new List<string>();
+        var reply = await AndroidAnswerForm.AskAsync(async (question, ct) =>
+        {
+            if (asks++ > 0)
+            {
+                restart();
+            }
+            var body = AndroidInteractionVision.Build(profile, picture, targetCap, question.Correction?.Content, question.Correction?.Problem);
+            var answer = await endpoint.CompleteAsync(profile, body,
+                content => content.Length > answerCap ? $"The control list was longer than the project's answer cap of {answerCap:N0} characters." : null,
+                ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var tooLong = (answer.Content is { } text && text.Length > answerCap) || answer.StoppedBecause is not null;
+            if (!AndroidInteractionVision.Usable(answer, answerCap))
+            {
+                return new AndroidProposalReply("its answer was empty, cut off, refused, or longer than the project's answer cap") { TooLong = tooLong };
+            }
+            var (proposals, problem) = AndroidVisionProposals.Read(answer.Content!, targetCap);
+            return new AndroidProposalReply(problem) { Proposals = proposals, Content = answer.Content, Malformed = proposals is null };
+        }, new AndroidProposalQuestion(), (_, problem) => rejected.Add(problem), token).ConfigureAwait(false);
+        var proposals = reply.Proposals;
+        var askedAgain = string.Concat(rejected.Select(problem =>
+            $" An answer from the model was not used because {problem}, so it was asked again with that answer and the fault named."));
+        var status = proposals is null ? "Visual discovery not assessed. The model did not return a usable proposal list" +
+                (reply.Malformed ? $": {reply.Problem}." : ".") + askedAgain +
+                (reply.TooLong ? $" Its answer was longer than the project's answer cap of {answerCap:N0} characters, " +
                     "set in the project's settings." : "") :
-            $"The model returned {proposals.Count} screenshot {(proposals.Count == 1 ? "proposal" : "proposals")}." +
+            $"The model returned {proposals.Count} screenshot {(proposals.Count == 1 ? "proposal" : "proposals")}." + askedAgain +
             (proposals.Count == targetCap ? $" That is the project's target cap of {targetCap}, set in the project's settings, so the " +
                 "screen may have more targets than were tested." : "");
         return new(status, profile.Name, source.Sequence, picture, proposals);
@@ -132,7 +152,7 @@ internal static class AndroidInteractionScan
                     await endpoint.LoadAsync(profile, timeout.Token).ConfigureAwait(false);
                 }
                 var body = AndroidListVision.Build(profile, Encode(question.Sheet), question.Views, question.Columns,
-                    AndroidListAnswer.KindLimit, AndroidListAnswer.WordsLimit);
+                    AndroidListAnswer.KindLimit, AndroidListAnswer.WordsLimit, question.Correction?.Content, question.Correction?.Problem);
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
@@ -199,7 +219,7 @@ internal static class AndroidInteractionScan
                 var repeated = question.Repeated is var (name, place, theirs) ? (name, place, theirs.ToJson()) : ((string, string, string)?)null;
                 var body = AndroidScreenUnderstandingVision.Build(profile, description, question.Place, question.Tree, AndroidScreenBrief.FlagKey,
                     question.Titles, question.Reached, question.NamesUsed, [.. question.Pictures.Select(Encode)], AndroidScreenUnderstanding.Kinds,
-                    limits, repeated);
+                    limits, repeated, question.Correction?.Content, question.Correction?.Problem);
                 var sent = ChatRequest.Sha256(body);
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
@@ -211,7 +231,8 @@ internal static class AndroidInteractionScan
                         { Content = answer.Content, Request = sent };
                 }
                 var (understanding, why) = AndroidScreenUnderstanding.Parse(answer.Content!, question.Pictures.Count);
-                return new AndroidUnderstandingAnswer(why, profile.Name) { Understanding = understanding, Content = answer.Content, Request = sent };
+                return new AndroidUnderstandingAnswer(why, profile.Name)
+                    { Understanding = understanding, Content = answer.Content, Request = sent, Malformed = understanding is null };
             }, timeout.Token).ConfigureAwait(false);
         }
         catch (ModelServerBusyException)
@@ -340,6 +361,7 @@ internal static class AndroidInteractionScan
                     question.Reference is null ? null : Encode(question.Reference), question.Tree, AndroidScreenBrief.FlagKey,
                     question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place, question.Description, question.Control,
                     AndroidControlAnswer.Answers, AndroidControlAnswer.Hiders, AndroidControlAnswer.Confidences, AndroidControlAnswer.EvidenceLimit);
+                request = AndroidAnswerCorrection.Appended(request, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidControlVision.Build(profile, request, AndroidControlAnswer.Answers, AndroidControlAnswer.Hiders,
                     AndroidControlAnswer.Confidences);
                 var sent = ChatRequest.Sha256(body);
@@ -354,7 +376,8 @@ internal static class AndroidInteractionScan
                         { Content = answer.Content, Request = sent, Question = asked };
                 }
                 var (found, why) = AndroidControlAnswer.Parse(answer.Content!, question.Window);
-                return new AndroidControlReply(why, profile.Name) { Answer = found, Content = answer.Content, Request = sent, Question = asked };
+                return new AndroidControlReply(why, profile.Name)
+                    { Answer = found, Content = answer.Content, Request = sent, Question = asked, Malformed = found is null };
             }, timeout.Token).ConfigureAwait(false);
         }
         catch (ModelServerBusyException)
@@ -409,6 +432,7 @@ internal static class AndroidInteractionScan
                     question.Tree, AndroidScreenBrief.FlagKey, question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place,
                     question.Description, $"[{area.Left},{area.Top},{area.Right},{area.Bottom}]", question.Facts, AndroidMovingAnswer.Kinds,
                     AndroidMovingAnswer.Confidences, AndroidMovingAnswer.EvidenceLimit);
+                request = AndroidAnswerCorrection.Appended(request, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidMovingVision.Build(profile, request, AndroidMovingAnswer.Kinds, AndroidMovingAnswer.Confidences);
                 var sent = ChatRequest.Sha256(body);
                 var asked = AndroidPlacementVision.QuestionSha256(request);
@@ -422,7 +446,8 @@ internal static class AndroidInteractionScan
                         { Content = answer.Content, Request = sent, Question = asked };
                 }
                 var (judged, why) = AndroidMovingAnswer.Parse(answer.Content!);
-                return new AndroidMovingReply(why, profile.Name) { Answer = judged, Content = answer.Content, Request = sent, Question = asked };
+                return new AndroidMovingReply(why, profile.Name)
+                    { Answer = judged, Content = answer.Content, Request = sent, Question = asked, Malformed = judged is null };
             }, timeout.Token).ConfigureAwait(false);
         }
         catch (ModelServerBusyException)
@@ -477,6 +502,7 @@ internal static class AndroidInteractionScan
                     AndroidScreenBrief.FlagKey, question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place, question.Description,
                     question.Passes, passes, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Visibilities, AndroidFocusAnswer.Overlays,
                     AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences, AndroidFocusAnswer.EvidenceLimit, AndroidFocusAnswer.HiddenByLimit);
+                request = AndroidAnswerCorrection.Appended(request, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidFocusVision.Build(profile, request, passes, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Visibilities,
                     AndroidFocusAnswer.Overlays, AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences);
                 var sent = ChatRequest.Sha256(body);
@@ -491,7 +517,8 @@ internal static class AndroidInteractionScan
                         { Content = answer.Content, Request = sent, Question = asked };
                 }
                 var (judged, why) = AndroidFocusAnswer.Parse(answer.Content!, question.Asked, question.AskedHidden, question.AskedUnreached);
-                return new AndroidFocusReply(why, profile.Name) { Answer = judged, Content = answer.Content, Request = sent, Question = asked };
+                return new AndroidFocusReply(why, profile.Name)
+                    { Answer = judged, Content = answer.Content, Request = sent, Question = asked, Malformed = judged is null };
             }, timeout.Token).ConfigureAwait(false);
         }
         catch (ModelServerBusyException)
@@ -544,6 +571,7 @@ internal static class AndroidInteractionScan
                 var request = AndroidPickerVision.Request(description, Encode(question.Picture), question.Tree, AndroidScreenBrief.FlagKey,
                     question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Control, question.Place, question.Description,
                     AndroidPickerAnswer.Kinds, AndroidPickerAnswer.Confidences, AndroidPickerAnswer.EvidenceLimit, question.Panel);
+                request = AndroidAnswerCorrection.Appended(request, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidPickerVision.Build(profile, request, AndroidPickerAnswer.Kinds, AndroidPickerAnswer.Confidences);
                 var sent = ChatRequest.Sha256(body);
                 var asked = AndroidPlacementVision.QuestionSha256(request);
@@ -557,7 +585,8 @@ internal static class AndroidInteractionScan
                         { Content = answer.Content, Request = sent, Question = asked };
                 }
                 var (judged, why) = AndroidPickerAnswer.Parse(answer.Content!);
-                return new AndroidPickerReply(why, profile.Name) { Answer = judged, Content = answer.Content, Request = sent, Question = asked };
+                return new AndroidPickerReply(why, profile.Name)
+                    { Answer = judged, Content = answer.Content, Request = sent, Question = asked, Malformed = judged is null };
             }, timeout.Token).ConfigureAwait(false);
         }
         catch (ModelServerBusyException)

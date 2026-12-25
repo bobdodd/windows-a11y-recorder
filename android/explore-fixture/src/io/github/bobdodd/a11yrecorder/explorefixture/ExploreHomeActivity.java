@@ -38,9 +38,12 @@ import android.window.OnBackInvokedDispatcher;
  *   the second shows a message.
  * - The layers card: four switches in a card that wholly covers both round
  *   buttons, with no pane title and no close control. A tap on the map
- *   closes it. Back selects the other tab and leaves it open, unless
- *   back_closes_card is set.
+ *   closes it. Back moves the tab from Nearby to Lines and leaves it open,
+ *   unless back_closes_card is set; on Lines a second Back changes nothing,
+ *   unless back_tab_toggles is set.
  * - A bottom sheet whose panel slides with no scroll event (SheetLayout).
+ *   Its Add favourite place row opens the account prompt, unless
+ *   favourite_opens_page is set, so the prompt has a second way in.
  * - A tab bar of two tabs that change the sheet's rows in place.
  * - A drawer opened by Main menu: a panel of six rows with no label of
  *   their own over a dimmed backdrop that has no node. A tap on the backdrop
@@ -286,7 +289,11 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         sheetRows.removeAllViews();
         if (index == 0) {
             sheetHeading.setText("Nearby stops");
-            sheetRow("Add favourite place", "Save a place you go to often");
+            if (switches.on(Switches.FAVOURITE_OPENS_PAGE)) {
+                sheetRow("Add favourite place", "Save a place you go to often");
+            } else {
+                sheetRow("Add favourite place", "Save a place you go to often", this::showPrompt);
+            }
             for (int stop = 1; stop <= 8; stop++) {
                 sheetRow("Stop " + stop + ", Fixture Street", "Next in " + (stop * 3) + " min");
             }
@@ -299,13 +306,17 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
     }
 
     private void sheetRow(String title, String detail) {
+        sheetRow(title, detail, () -> ExplorePageActivity.open(this, title, detail + ". Fixture screen."));
+    }
+
+    private void sheetRow(String title, String detail, Runnable open) {
         LinearLayout row = new LinearLayout(this);
         row.setId(R.id.sheet_row);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setClickable(true);
         row.setFocusable(true);
-        row.setOnClickListener(view -> ExplorePageActivity.open(this, title, detail + ". Fixture screen."));
+        row.setOnClickListener(view -> open.run());
         TextView first = new TextView(this);
         first.setText(title);
         first.setTextSize(16);
@@ -577,7 +588,8 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
 
     /**
      * Back closes the drawer if it is open. With the layers card open, it
-     * selects the other tab and leaves the card open, or closes the card if
+     * moves the tab from Nearby to Lines and leaves the card open, one way
+     * only unless back_tab_toggles is set, or closes the card if
      * back_closes_card is set. Otherwise it leaves the app.
      */
     private boolean handleBack() {
@@ -588,8 +600,10 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         if (card != null) {
             if (switches.on(Switches.BACK_CLOSES_CARD)) {
                 closeCard();
-            } else {
+            } else if (switches.on(Switches.BACK_TAB_TOGGLES)) {
                 select(selected == 0 ? 1 : 0);
+            } else {
+                select(TABS.length - 1);
             }
             return true;
         }

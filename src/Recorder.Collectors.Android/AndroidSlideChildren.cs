@@ -208,7 +208,7 @@ public sealed partial class AndroidInteractionExploration
         {
             // Whatever Android's click said, a tap that was sent may have stopped the show, so the picture decides whether it
             // is held, and a held show is started again once its slides are done.
-            var tap = await ShowControlTapAsync(run, pause, token).ConfigureAwait(false);
+            var tap = await PauseShowAsync(run, pause, token).ConfigureAwait(false);
             run.Paused = tap != ShowTap.NotSent && await HeldAsync(run, Math.Min(2 * run.Period + 1, 12), token).ConfigureAwait(false);
             run.Notes.Add(tap == ShowTap.NotSent ?
                 $"The recorder could not tap {Quoted(pause.Label)} to stop it, so each slide was investigated while the show was free to move." :
@@ -347,6 +347,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<bool> OnParentAsync(AndroidNavigationGraph graph, AndroidScreenNode parent, IAndroidInvestigationModes modes,
         string package, Action touched, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.FindingPlace, "to check the phone is still on the screen the slides are shown on");
         touched();
         if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
         {
@@ -476,6 +477,7 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task ConfirmStepsAsync(SlideShowRun run, CancellationToken token)
     {
+        Doing(AndroidExplorerRecords.MappingScreen, "to check whether a control of the slide show steps its slides");
         foreach (var step in run.Steps.Where(step => !run.Used.Contains(step.Label)).ToArray())
         {
             for (var attempt = 0; attempt < 2 && run.Steps.Contains(step) && !run.Used.Contains(step.Label); attempt++)
@@ -780,6 +782,13 @@ public sealed partial class AndroidInteractionExploration
         Control,
         /// <summary>Sent, but Android reported a click on another control.</summary>
         Other
+    }
+
+    /// <summary>Taps the show's pause control so its slides hold still while they are investigated.</summary>
+    private async Task<ShowTap> PauseShowAsync(SlideShowRun run, AndroidNavigationControl pause, CancellationToken token)
+    {
+        Doing(AndroidExplorerRecords.FollowingRoute, "to stop the slide show while its slides are investigated");
+        return await ShowControlTapAsync(run, pause, token).ConfigureAwait(false);
     }
 
     /// <summary>Taps one of the show's controls, found again as a route finds a control; false when it was not sent.</summary>

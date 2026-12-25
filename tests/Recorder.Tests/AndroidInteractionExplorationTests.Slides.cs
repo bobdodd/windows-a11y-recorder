@@ -37,14 +37,14 @@ public sealed partial class AndroidInteractionExplorationTests
             await Task.Delay(15, token);
         });
         var asked = 0;
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
             (_, _) =>
             {
                 asked++;
                 app.Go("home");
                 return Task.FromResult(true);
-            }, app.Rig.Marker, null, TestContext.Current.CancellationToken);
+            }, app.Rig.Marker, null, TestContext.Current.CancellationToken));
 
         var graph = report.Graph!;
         var status = $"{report.Status} | {string.Join(" | ", report.Screens.Select(visit => $"{visit.Screen.Name}: " +
@@ -132,7 +132,7 @@ public sealed partial class AndroidInteractionExplorationTests
             await Task.Delay(15, token);
         });
         var looks = 0;
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 // After Screen 1, the model takes 8 s to look at each screen it is shown, 4 turns of the show.
                 if (looks++ > 0 && app.Current == "home")
@@ -145,7 +145,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Task.FromResult(SlideApp.Discover(snapshot));
             },
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
-            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken);
+            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken));
 
         var graph = report.Graph!;
         var status = $"{report.Status} | {string.Join(" | ", report.Screens.Select(visit => $"{visit.Screen.Name}: " +
@@ -194,9 +194,9 @@ public sealed partial class AndroidInteractionExplorationTests
             app.Publish();
             return Task.CompletedTask;
         });
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
-            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken);
+            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken));
 
         var graph = report.Graph!;
         var status = $"{report.Status} | {string.Join(" | ", report.Screens.Select(visit => $"{visit.Screen.Name}: " +
@@ -237,9 +237,9 @@ public sealed partial class AndroidInteractionExplorationTests
             app.Advance(testing ? 250_000_000 : 500_000_000);
             await Task.Delay(15, token);
         });
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
-            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken);
+            (_, _) => Task.FromResult(true), app.Rig.Marker, null, TestContext.Current.CancellationToken));
 
         var home = report.Graph!.Home;
         var status = string.Join(" | ", home.SlideShowNotes);
@@ -296,7 +296,7 @@ public sealed partial class AndroidInteractionExplorationTests
             app.Advance(testing ? 250_000_000 : 0);
             await Task.Delay(15, token);
         });
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(SlideApp.Discover(snapshot)),
             (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
             (_, _) => Task.FromResult(true), marker =>
             {
@@ -306,7 +306,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 }
                 marked?.Invoke(marker);
                 return app.Rig.Marker(marker);
-            }, null, TestContext.Current.CancellationToken);
+            }, null, TestContext.Current.CancellationToken));
         var status = $"{report.Status} | {string.Join(" | ", report.Graph!.Home.SlideShowNotes)} ## {string.Join(" | ", app.Taps)}";
         return (report, status);
     }

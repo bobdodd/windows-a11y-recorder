@@ -21,7 +21,13 @@ namespace Recorder.Collectors.Android;
 /// <param name="Window">The bounds of the app's window now, in phone pixels; a box the model gives must lie inside it.</param>
 public sealed record AndroidControlQuestion(AndroidLivePreviewFrame Picture, string Tree, (int Top, int Bottom, int Width, int Height) Rows,
     string Place, string? Description, AndroidLivePreviewFrame? Reference, string Control, AndroidNodeBounds Window)
+    : IAndroidCorrectableQuestion<AndroidControlQuestion>
 {
+    /// <summary>The last answer to this question and the rule it broke with the exact fault, when it is asked again (L50).</summary>
+    public (string Content, string Problem)? Correction { get; init; }
+
+    public AndroidControlQuestion Corrected(string content, string problem) => this with { Correction = (content, problem) };
+
     /// <summary>
     /// The control as recorded, in words for the question: the label the recorder gave it, its class, view id, text,
     /// description, the words below it, and its box in phone pixels.
@@ -88,7 +94,7 @@ public sealed record AndroidControlAnswer(string Answer, AndroidNodeBounds? Wher
         }
         if (Choice(root.GetProperty("answer"), Answers) is not { } answer)
         {
-            return (null, "its answer was not one of " + string.Join(", ", Answers));
+            return (null, "its answer was not one of " + string.Join(", ", Answers) + AndroidAnswerFaults.Choice(root.GetProperty("answer")));
         }
         if (root.GetProperty("where") is not { ValueKind: JsonValueKind.Array } where || where.GetArrayLength() is not (0 or 4) ||
             where.EnumerateArray().Any(entry => entry.ValueKind != JsonValueKind.Number || !entry.TryGetInt32(out _)))
@@ -103,25 +109,31 @@ public sealed record AndroidControlAnswer(string Answer, AndroidNodeBounds? Wher
         }
         if ((answer == "shown") != (box is not null))
         {
-            return (null, "its where was not a box for a shown control, or not empty for any other answer");
+            return (null, "its where was not a box for a shown control, or not empty for any other answer" +
+                AndroidAnswerFaults.Detail(box is null ? $"it was empty for the answer \"{answer}\"" : $"it was a box for the answer \"{answer}\""));
         }
         if (box is { } b && (b.Right <= b.Left || b.Bottom <= b.Top || b.Left < window.Left || b.Top < window.Top ||
             b.Right > window.Right || b.Bottom > window.Bottom))
         {
-            return (null, "its box had no area or was not inside the app's window");
+            return (null, "its box had no area or was not inside the app's window" + AndroidAnswerFaults.Detail(
+                $"it was [{b.Left},{b.Top},{b.Right},{b.Bottom}] and the window [{window.Left},{window.Top},{window.Right},{window.Bottom}]"));
         }
         if (Choice(root.GetProperty("hidden_by"), Hiders) is not { } hiddenBy || (answer == "hidden") == (hiddenBy == "none"))
         {
-            return (null, "its hidden_by was not what hides a hidden control, or none for any other answer");
+            return (null, "its hidden_by was not what hides a hidden control, or none for any other answer" +
+                (Choice(root.GetProperty("hidden_by"), Hiders) is not { } given ? AndroidAnswerFaults.Choice(root.GetProperty("hidden_by")) :
+                    AndroidAnswerFaults.Detail($"it was \"{given}\" for the answer \"{answer}\"")));
         }
         if (Choice(root.GetProperty("confidence"), Confidences) is not { } confidence)
         {
-            return (null, "its confidence was not one of " + string.Join(", ", Confidences));
+            return (null, "its confidence was not one of " + string.Join(", ", Confidences) +
+                AndroidAnswerFaults.Choice(root.GetProperty("confidence")));
         }
         if (root.GetProperty("evidence") is not { ValueKind: JsonValueKind.String } evidenceValue || evidenceValue.GetString()?.Trim() is not { } evidence ||
             evidence.Length > EvidenceLimit || evidence.Any(char.IsControl) || !evidence.Any(char.IsLetterOrDigit))
         {
-            return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters");
+            return (null, $"its evidence was empty, not on one line, or longer than {EvidenceLimit} characters" +
+                AndroidAnswerFaults.Text(root.GetProperty("evidence"), EvidenceLimit, empty: false));
         }
         return (new(answer, box, hiddenBy, confidence, evidence), null);
     }
@@ -140,8 +152,13 @@ public sealed record AndroidControlAnswer(string Answer, AndroidNodeBounds? Wher
 }
 
 /// <summary>The model's reply to a control question, or why there is none, with the hashes a replay finds it by.</summary>
-public sealed record AndroidControlReply(string? Problem, string? Model)
+public sealed record AndroidControlReply(string? Problem, string? Model) : IAndroidFormedReply<AndroidControlReply>
 {
+    /// <summary>Whether the model answered but its answer broke a rule of its form (L50).</summary>
+    public bool Malformed { get; init; }
+
+    public AndroidControlReply WithProblem(string problem) => this with { Problem = problem };
+
     public AndroidControlAnswer? Answer { get; init; }
     public string? Content { get; init; }
     public string? Request { get; init; }

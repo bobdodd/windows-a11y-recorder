@@ -42,13 +42,13 @@ public sealed partial class AndroidInteractionExplorationTests
         });
         var read = new List<long>();
 
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 read.Add(snapshot.App.Items!.SnapshotIndex);
                 return Task.FromResult(new AndroidScreenDiscovery([], new("Fixture tree", []), null));
             },
             (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(new("Fixture tree", [])),
-            (_, _) => Task.FromResult(false), rig.Marker, null, token);
+            (_, _) => Task.FromResult(false), rig.Marker, null, token));
 
         Assert.Single(report.Screens);
         var markers = string.Join(" | ", rig.Markers);

@@ -79,7 +79,7 @@ public sealed partial class AndroidInteractionExploration
             return new(snapshot, null, false, false);
         }
         progress?.Report($"Asking the model where {action} is on {top.Name}.");
-        var reply = await ask(question, token).ConfigureAwait(false);
+        var reply = await AskInFormAsync(ask, question, $"about where {action} is on {top.Name}", marker, tag, token).ConfigureAwait(false);
         marker($"Recorder app exploration {tag}: asked the model where {action} is on {top.Name}, as the tree does not hold it at a " +
             $"point that can be tapped: {(reply.Answer is { } said ? said.Summary + ", " + said.Evidence : "no usable answer, " + reply.Problem)} " +
             $"(inference from the model). Reply: {reply.ToJson()}");

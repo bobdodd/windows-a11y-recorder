@@ -138,6 +138,29 @@ public static class AndroidProposalTreeMatching
                 matches.Add(new(AndroidProposalTreeMatchKind.Matched, [new AndroidProposalTreeCandidate(one.Item, one.Bounds)], 1));
                 continue;
             }
+            // A node a person cannot reach on its own is never the control: a holder with no action, focus or words of
+            // its own, or words inside a control that is focused or tapped as one item. The proposal is the control a
+            // tap at its centre reaches, or the node TalkBack reads there, when that node has the proposal's words, and
+            // has no clear match otherwise (rule register, conflict 1).
+            if (!ReachedOnItsOwn(nodes[ranked[0].Item.NodeIndex!.Value], nodes))
+            {
+                var reached = ReachedAt(items.Nodes.Where(node => node.WindowId == nodes[ranked[0].Item.NodeIndex!.Value].WindowId)
+                    .ToArray(), centreX, centreY, nodes);
+                var entry = reached is null ? default : entries.FirstOrDefault(entry => entry.Item.NodeIndex == reached.Index);
+                if (reached is not null && entry.Item is not null && entry.Boxes.Length > 0 &&
+                    Agrees(name, entry.Names.Append(AndroidInteractionInventory.Normalized(
+                        AndroidInteractionExploration.ChildText(reached, items.Nodes) ?? ""))))
+                {
+                    var bounds = entry.Boxes.FirstOrDefault(part => AndroidInteractionInventory.Contains(part,
+                        new(centreX, centreY, centreX + 1, centreY + 1)), entry.Boxes[0]);
+                    matches.Add(new(AndroidProposalTreeMatchKind.Matched, [new AndroidProposalTreeCandidate(entry.Item, bounds)], 1));
+                }
+                else
+                {
+                    matches.Add(new(AndroidProposalTreeMatchKind.NoMatch, [], 0, Unreachable));
+                }
+                continue;
+            }
             matches.Add(new(close.Length == 1 ? AndroidProposalTreeMatchKind.Matched : AndroidProposalTreeMatchKind.Ambiguous,
                 close.Take(ShownAlternatives).Select(entry => new AndroidProposalTreeCandidate(entry.Item, entry.Bounds)).ToArray(),
                 close.Length));
@@ -243,6 +266,68 @@ public static class AndroidProposalTreeMatching
                 .Select(node => $"{node.Bounds.Left},{node.Bounds.Top},{node.Bounds.Right},{node.Bounds.Bottom}")
                 .Order(StringComparer.Ordinal).ToArray() is { Length: > 0 } places ? string.Join(";", places) : null).ToArray();
 
+    /// <summary>
+    /// Whether a person reaches <paramref name="node"/> on its own (rule register, conflict 1): it is a stop (see
+    /// <see cref="AndroidControlIdentity.IsStop"/>), it responds to a touch, or it has words of its own and no stop
+    /// above it holds it, so TalkBack reads it as its own item.
+    /// </summary>
+    internal static bool ReachedOnItsOwn(AndroidTreeNode node, IReadOnlyDictionary<int, AndroidTreeNode> byIndex)
+    {
+        if (AndroidControlIdentity.IsStop(node) || AndroidProposalInputPlan.AcceptsTouch(node))
+        {
+            return true;
+        }
+        if (string.IsNullOrWhiteSpace(node.Text) && string.IsNullOrWhiteSpace(node.ContentDescription))
+        {
+            return false;
+        }
+        var seen = new HashSet<int> { node.Index };
+        for (var at = node.Parent; at is { } index && seen.Add(index) && byIndex.TryGetValue(index, out var up); at = up.Parent)
+        {
+            if (AndroidControlIdentity.IsStop(up) || AndroidProposalInputPlan.AcceptsTouch(up))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The node a person reaches at the point: of the items drawn there, the one on top, then the control a tap on it
+    // reaches, or, when nothing there responds to a touch, the nearest node at or above it that a person reaches on its
+    // own. Null when there is none.
+    private static AndroidTreeNode? ReachedAt(IReadOnlyList<AndroidTreeNode> window, int x, int y,
+        IReadOnlyDictionary<int, AndroidTreeNode> byIndex)
+    {
+        if (AndroidInteractionExploration.TopAt(window, x, y) is not { } top)
+        {
+            return null;
+        }
+        if (AndroidControlIdentity.Touched(top, window) is { } control)
+        {
+            return control;
+        }
+        var seen = new HashSet<int>();
+        for (AndroidTreeNode? at = top; at is not null && seen.Add(at.Index);
+             at = at.Parent is { } up ? byIndex.GetValueOrDefault(up) : null)
+        {
+            if (ReachedOnItsOwn(at, byIndex))
+            {
+                return at;
+            }
+        }
+        return null;
+    }
+
+    // Whether the proposal's words and the node's agree, both normalized: they are the same, or the longer holds the
+    // shorter and the shorter is not a fragment (at least AgreeingLength letters and digits), as "Search places bar" holds
+    // "Search places".
+    private static bool Agrees(string name, IEnumerable<string> words) =>
+        name.Length > 0 && words.Where(entry => entry.Length > 0).Any(entry => entry == name ||
+            Math.Min(entry.Length, name.Length) >= AgreeingLength &&
+            (name.Contains(entry, StringComparison.Ordinal) || entry.Contains(name, StringComparison.Ordinal)));
+
+    private const int AgreeingLength = 4;
+
     /// <summary>The nodes Android reports as not visible on screen with <paramref name="item"/>'s role and words.</summary>
     private static IEnumerable<AndroidTreeNode> OffScreen(AndroidLiveWindowSnapshot app, AndroidInteractionCandidate item) =>
         app.Items?.Nodes.Where(node => !node.VisibleToUser && SameWords(node, item)) ?? [];
@@ -257,6 +342,12 @@ public static class AndroidProposalTreeMatching
         "the tree gives these words only to a node it reports as off the screen, so the tree and the picture disagree about " +
         "what is here, as when content moves without telling Android or moves between the picture and the tree read " +
         "(inference from the picture and the tree). It is not matched to either node.";
+
+    /// <summary>The note on a proposal whose box best fits a node a person cannot reach on its own.</summary>
+    public const string Unreachable = "The box best fits a node a person cannot reach on its own: it takes no focus, " +
+        "TalkBack does not stop on it and it does not respond to a tap, so a tap there goes to the control under the " +
+        "finger. That control, or the node TalkBack reads at the box's centre, does not have the proposal's words, so the " +
+        "proposal is not matched to any node (measurement from the tree).";
 
     private static AndroidProposalTreeReport Unavailable(string reason) => new($"Android tree matching unavailable. {reason}", []);
 

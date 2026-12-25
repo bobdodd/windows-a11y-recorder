@@ -24,6 +24,11 @@ import android.widget.FrameLayout;
  *   a drag, as touch slop does, and after a fast release it carries on by
  *   fling_px, as a fling does. A release after a hold carries on by nothing.
  *
+ * Once moved, the panel rests only at whole steps of panel_step_px from the
+ * container's top, and never at its down position again, as a sheet that
+ * snaps to its own grid does: a put-back can come near the down position but
+ * not reach it exactly, so the layout it leaves is a few pixels off.
+ *
  * A touch above the panel is not taken, so it reaches the map behind.
  *
  * The panel starts down and stays down through later layouts until
@@ -78,7 +83,7 @@ final class SheetLayout extends FrameLayout {
     /** Slides the panel to the given offset from the container's top, within its range. */
     void moveTo(float offset) {
         float before = panel.getTranslationY();
-        float after = Math.max(0, Math.min(down(), Math.round(offset)));
+        float after = rest(Math.max(0, Math.min(down(), Math.round(offset))));
         resting = after == down();
         if (after == before) {
             return;
@@ -90,6 +95,19 @@ final class SheetLayout extends FrameLayout {
             onInitializeAccessibilityEvent(event);
             sendAccessibilityEventUnchecked(event);
         }
+    }
+
+    /**
+     * The place the panel rests at for an offset: with a step, the nearest
+     * whole step at or above it and short of the down position.
+     */
+    private float rest(float offset) {
+        int step = switches.panelStep();
+        if (step <= 0) {
+            return offset;
+        }
+        float highest = (float) Math.ceil(down() / step - 1) * step;
+        return Math.min(Math.round(offset / step) * step, Math.max(0, highest));
     }
 
     boolean isUp() {

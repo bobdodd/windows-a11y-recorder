@@ -8,7 +8,7 @@
       "name": "back_closes_card",
       "kind": "flag",
       "default": false,
-      "hazard": "Back on the layers card selects the other tab and leaves the card open",
+      "hazard": "Back on the layers card moves the tab from Nearby to Lines and leaves the card open",
       "plain": "Back closes the card"
     },
     {
@@ -52,6 +52,27 @@
       "default": false,
       "hazard": "the prompt's checkbox and Continue are each a clickable holder with the control inside at the same bounds",
       "plain": "a plain CheckBox and a plain Button"
+    },
+    {
+      "name": "back_tab_toggles",
+      "kind": "flag",
+      "default": false,
+      "hazard": "with the layers card open, Back moves the tab one way only, so a second Back leaves it on Lines",
+      "plain": "each Back switches the tab, so a second Back puts it back"
+    },
+    {
+      "name": "favourite_opens_page",
+      "kind": "flag",
+      "default": false,
+      "hazard": "Add favourite place opens the account prompt, a second way into it",
+      "plain": "Add favourite place opens a page of its own"
+    },
+    {
+      "name": "panel_step_px",
+      "kind": "number",
+      "default": 7,
+      "hazard": "once moved, the sheet's panel rests only at whole steps of 7 pixels and never at its down position again, so a put-back ends a few pixels off",
+      "plain": "0 lets the panel rest at any pixel"
     }
   ],
   "places": [
@@ -63,13 +84,15 @@
       "how": "start",
       "leave": "none, it is home",
       "issues": [
+        "L11",
         "L21",
         "L22",
         "L23",
         "L24",
         "L25",
         "L27",
-        "L31"
+        "L31",
+        "L44"
       ],
       "targets": [
         {
@@ -124,7 +147,7 @@
           "touch": "Reached",
           "tab": "Reached",
           "direct": "Click",
-          "note": "in the sheet; reached by swipe though the sheet moves with no scroll event (L23); its tap is sent after the put-back, which goes on when the content stops a few pixels off (L21, L22)"
+          "note": "in the sheet; reached by swipe though the sheet moves with no scroll event (L23); its tap is sent after the put-back, which can only end a few pixels off and goes on from there (L21, L22); it opens the account prompt, its second way in, so a prompt already investigated is left by its Close when Back fails (L11); holds the risky word favourite, so its tap is held to the end and sent only with the tester's permission (L44)"
         },
         {
           "item": "tab_nearby",
@@ -183,7 +206,7 @@
       "kind": "overlay",
       "window": "app",
       "how": "layers_button",
-      "leave": "open question: Back only changes the tab and a map tap is never sent; with back_closes_card set, Back",
+      "leave": "open question: Back moves the tab to Lines once and a second Back changes nothing, so the tab is put back by tapping Nearby (L14), and a map tap is never sent; with back_closes_card set, Back closes it",
       "issues": [
         "L13",
         "L14",
@@ -222,7 +245,10 @@
         "L15",
         "L28",
         "L29",
-        "L30"
+        "L30",
+        "L44",
+        "L51",
+        "L53"
       ],
       "targets": [
         {
@@ -232,7 +258,7 @@
           "touch": "Reached",
           "tab": "Reached",
           "direct": "Click",
-          "note": "no label of its own; the click is credited to the row (L5); Explore by Touch reaches the row (L30)"
+          "note": "no label of its own; the click is credited to the row (L5); Explore by Touch reaches the row (L30); the next row not held is tapped in the same visit by opening the drawer again (L15)"
         },
         {
           "item": "drawer_row",
@@ -241,7 +267,7 @@
           "touch": "Reached",
           "tab": "Reached",
           "direct": "Click",
-          "note": "the next row is tapped in the same visit by opening the drawer again (L15)"
+          "note": "holds Saved, a form of the risky word save, so its tap is held to the end and sent only with the tester's permission (L44), and the question names it by the model's name, not the row's view id (L51)"
         },
         {
           "item": "drawer_row",
@@ -250,7 +276,7 @@
           "touch": "Reached",
           "tab": "Reached",
           "direct": "Click",
-          "note": "opens the account prompt"
+          "note": "opens the account prompt; not held, as a control drawn under it does not decide its tap (L53)"
         },
         {
           "item": "drawer_scrim",
@@ -268,11 +294,12 @@
       "title": "Create your account",
       "kind": "overlay",
       "window": "own",
-      "how": "drawer_row Account",
-      "leave": "prompt_close, as Back leaves it shown",
+      "how": "drawer_row Account, or sheet_row Add favourite place",
+      "leave": "prompt_close, as Back leaves it shown; on the second way in the prompt has been investigated, so Close is the way off (L11)",
       "issues": [
         "L6",
-        "L11"
+        "L11",
+        "L44"
       ],
       "targets": [
         {
@@ -291,7 +318,7 @@
           "touch": "Reached",
           "tab": "Reached",
           "direct": "Click",
-          "note": "the holder and the checkbox inside are one control (L6); its value is put back"
+          "note": "the holder and the checkbox inside are one control (L6); holds the risky word accept, so its tap is held to the end and sent only with the tester's permission (L44); its value is put back"
         },
         {
           "item": "prompt_continue_holder",
@@ -329,7 +356,7 @@
       "title": "Add favourite place",
       "kind": "screen",
       "window": "app",
-      "how": "sheet_row Add favourite place",
+      "how": "sheet_row Add favourite place, only with favourite_opens_page set",
       "leave": "Back or page_return, to home",
       "issues": [],
       "targets": [

@@ -90,24 +90,28 @@ public sealed record AndroidScreenUnderstanding(string Name, string Kind, string
         }
         if (Words(root.GetProperty("name"), NameLimit, empty: false) is not { } name)
         {
-            return (null, $"its name was empty, not on one line, or longer than {NameLimit} characters");
+            return (null, $"its name was empty, not on one line, or longer than {NameLimit} characters" +
+                It(root.GetProperty("name"), NameLimit, empty: false));
         }
         if (root.GetProperty("kind") is not { ValueKind: JsonValueKind.String } kindValue || kindValue.GetString() is not { } kind ||
             !Kinds.Contains(kind))
         {
-            return (null, "its kind was not one of " + string.Join(", ", Kinds));
+            return (null, "its kind was not one of " + string.Join(", ", Kinds) + AndroidAnswerFaults.Detail(
+                root.GetProperty("kind") is { ValueKind: JsonValueKind.String } given ? $"it was \"{given.GetString()}\"" : "it was not text"));
         }
         if (Words(root.GetProperty("over"), OverLimit, empty: true) is not { } over)
         {
-            return (null, $"what it opens over was not on one line, or longer than {OverLimit} characters");
+            return (null, $"what it opens over was not on one line, or longer than {OverLimit} characters" +
+                It(root.GetProperty("over"), OverLimit, empty: true));
         }
         if (Words(root.GetProperty("purpose"), PurposeLimit, empty: false) is not { } purpose)
         {
-            return (null, $"its purpose was empty, not on one line, or longer than {PurposeLimit} characters");
+            return (null, $"its purpose was empty, not on one line, or longer than {PurposeLimit} characters" +
+                It(root.GetProperty("purpose"), PurposeLimit, empty: false));
         }
 
         var parts = new List<Part>();
-        if (!Each(root.GetProperty("parts"), PartLimit, ["name", "role", "picture", "box", "in_tree"], entry =>
+        if (!Each(root.GetProperty("parts"), PartLimit, PartFields, entry =>
             {
                 if (Words(entry.GetProperty("name"), PartWordsLimit, empty: false) is not { } words ||
                     Words(entry.GetProperty("role"), RoleLimit, empty: false) is not { } role ||
@@ -121,11 +125,15 @@ public sealed record AndroidScreenUnderstanding(string Name, string Kind, string
             }))
         {
             return (null, $"its parts were not a list of at most {PartLimit} parts, each with a name of up to {PartWordsLimit} characters, a role " +
-                $"of up to {RoleLimit}, a picture number from 0 to {pictures - 1}, a box from 0 to 1000 and whether it is in the tree");
+                $"of up to {RoleLimit}, a picture number from 0 to {pictures - 1}, a box from 0 to 1000 and whether it is in the tree" +
+                AndroidAnswerFaults.ListFault(root.GetProperty("parts"), PartLimit, entry => AndroidAnswerFaults.FieldsFault(entry, PartFields) ??
+                    Had("a name", entry.GetProperty("name"), PartWordsLimit, empty: false) ?? Had("a role", entry.GetProperty("role"), RoleLimit, empty: false) ??
+                    PictureFault(entry.GetProperty("picture"), pictures) ?? BoxFault(entry.GetProperty("box")) ??
+                    (entry.GetProperty("in_tree").ValueKind is JsonValueKind.True or JsonValueKind.False ? null : "had an in_tree that was not true or false")));
         }
 
         var states = new List<StateFact>();
-        if (!Each(root.GetProperty("states"), StateLimit, ["fact", "value", "seen"], entry =>
+        if (!Each(root.GetProperty("states"), StateLimit, StateFields, entry =>
             {
                 if (Words(entry.GetProperty("fact"), FactLimit, empty: false) is not { } fact ||
                     Words(entry.GetProperty("value"), ValueLimit, empty: true) is not { } value ||
@@ -138,19 +146,23 @@ public sealed record AndroidScreenUnderstanding(string Name, string Kind, string
             }))
         {
             return (null, $"its states were not a list of at most {StateLimit} facts, each with a fact of up to {FactLimit} characters, " +
-                $"a value of up to {ValueLimit} and how it was seen in up to {SeenLimit}");
+                $"a value of up to {ValueLimit} and how it was seen in up to {SeenLimit}" +
+                AndroidAnswerFaults.ListFault(root.GetProperty("states"), StateLimit, entry => AndroidAnswerFaults.FieldsFault(entry, StateFields) ??
+                    Had("a fact", entry.GetProperty("fact"), FactLimit, empty: false) ?? Had("a value", entry.GetProperty("value"), ValueLimit, empty: true) ??
+                    Had("a seen text", entry.GetProperty("seen"), SeenLimit, empty: true)));
         }
 
         var opens = new List<string>();
         if (root.GetProperty("opens_overlays") is not { ValueKind: JsonValueKind.Array } openList || openList.GetArrayLength() > OpensLimit ||
             openList.EnumerateArray().Any(entry => Words(entry, OpensWordsLimit, empty: false) is null))
         {
-            return (null, $"the controls that open overlays were not a list of at most {OpensLimit} entries of up to {OpensWordsLimit} characters");
+            return (null, $"the controls that open overlays were not a list of at most {OpensLimit} entries of up to {OpensWordsLimit} characters" +
+                AndroidAnswerFaults.ListFault(root.GetProperty("opens_overlays"), OpensLimit, entry => AndroidAnswerFaults.Fault(entry, OpensWordsLimit, empty: false)));
         }
         opens.AddRange(openList.EnumerateArray().Select(entry => Words(entry, OpensWordsLimit, empty: false)!));
 
         var unexposed = new List<Unexposed>();
-        if (!Each(root.GetProperty("not_in_tree"), UnexposedLimit, ["description", "picture", "box"], entry =>
+        if (!Each(root.GetProperty("not_in_tree"), UnexposedLimit, UnexposedFields, entry =>
             {
                 if (Words(entry.GetProperty("description"), UnexposedWordsLimit, empty: false) is not { } words ||
                     Picture(entry.GetProperty("picture"), pictures) is not { } picture || Box(entry.GetProperty("box")) is not { } box)
@@ -162,10 +174,31 @@ public sealed record AndroidScreenUnderstanding(string Name, string Kind, string
             }))
         {
             return (null, $"the controls not in the tree were not a list of at most {UnexposedLimit} entries, each with a description of up to " +
-                $"{UnexposedWordsLimit} characters, a picture number from 0 to {pictures - 1} and a box from 0 to 1000");
+                $"{UnexposedWordsLimit} characters, a picture number from 0 to {pictures - 1} and a box from 0 to 1000" +
+                AndroidAnswerFaults.ListFault(root.GetProperty("not_in_tree"), UnexposedLimit, entry => AndroidAnswerFaults.FieldsFault(entry, UnexposedFields) ??
+                    Had("a description", entry.GetProperty("description"), UnexposedWordsLimit, empty: false) ??
+                    PictureFault(entry.GetProperty("picture"), pictures) ?? BoxFault(entry.GetProperty("box"))));
         }
         return (new(name, kind, over.Length == 0 ? null : over, purpose, parts, states, opens, unexposed), null);
     }
+
+    private static readonly string[] PartFields = ["name", "role", "picture", "box", "in_tree"];
+    private static readonly string[] StateFields = ["fact", "value", "seen"];
+    private static readonly string[] UnexposedFields = ["description", "picture", "box"];
+
+    // The exact fault of a text field after a colon (L50), or nothing.
+    private static string It(JsonElement value, int limit, bool empty) =>
+        AndroidAnswerFaults.Fault(value, limit, empty) is { } fault ? AndroidAnswerFaults.Detail("it " + fault) : "";
+
+    // The exact fault of a text field of an entry in a list, or null.
+    private static string? Had(string what, JsonElement value, int limit, bool empty) =>
+        AndroidAnswerFaults.Fault(value, limit, empty) is { } fault ? $"had {what} that {fault}" : null;
+
+    private static string? PictureFault(JsonElement value, int pictures) => Picture(value, pictures) is null ?
+        $"had a picture number that was not from 0 to {pictures - 1}" : null;
+
+    private static string? BoxFault(JsonElement value) => Box(value) is null ?
+        "had a box that was not four numbers from 0 to 1000 with left below right and top below bottom" : null;
 
     // Text on one line within the limit, trimmed; empty only where allowed. Null when it is not.
     private static string? Words(JsonElement value, int limit, bool empty)
@@ -333,6 +366,12 @@ public sealed record AndroidUnderstandingQuestion(string Place, IReadOnlyList<An
     /// understanding. Null for the first question.
     /// </summary>
     public (string Name, string Place, AndroidScreenUnderstanding Understanding)? Repeated { get; init; }
+
+    /// <summary>
+    /// For the question asked again because the last answer to it broke a rule of its form (L50): that answer as the model
+    /// gave it, and the rule it broke with the exact fault. Null otherwise.
+    /// </summary>
+    public (string Content, string Problem)? Correction { get; init; }
 }
 
 /// <summary>
@@ -346,6 +385,12 @@ public sealed record AndroidUnderstandingAnswer(string? Problem, string? Model)
     public AndroidScreenUnderstanding? Understanding { get; init; }
     public string? Content { get; init; }
     public string? Request { get; init; }
+
+    /// <summary>
+    /// Whether the model answered but its answer broke a rule of its form, so the question can be asked again with the
+    /// fault named; false for a question that failed or an answer that was empty, cut off or refused.
+    /// </summary>
+    public bool Malformed { get; init; }
 }
 
 /// <summary>The words the understanding question gives the model about a place's tree and titles.</summary>

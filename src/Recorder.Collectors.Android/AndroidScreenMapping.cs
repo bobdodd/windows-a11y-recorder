@@ -571,7 +571,11 @@ public sealed partial class AndroidInteractionExploration
         }
         try
         {
-            return await _askList!(AndroidListWatch.Sheet(views), token).ConfigureAwait(false);
+            // An answer out of form is asked again at once with its fault named (L50); each fault not used is kept with the answer.
+            var rejected = new List<string>();
+            var answer = await AndroidAnswerForm.AskAsync(_askList!, AndroidListWatch.Sheet(views), (_, problem) => rejected.Add(problem), token)
+                .ConfigureAwait(false);
+            return answer with { Rejected = rejected };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
         {

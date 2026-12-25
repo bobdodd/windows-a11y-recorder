@@ -2471,6 +2471,67 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     [Theory]
+    [InlineData("exact", AndroidTouchOutcome.Click)]
+    [InlineData("left", AndroidTouchOutcome.Click)]
+    [InlineData("right", AndroidTouchOutcome.Click)]
+    [InlineData("down", AndroidTouchOutcome.Click)]
+    [InlineData("ambiguous", AndroidTouchOutcome.Unclear)]
+    [InlineData("elsewhere", AndroidTouchOutcome.Unclear)]
+    [InlineData("relabelled", AndroidTouchOutcome.Unclear)]
+    public async Task AClickWhoseSourceWasReadWhileItsControlMovedIsMatchedByItsFields(string kind, AndroidTouchOutcome outcome)
+    {
+        // A drawer row's click closes the drawer, which slides away; Android reads the clicked row a few pixels from where
+        // the tree had it, still covering the point. Every row has the same view id and no text of its own.
+        var rig = new Rig();
+        var root = Node(0, Viewport);
+        var row = Node(1, new(20, 200, 280, 260)) with { ClassName = "android.widget.LinearLayout", Clickable = true, Parent = 0,
+            ViewId = "fixture:id/row" };
+        var label = Node(2, new(90, 200, 280, 260)) with { ClassName = "android.widget.TextView", Text = "Fixture notices",
+            Parent = 1 };
+        var other = Node(3, new(20, 300, 280, 360)) with { ClassName = "android.widget.LinearLayout", Clickable = true, Parent = 0,
+            ViewId = "fixture:id/row" };
+        var otherLabel = Node(4, new(90, 300, 280, 360)) with { ClassName = "android.widget.TextView", Parent = 3,
+            Text = kind == "ambiguous" ? "Fixture notices" : "Fixture other" };
+        rig.Publish(2, nodes: [root, row, label, other, otherLabel]);
+        var service = rig.Service(() => throw new InvalidOperationException());
+        var start = service.Capture()!;
+        var match = new AndroidProposalTreeMatch(AndroidProposalTreeMatchKind.Matched,
+            [new(new("Fixture notices", "Activate", [row.Bounds], row.Enabled, row.Index), row.Bounds)]);
+        var plan = AndroidProposalInputPlan.Build(start, [Proposal("Fixture notices", row.Bounds)], new("Fixture tree", [match]));
+        service.ConfigureInvestigation((_, _, input, _) =>
+        {
+            if (input == AndroidInvestigationInput.Tap)
+            {
+                AndroidNodeBounds read = kind switch
+                {
+                    "exact" => row.Bounds,
+                    "right" => new(22, 200, 282, 260),
+                    "down" => new(20, 203, 280, 263),
+                    _ => new(18, 200, 278, 260)
+                };
+                var source = kind == "relabelled" ? row with { Bounds = read, ContentDescription = "Fixture changed" } :
+                    row with { Bounds = read };
+                rig.Event("TYPE_VIEW_CLICKED", source, Started + 200_000_000, className: "android.widget.LinearLayout",
+                    text: [kind == "elsewhere" ? "Fixture other" : "Fixture notices"]);
+            }
+            return Task.FromResult(new CompanionNavigationReply(1, input == AndroidInvestigationInput.Tab ? "ready" : "dispatched",
+                Started + 200_000_000));
+        }, () => new ModeRig(), _ => Task.CompletedTask,
+            (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started + 50_000_000)));
+
+        var report = await service.InvestigateProposalsAsync(start, plan, rig.Marker, null, TestContext.Current.CancellationToken);
+        var finding = Assert.Single(report.Findings);
+        Assert.Equal(outcome, finding.TouchOutcome);
+        var touch = finding.DirectTouch[0];
+        Assert.Equal(kind is "left" or "right" or "down",
+            touch.Contains("source's bounds were no node's, as when its control is moving", StringComparison.Ordinal));
+        if (outcome == AndroidTouchOutcome.Unclear)
+        {
+            Assert.Contains("the matched Android node was not uniquely identified", touch);
+        }
+    }
+
+    [Theory]
     [InlineData("unique")]
     [InlineData("ambiguous")]
     [InlineData("elsewhere")]
@@ -4147,7 +4208,7 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             if (hit.Node is { } node)
             {
-                Tapped?.Invoke(node.Text!);
+                Tapped?.Invoke(Shown(node)!);
             }
         }
 
@@ -4170,9 +4231,9 @@ public sealed partial class AndroidInteractionExplorationTests
 
         public Task<AndroidAppExplorationReport> ExploreAsync(AndroidInteractionExploration service, CancellationToken token,
             AndroidSavedExploration? continuing = null, string? saveIn = null) =>
-            service.ExploreAppAsync(service.Capture(), (snapshot, _) => Fails?.Invoke(Current) is { } error ? throw error :
+            NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Fails?.Invoke(Current) is { } error ? throw error :
                     Task.FromResult(Discover(snapshot)),
-                (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
+                (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals, Shown)),
                 (message, _) =>
                 {
                     Asked++;
@@ -4184,7 +4245,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 {
                     Permissions.Add((message, items));
                     return Task.FromResult(Permit?.Invoke(items));
-                });
+                }));
 
         /// <summary>
         /// The tester's answer to each request for permission to tap controls with risky words: one choice for each item
@@ -4198,6 +4259,23 @@ public sealed partial class AndroidInteractionExplorationTests
         /// <summary>Labels of buttons the model's discovery leaves out, as a control it did not propose.</summary>
         public HashSet<string> Unproposed { get; } = [];
 
+        /// <summary>
+        /// Takes the words off a button of a screen, as a row whose words are drawn but not given to Android: the tree
+        /// names it only by its view id, while the model reads <paramref name="label"/> in the picture and proposes it so.
+        /// </summary>
+        public void Unword(string screen, string label)
+        {
+            var buttons = _screens[screen].Buttons;
+            var at = Array.FindIndex(buttons, button => button.Node.Text == label);
+            _drawnWords[buttons[at].Node.ViewId!] = label;
+            buttons[at] = (buttons[at].Node with { Text = null }, buttons[at].Opens);
+        }
+
+        private readonly Dictionary<string, string> _drawnWords = [];
+
+        /// <summary>The words a button shows: its text, or the words drawn on it when the tree has none.</summary>
+        private string? Shown(AndroidTreeNode node) => node.Text ?? (node.ViewId is { } id ? _drawnWords.GetValueOrDefault(id) : null);
+
         /// <summary>Marks a button of a screen as not visible to the user, as a control behind a card.</summary>
         public void Hide(string screen, string label)
         {
@@ -4208,8 +4286,8 @@ public sealed partial class AndroidInteractionExplorationTests
 
         private AndroidScreenDiscovery Discover(AndroidInteractionSnapshot snapshot)
         {
-            var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable && !Unproposed.Contains(node.Text ?? "")).ToArray();
-            return new(buttons.Select(node => Proposal(node.Text, node.Bounds)).ToArray(),
+            var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable && !Unproposed.Contains(Shown(node) ?? "")).ToArray();
+            return new(buttons.Select(node => Proposal(Shown(node), node.Bounds)).ToArray(),
                 new("Fixture tree", buttons.Select(Match).ToArray()), null);
         }
 
@@ -4235,9 +4313,10 @@ public sealed partial class AndroidInteractionExplorationTests
     private static AndroidVisionProposal Proposal(string? label, AndroidNodeBounds box) =>
         new(label!, new(box.Left * 10 / 3, box.Top * 2, (box.Right * 10 + 2) / 3, box.Bottom * 2));
 
+    // The tree's label, as the inventory gives it: the node's text, or its view id when it has none.
     private static AndroidProposalTreeMatch Match(AndroidTreeNode node) =>
         new(AndroidProposalTreeMatchKind.Matched,
-            [new(new(node.Text!, "Activate", [node.Bounds], node.Enabled, node.Index), node.Bounds)]);
+            [new(new(node.Text ?? node.ViewId!, "Activate", [node.Bounds], node.Enabled, node.Index), node.Bounds)]);
 
     private static AndroidProposalTreeMatch NoMatch { get; } = new(AndroidProposalTreeMatchKind.NoMatch, []);
 
@@ -4245,10 +4324,12 @@ public sealed partial class AndroidInteractionExplorationTests
     /// Earlier proposals matched again to the screen now shown, one match for each proposal in order, as the model's
     /// matching gives: the clickable node with the proposal's text, or no match.
     /// </summary>
-    private static AndroidProposalTreeReport Rematch(AndroidInteractionSnapshot snapshot, IReadOnlyList<AndroidVisionProposal> proposals)
+    private static AndroidProposalTreeReport Rematch(AndroidInteractionSnapshot snapshot, IReadOnlyList<AndroidVisionProposal> proposals,
+        Func<AndroidTreeNode, string?>? shown = null)
     {
         var buttons = snapshot.App.Items!.Nodes.Where(node => node.Clickable).ToArray();
-        return new("Fixture tree", proposals.Select(proposal => buttons.FirstOrDefault(node => node.Text == proposal.Label) is { } node ?
+        return new("Fixture tree", proposals.Select(proposal => buttons.FirstOrDefault(node =>
+            (shown?.Invoke(node) ?? node.Text) == proposal.Label) is { } node ?
             Match(node) : NoMatch).ToArray());
     }
 

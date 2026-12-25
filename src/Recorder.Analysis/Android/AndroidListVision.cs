@@ -14,7 +14,8 @@ public static class AndroidListVision
     /// and at most <paramref name="wordsLimit"/> characters for each kind's name and for the content after the list. An
     /// answer past them is not used, so the model is told them.
     /// </summary>
-    public static string Build(ModelProfile profile, byte[] sheet, int views, int columns, int kindLimit, int wordsLimit)
+    public static string Build(ModelProfile profile, byte[] sheet, int views, int columns, int kindLimit, int wordsLimit,
+        string? lastAnswer = null, string? lastProblem = null)
     {
         var request = new ModelRequest("live-list-pattern", 1,
             $"This picture holds {views} views of one scrolling area of an Android app, taken in turn as it was scrolled forward " +
@@ -28,6 +29,8 @@ public static class AndroidListVision
             $"Name at most {kindLimit} kinds. Keep each name, and after_list, to {wordsLimit} characters or fewer, on one line.",
             "Does this list keep loading more items of the same kinds?", [new("segment views", "image/png", sheet)], [],
             new HashSet<string>()) { Use = AndroidInteractionVision.ModelUse };
+        // Asked again after an answer out of form, the input ends with that answer and its fault (L50).
+        request = AndroidAnswerCorrection.Appended(request, lastAnswer, lastProblem);
         var body = JsonNode.Parse(ChatRequest.Build(profile, request))!.AsObject();
         var schema = JsonNode.Parse("""
             {"type":"object","additionalProperties":false,"required":["loads_more","kinds","after_list"],"properties":{

@@ -488,7 +488,8 @@ public sealed partial class AndroidInteractionExploration
                         marker($"Recorder app exploration {tag}: {noWayOff.Name} has no known way off: Back on it went elsewhere " +
                             "and no tap on it is known to lead off it, so no route step was planned there.");
                         modesTouched = true;
-                        if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+                        if (await TalkBackOffAsync(modes, AndroidExplorerRecords.FindingPlace, "to ask the tester to put the app on home",
+                            token).ConfigureAwait(false) is { } off)
                         {
                             throw new InvestigationStop(off + " The exploration needs TalkBack off to move between screens.");
                         }
@@ -680,7 +681,7 @@ public sealed partial class AndroidInteractionExploration
             }
             if (finding.RiskWord is { } word && finding.TouchOutcome == AndroidTouchOutcome.Skipped)
             {
-                graph.Hold(screen, index, finding.Item.Label, word);
+                graph.Hold(screen, index, finding.Named, word);
             }
             else if (screen.Risky.TryGetValue(index, out var held) && held.Allowed == true &&
                 finding.TouchOutcome is not (AndroidTouchOutcome.NotRun or AndroidTouchOutcome.Skipped))
@@ -1478,6 +1479,7 @@ public sealed partial class AndroidInteractionExploration
                 TouchReason = again.TouchReason,
                 TouchDeclaredAtTap = again.TouchDeclaredAtTap,
                 RiskWord = finding.RiskWord ?? again.RiskWord,
+                VisionLabel = finding.VisionLabel ?? again.VisionLabel,
                 TapPictures = [.. finding.TapPictures, .. again.TapPictures]
             } : finding;
         }).ToArray();

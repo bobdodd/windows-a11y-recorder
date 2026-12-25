@@ -8,6 +8,63 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixes from the fourth fixture round (L5, L38, L45, L50 to L53)
+
+Each fix is written for the condition behind the fault, with tests for its
+neighbouring cases, and each place built the same way was looked at.
+
+- A direct-touch click whose source Android read while its control was
+  moving, such as a drawer row as the drawer slides away, is now credited:
+  a source whose bounds are no node's in the tree read before the tap, but
+  which still covers the point, is tied by its window, class and text to the
+  one node that covers the point (L5). The other places that compare bounds
+  exactly were looked at, and all but one stop or refuse when the bounds
+  differ. The one left, the check after mapping that a panel it opened has
+  closed, could take a panel that moved a few pixels as closed; it is noted
+  in the review after F4 and not changed.
+- A model proposal is never matched to a node a person cannot reach on its
+  own, such as a search bar with no action round its clickable row. It is
+  matched to the control a tap at its centre reaches, or the node TalkBack
+  reads there, when that node has the proposal's words, and to nothing
+  otherwise (L38).
+- TalkBack's speech output box is now left out of the picture check when
+  TalkBack began speaking within 0.6 seconds before the picture, whatever
+  checks passed between, and a box that grows upward for a longer line
+  stays the box. It had stopped the swipe pass again when the box was drawn
+  40 ms after its speech began (L45).
+- Every model answer refused for its form is now asked again at once, with
+  the answer and the rule it broke, with the exact fault named, as the
+  placement answer already was: screen understanding, pickers, moving
+  content, route controls, focus, target proposals and long lists. It is
+  asked until an answer is in form or breaks a rule it broke before; then
+  the disclosed fallback holds and the report says why. Nothing in an
+  answer is repaired. One long value had cost a page its name (L50).
+- The tester's permission question names a held control by the model's
+  name, with the tree's words added when they differ, not by its Android
+  view id, and gives the risky word as the label spells it, "favourite",
+  not "favorite" (L51).
+- Turning TalkBack off for one step now sets that step's activity, so the
+  Explorer lane no longer shows those inputs as "activity-not-known" (L52).
+- A control drawn under a panel no longer decides a tap on the panel. A
+  drawer row had been held for the risky word of the sheet row drawn under
+  it, and a disabled control under a panel could stop a tap the same way.
+  The nodes at a tap point that decide this are now those a tap there
+  reaches (L53).
+- The explore fixture now forces the rules its hazards are for: Back on the
+  layers card moves the tab one way only, so only a tap on the tab puts it
+  back (L14); Add favourite place opens the account prompt, a second way in,
+  so the prompt must be left by its Close (L11); and the sheet's panel
+  rests only at whole steps of 7 pixels once moved, so no put-back ends
+  exactly (L21, L22). Each has a switch for the plain behaviour.
+- A test-side twin of the fixture's places runs a whole exploration in the
+  test suite with a stub model and no phone, with the waits and the
+  window's top varied. It found L53. It checks that every place is found
+  and investigated, no tap is sent on the map or on a covered control, the
+  tester is never asked to bring the phone back, permission is asked once
+  for the three held controls, and the prompt is left by its Close.
+- Checked by tests that fail on the old code. The twin's test for L14 fails,
+  as L14 has no fix yet. Not checked on the phone.
+
 ### Exploration: fixes from the third fixture round (L5, L45, L47, L49)
 
 - A direct-touch click whose event came with no source, as when the click

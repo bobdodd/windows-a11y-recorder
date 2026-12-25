@@ -126,9 +126,9 @@ public sealed partial class AndroidInteractionExplorationTests
             () => modes, _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
         var recording = RecordingFolder();
 
-        var report = await service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
             (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(null), (_, _) => Task.FromResult(false), list.Rig.Marker, null,
-            TestContext.Current.CancellationToken, saveIn: recording);
+            TestContext.Current.CancellationToken, saveIn: recording));
 
         var map = Assert.IsType<AndroidScreenMap>(Assert.Single(report.Screens).Map);
         Assert.Contains(map.Pieces, piece => piece.Shot?.Tree.Windows is ReadOnlyCollection<AndroidLiveWindowSnapshot>);

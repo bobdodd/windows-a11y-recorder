@@ -686,7 +686,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 return Task.FromResult(new CompanionNavigationReply(1, "dispatched", at));
             }, settleMotion: _ => Task.CompletedTask);
         var asked = new List<string>();
-        var report = await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 var heading = snapshot.App.Items!.Nodes.First(node => node.Heading && node.Parent == 3);
                 return Task.FromResult(new AndroidScreenDiscovery([Proposal(heading.Text!, heading.Bounds)],
@@ -698,7 +698,7 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 asked.Add(message);
                 return Task.FromResult(false);
-            }, panel.Rig.Marker, null, stop ?? TestContext.Current.CancellationToken, continuing, saveIn);
+            }, panel.Rig.Marker, null, stop ?? TestContext.Current.CancellationToken, continuing, saveIn));
         return (report, asked, panel.Rig.Markers, swipes, tabs, taps);
     }
 
@@ -724,7 +724,7 @@ public sealed partial class AndroidInteractionExplorationTests
             kind == AndroidInvestigationInput.Tab ? "ready" : "dispatched", Started)), () => modes, _ => Task.CompletedTask,
             settleMotion: _ => Task.CompletedTask);
         var asked = new List<string>();
-        await service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+        await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
             {
                 var heading = snapshot.App.Items!.Nodes.First(node => node.Heading);
                 return Task.FromResult(new AndroidScreenDiscovery([Proposal(heading.Text!, heading.Bounds)],
@@ -736,7 +736,7 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 asked.Add(message);
                 return Task.FromResult(false);
-            }, panel.Rig.Marker, null, TestContext.Current.CancellationToken);
+            }, panel.Rig.Marker, null, TestContext.Current.CancellationToken));
         return (asked, panel.Rig.Markers);
     }
 

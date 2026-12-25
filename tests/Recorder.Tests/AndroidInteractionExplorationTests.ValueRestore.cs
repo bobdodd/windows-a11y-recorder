@@ -220,14 +220,14 @@ public sealed partial class AndroidInteractionExplorationTests
             }, () => modes, _ => Task.CompletedTask, (_, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched",
                 Started + 50_000_000)), _ => Task.CompletedTask);
             service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(150), token => Task.Delay(20, token));
-            return await service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(Discover(snapshot)),
+            return await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) => Task.FromResult(Discover(snapshot)),
                 (snapshot, proposals, _) => Task.FromResult<AndroidProposalTreeReport?>(Rematch(snapshot, proposals)),
                 (_, _) =>
                 {
                     Asked++;
                     (asked ?? (() => Show("home")))();
                     return Task.FromResult(true);
-                }, rig.Marker, null, TestContext.Current.CancellationToken);
+                }, rig.Marker, null, TestContext.Current.CancellationToken));
         }
 
         public void Show(string name)

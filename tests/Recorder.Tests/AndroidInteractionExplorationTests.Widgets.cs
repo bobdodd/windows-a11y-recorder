@@ -157,9 +157,9 @@ public sealed partial class AndroidInteractionExplorationTests
         service.ConfigureInvestigation((_, _, _, _) => Task.FromResult(new CompanionNavigationReply(1, "dispatched", Started)),
             () => modes, _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
 
-        var report = await service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
             (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(null), (_, _) => Task.FromResult(false), list.Rig.Marker, null,
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken));
 
         var map = Assert.Single(report.Screens).Map;
         Assert.NotNull(map);
@@ -201,12 +201,12 @@ public sealed partial class AndroidInteractionExplorationTests
             }, () => modes, _ => Task.CompletedTask, settleMotion: _ => Task.CompletedTask);
         var asked = new List<string>();
 
-        var report = await service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
+        var report = await NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (_, _) => Task.FromResult(new AndroidScreenDiscovery([], null, null)),
             (_, _, _) => Task.FromResult<AndroidProposalTreeReport?>(null), (message, _) =>
             {
                 asked.Add(message);
                 return Task.FromResult(false);
-            }, list.Rig.Marker, null, token);
+            }, list.Rig.Marker, null, token));
 
         var map = Assert.Single(report.Screens).Map;
         Assert.NotNull(map);

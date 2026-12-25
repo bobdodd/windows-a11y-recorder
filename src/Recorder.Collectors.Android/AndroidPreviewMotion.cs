@@ -192,9 +192,6 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
 {
     private readonly byte[]? _reference = AndroidPreviewSample.Read(start)?.Rgb;
 
-    /// <summary>Phone time of the picture the last passing check compared, or of the start picture.</summary>
-    private long _passed = start.PhoneNanoseconds.GetValueOrDefault();
-
     /// <summary>Samples once taken as TalkBack's speech output box (<see cref="SpeechBox"/>).</summary>
     private readonly bool[] _speechBox = new bool[AndroidPreviewSample.Across * AndroidPreviewSample.Down];
 
@@ -436,7 +433,6 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
         }
         LastChange = null;
         WatchedChange |= watchedChange;
-        _passed = frame.Time;
         foreach (var index in box)
         {
             _speechBox[index] = true;
@@ -475,9 +471,11 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
     /// The changed samples outside motion that are TalkBack's speech output box, which TalkBack draws at the bottom of the
     /// screen and grows upward with the text it speaks. A box drawn once does not change again while it shows, so the motion
     /// watch never takes it as motion. A sample once taken as the box stays the box while TalkBack's speech is collected.
-    /// The other changed samples are the box only together and only when TalkBack began speaking after the picture the last
-    /// passing check compared and no later than this picture, every one of them lies in the lower half of
-    /// <paramref name="window"/>, and they reach its lowest quarter; otherwise none are.
+    /// The other changed samples are the box only together and only when TalkBack began speaking within
+    /// <see cref="SpeechLead"/> before this picture, every one of them lies in the lower half of <paramref name="window"/>,
+    /// and the box, with the samples already taken as it, reaches its lowest quarter; otherwise none are. The box is drawn
+    /// a little after its speech begins, so a check can pass on a picture between the two; and it grows upward from the
+    /// bottom for a longer line, so a grown part need not reach the lowest quarter itself.
     /// </summary>
     private HashSet<int> SpeechBox(List<(int Index, int X, int Y)> still, AndroidNodeBounds window, IReadOnlyList<long>? spoken, long time)
     {
@@ -499,9 +497,9 @@ internal sealed class AndroidInvestigationPicture(AndroidLivePreviewFrame start)
             }
         }
         var height = window.Bottom - window.Top;
-        if (fresh.Count > 0 && spoken.Any(start => start > _passed && start <= time) &&
+        if (fresh.Count > 0 && AfterSpeech(spoken, time) &&
             fresh.All(sample => (sample.Y - window.Top) * 2 >= height) &&
-            fresh.Any(sample => (sample.Y - window.Top) * 4 >= height * 3))
+            (box.Count > 0 || fresh.Any(sample => (sample.Y - window.Top) * 4 >= height * 3)))
         {
             box.UnionWith(fresh.Select(sample => sample.Index));
         }

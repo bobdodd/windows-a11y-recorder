@@ -48,7 +48,8 @@ public sealed partial class AndroidInteractionExploration
         var question = new AndroidPickerQuestion(AndroidPictureArea.AppPart(frame, windows), AndroidScreenBrief.Tree(opened.App), rows,
             $"\"{control.Label}\"", place is null ? screen.Name : $"{screen.Name} ({place.Named})", place?.Understanding?.DescriptionJson(),
             area is { } box ? $"[{box.Left},{box.Top},{box.Right},{box.Bottom}]" : null);
-        var reply = await ask(question, token).ConfigureAwait(false);
+        var reply = await AskInFormAsync(ask, question, $"about whether {what} a tap on {screen.Name} opened is a picker", marker, tag, token)
+            .ConfigureAwait(false);
         var words = reply.Answer?.Words;
         marker($"Recorder app exploration {tag}: asked the model whether {what} a tap on {screen.Name} opened is a picker: " +
             (reply.Answer is { } said ? $"{said.Kind} ({said.Confidence} confidence), {said.Evidence}" : "no usable answer, " + reply.Problem) +

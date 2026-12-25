@@ -11,6 +11,19 @@ namespace Recorder.Tests;
 /// </summary>
 public sealed partial class AndroidInteractionExplorationTests
 {
+    /// <summary>
+    /// Every scripted exploration is run through this check: each input the explorer sent was sent for an activity it
+    /// named, so the Explorer lane never shows an input as for work the explorer did not name (L52). The activity is set
+    /// for the code that sends the input and what it calls, not for its caller, so an input sent where no activity was
+    /// set anywhere above it is caught here, wherever it is.
+    /// </summary>
+    private static async Task<AndroidAppExplorationReport> NoInputWithoutActivity(Task<AndroidAppExplorationReport> run)
+    {
+        var report = await run.ConfigureAwait(false);
+        Assert.True(report.InputsWithoutActivity.Count == 0, report.InputsWithoutActivityWords);
+        return report;
+    }
+
     [Fact]
     public async Task ExplorationWritesEveryInputAsAStepWithItsActivityAndEachPlacementAsADecision()
     {

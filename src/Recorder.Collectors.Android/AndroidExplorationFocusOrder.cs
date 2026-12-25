@@ -50,7 +50,7 @@ public sealed partial class AndroidInteractionExploration
                 continue;
             }
             progress?.Report($"Asking the model about the focus on {screen.Name}.");
-            var reply = await ask(question, token).ConfigureAwait(false);
+            var reply = await AskInFormAsync(ask, question, $"about the focus on {screen.Name}", marker, tag, token).ConfigureAwait(false);
             if (reply.Answer is null && token.IsCancellationRequested)
             {
                 // A question the tester's stop cut off is left unasked, so the run that carries on asks it.

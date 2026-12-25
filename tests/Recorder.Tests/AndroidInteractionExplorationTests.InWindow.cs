@@ -879,7 +879,7 @@ public sealed partial class AndroidInteractionExplorationTests
                     return Task.CompletedTask;
                 });
             service.ConfigureQuietWatch(TimeSpan.FromMilliseconds(150), token => Task.Delay(20, token));
-            return service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
+            return NoInputWithoutActivity(service.ExploreAppAsync(service.Capture(), (snapshot, _) =>
                 {
                     discovered?.Invoke(Current);
                     return Task.FromResult(ArrivalApp.Discover(snapshot));
@@ -893,7 +893,7 @@ public sealed partial class AndroidInteractionExplorationTests
                         Show(_states.Keys.First());
                     }
                     return Task.FromResult(answer);
-                }, rig.Marker, null, token ?? TestContext.Current.CancellationToken);
+                }, rig.Marker, null, token ?? TestContext.Current.CancellationToken));
         }
     }
 }
