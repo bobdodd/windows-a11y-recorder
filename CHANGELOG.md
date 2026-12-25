@@ -8,6 +8,24 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: the plan's status for prompt caching (phase P)
+
+- The plan before the next phone test now gives Phase P's status as a list:
+  all five parts built, each with what checked it; the old question forms
+  kept for replay, and which questions the replay tool's `--cached-order`
+  option covers (placement and screen understanding in the shadow replay,
+  focus order in the focus replay); what is not built, the third cache
+  point after the screen and one shared answer schema; and what is not
+  settled.
+- Not settled: nothing has yet been sent to Anthropic, so no cache read or
+  write is measured. The list question's cached start is likely under the
+  512-token minimum, and four others are near it (estimated from length,
+  not measured). The focus question's cache is read only when the same
+  passes ran as at the last ask.
+- The section no longer says the model client sends no caching
+  instruction; that was true only before Phase P.
+- Docs only.
+
 ### Exploration: the other Explore questions in the caching order (phase P, fifth part)
 
 - Screen understanding, route control, moving content, picker and focus
