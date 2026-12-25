@@ -8,6 +8,39 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixture hazard review and plan before the next phone test (L61 to L68)
+
+- A review of each part of the explore fixture against the recorder's code
+  lists how the exploration may fail on it, HR1 to HR23, under one principle:
+  the accessibility tree is never used alone, only with the model's reading of
+  the screen picture. A plan orders the work before the next phone rounds:
+  records first, then prompt caching, then the model's reading of a place and
+  Rules A to D, with three paid fixture rounds and a real-app round after them.
+- The ledger has a new status, predicted, not seen on the phone, for issues
+  found by review before a round shows them. They count as open and keep their
+  number when a round shows them. L62 to L68 are predicted: a route tap sent
+  through a cover (L62), views that take touches with no words or declared
+  action taken as see-through (L63), input sent during a panel's closing
+  animation (L64), a map with no surface node and every surface refused alike
+  (L65), a drag that pans a map (L66), the close control found from the tree
+  alone (L67), and a result that depends on other state (L68). L61, seen in
+  F5, is open: a step names a holder by its own empty label while the focus
+  results name it by the words it shows. 68 issues, 44 open, 7 of them
+  predicted.
+- L28's cause is checked in code: the tap-outside point rule lets through
+  only the panel's node and its ancestors, so the drawer's backdrop counts as
+  a control behind the panel and no point qualifies. L29 cannot be met until
+  L28 is fixed.
+- The register adds the ground rule that the tree is never used alone, and two
+  decisions of 25 December: a drawing area is not a map, and no input lands on
+  a map for now, decided by the model's reading (Decision 3); and a tap
+  outside lands on plain screen or a drawing area that is not a map, at a
+  point the model chooses, judged by its outcome (Decision 4). It notes that
+  step naming must change to name what the model sees.
+- The fixture's README, expected results and source comment no longer say the
+  drawer's backdrop has no node: TalkBack does not reach it, but it is a node
+  in the tree the recorder reads.
+
 ### Exploration: corpus checks and the fifth fixture round (L54 to L60)
 
 - The replay tool has a checks mode, `ExploreReplay checks RECORDING_FILE

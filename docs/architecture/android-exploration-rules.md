@@ -48,6 +48,21 @@ The following were observed on `main` at f7326b1:
   with floating buttons, or a tab bar whose tabs change state rather than
   screen.
 
+## Ground rule
+
+Decided by the project owner on 25 December 2026, and over every rule below:
+the accessibility tree is never used alone. Badly written and buggy apps have
+content that is not in the tree, or is described wrongly in it: views that take
+touches with no click flag, containers that refuse touches, wrong bounds,
+missing nodes. What is at a point, and what is on top, comes from the model's
+reading of the screen picture. The tree adds precise bounds, names and actions
+where it agrees with the picture. Where the two disagree, the picture reading is
+used and the disagreement is reported as a finding. Rules below that decide from
+the tree alone, such as H5 to H7, the close-control part of J17 and the step
+naming in conflict 2, are to be changed to this (see the
+[fixture hazard review](android-explore-fixture-hazard-review.md) and the
+[plan before the next phone test](android-exploration-pre-retest-plan.md)).
+
 ## Rules by job
 
 Each table gives the rule, the commit that added it (and later changes), where it
@@ -332,6 +347,12 @@ in some cases (A18). Rules keep being added on the tree side (6adbd9b, e7de46e,
   the item on top at its point, not the planned target (observed in the step
   records). Rules A and B of the [F5 review](android-exploration-failure-review-f5.md)
   address this; not built.
+- Since the hazard review: the step-naming rule must change (HR2). A step now
+  names the item on top at its point by the tree's drawing order, so a holder
+  with an empty label is named by that empty label (L61). A step is to be named
+  from what the model sees at the point, using the tree's words where they
+  agree; where the model reads words the tree does not give, the model's words
+  are used and the missing label is reported. Not built.
 
 ### 3. Back is sent from eight places, each with its own success test
 
@@ -474,6 +495,12 @@ with no child nodes. G3 still touches drawn points while H7 never taps them.
   [F5 review](android-exploration-failure-review-f5.md) places every tap, Explore
   by Touch point, Tab start and drag from what is on top now, by the tree and
   the picture; not built.
+- Decided 25 Dec (Decision 3): a drawing area and a map drawn on one are not
+  the same. A map is likely to take taps and drags, so no input lands on a map
+  for now, and map handling is left for later work. Whether a drawing area
+  shows a map is decided by the model's reading of the picture, not by the
+  tree's class names (HR22, L65). A drawing area that is not a map, such as a
+  chart, may take a tap outside (Decision 4). Not built.
 
 ### 9. Two paths for tapping outside a panel
 
@@ -488,7 +515,14 @@ tapping outside it, and they do not share their point rules.
 - Decided: where no point outside is safe, Decision 1 gives the next ways out,
   built as fix 3 (J17).
 - Fixture: a drawer with a dimmed backdrop that has no node, and one that has a
-  node.
+  node. The fixture's drawer backdrop does have a node, `drawer_scrim`, which
+  is not important for accessibility but is in the recorder's tree (checked in
+  the fixture source). The case with no node is still to be added.
+- Since the hazard review: L28's cause is checked in code. H5 lets through only
+  the panel's node and its ancestors, so the backdrop, the panel's sibling,
+  counts as a later-drawn control and covers the window, and the map under it
+  counts as drawn content, so no point qualifies. Decision 4 replaces H5 and H6
+  with a point the model chooses (HR13, HR14). Not built.
 
 ### 10. Two "Back again" rules and a keyboard Back
 
@@ -604,8 +638,8 @@ any work sets its activity has none (L52).
 
 ## Decisions
 
-The decisions below were made by the project owner on 23 December 2026 for
-open issues in the [issue ledger](android-exploration-issue-ledger.md). They
+Decisions 1 and 2 were made by the project owner on 23 December 2026, and 3
+and 4 on 25 December 2026, for open issues in the [issue ledger](android-exploration-issue-ledger.md). They
 were rules to build. Decision 1 is built as fix 3 (J17) and Decision 2 as
 fix 4 (1eb3a07; J18, H9), each checked by fixture tests, not yet on the phone. Each is built only
 from a fixture screen that shows it failing, as the ledger requires.
@@ -709,6 +743,34 @@ with a later request listing only new ones; Stop exploration on the request
 ends the run; a held target is kept across recordings and asked about only
 once. The word forms are checked by a test of caught and not caught labels.
 The window's prompt is checked by build only. Not checked on the phone.
+
+### Decision 3. A drawing area is not a map; no input on a map for now (25 Dec)
+
+A drawing area is a view the app draws itself, with no child nodes for what it
+shows. A map drawn on one, from any map provider, is likely to take direct
+taps and drags, and map handling is wanted, but later. So for now no input of
+any kind lands on a map: no tap, Explore by Touch point, drag start or tap
+outside. Whether a drawing area shows a map is decided by the model's reading
+of the picture, not by the tree, since a map may have no surface node at all
+(L65) and a surface may show something else. The fixture is to gain a drawing
+area that is not a map, such as a chart, with a switch, so both cases are
+tested (HR23).
+
+Status: decided, not built.
+
+### Decision 4. A tap outside lands on plain screen or a drawing area that is not a map (25 Dec)
+
+When a panel is closed by tapping outside it, the point is chosen from the
+model's reading: the model marks the panel and any backdrop it sees, such as a
+dimmed area, and the point is on the backdrop, or on plain screen or a drawing
+area it judges is not a map, far from anything it sees as a control. The tree
+is used only to refuse a point where it shows a control the model also sees
+there. The tap is judged by its outcome: the panel closed and nothing else
+opened. If something else opened, it is recorded and put back. Never onto a
+map, so a panel with only a map around it keeps its other ways off (Decision 1).
+This replaces H5 and H6 and is meant to fix L28 and L29 (HR13, HR14).
+
+Status: decided, not built.
 
 ## Superseded rules still described in the plan
 

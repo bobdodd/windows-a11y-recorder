@@ -285,7 +285,7 @@
           "touch": "Not tested",
           "tab": "Not tested",
           "direct": "Closed its panel",
-          "note": "the dimmed backdrop has no node; a model-proposed point on it goes to the tap outside rule and closes the drawer (L28); the report says the tap was outside the drawer (L29)"
+          "note": "the dimmed backdrop is a node in the recorder's tree that is not important for accessibility; a model-proposed point on it goes to the tap outside rule and closes the drawer (L28); the report says the tap was outside the drawer (L29)"
         }
       ]
     },

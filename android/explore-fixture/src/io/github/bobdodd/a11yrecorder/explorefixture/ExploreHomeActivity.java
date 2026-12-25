@@ -46,9 +46,10 @@ import android.window.OnBackInvokedDispatcher;
  *   favourite_opens_page is set, so the prompt has a second way in.
  * - A tab bar of two tabs that change the sheet's rows in place.
  * - A drawer opened by Main menu: a panel of six rows with no label of
- *   their own over a dimmed backdrop that has no node. A tap on the backdrop
- *   or Back closes it, sliding the panel out over 250 ms. Five rows open a
- *   screen once it has closed; Account opens a prompt.
+ *   their own over a dimmed backdrop that TalkBack does not reach, though it
+ *   is a node in the full tree. A tap on the backdrop or Back closes it,
+ *   sliding the panel out over 250 ms. Five rows open a screen once it has
+ *   closed; Account opens a prompt.
  * - The account prompt, in its own full-screen window. Back leaves it shown
  *   unless prompt_back_closes is set; its Close button closes it. Its
  *   checkbox and Continue button are each a clickable holder with the

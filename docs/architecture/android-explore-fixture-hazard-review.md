@@ -244,7 +244,7 @@ What the fixture does:
 How it may fail:
 
 1. Back does nothing, so the return from the prompt must use Close. If the return path uses only Back, the prompt is left by a restart (L11, observed in F4).
-2. The close rule J17 matches by name. A close control with no label, an X image in the top right corner, is not found (checked in code, AndroidCloseControl). The fixture's Close is in the top left and labelled, so it tests only the easy case.
+2. The close rule J17 finds a close control from the tree only: a node named close or cancel, or an X, or a node of an image class with no words in the top right quarter of the place. A part the model names as closing is used only when it is in the tree (checked in code, AndroidCloseControl; corrected on 25 Dec, as this review first said an unlabelled X was not found). So a close control with no node, or one drawn by a view whose class is not an image class, is not found, and the top left corner is not tried for right-to-left layouts. The fixture's Close is in the top left and labelled, so it tests only the easy case.
 3. Continue's toast differs with the checkbox state, so the same tap gives different results on two visits (group G5, inferred).
 4. Reached by two ways, it may be found as two places (L11, met in F4).
 
@@ -256,7 +256,7 @@ What we have:
 Gaps and what to add:
 
 - HR17. Use the place's close control in the normal return, before the launcher entry or a restart, when Back did not leave the place (Decision 1 from L39). Whether ReturnAsync tries it is not checked.
-- HR18. Find a close control by its place too: an image button with no words near the top right corner of a panel (top left for right-to-left languages), confirmed by the model from the picture. Add a fixture switch for an unlabelled X in the top right corner.
+- HR18. Find a close control from the model's reading as well as the tree: a part the model sees as a close control, such as an X with no words near the top right corner of a panel (top left for right-to-left layouts), is used even with no node or with a class that is not an image class, and is judged by its outcome. Add a fixture switch for an X drawn with no node in the top right corner.
 - HR19. When a control's result depends on other state, record that state with the result, and do not judge two visits against each other without it. (Inferred.)
 
 ## The pages

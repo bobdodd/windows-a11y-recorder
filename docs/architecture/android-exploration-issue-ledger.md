@@ -31,6 +31,10 @@ screen built to show it; it does not confirm a fix on the real app.
   and the explorer's records, and find an issue's shape in rounds whose reports
   did not show it (observed in the recordings). The checks and their results are
   in [issues grouped by cause](android-exploration-issue-groups.md).
+- The [fixture hazard review](android-explore-fixture-hazard-review.md),
+  `Review` in the Seen in column: each part of the explore fixture checked
+  against the recorder's code for how the exploration may fail on it. An issue
+  it finds is predicted, and its evidence is the code and the fixture's source.
 
 Evidence terms are those of the register: observed (seen in a report),
 inferred, checked in code, checked by test, and not checked.
@@ -71,6 +75,11 @@ which gives the build.
 - Open: no fix built.
 - Met on the fixture: a fixture round showed the fix acting as designed
   (observed). The fix still waits for a real-app round.
+- Predicted, not seen on the phone: found by reviewing the fixture and the
+  recorder's code, before any round shows it (decided 25 Dec), so that
+  failures are predicted, not only reacted to. A predicted issue counts as
+  open. It keeps its number when a round shows it, and its status then says
+  which round. The counts give predicted issues separately.
 
 ## Ledger
 
@@ -109,6 +118,8 @@ which gives the build.
 | L10 | The model placed a new panel correctly, but its answer was refused for being 1 character over a length limit, and the tree rules, which found no panel, decided. | R7 | 0f7e838, c026755 | c026755 confirmed in R8 (the panel was found by the new rule); 0f7e838 not tried | B15, C4, conflict 2 |
 | L54 | A held tap was sent at the point stored on the target's first visit: at 1791.4 s, step 529, the visit that sends only pending taps tapped (540, 1642) for the held "Add favourite place", where it was with the sheet down, but the sheet was raised (tree 1155: the target at y 481 to 534), so the tap reached "Next in 24 min" and opened Stop details (observed). The plan starts each target's box from the model's box on the first visit's picture and narrows it to the node only where they overlap; the node had moved clear of the old box, so the old box was kept (checked in code). A control with no node would depend on the picture alone, so a fix from the tree only would not cover it (inferred). | F5 | none | Open. The path dates from 30 November and 1 December; 1eb3a07 sent held taps down it (checked with git blame). In F4 the same tap landed, with the sheet down (observed). The recording cannot show this shape, as each step names the item on top at its point, not the planned target | Rule A of the F5 review, H9, J18, conflict 2 |
 | L55 | The report credited the mis-tap of L54 to the planned target: target 9, "Add favourite place", Direct touch "Click", "then tapped with the tester's permission", though its expected result was never met and the step named another control (observed). The result is filed under the planned target (inferred). | F5 | none | Open, cause not checked in code | Rule B of the F5 review, H10, conflict 2 |
+| L62 | A route step taps its control where the tree finds it again, after checking only that the point is not on drawn content (checked in code). A control under something drawn over it, such as a floating button under a raised sheet, is tapped through it, and the tap reaches the cover, which may open another place. | Review | none | Predicted, not seen on the phone. In F5 no route step went to the layers card while the sheet was raised (observed in the steps) | Rule A of the F5 review, HR3 of the hazard review |
+| L63 | A view that takes touches but has no words and no declared action counts as see-through when the recorder works out what is on top: the test counts only nodes with words, or that are clickable, long-clickable, focusable, checkable or editable (checked in code). So on a card's padding the item on top is the control under the card, and on a drawer panel's empty area it is the backdrop, whose tap closes the drawer. A tap or drag planned there reaches something else, and the step is named for it. | Review | none | Predicted, not seen on the phone. The fixture's card, drawer panel and sheet panel each take touches with no click flag (checked in the fixture's source) | Rule A of the F5 review, HR12 |
 
 ### Getting back (register conflicts 3, 4, 5, 10 and 11)
 
@@ -123,6 +134,8 @@ which gives the build.
 | L48 | The Back sent on the full-screen prompt was judged against the drawer: the run status says "The starting screen was not confirmed: Back left Overlay 10 shown", where the starting screen was the drawer, but the drawer had closed when its row opened the prompt. An overlay is transient, so nothing returns to it, and the drawer was never a possible result (observed in the report and the exploration notes). It changed no step, as the prompt was then investigated where it was (observed). | F3, F4 | none | Open. Reproduced in F4: "Back on Overlay 11 ... left the phone on it, not on Overlay 5, Fixture menu ... as expected" (observed) | J8, J9, J10, conflict 3 |
 | L52 | Before looking for a way off a place with no known way off, TalkBack was turned off with no activity set, so the Explorer lane shows the input as "activity-not-known", twice (observed in the recording). The no-way-off branch turns TalkBack off before it sets the finding-place activity (checked in code). | F4 | dd51857 | Open. F4 fix: turning TalkBack off sets its own activity, which ends with the call, and both places that turn it off for one step use it; the exploration tests now fail if any input is sent with no activity (checked by test). Not checked on the phone. | Explorer timeline |
 | L59 | Inputs sent while returning to the screen under test were recorded as tests: the Back again of 0feffcc as "Press Back, to test it by direct touch", with activity "testing-direct-touch" and evidence true, in F1 step 78 and F4 steps 73 and 287, and the L14 tab tap of cc89abe the same way in F5 step 78 (observed in the step records, found by the corpus checks). Each input takes its activity from the work in progress, set once where the work starts and held for the code it calls (checked in code: `AsyncLocal`); the return inside a direct-touch test sets none of its own (inferred). | F1, F4, F5 | none | Open | Rule D of the F5 review, Explorer timeline |
+| L64 | An input sent while a panel is still closing can do nothing. In the fixture, while the drawer closes over 250 ms, Back, a menu tap and a row tap each do nothing (checked in the fixture's source). A route that taps the menu just after a Back would count a failure that is only timing, and a Back sent again once the drawer has gone leaves the app. How long the recorder waits after Back before its next input is not checked. | Review | none | Predicted, not seen on the phone. The Back-again shape of L59 is related (observed in F1 and F4) | HR15, L59 |
+| L67 | A close control is found from the tree only: a node named close or cancel, or an X, or a node of an image class with no words in the top right quarter of the place; a part the model names as closing is used only when it is in the tree (checked in code). A close control with no node, or drawn by a view whose class is not an image class, is not found as a way off, and the top left corner is not tried for right-to-left layouts. | Review | none | Predicted, not seen on the phone. The fixture's prompt Close is labelled and has a node, so no round has met this | J17, HR18 |
 
 ### Content position and the layout-change stop (register conflicts 6 and 7)
 
@@ -151,9 +164,11 @@ which gives the build.
 | L25 | Steps named the map drawn under a floating button, so taps on the button read as taps on the map. | R7 | e79d4ca | Not checked (the F1 report does not show step names) | H7 |
 | L26 | The tap outside a card over a map landed on the map and opened a new screen. | R8 | a644da9 | Met on the fixture in F1, F2 and F3: no point outside the card was clear of the controls behind, so no tap outside was tried (observed). Not tried on the real app | H5, H6, conflict 9 |
 | L27 | A direct tap hit a map marker the model proposed, and a route step tapped the map. | R8 | 8df9921 | Met on the fixture in F1 for direct touch: 2 markers were skipped as drawn content (observed); in F2 and F3, 3. Route steps not checked. Not tried on the real app | H7, K5, conflict 8 |
-| L28 | The drawer's dimmed backdrop, which has no node, is filed under the screen behind "where its taps were tested", and is never tapped. | R1, the R9 report (observed; which of its two recordings not checked), F2, F3, F4, F5 | none | Open (not reached in F1). Reproduced in F2: the model's "Dimmed area to close menu" was filed under home and not tapped (observed). The drawer's tap outside was not tried either, as no point outside the panel was clear of the controls behind, because the backdrop has no node and the map counts as on top there. Reproduced in F3: "Close menu scrim" was filed under home, behind the panel, and not tapped (observed). Reproduced in F4 with "Dimmed area to close menu" (observed) Reproduced in F5: "Close menu (dimmed map area)" had no clear tree match, was filed under home and was skipped by direct touch (observed). The backdrop has a node, `drawer_scrim`, visible and clickable but not important for accessibility (observed in the F5 trees), so the fix must handle a backdrop with a node and one without | H8, conflict 9 |
-| L29 | The wording of the drawer's tap outside is inaccurate. | R8 | none | Open (not reached in F1; not met in F2 to F5, as no tap outside was tried) | H5, conflict 9 |
+| L28 | The drawer's dimmed backdrop, which TalkBack does not reach, is filed under the screen behind "where its taps were tested", and is never tapped. | R1, the R9 report (observed; which of its two recordings not checked), F2, F3, F4, F5 | none | Open (not reached in F1). Reproduced in F2: the model's "Dimmed area to close menu" was filed under home and not tapped (observed). The drawer's tap outside was not tried either, as no point outside the panel was clear of the controls behind, because the backdrop has no node and the map counts as on top there. Reproduced in F3: "Close menu scrim" was filed under home, behind the panel, and not tapped (observed). Reproduced in F4 with "Dimmed area to close menu" (observed) Reproduced in F5: "Close menu (dimmed map area)" had no clear tree match, was filed under home and was skipped by direct touch (observed). The backdrop has a node, `drawer_scrim`, visible and clickable but not important for accessibility (observed in the F5 trees), so the fix must handle a backdrop with a node and one without. Cause checked in code on 25 Dec: the rule that chooses the point for a tap outside lets through only the panel's own node and its ancestors, so the backdrop, the panel's sibling, counts as a control behind the panel and covers the whole window, and the map under it counts as drawn content, so no point qualifies (AndroidInWindowArrival.OutsidePoint). The fix chooses the point from the model's reading of the panel and its backdrop (HR14) | H8, conflict 9 |
+| L29 | The wording of the drawer's tap outside is inaccurate. | R8 | none | Open (not reached in F1; not met in F2 to F5, as no tap outside was tried). The tap outside is never tried on the drawer for L28's cause (checked in code), so its wording cannot be met until L28 is fixed | H5, conflict 9 |
 | L46 | A model-proposed point on the sheet's handle was skipped as drawn content, though the sheet's panel is drawn over the map there (from the fixture's code and the point). Explore by Touch at the point also reached the map. Whether the recorder's tree lists the panel at that point is not checked. | F2, F3 | none | Open, cause not checked. Reproduced in F3: the drag handle was skipped as drawn content and Explore by Touch reached the map there (observed). Reproduced in F4 the same way (observed) | H7, B5, conflict 8 |
+| L65 | Drawn content is recognised from the tree: a tap is refused on a drawing surface node or a node below one (checked in code). A map drawn with no surface node, as in a web view or by ordinary views, is not seen as drawn content, and every surface is refused alike, whether or not it shows a map. | Review | none | Predicted, not seen on the phone. Decided on 25 Dec: the model's reading decides whether a drawing area shows a map, and no input lands on a map for now | H7, HR22 |
+| L66 | A drag that reaches a map pans it on a real app: the picture changes and the tree does not, so the drag can be taken as the app changing by itself, or as a drag that moved nothing. The fixture's map does not pan, so no round can show it. | Review | none | Predicted, not seen on the phone | L7, HR1 |
 
 ### Explore by Touch (register group G)
 
@@ -182,6 +197,7 @@ which gives the build.
 | ID | Issue | Seen in | Fixes | Status | Register |
 |----|-------|---------|-------|--------|----------|
 | L45 | On a page with a longer line of text, the swipe pass stopped after 2 swipes on "app picture changed substantially", 9% of the picture near the bottom of the screen. The later visit ran only the methods that had not begun, so the page's Return was never tested by swipe (observed). The cause of the change is not checked; TalkBack's speech output shown on screen, larger than the part left out as speech output elsewhere in the run, is possible (inferred). | F2, F3, F4, F5 | dd51857 | Open, cause found in F3. Reproduced in F3 on the About page, with the same 9% in (155, 2037) to (925, 2282) after 2 swipes (observed). The change was TalkBack's speech output box: the frame before the second swipe shows a one-line box at the bottom for "Return. Button. Window About", and the frame about 0.5 s after it shows a seven-line box for the page's long line of text, which TalkBack began speaking at 1624.69 s (observed in the frames and the speech channel). The box is not listed as a window in Android's tree, so it is not left out as a window above the app (observed in the trees). The picture check leaves out a change in step with TalkBack's speech only in tiles the motion watch already marked as moving (checked in code), and the taller box covered tiles the one-line box never had, so they counted as a change outside motion (inferred; each tile's state at that check is not checked). F3 fix, 7765479: changed tiles outside motion are TalkBack's speech output box when TalkBack began speaking after the picture of the last passing check and no later than this picture, every changed tile lies in the lower half of the app's window, and they reach its lowest quarter; tiles once taken as the box stay the box for the rest of the investigation while speech is collected, as the box shows until TalkBack has finished. They are left out and reported as speech output, not as motion. A test with a box drawn once at the bottom fails without it and passes with it; a box in the top half, one that does not reach the lowest quarter, one with speech that began before the last check, and one without speech collected still stop the check (checked by test). In F3 the second swipe was sent at 1624.65 s and speech began at 1624.69 s, and the area lies in the lower half and reaches the lowest quarter, so the fix would have let the check pass (inferred; the picture check was not replayed, as the frames are not in the recording file). Failed on the fixture in F4: the About page stopped again after 2 swipes with the same 9% in (155, 2037) to (925, 2282) (observed). TalkBack focus moved to the page's long text at phone time 572806532 ms and its speech began at 572806561.4 ms; the recording's frames at 572806561.8 and 572806590.3 ms show no box, the one at 572806601.4 ms shows the seven-line box, and it stays to the stop (observed in the events, the speech channel and the frames). So the box came 40 ms after speech began, with two frames between. The F3 rule takes changed tiles as the box only when speech began after the picture of the last passing check, so a check that passed on either frame between makes the box fail it (checked in code; which frames the live check compared is not recorded, so that it passed on one of them is inferred). The box is in no window of Android's tree (observed). The page's later visit again ran only the methods that had not begun (observed) F4 fix, for the condition that TalkBack's box is drawn at some time near its speech: a still change low on the screen is the box when TalkBack began speaking within 600 ms before the picture, whatever checks passed between, and a part that grows the box upward for a longer line is the box without reaching the lowest quarter itself. Tests: a check passed between speech and box, a box later than the lead, speech after the picture, a growing box, a box in the top half, one not reaching the lowest quarter, and no speech collected (checked by test). Not checked on the phone. Failed again on the fixture in F5: the About page's swipe pass stopped after 2 swipes on "app picture changed substantially", 12% in (155, 1943) to (925, 2282). TalkBack began speaking the page's long text at 1705.70 s and the stop came at 1708.8 s, outside the F4 rule's 600 ms (observed). A box that keeps changing while TalkBack speaks would fall outside that window (inferred; the frames not checked) | A5, N3, N5, conflict 14 |
+| L68 | A control's result can depend on other state: in the fixture, Continue's message depends on whether the checkbox was ticked (checked in the fixture's source). The result is recorded without that state, so two visits can give different results for the same tap. Whether the recorder compares results across visits is not checked. | Review | none | Predicted, not seen on the phone | HR19 |
 
 ### Report wording (register conflict 13)
 
@@ -193,6 +209,7 @@ which gives the build.
 | L35 | Every return not by Back is counted "from the launcher entry", including returns by tapping a tab. | R9 (checked in code), F2 | none | Open (not reached in F1). Reproduced in F2: home's line says "6 by Back, 1 from the launcher entry", where the 1 was the return from the Lines tab by tapping Nearby (observed). Reproduced in F3 with the same line; the recording has no launcher input at all (observed), so the 1 is not a launcher return. Reproduced in F4: a later home visit says "3 by Back, 1 from the launcher entry", where the 1 was the return from the Lines tab by tapping Nearby at 549.8 s, after the visit began at 484.9 s, after the app's restart (observed) | P1, conflict 13 |
 | L36 | A tree read used for matching was tens of seconds older than the picture. | R1 | 1dda262 | Confirmed in R2 | A20 |
 | L37 | A window event from another app for a window no tree listed stopped testing. | R4 | 8c98397 | Not reported since (not checked in detail) | A13 |
+| L61 | Steps and their intents name a clickable holder by its own empty label, as "Unlabelled LinearLayout (search_bar)" and "Unlabelled LinearLayout (drawer_row)", though it shows words in a child, while the focus results name the same holders "Unlabelled LinearLayout holding "Search places"". So one control has two names in the report. | F5 | none | Open. Observed in F5 at steps 184 and 463 to 540 (observed in the steps and the report). The step name is the item on top by the tree with its own words only (checked in code, TopAt); the model's reading is not used | P, HR2 |
 
 ### Faults in the fixture
 
@@ -209,8 +226,9 @@ as issues.
 
 ### Counts
 
-- 60 issues: 59 in nine real-app rounds and five fixture rounds, and 1, L53,
-  found by the fixture's test-side twin. 30 fix commits were made from the
+- 60 issues up to F5: 59 in nine real-app rounds and five fixture rounds, and
+  1, L53, found by the fixture's test-side twin. The hazard review's 8 are
+  counted below. 30 fix commits were made from the
   real-app rounds, and 5 so far for issues from F1 to F3: 933ed90, 149f8c4,
   90a5650 with fe0ab82, 1eb3a07 and 7765479. The other changes after F1 to F3
   were to the fixture. The F4 fixes are one commit, dd51857, not yet run on the
@@ -237,6 +255,9 @@ as issues.
   the fixture in F4, and again in F5. L42 has a fix, 933ed90, and L5, L6, L38 and L43
   have one, 149f8c4. These issues stay open until a round on the real app
   confirms them.
+- 8 more from the fixture hazard review of 25 Dec: L61, seen in F5, is open,
+  and L62 to L68 are predicted, not seen on the phone. So 68 issues in all,
+  with 44 open: 37 seen in a round or found by the twin, and 7 predicted.
 
 Each round found new issues while fixing earlier ones, so the open count did
 not fall. After R9, 13 were open and 6 fixes waited for a case. F1 added 5
@@ -302,15 +323,15 @@ Issues are not spread evenly. Grouped by the register's jobs:
 | Job | Issues | Rounds with an open issue in this job | Fix commits |
 |-----|--------|---------------------------------------|-------------|
 | Content position and the layout-change stop (conflicts 6, 7) | L16 to L24, L40, L41, L56 to L58, L60 | R1 to R8, F1 to F5 | 11 |
-| Getting back (conflicts 3, 4, 5, 10, 11) | L11 to L15, L39, L48, L52, L59 | R1 to R4, R7 to R9, F1 to F5 | 6, with fe0ab82, 90a5650 and cc89abe |
-| Drawn content and taps outside (conflicts 8, 9) | L25 to L29, L46 | R1, R7 to R9, F2 to F5 | 3 |
-| Where a tap went (conflict 2) | L7 to L10, L54, L55 | R1, R4, R5, R7, F5 | 6 |
+| Getting back (conflicts 3, 4, 5, 10, 11) | L11 to L15, L39, L48, L52, L59; predicted L64, L67 | R1 to R4, R7 to R9, F1 to F5 | 6, with fe0ab82, 90a5650 and cc89abe |
+| Drawn content and taps outside (conflicts 8, 9) | L25 to L29, L46; predicted L65, L66 | R1, R7 to R9, F2 to F5 | 3 |
+| Where a tap went (conflict 2) | L7 to L10, L54, L55; predicted L62, L63 | R1, R4, R5, R7, F5 | 6 |
 | Telling screens from overlays (C8, conflict 4) | L47, L50 | F2 to F4 | 1, 7765479 |
 | Which node is the control (conflict 1) | L4 to L6, L38, L43 | R1, R8, R9, F1 to F4 | 3, with 7765479 |
 | Putting values back (H4) | L42 | F1, F2 | 1 |
 | Which targets are tapped (H9) | L44, L49, L51, L53 | F2 to F4, Twin | 2, with 7765479 |
-| Stop guards and later visits (groups A and N) | L45 | F2 to F5 | 2, 7765479 and dd51857 |
-| Report wording (conflict 13) | L32 to L35 | R1, R5, R9, F2, F3 | 1, with 68d86e2 counted under content position |
+| Stop guards and later visits (groups A and N) | L45; predicted L68 | F2 to F5 | 2, 7765479 and dd51857 |
+| Report wording (conflict 13) | L32 to L35, L61 | R1, R5, R9, F2, F3, F5 | 1, with 68d86e2 counted under content position |
 
 Three things stand out:
 

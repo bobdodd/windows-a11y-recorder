@@ -39,7 +39,7 @@ Before any code, so each later fix has an issue to close.
   - a menu or row tap sent within the drawer's closing animation (HR15; inferred);
   - steps naming a holder "Unlabelled" though it shows words (HR2; observed in F5, so an ordinary issue);
   - a map drawn with no surface node, which today's L27 rule cannot see (HR22; checked in code);
-  - an unlabelled close control in the top right corner (HR18; checked in code).
+  - a close control the tree does not show as one, such as an X with no node, is not found as a way off (HR18; checked in code).
 - Record in the ledger that the cause of L28 and L29 is now checked in code: the tap-outside rule counts the drawer's backdrop as a control behind the drawer, and the map under it as drawn content.
 - Add the two decisions of 25 Dec to the register: the drawing area and map distinction, and where a tap outside a panel may land.
 - Correct the fixture's README and code comment: the drawer's backdrop has a node (HR16).
@@ -106,7 +106,7 @@ Fixture tests that must fail first: the held tap after the sheet moved, for a ta
 
 - Wait for the tree and the picture to settle after Back and taps; never send Back again before the first is judged (HR15; L59's Back-again shape).
 - Use the place's close control in the normal return when Back did not leave it, before the launcher entry or a restart (HR17; L11, L48).
-- Find a close control by its place as well as its name: a wordless image button near the top right corner of a panel, top left for right-to-left languages, confirmed by the model (HR18).
+- Find a close control from the model's reading as well as the tree: an X the model sees near the top right corner of a panel, top left for right-to-left languages, is used even with no node, and is judged by its outcome (HR18).
 - After a restart or the launcher entry, place the phone by its tab state as the model sees it, checked against the tree (HR11; L39).
 - The tab that Back changed is tapped back, with the J11 fallback when it cannot be, and the moved-tab check at the other places Back is sent (L14, and the F5 review's "still open" items).
 - The unsafe "Open" panel-closed check from the F5 review's "still open" list.
@@ -132,7 +132,7 @@ Fixture tests that must fail first: the held tap after the sheet moved, for a ta
   - a drawing area that is not a map, such as a chart (HR23);
   - a backdrop with no node at all;
   - a control drawn with no node in the sheet;
-  - an unlabelled X close control in the top right corner (HR18).
+  - an X close control drawn with no node in the top right corner (HR18).
 - **The stub-model test copy:** touch-taking views with no click flag, a container that refuses touches above its content, the 250 ms close animation, and a scroll action that stops short (HR21). It runs each place in each state: sheet down and raised, either tab, drawer open and closed, and a layout changed between visits.
 - **A plain-setting baseline:** every hazard switch off, run in the test copy (HR20). On the phone it is part of the round.
 - **Corpus checks from the picture.** K1, K2 and K4 use the tree's touch routing, so by ground rule 1 they can miss what the tree hides. Add picture-based checks:

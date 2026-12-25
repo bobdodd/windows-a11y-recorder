@@ -22,18 +22,23 @@ grouping itself is inferred, from the ledger's descriptions and the reviews.
 
 | Group | Mistake | Issues | Count | From F5 |
 |-------|---------|--------|-------|---------|
-| G1 | Input placed from evidence that does not show what is on top now | L25, L26, L27, L28, L40, L46, L53, L54, L56; by symptom L30, L31 | 11 | L54, L56 |
+| G1 | Input placed from evidence that does not show what is on top now | L25, L26, L27, L28, L40, L46, L53, L54, L56; by symptom L30, L31; predicted L62, L63, L65 | 14 | L54, L56 |
 | G2 | The wrong node taken as the control, or the plan credited | L4, L5, L6, L7, L38, L43, L51, L55 | 8 | L55 |
-| G3 | A change the recorder or TalkBack caused taken as the app changing | L8, L16, L17, L18, L19, L23, L33, L37, L42, L45 | 10 | |
+| G3 | A change the recorder or TalkBack caused taken as the app changing | L8, L16, L17, L18, L19, L23, L33, L37, L42, L45; predicted L66 | 11 | |
 | G4 | A put-back or return judged by its method or a count, not its result | L12, L13, L14, L20, L21, L22, L24, L41, L57, L58, L60 | 11 | L57, L58, L60 |
-| G5 | An expected result taken from a past state of the app | L11, L15, L35, L39, L48, L49 | 6 | |
+| G5 | An expected result taken from a past state of the app | L11, L15, L35, L39, L48, L49; predicted L68 | 7 | |
 | G6 | A model answer refused for its form, or asked what Android knows | L10, L47, L50 | 3 | |
-| G7 | A record that inherits or defaults its label or wording | L2, L29, L32, L34, L52, L59 | 6 | L59 |
-| G8 | Evidence from different moments used as one | L9, L36 | 2 | |
-| G9 | Other | L1, L3, L44 | 3 | |
+| G7 | A record that inherits or defaults its label or wording | L2, L29, L32, L34, L52, L59, L61 | 7 | L59, L61 |
+| G8 | Evidence from different moments used as one | L9, L36; predicted L64 | 3 | |
+| G9 | Other | L1, L3, L44; predicted L67 | 4 | |
 
 60 issues in all. G1, G3 and G4 hold 32 of them. 6 of the 7 issues F5 added
 are in G1, G2 and G4, the groups with the most issues before it.
+
+The fixture hazard review of 25 Dec added 8 more: L61, seen in F5, and L62 to
+L68, predicted, not seen on the phone. That makes 68 in all, with G1, G3 and G4
+holding 36. L62, L63, L65 and L67 share one cause beyond their groups: a
+decision made from the tree alone, which a badly built app can make wrong.
 
 ## G1: input placed from evidence that does not show what is on top now
 
