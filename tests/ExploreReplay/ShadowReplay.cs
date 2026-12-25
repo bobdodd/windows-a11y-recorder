@@ -270,7 +270,7 @@ public static class ShadowReplay
         {
             if (model is not null && seen.Whole is { } whole && seen.Front is { } shown)
             {
-                Understand(model, description, places, place, shown, whole);
+                Understand(model, description, places, place, shown, whole, cached);
                 Understood++;
             }
             return Task.CompletedTask;
@@ -294,12 +294,12 @@ public static class ShadowReplay
     /// it was reached is not in the replay and a name another place has is not asked again.
     /// </summary>
     private static void Understand(StoredAnswers model, ProjectDescription? description, IReadOnlyList<AndroidPlace> places, AndroidPlace place,
-        AndroidLiveWindowSnapshot shown, AndroidLivePreviewFrame whole)
+        AndroidLiveWindowSnapshot shown, AndroidLivePreviewFrame whole, bool cached)
     {
         var names = places.Where(other => other != place && other.Name is not null).Select(other => other.Name!).ToArray();
         var request = AndroidScreenUnderstandingVision.Request(description, place.Label, AndroidScreenBrief.Tree(shown), AndroidScreenBrief.FlagKey,
             AndroidScreenBrief.Titles(shown), "How it was reached was not recorded.", names, [Png(whole)], AndroidScreenUnderstanding.Kinds,
-            UnderstandingLimits);
+            UnderstandingLimits, cached: cached);
         var (_, content) = model.Get(request, $"understand and name {place.Label}");
         var (understanding, _) = AndroidScreenUnderstanding.Parse(content, 1);
         if (understanding is not null)

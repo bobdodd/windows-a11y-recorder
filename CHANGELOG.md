@@ -8,6 +8,41 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: the other Explore questions in the caching order (phase P, fifth part)
+
+- Screen understanding, route control, moving content, picker and focus
+  order are now asked in the order for prompt caching: the fixed
+  instructions, then the project description with a cache point after it,
+  then the rest of the input, then the pictures, and any words that ask
+  again after an answer out of form last, as a part of their own.
+- What changed from one ask to the next was in their instructions, so the
+  cache could never be read: how many pictures follow, the phone rows the
+  pictures show, whether a reference picture is given, how many pictures
+  of a moving area were kept, and whether a window or a panel opened. These
+  now open the input after the cache point, and the instructions say the
+  input gives them.
+- Discovery and the list question, which have no project description, now
+  have a cache point after their instructions; the list question's count of
+  views and views to a row moved from the instructions into the input.
+- Each is a new prompt version. Without the caching order each is asked
+  byte for byte as before, checked by tests that pin the old questions'
+  hashes on the code before the change, so stored answers to past
+  recordings are still found. The live Explore app always asks in the new
+  order; the replay tool's `--cached-order` option now also selects it for
+  screen understanding and, in the focus replay, focus order.
+- Limits, disclosed: the focus question's pass names are in its
+  instructions and its answer schema, as the answer is held to them, so
+  its cache is read only when the same passes ran as at the last ask. The
+  list question's instructions are likely under Anthropic's 512-token
+  minimum, so it is likely never cached; the picker, moving content,
+  route control and discovery prefixes are near that minimum (estimated
+  from their length, not measured). A question asked less often than every
+  five minutes pays the write price without a read, which the estimate
+  with no prompt cache will show. Questions of different kinds do not
+  share a cached start, as their instructions and schemas differ.
+- Checked by unit tests, including each failing with the caching order
+  forced off; the app's wiring by building it; not yet sent to Anthropic.
+
 ### Exploration: the cost estimate at the cache prices (phase P, fourth part)
 
 - A Claude profile's prices may hold `"cache"`, with `writePerMillion` and

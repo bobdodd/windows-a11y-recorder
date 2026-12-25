@@ -59,6 +59,7 @@ public static class FocusReplay
         var positional = new List<string>();
         string? shotsFolder = null, modelFolder = null, descriptionFile = null;
         var assumeComplete = false;
+        var cached = false;
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -67,12 +68,13 @@ public static class FocusReplay
                 case "--model" when i + 1 < args.Length: modelFolder = args[++i]; break;
                 case "--description" when i + 1 < args.Length: descriptionFile = args[++i]; break;
                 case "--assume-complete": assumeComplete = true; break;
+                case "--cached-order": cached = true; break;
                 default: positional.Add(args[i]); break;
             }
         }
         if (positional.Count != 2 || (shotsFolder is null) != (modelFolder is null))
         {
-            Console.Error.WriteLine("Usage: ExploreReplay focus RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE]] [--assume-complete]");
+            Console.Error.WriteLine("Usage: ExploreReplay focus RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE] [--cached-order]] [--assume-complete]");
             return 2;
         }
         args = [.. positional];
@@ -223,7 +225,8 @@ public static class FocusReplay
                 var request = AndroidFocusVision.Request(description, [.. question.Pictures.Select(shown => Png(shown.Picture))], question.Tree,
                     AndroidScreenBrief.FlagKey, question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place, question.Description,
                     question.Passes, question.PassNames, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Visibilities, AndroidFocusAnswer.Overlays,
-                    AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences, AndroidFocusAnswer.EvidenceLimit, AndroidFocusAnswer.HiddenByLimit);
+                    AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences, AndroidFocusAnswer.EvidenceLimit, AndroidFocusAnswer.HiddenByLimit,
+                    cached);
                 var (_, content) = model.Get(request, $"focus on window {window}");
                 asked++;
                 var (answer, problem) = AndroidFocusAnswer.Parse(content, question.Asked, question.AskedHidden, question.AskedUnreached);

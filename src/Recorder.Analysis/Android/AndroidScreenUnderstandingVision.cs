@@ -37,11 +37,11 @@ public static class AndroidScreenUnderstandingVision
     public static string Build(ModelProfile profile, ProjectDescription? description, string place, string tree, string flagKey,
         IReadOnlyList<string> titles, string reached, IReadOnlyList<string> namesUsed, IReadOnlyList<byte[]> pictures,
         IReadOnlyList<string> kinds, Limits limits, (string Name, string Place, string Understanding)? repeated = null,
-        string? lastAnswer = null, string? lastProblem = null)
+        string? lastAnswer = null, string? lastProblem = null, bool cached = false)
     {
         ArgumentNullException.ThrowIfNull(profile);
         var request = Request(description, place, tree, flagKey, titles, reached, namesUsed, pictures, kinds, limits, repeated,
-            lastAnswer, lastProblem);
+            lastAnswer, lastProblem, cached);
         var body = JsonNode.Parse(ChatRequest.Build(profile, request))!.AsObject();
         // Kept simple across providers; the explorer's reader holds the answer to every limit and range.
         var box = """{"type":"array","items":{"type":"integer"}}""";
@@ -75,17 +75,22 @@ public static class AndroidScreenUnderstandingVision
 
     /// <summary>
     /// The request in a form that does not depend on the model's provider, as <see cref="Build"/> sends it; a replay
-    /// hashes it with <see cref="AndroidPlacementVision.QuestionSha256"/> to find a stored answer.
+    /// hashes it with <see cref="AndroidPlacementVision.QuestionSha256"/> to find a stored answer. With
+    /// <paramref name="cached"/> it is in the order for prompt caching (<see cref="AndroidCachedOrder"/>): the instructions
+    /// no longer say how many pictures follow the screenshot, the input does, after the description and its cache point;
+    /// else it is the form before it, as stored answers to past recordings were asked in.
     /// </summary>
     public static ModelRequest Request(ProjectDescription? description, string place, string tree, string flagKey,
         IReadOnlyList<string> titles, string reached, IReadOnlyList<string> namesUsed, IReadOnlyList<byte[]> pictures,
         IReadOnlyList<string> kinds, Limits limits, (string Name, string Place, string Understanding)? repeated = null,
-        string? lastAnswer = null, string? lastProblem = null)
+        string? lastAnswer = null, string? lastProblem = null, bool cached = false)
     {
         if (pictures.Count == 0)
         {
             throw new ArgumentException("The question needs at least the screenshot.", nameof(pictures));
         }
+        var parts = pictures.Count > 1 ? $"Pictures 1 to {pictures.Count - 1} are the place's scrolling content laid out at full length, " +
+            "one screen-long part each, in order from its start. " : "";
         var instructions =
             "You are helping an automated accessibility tester that explores an Android app on a phone, one place at a time. " +
             "Work out what this place in the app is and does, and give it a short meaningful name, as someone using the app would " +
@@ -93,8 +98,7 @@ public static class AndroidScreenUnderstandingVision
             "badly built screens leave content and controls out of it, so use the pictures as well, and list any control you see " +
             "that no node of the tree stands for. " +
             "Picture 0 is the screenshot of the place. " +
-            (pictures.Count > 1 ? $"Pictures 1 to {pictures.Count - 1} are the place's scrolling content laid out at full length, " +
-                "one screen-long part each, in order from its start. " : "") +
+            (cached ? "The input says what any further pictures are. " : parts) +
             "Every screenshot has Android's status bar at the top and Android's navigation bar at the bottom; they are not part of the app. " +
             "Rules: A menu, drawer, dialog, prompt, sheet or pop-up that opens over content is an overlay, never a screen. " +
             "Filling the screen does not on its own make a view a screen, and neither do its importance, a map or results of its " +
@@ -130,10 +134,14 @@ public static class AndroidScreenUnderstandingVision
             "Keep every text on one line.";
 
         var input = new StringBuilder();
-        input.Append("Project description, written by the tester. It describes the app's purpose and its general design; it does not describe each place.\n");
-        input.Append("Purpose: ").Append(description?.Purpose ?? "(none given)").Append('\n');
-        input.Append("Example content: ").Append(description?.ExampleContent ?? "(none given)").Append('\n');
-        input.Append("Instructions for the recorder: ").Append(description?.Instructions ?? "(none given)").Append("\n\n");
+        if (!cached)
+        {
+            input.Append(AndroidCachedOrder.DescriptionWords(description));
+        }
+        else
+        {
+            input.Append(pictures.Count > 1 ? parts.TrimEnd() + "\n\n" : "There is no picture after picture 0.\n\n");
+        }
         input.Append("Place: ").Append(place).Append('\n');
         input.Append("How it was reached: ").Append(reached).Append('\n');
         input.Append("Its own titles from Android: ").Append(titles.Count == 0 ? "none" : string.Join("; ", titles)).Append('\n');
@@ -148,6 +156,13 @@ public static class AndroidScreenUnderstandingVision
         input.Append("Accessibility tree of the app's window: every node Android reports visible, indented by depth, with its class, view id, ")
             .Append("text, content description, state description, hint, flags and bounds [left,top,right,bottom] in phone pixels. Flags: ")
             .Append(flagKey).Append(".\n").Append(tree);
+        var images = pictures.Select((png, index) => new ModelImage(index.ToString(System.Globalization.CultureInfo.InvariantCulture), "image/png", png));
+        if (cached)
+        {
+            return AndroidAnswerCorrection.Appended(AndroidCachedOrder.Request("live-screen-understanding", 2, instructions,
+                [AndroidCachedOrder.Description(description), ModelPart.Words(input.ToString()), .. AndroidCachedOrder.Pictures(images)]),
+                lastAnswer, lastProblem);
+        }
         if (lastAnswer is not null && lastProblem is not null)
         {
             // Asked again because the last answer broke a rule of its form (L50), as the placement question is.
@@ -156,8 +171,7 @@ public static class AndroidScreenUnderstandingVision
                 .Append(lastAnswer);
         }
 
-        var request = new ModelRequest("live-screen-understanding", 1, instructions, input.ToString(),
-            [.. pictures.Select((png, index) => new ModelImage(index.ToString(System.Globalization.CultureInfo.InvariantCulture), "image/png", png))],
+        var request = new ModelRequest("live-screen-understanding", 1, instructions, input.ToString(), [.. images],
             [], new HashSet<string>()) { Use = AndroidInteractionVision.ModelUse };
         return request;
     }

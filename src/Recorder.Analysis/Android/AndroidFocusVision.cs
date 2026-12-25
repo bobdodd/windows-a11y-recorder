@@ -21,11 +21,15 @@ public static class AndroidFocusVision
     /// the texts the swipes never reached numbered, as PNG. They show phone rows <paramref name="top"/> to
     /// <paramref name="bottom"/> of a display <paramref name="width"/> phone pixels wide. The description's test account
     /// password is never part of it.
+    /// With <paramref name="cached"/> it is in the order for prompt caching (<see cref="AndroidCachedOrder"/>): the rows the pictures show open the input, after
+    /// the description and its cache point; else it is the form before it, as stored answers to past recordings were asked in.
+    /// The pass names stay in the instructions and the answer's schema, as the answer is held to them: the cache is read
+    /// when the same passes ran as at the last ask.
     /// </summary>
     public static ModelRequest Request(ProjectDescription? description, IReadOnlyList<byte[]> pictures, string tree, string flagKey,
         int top, int bottom, int width, string place, string? placeDescription, string passes, IReadOnlyList<string> passNames,
         IReadOnlyList<string> judgements, IReadOnlyList<string> visibilities, IReadOnlyList<string> overlays,
-        IReadOnlyList<string> informations, IReadOnlyList<string> confidences, int evidenceLimit, int hiddenByLimit)
+        IReadOnlyList<string> informations, IReadOnlyList<string> confidences, int evidenceLimit, int hiddenByLimit, bool cached = false)
     {
         ArgumentNullException.ThrowIfNull(pictures);
         var rows = $"phone rows {top.ToString(CultureInfo.InvariantCulture)} to {bottom.ToString(CultureInfo.InvariantCulture)} of a display " +
@@ -56,8 +60,12 @@ public static class AndroidFocusVision
             "says the same, as a label repeated in a reached button. " +
             "Answer unclear only when the evidence does not decide it. Use the pictures and the tree together: badly built screens " +
             "leave content out of the tree. " +
-            $"Each picture is the app's part of the phone's screen as testing began, {rows}: Android's status bar and navigation bar " +
-            "are cut off. The passes say which picture is which. On a pass's picture each stop it shows has its number in focus " +
+            (cached
+                ? "Each picture is the app's part of the phone's screen as testing began, with Android's status bar and navigation bar " +
+                    "cut off; the input says which phone rows they show. "
+                : $"Each picture is the app's part of the phone's screen as testing began, {rows}: Android's status bar and navigation bar " +
+                    "are cut off. ") +
+            "The passes say which picture is which. On a pass's picture each stop it shows has its number in focus " +
             "order in a tab at its top left corner: white on magenta, with a magenta outline, for a stop out of the visual order; " +
             "black on orange, with an orange outline, for a hidden stop; and white on dark blue otherwise. On the picture of " +
             "unreached texts each has its number, white on dark green, with a dark green outline. Stops read after the list had " +
@@ -76,10 +84,14 @@ public static class AndroidFocusVision
             $"{evidenceLimit.ToString(CultureInfo.InvariantCulture)} characters on one line.";
 
         var input = new StringBuilder();
-        input.Append("Project description, written by the tester. It describes the app's purpose and its general design; it does not describe each place.\n");
-        input.Append("Purpose: ").Append(description?.Purpose ?? "(none given)").Append('\n');
-        input.Append("Example content: ").Append(description?.ExampleContent ?? "(none given)").Append('\n');
-        input.Append("Instructions for the recorder: ").Append(description?.Instructions ?? "(none given)").Append("\n\n");
+        if (!cached)
+        {
+            input.Append(AndroidCachedOrder.DescriptionWords(description));
+        }
+        else
+        {
+            input.Append($"The pictures show {rows}.\n\n");
+        }
         input.Append("The place: ").Append(place).Append(".\n");
         input.Append("Its description: ").Append(placeDescription ?? "(none: the model has not described it)").Append("\n\n");
         input.Append("The passes, with bounds [left,top,right,bottom] in phone pixels.\n").Append(passes).Append('\n');
@@ -88,8 +100,11 @@ public static class AndroidFocusVision
             .Append("[left,top,right,bottom] in phone pixels. Flags: ").Append(flagKey).Append(".\n").Append(tree);
 
         var images = pictures.Select((png, at) => new ModelImage(at.ToString(CultureInfo.InvariantCulture), "image/png", png)).ToArray();
-        return new ModelRequest("live-focus-order", 2, instructions, input.ToString(), images, [], new HashSet<string>())
-            { Use = AndroidInteractionVision.ModelUse };
+        return cached
+            ? AndroidCachedOrder.Request("live-focus-order", 3, instructions,
+                [AndroidCachedOrder.Description(description), ModelPart.Words(input.ToString()), .. AndroidCachedOrder.Pictures(images)])
+            : new ModelRequest("live-focus-order", 2, instructions, input.ToString(), images, [], new HashSet<string>())
+                { Use = AndroidInteractionVision.ModelUse };
     }
 
     /// <summary>The request body for the model's provider, with the answer's schema.</summary>

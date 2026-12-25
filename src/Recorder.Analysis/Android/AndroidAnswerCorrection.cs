@@ -7,14 +7,22 @@ namespace Recorder.Analysis;
 /// </summary>
 public static class AndroidAnswerCorrection
 {
-    /// <summary>The request with the correction at the end of its input, or the request unchanged when there is none.</summary>
+    /// <summary>
+    /// The request with the correction at the end of its input, or the request unchanged when there is none. A request in
+    /// parts, in the order for prompt caching, has it as a last part of its own, after the pictures, so that nothing before
+    /// it changes.
+    /// </summary>
     public static ModelRequest Appended(ModelRequest request, string? lastAnswer, string? lastProblem)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return lastAnswer is null || lastProblem is null ? request : request with
+        if (lastAnswer is null || lastProblem is null)
         {
-            Input = request.Input + "\n\nYour last answer to this same question could not be used, because " + lastProblem +
-                ". Answer the same question again, in the same JSON, keeping every rule and limit. Your last answer was:\n" + lastAnswer
-        };
+            return request;
+        }
+        var words = "Your last answer to this same question could not be used, because " + lastProblem +
+            ". Answer the same question again, in the same JSON, keeping every rule and limit. Your last answer was:\n" + lastAnswer;
+        return request.Parts is { } parts
+            ? request with { Input = request.Input + words, Parts = [.. parts, ModelPart.Words(words)] }
+            : request with { Input = request.Input + "\n\n" + words };
     }
 }

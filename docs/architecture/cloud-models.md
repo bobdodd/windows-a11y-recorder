@@ -529,7 +529,48 @@ stand-in for Anthropic's API; not yet sent to Anthropic.
   priced. It is an estimate from the service's counts, not the bill.
   Checked by unit tests (`ModelUsageTests`, `ClaudeProfileTests`); the
   app's wiring by building it.
-- **Not built yet.** The other Explore questions are not in parts yet.
+- **The other Explore questions (fifth part).** Screen understanding,
+  route control, moving content, picker and focus order are asked in the
+  same order as placement: the instructions; the project description, in
+  the words every Explore question gives it, with a cache point after it;
+  the rest of the input; the pictures; and any words that ask again after
+  an answer out of form, as a last part of their own, so nothing before
+  them changes. Before, each held in its instructions something that
+  changes from one ask to the next: how many pictures follow (screen
+  understanding), the phone rows the pictures show (all but screen
+  understanding), whether a reference picture is given (route control),
+  how many pictures of the area were kept (moving content), and whether a
+  window or a panel opened (picker). A changed start is never read from
+  the cache, so these now open the input after the cache point and the
+  instructions say the input gives them. Discovery and the list question
+  have no project description; each has a cache point after its
+  instructions, and the list question's count of views and views to a row
+  moved into the input. Each is a new prompt version, and without the
+  caching order each is byte for byte as before (checked by tests that pin
+  the old questions' hashes and the old discovery and list bodies on the
+  code before the change). The live Explore app always asks in the new
+  order; the replay tool's `--cached-order` option selects it for screen
+  understanding and for focus order in the focus replay. Checked by unit
+  tests (`AndroidQuestionCachingTests`), which fail with the caching order
+  forced off; the app's wiring by building it; not yet sent to Anthropic.
+- **Limits of the fifth part.** The focus question names the passes that
+  ran in its instructions and its answer schema, as the answer is held to
+  them; a change to either empties the cache, so its cache is read only
+  when the same passes ran as at the last ask (checked in code). The
+  cached start of each question, estimated at about 4 characters a token
+  with the short project description of the tests, is about 240 tokens for
+  the list question, under the 512-token minimum of the
+  [prompt caching documentation](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+  below which nothing is cached and no error is given; about 490 to 600
+  for picker, discovery, moving content and route control, near it; and
+  about 970 and 1,190 for screen understanding and focus order (inferred,
+  not measured; a real project description is longer, and the schema's
+  share is not known). A question asked less often than every five minutes
+  pays the write price, 1.25 times the input price, with no read; the
+  estimate beside each cost, with no prompt cache, will show where that
+  costs more. Questions of different kinds do not share a cached start, as
+  their instructions and schemas differ; one shared answer schema, as the
+  plan suggests, is not built.
 
 ## Not covered here
 

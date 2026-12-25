@@ -17,10 +17,12 @@ public static class AndroidControlVision
     /// the screen now, as PNG, and <paramref name="reference"/> the place's reference picture with the control outlined, as
     /// PNG, or null with none. The pictures show phone rows <paramref name="top"/> to <paramref name="bottom"/> of a display
     /// <paramref name="width"/> phone pixels wide. The description's test account password is never part of it.
+    /// With <paramref name="cached"/> it is in the order for prompt caching (<see cref="AndroidCachedOrder"/>): the rows the pictures show and whether there is a reference picture open the input, after
+    /// the description and its cache point; else it is the form before it, as stored answers to past recordings were asked in.
     /// </summary>
     public static ModelRequest Request(ProjectDescription? description, byte[] picture, byte[]? reference, string tree, string flagKey,
         int top, int bottom, int width, string place, string? placeDescription, string control, IReadOnlyList<string> answers,
-        IReadOnlyList<string> hiders, IReadOnlyList<string> confidences, int evidenceLimit)
+        IReadOnlyList<string> hiders, IReadOnlyList<string> confidences, int evidenceLimit, bool cached = false)
     {
         ArgumentNullException.ThrowIfNull(picture);
         var pictures = new List<byte[]> { picture };
@@ -30,14 +32,16 @@ public static class AndroidControlVision
         }
         var rows = $"phone rows {top.ToString(CultureInfo.InvariantCulture)} to {bottom.ToString(CultureInfo.InvariantCulture)} of a display " +
             $"{width.ToString(CultureInfo.InvariantCulture)} phone pixels wide, scaled to the picture's size";
+        var seen = reference is not null ? "Picture 1 is the place as the tester first saw it, cut the same way, with the control outlined in magenta. " :
+            "There is no reference picture of the place; the control is described in words only. ";
         var instructions =
             "You are helping an automated accessibility tester that explores an Android app on a phone. It is following a route it took " +
             "before, and must tap a control it tapped before on this place of the app, but the accessibility tree of the screen now does " +
             "not hold that control where it can be tapped. Tell it where the control is now. Use the picture and the tree together: badly " +
             "built screens leave content and controls out of the tree, so a control can be shown and not be in the tree. " +
-            $"Picture 0 is the app's part of the phone's screen now, {rows}: Android's status bar and navigation bar are cut off. " +
-            (reference is not null ? "Picture 1 is the place as the tester first saw it, cut the same way, with the control outlined in magenta. " :
-                "There is no reference picture of the place; the control is described in words only. ") +
+            (cached ? "Picture 0 is the app's part of the phone's screen now, with Android's status bar and navigation bar cut off; the " +
+                "input says which phone rows it shows, and whether a picture 1 shows the place as the tester first saw it. " :
+                $"Picture 0 is the app's part of the phone's screen now, {rows}: Android's status bar and navigation bar are cut off. " + seen) +
             "The place's description was written earlier by a model and may contain mistakes. " +
             "Answer shown when the same control is on the screen now and can be tapped, even if the tree does not hold it, with where as " +
             "its box [left,top,right,bottom] in phone pixels, the coordinates the tree uses. Answer hidden when it is on this place but " +
@@ -54,10 +58,14 @@ public static class AndroidControlVision
             $"tree, in at most {evidenceLimit.ToString(CultureInfo.InvariantCulture)} characters on one line.";
 
         var input = new StringBuilder();
-        input.Append("Project description, written by the tester. It describes the app's purpose and its general design; it does not describe each place.\n");
-        input.Append("Purpose: ").Append(description?.Purpose ?? "(none given)").Append('\n');
-        input.Append("Example content: ").Append(description?.ExampleContent ?? "(none given)").Append('\n');
-        input.Append("Instructions for the recorder: ").Append(description?.Instructions ?? "(none given)").Append("\n\n");
+        if (!cached)
+        {
+            input.Append(AndroidCachedOrder.DescriptionWords(description));
+        }
+        else
+        {
+            input.Append($"Picture 0 shows {rows}. " + seen.TrimEnd() + "\n\n");
+        }
         input.Append("The place the control was tapped on: ").Append(place).Append(".\n");
         input.Append("Its description: ").Append(placeDescription ?? "(none: the model has not described it)").Append("\n\n");
         input.Append("The control as recorded when it was tapped, with its box in phone pixels then: ").Append(control).Append(".\n\n");
@@ -65,9 +73,12 @@ public static class AndroidControlVision
             .Append("text, content description, state description, hint, flags and bounds [left,top,right,bottom] in phone pixels. Flags: ")
             .Append(flagKey).Append(".\n").Append(tree);
 
-        return new ModelRequest("live-route-control", 1, instructions, input.ToString(),
-            [.. pictures.Select((png, at) => new ModelImage(at.ToString(CultureInfo.InvariantCulture), "image/png", png))],
-            [], new HashSet<string>()) { Use = AndroidInteractionVision.ModelUse };
+        var images = pictures.Select((png, at) => new ModelImage(at.ToString(CultureInfo.InvariantCulture), "image/png", png));
+        return cached
+            ? AndroidCachedOrder.Request("live-route-control", 2, instructions,
+                [AndroidCachedOrder.Description(description), ModelPart.Words(input.ToString()), .. AndroidCachedOrder.Pictures(images)])
+            : new ModelRequest("live-route-control", 1, instructions, input.ToString(), [.. images], [], new HashSet<string>())
+                { Use = AndroidInteractionVision.ModelUse };
     }
 
     /// <summary>The request body for the model's provider, with the answer's schema.</summary>

@@ -93,7 +93,8 @@ internal static class AndroidInteractionScan
             {
                 restart();
             }
-            var body = AndroidInteractionVision.Build(profile, picture, targetCap, question.Correction?.Content, question.Correction?.Problem);
+            var body = AndroidInteractionVision.Build(profile, picture, targetCap, question.Correction?.Content, question.Correction?.Problem,
+                cached: true);
             var answer = await endpoint.CompleteAsync(profile, body,
                 content => content.Length > answerCap ? $"The control list was longer than the project's answer cap of {answerCap:N0} characters." : null,
                 ct).ConfigureAwait(false);
@@ -153,7 +154,7 @@ internal static class AndroidInteractionScan
                     await endpoint.LoadAsync(profile, timeout.Token).ConfigureAwait(false);
                 }
                 var body = AndroidListVision.Build(profile, Encode(question.Sheet), question.Views, question.Columns,
-                    AndroidListAnswer.KindLimit, AndroidListAnswer.WordsLimit, question.Correction?.Content, question.Correction?.Problem);
+                    AndroidListAnswer.KindLimit, AndroidListAnswer.WordsLimit, question.Correction?.Content, question.Correction?.Problem, cached: true);
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
                     timeout.Token).ConfigureAwait(false);
@@ -221,7 +222,7 @@ internal static class AndroidInteractionScan
                 var repeated = question.Repeated is var (name, place, theirs) ? (name, place, theirs.ToJson()) : ((string, string, string)?)null;
                 var body = AndroidScreenUnderstandingVision.Build(profile, description, question.Place, question.Tree, AndroidScreenBrief.FlagKey,
                     question.Titles, question.Reached, question.NamesUsed, [.. question.Pictures.Select(Encode)], AndroidScreenUnderstanding.Kinds,
-                    limits, repeated, question.Correction?.Content, question.Correction?.Problem);
+                    limits, repeated, question.Correction?.Content, question.Correction?.Problem, cached: true);
                 var sent = ChatRequest.Sha256(body);
                 var answer = await endpoint.CompleteAsync(profile, body,
                     content => content.Length > answerCap ? $"The answer was longer than the project's answer cap of {answerCap:N0} characters." : null,
@@ -364,7 +365,8 @@ internal static class AndroidInteractionScan
                 var request = AndroidControlVision.Request(description, Encode(question.Picture),
                     question.Reference is null ? null : Encode(question.Reference), question.Tree, AndroidScreenBrief.FlagKey,
                     question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place, question.Description, question.Control,
-                    AndroidControlAnswer.Answers, AndroidControlAnswer.Hiders, AndroidControlAnswer.Confidences, AndroidControlAnswer.EvidenceLimit);
+                    AndroidControlAnswer.Answers, AndroidControlAnswer.Hiders, AndroidControlAnswer.Confidences, AndroidControlAnswer.EvidenceLimit,
+                    cached: true);
                 request = AndroidAnswerCorrection.Appended(request, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidControlVision.Build(profile, request, AndroidControlAnswer.Answers, AndroidControlAnswer.Hiders,
                     AndroidControlAnswer.Confidences);
@@ -436,7 +438,7 @@ internal static class AndroidInteractionScan
                 var request = AndroidMovingVision.Request(description, Encode(question.Picture), [.. question.Kept.Select(Encode)],
                     question.Tree, AndroidScreenBrief.FlagKey, question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place,
                     question.Description, $"[{area.Left},{area.Top},{area.Right},{area.Bottom}]", question.Facts, AndroidMovingAnswer.Kinds,
-                    AndroidMovingAnswer.Confidences, AndroidMovingAnswer.EvidenceLimit);
+                    AndroidMovingAnswer.Confidences, AndroidMovingAnswer.EvidenceLimit, cached: true);
                 request = AndroidAnswerCorrection.Appended(request, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidMovingVision.Build(profile, request, AndroidMovingAnswer.Kinds, AndroidMovingAnswer.Confidences);
                 var sent = ChatRequest.Sha256(body);
@@ -507,7 +509,8 @@ internal static class AndroidInteractionScan
                 var request = AndroidFocusVision.Request(description, [.. question.Pictures.Select(picture => Encode(picture.Picture))], question.Tree,
                     AndroidScreenBrief.FlagKey, question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Place, question.Description,
                     question.Passes, passes, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Visibilities, AndroidFocusAnswer.Overlays,
-                    AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences, AndroidFocusAnswer.EvidenceLimit, AndroidFocusAnswer.HiddenByLimit);
+                    AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences, AndroidFocusAnswer.EvidenceLimit, AndroidFocusAnswer.HiddenByLimit,
+                    cached: true);
                 request = AndroidAnswerCorrection.Appended(request, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidFocusVision.Build(profile, request, passes, AndroidFocusAnswer.Judgements, AndroidFocusAnswer.Visibilities,
                     AndroidFocusAnswer.Overlays, AndroidFocusAnswer.Informations, AndroidFocusAnswer.Confidences);
@@ -577,7 +580,7 @@ internal static class AndroidInteractionScan
                 }
                 var request = AndroidPickerVision.Request(description, Encode(question.Picture), question.Tree, AndroidScreenBrief.FlagKey,
                     question.Rows.Top, question.Rows.Bottom, question.Rows.Width, question.Control, question.Place, question.Description,
-                    AndroidPickerAnswer.Kinds, AndroidPickerAnswer.Confidences, AndroidPickerAnswer.EvidenceLimit, question.Panel);
+                    AndroidPickerAnswer.Kinds, AndroidPickerAnswer.Confidences, AndroidPickerAnswer.EvidenceLimit, question.Panel, cached: true);
                 request = AndroidAnswerCorrection.Appended(request, question.Correction?.Content, question.Correction?.Problem);
                 var body = AndroidPickerVision.Build(profile, request, AndroidPickerAnswer.Kinds, AndroidPickerAnswer.Confidences);
                 var sent = ChatRequest.Sha256(body);

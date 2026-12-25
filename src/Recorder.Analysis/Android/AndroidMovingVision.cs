@@ -18,10 +18,12 @@ public static class AndroidMovingVision
     /// of the area kept while it was followed, as PNG. The picture shows phone rows <paramref name="top"/> to
     /// <paramref name="bottom"/> of a display <paramref name="width"/> phone pixels wide. The description's test account
     /// password is never part of it.
+    /// With <paramref name="cached"/> it is in the order for prompt caching (<see cref="AndroidCachedOrder"/>): the rows the pictures show and how many were kept open the input, after
+    /// the description and its cache point; else it is the form before it, as stored answers to past recordings were asked in.
     /// </summary>
     public static ModelRequest Request(ProjectDescription? description, byte[] picture, IReadOnlyList<byte[]> kept, string tree, string flagKey,
         int top, int bottom, int width, string place, string? placeDescription, string area, string facts, IReadOnlyList<string> kinds,
-        IReadOnlyList<string> confidences, int evidenceLimit)
+        IReadOnlyList<string> confidences, int evidenceLimit, bool cached = false)
     {
         ArgumentNullException.ThrowIfNull(picture);
         ArgumentNullException.ThrowIfNull(kept);
@@ -33,10 +35,15 @@ public static class AndroidMovingVision
             "changed in the picture by itself, with no input, and the tester followed it as a possible slide show. Tell it what the area " +
             "is, so it does not test a slide show that is not there and does not miss one that is. Use the pictures and the tree together: " +
             "badly built screens leave content out of the tree. " +
-            $"Picture 0 is the app's part of the phone's screen when the area was first watched, {rows}: Android's status bar and " +
-            "navigation bar are cut off. The area is outlined in magenta. " +
-            $"Pictures 1 to {count} are the different pictures of the area kept while it was followed, each once the area had stayed " +
-            "still, in the order first seen. " +
+            (cached
+                ? "Picture 0 is the app's part of the phone's screen when the area was first watched, with Android's status bar and " +
+                    "navigation bar cut off; the input says which phone rows it shows. The area is outlined in magenta. The pictures after " +
+                    "it are the different pictures of the area kept while it was followed, each once the area had stayed still, in the " +
+                    "order first seen; the input says how many there are. "
+                : $"Picture 0 is the app's part of the phone's screen when the area was first watched, {rows}: Android's status bar and " +
+                    "navigation bar are cut off. The area is outlined in magenta. " +
+                    $"Pictures 1 to {count} are the different pictures of the area kept while it was followed, each once the area had stayed " +
+                    "still, in the order first seen. ") +
             "The place's description was written earlier by a model and may contain mistakes. " +
             "Answer slide_show only when the area is a slide show, carousel or pager whose content steps from one slide to another. " +
             "Answer map_content when it is content drawn on a map, such as a location marker, moving vehicles or tiles loading. Answer " +
@@ -51,10 +58,14 @@ public static class AndroidMovingVision
             "on one line.";
 
         var input = new StringBuilder();
-        input.Append("Project description, written by the tester. It describes the app's purpose and its general design; it does not describe each place.\n");
-        input.Append("Purpose: ").Append(description?.Purpose ?? "(none given)").Append('\n');
-        input.Append("Example content: ").Append(description?.ExampleContent ?? "(none given)").Append('\n');
-        input.Append("Instructions for the recorder: ").Append(description?.Instructions ?? "(none given)").Append("\n\n");
+        if (!cached)
+        {
+            input.Append(AndroidCachedOrder.DescriptionWords(description));
+        }
+        else
+        {
+            input.Append($"Picture 0 shows {rows}. Pictures 1 to {count} are the pictures of the area kept while it was followed.\n\n");
+        }
         input.Append("The place the area is on: ").Append(place).Append(".\n");
         input.Append("Its description: ").Append(placeDescription ?? "(none: the model has not described it)").Append("\n\n");
         input.Append("The area, in phone pixels: ").Append(area).Append(".\n");
@@ -65,8 +76,11 @@ public static class AndroidMovingVision
 
         var images = new List<ModelImage> { new("0", "image/png", picture) };
         images.AddRange(kept.Select((png, at) => new ModelImage((at + 1).ToString(CultureInfo.InvariantCulture), "image/png", png)));
-        return new ModelRequest("live-moving-content", 1, instructions, input.ToString(), [.. images], [], new HashSet<string>())
-            { Use = AndroidInteractionVision.ModelUse };
+        return cached
+            ? AndroidCachedOrder.Request("live-moving-content", 2, instructions,
+                [AndroidCachedOrder.Description(description), ModelPart.Words(input.ToString()), .. AndroidCachedOrder.Pictures(images)])
+            : new ModelRequest("live-moving-content", 1, instructions, input.ToString(), [.. images], [], new HashSet<string>())
+                { Use = AndroidInteractionVision.ModelUse };
     }
 
     /// <summary>The request body for the model's provider, with the answer's schema.</summary>
