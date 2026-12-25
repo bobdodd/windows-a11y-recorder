@@ -41,7 +41,22 @@ public sealed class StoredAnswers(string directory)
             File.WriteAllBytes(file, image.Content);
             text.Append("- picture ").Append(image.Reference).Append(": ").Append(file).Append('\n');
         }
-        text.Append("\n## Instructions\n\n").Append(request.Instructions).Append("\n\n## Input\n\n").Append(request.Input).Append('\n');
+        text.Append("\n## Instructions\n\n").Append(request.Instructions).Append('\n');
+        if (request.Parts is { } parts)
+        {
+            // A question in parts is given in its order, each picture where it is sent among the words.
+            text.Append("\n## Input, in the order it is sent\n");
+            foreach (var part in parts)
+            {
+                text.Append('\n').Append(part.Image is { } image ? $"[picture {image.Reference}]\n" : part.Text)
+                    .Append(part.CachePoint ? "\n[cache point]\n" : "");
+            }
+            text.Append('\n');
+        }
+        else
+        {
+            text.Append("\n## Input\n\n").Append(request.Input).Append('\n');
+        }
         var path = Path.Combine(questions, hash + ".md");
         File.WriteAllText(path, text.ToString(), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(directory, "next.txt"), hash + "\n");

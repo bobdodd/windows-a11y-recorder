@@ -291,7 +291,7 @@ internal static class AndroidInteractionScan
                     [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
                         candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Encode(candidate.Picture), candidate.PictureFacts))],
                     AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences,
-                    AndroidPlacementModelAnswer.Waits, PlacementLimits, question.Correction?.Content, question.Correction?.Problem);
+                    AndroidPlacementModelAnswer.Waits, PlacementLimits, question.Correction?.Content, question.Correction?.Problem, cached: true);
                 var body = AndroidPlacementVision.Build(profile, request, AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds,
                     AndroidPlacementModelAnswer.Confidences, AndroidPlacementModelAnswer.Waits);
                 var sent = ChatRequest.Sha256(body);

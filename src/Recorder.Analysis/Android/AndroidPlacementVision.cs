@@ -27,11 +27,14 @@ public static class AndroidPlacementVision
     /// the screen now, as PNG. The description's test account password is never part of it. When the model's last answer
     /// to this same question could not be used, <paramref name="lastAnswer"/> is that answer as it gave it and
     /// <paramref name="lastProblem"/> why, naming the rule it broke and the exact fault; both close the input, and the rest
-    /// of the question is unchanged.
+    /// of the question is unchanged. With <paramref name="cached"/>, the question is in the order chosen for prompt caching
+    /// (docs/architecture/cloud-models.md, "As built: prompt caching"), a different question with a different hash; without
+    /// it, the question is exactly as it was before, so that the stored answers of past recordings are found on replay.
     /// </summary>
     public static ModelRequest Request(ProjectDescription? description, byte[] picture, string tree, string flagKey, string windows,
         IReadOnlyList<string> titles, IReadOnlyList<Place> places, IReadOnlyList<string> answers, IReadOnlyList<string> newKinds,
-        IReadOnlyList<string> confidences, IReadOnlyList<string> waits, Limits limits, string? lastAnswer = null, string? lastProblem = null)
+        IReadOnlyList<string> confidences, IReadOnlyList<string> waits, Limits limits, string? lastAnswer = null, string? lastProblem = null,
+        bool cached = false)
     {
         ArgumentNullException.ThrowIfNull(picture);
         ArgumentNullException.ThrowIfNull(places);
@@ -49,7 +52,9 @@ public static class AndroidPlacementVision
             "accessibility tree of the screen now, together. The tree can be incomplete: badly built screens leave content and controls " +
             "out of it, so use the picture as well. " +
             "Picture 0 is the app's part of the phone's screen now: Android's status bar and navigation bar are cut off. " +
-            (pictures.Count > 1 ? $"Pictures 1 to {pictures.Count - 1} are reference pictures of some known places, cut the same way; " +
+            (cached ? "Some known places may also be shown in reference pictures, cut the same way, given after the known places, each with " +
+                "the place it shows and the state the recorder read in it. Places without a picture are described in words only. " :
+            pictures.Count > 1 ? $"Pictures 1 to {pictures.Count - 1} are reference pictures of some known places, cut the same way; " +
                 "each place lists its picture, and the state the recorder read in it. Places without a picture are described in words only. " :
                 "No known place has a reference picture here; the known places are described in words only. ") +
             "The descriptions and names were written earlier by a model and may contain mistakes. " +
@@ -95,6 +100,11 @@ public static class AndroidPlacementVision
             $"{limits.Value}, differs {limits.Differs}, evidence {limits.Evidence}, indicator {limits.Indicator}. At most {limits.Overlays} entries in " +
             $"overlays_open and {limits.States} in state. Keep every text on one line.";
 
+        if (cached)
+        {
+            return Cached(instructions, description, picture, tree, flagKey, windows, titles, places, pictures, numbered, lastAnswer, lastProblem);
+        }
+
         var input = new StringBuilder();
         input.Append("Project description, written by the tester. It describes the app's purpose and its general design; it does not describe each place.\n");
         input.Append("Purpose: ").Append(description?.Purpose ?? "(none given)").Append('\n');
@@ -129,6 +139,72 @@ public static class AndroidPlacementVision
         return new ModelRequest("live-placement", 1, instructions, input.ToString(),
             [.. pictures.Select((png, at) => new ModelImage(at.ToString(CultureInfo.InvariantCulture), "image/png", png))],
             [], new HashSet<string>()) { Use = AndroidInteractionVision.ModelUse };
+    }
+
+    // The question in the order chosen on 19 Dec for prompt caching: the fixed instructions; the project description, with
+    // a cache point; the known places in words, with a cache point, as they change only when a place is learnt or described;
+    // then what changes at each decision: the reference pictures of the places the tree ranks highest, each with its place
+    // and state, the screen now in words and in picture 0, and the question, with any last answer and its problem, last.
+    // Both cache points sit on text: on 19 Dec a cache point on a picture was not honoured on another route.
+    private static ModelRequest Cached(string instructions, ProjectDescription? description, byte[] picture, string tree, string flagKey,
+        string windows, IReadOnlyList<string> titles, IReadOnlyList<Place> places, List<byte[]> pictures, Dictionary<int, int> numbered,
+        string? lastAnswer, string? lastProblem)
+    {
+        var parts = new List<ModelPart>();
+        var project = new StringBuilder();
+        project.Append("Project description, written by the tester. It describes the app's purpose and its general design; it does not describe each place.\n");
+        project.Append("Purpose: ").Append(description?.Purpose ?? "(none given)").Append('\n');
+        project.Append("Example content: ").Append(description?.ExampleContent ?? "(none given)").Append('\n');
+        project.Append("Instructions for the recorder: ").Append(description?.Instructions ?? "(none given)").Append("\n\n");
+        parts.Add(ModelPart.Words(project.ToString(), cachePoint: true));
+
+        var known = new StringBuilder();
+        known.Append(places.Count == 0 ? "Known places: none yet.\n\n" : $"Known places, {places.Count}:\n");
+        foreach (var place in places)
+        {
+            known.Append("Place ").Append(place.Number.ToString(CultureInfo.InvariantCulture)).Append(": held by the recorder as ").Append(place.Held);
+            known.Append(place.Name is { } name ? $"; named \"{name}\"" : "; not named");
+            known.Append(".\n  Description: ").Append(place.Description ?? "(none: the model has not described it)").Append('\n');
+        }
+        if (places.Count > 0)
+        {
+            known.Append('\n');
+        }
+        parts.Add(ModelPart.Words(known.ToString(), cachePoint: true));
+
+        var pictured = places.Where(place => numbered.ContainsKey(place.Number)).ToList();
+        if (pictured.Count == 0)
+        {
+            parts.Add(ModelPart.Words("No known place has a reference picture here.\n\n"));
+        }
+        foreach (var place in pictured)
+        {
+            var index = numbered[place.Number];
+            parts.Add(ModelPart.Words(string.Create(CultureInfo.InvariantCulture,
+                $"Picture {index} is place {place.Number}, in the state {(place.PictureState is { Length: > 0 } state ? state : "as first seen")}.\n")));
+            parts.Add(ModelPart.Picture(new ModelImage(index.ToString(CultureInfo.InvariantCulture), "image/png", pictures[index])));
+        }
+
+        var screen = new StringBuilder();
+        screen.Append(pictured.Count == 0 ? "" : "\n");
+        screen.Append("Windows on the screen now, as Android lists them: ").Append(windows).Append('\n');
+        screen.Append("Titles Android gives now: ").Append(titles.Count == 0 ? "none" : string.Join("; ", titles)).Append("\n\n");
+        screen.Append("Accessibility tree of the app's window now: every node Android reports visible, indented by depth, with its class, view id, ")
+            .Append("text, content description, state description, hint, flags and bounds [left,top,right,bottom] in phone pixels. Flags: ")
+            .Append(flagKey).Append(".\n").Append(tree).Append("\n\nPicture 0 is the screen now.\n");
+        parts.Add(ModelPart.Words(screen.ToString()));
+        parts.Add(ModelPart.Picture(new ModelImage("0", "image/png", picture)));
+
+        var question = new StringBuilder("Where is the phone now? Answer by the rules above, in the JSON they give.");
+        if (lastAnswer is not null && lastProblem is not null)
+        {
+            question.Append("\n\nYour last answer to this same question could not be used, because ").Append(lastProblem)
+                .Append(". Answer the same question again, in the same JSON, keeping every rule and limit. Your last answer was:\n")
+                .Append(lastAnswer);
+        }
+        parts.Add(ModelPart.Words(question.ToString()));
+
+        return ModelRequest.InParts("live-placement", 2, instructions, parts, [], new HashSet<string>()) with { Use = AndroidInteractionVision.ModelUse };
     }
 
     /// <summary>The request body for the model's provider, with the answer's schema.</summary>

@@ -240,4 +240,23 @@ public sealed partial class AnthropicTests
         Assert.Equal(100000, whole.CacheReadTokens);
         Assert.Equal(0, whole.CacheWriteTokens);
     }
+
+    [Fact]
+    public void The_placement_question_in_the_caching_order_has_its_cache_points_on_the_description_and_the_known_places()
+    {
+        var request = AndroidPlacementTests.Placement(cached: true, homePicture: [1, 2, 3]);
+        using var document = JsonDocument.Parse(AndroidPlacementVision.Build(Claude(), request, Recorder.Collectors.Android.AndroidPlacementModelAnswer.Answers,
+            Recorder.Collectors.Android.AndroidPlacementModelAnswer.NewKinds, Recorder.Collectors.Android.AndroidPlacementModelAnswer.Confidences,
+            Recorder.Collectors.Android.AndroidPlacementModelAnswer.Waits));
+        var root = document.RootElement;
+
+        Assert.Equal(JsonValueKind.String, root.GetProperty("system").ValueKind);
+        var content = Assert.Single(root.GetProperty("messages").EnumerateArray()).GetProperty("content").EnumerateArray().ToList();
+        var marked = content.Where(block => block.TryGetProperty("cache_control", out _)).ToList();
+        Assert.Equal(2, marked.Count);
+        Assert.All(marked, block => Assert.Equal("text", block.GetProperty("type").GetString()));
+        Assert.StartsWith("Project description", marked[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("Known places", marked[1].GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("Where is the phone now?", content[^1].GetProperty("text").GetString(), StringComparison.Ordinal);
+    }
 }

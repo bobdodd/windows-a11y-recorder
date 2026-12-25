@@ -453,11 +453,40 @@ stand-in for Anthropic's API; not yet sent to Anthropic.
 - **The question's hash.** The hash a replay finds stored answers by holds,
   for a request in parts, the order of its texts and pictures, and not its
   cache points: a cache point changes what is paid, not what is asked.
-- **Not built yet.** No question is in parts yet, so nothing is cached. The
-  Explore app's questions are to be put in the order of 19 December, the
-  cache reads and writes recorded per question and per run, and the cost
-  estimate given the cache prices (writes at 1.25 times the input price,
-  reads at 0.05 times for Opus 5.5 and Sonnet 5.5, from the same page).
+- **The placement question in parts (second part).** The Explore app asks
+  "where is the phone" in the order of 19 December: the fixed instructions;
+  the project description, with a cache point; the known places in words,
+  each with its number, how the recorder holds it, its name and its
+  description, with a cache point; then the reference pictures, each after a
+  line naming its place and the state the recorder read in it; the windows,
+  titles and tree of the screen now; picture 0, the screen now; and the
+  question last, with any last answer that could not be used and its
+  problem. The reference pictures go to the places the tree ranks highest at
+  each decision, so they and their state notes change at almost every
+  decision and come after both cache points (checked in code). The
+  instructions no longer count the reference pictures, so they do not change
+  as places gain pictures. Both cache points are on text, as on 19 December
+  a cache point on a picture was not honoured on another route. The
+  instructions have no cache point of their own: they and the description
+  are fixed for a run, so one point after the description covers both. No
+  third cache point is set, as placement asks one question per screen. The
+  question is prompt version 2, and its hash differs from the old order's.
+  Checked by unit tests, including the body sent to a stand-in for
+  Anthropic; not yet sent to Anthropic, and not yet built from a real
+  recording, so the sizes of the cached parts are not measured.
+- **The old order, for replay.** Without the new order the placement
+  question is byte for byte as before (checked by a test that pins its hash
+  on the code before the change), so the stored answers of past recordings
+  are still found. The replay tool asks in the old order unless given
+  `--cached-order`; the live Explore app always asks in the new order. The
+  option is temporary, until the corpus is asked again after Phase 1. A
+  question the replay writes out for an answer gives its input in the order
+  sent, with each picture and cache point in place.
+- **Not built yet.** The other Explore questions are not in parts yet. The
+  cache reads and writes are to be recorded per question and per run, and
+  the cost estimated at the cache prices (writes at 1.25 times the input
+  price, reads at 0.05 times for Opus 5.5 and Sonnet 5.5, from the same
+  page).
 
 ## Not covered here
 

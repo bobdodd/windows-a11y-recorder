@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Models: the placement question in the caching order (phase P, second part)
+
+- The Explore app asks where the phone is in the order chosen on 19 Dec:
+  the fixed instructions, the project description with a cache point, the
+  known places in words with a cache point, then the reference pictures
+  with their places and states, the screen now, its picture, and the
+  question last. Only the part after the cache points changes from one
+  decision to the next, until a place is learnt or described.
+- The instructions no longer count the reference pictures, so they stay the
+  same as places gain pictures.
+- The replay tool asks in the old order, byte for byte as before, so stored
+  answers are still found; `--cached-order` selects the new one. A question
+  it writes out gives its input in the order sent.
+- Checked by unit tests against a stand-in for Anthropic; not yet sent to
+  Anthropic.
+
 ### Models: prompt caching in the request (phase P, first part)
 
 - A model request may be sent in parts, texts and pictures in a set order,

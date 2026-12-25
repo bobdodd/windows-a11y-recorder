@@ -34,6 +34,9 @@ public static class ShadowReplay
     {
         var positional = new List<string>();
         string? shotsFolder = null, modelFolder = null, descriptionFile = null;
+        // The placement question in the order for prompt caching; without it, the order before, which the stored answers
+        // of past recordings were asked in. Temporary, until the corpus is asked again in the new order.
+        var cached = false;
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -41,12 +44,13 @@ public static class ShadowReplay
                 case "--shots" when i + 1 < args.Length: shotsFolder = args[++i]; break;
                 case "--model" when i + 1 < args.Length: modelFolder = args[++i]; break;
                 case "--description" when i + 1 < args.Length: descriptionFile = args[++i]; break;
+                case "--cached-order": cached = true; break;
                 default: positional.Add(args[i]); break;
             }
         }
         if (positional.Count != 2 || (shotsFolder is null) != (modelFolder is null))
         {
-            Console.Error.WriteLine("Usage: ExploreReplay shadow RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE]]");
+            Console.Error.WriteLine("Usage: ExploreReplay shadow RECORDING_FILE OUTPUT_FILE [--shots PNG_FOLDER --model ANSWER_FOLDER [--description JSON_FILE] [--cached-order]]");
             return 2;
         }
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
@@ -141,7 +145,7 @@ public static class ShadowReplay
             return frame;
         }
 
-        var senses = new Senses(model, description, readings, shots, Frame, settings);
+        var senses = new Senses(model, description, readings, shots, Frame, settings, cached);
         var host = new AndroidPlacementHost(appPackage ?? "", settings, senses);
         var resolver = host.Resolver;
         using var output = new StreamWriter(positional[1], false, new UTF8Encoding(false));
@@ -232,7 +236,7 @@ public static class ShadowReplay
     /// again, and step 2's understanding of each new place.
     /// </summary>
     private sealed class Senses(StoredAnswers? model, ProjectDescription? description, IReadOnlyList<AndroidSettle.Reading> readings,
-        IReadOnlyList<(long Time, string Path)> shots, Func<string?, AndroidLivePreviewFrame?> frame, AndroidPlacementSettings settings) : IAndroidPlacementSenses
+        IReadOnlyList<(long Time, string Path)> shots, Func<string?, AndroidLivePreviewFrame?> frame, AndroidPlacementSettings settings, bool cached) : IAndroidPlacementSenses
     {
         public Point? Now { get; set; }
         public int Understood { get; private set; }
@@ -248,7 +252,7 @@ public static class ShadowReplay
                 [.. question.Candidates.Select(candidate => new AndroidPlacementVision.Place(candidate.Number, candidate.Held, candidate.Name,
                     candidate.Understanding?.DescriptionJson(), candidate.Picture is null ? null : Png(candidate.Picture), candidate.PictureFacts))],
                 AndroidPlacementModelAnswer.Answers, AndroidPlacementModelAnswer.NewKinds, AndroidPlacementModelAnswer.Confidences,
-                AndroidPlacementModelAnswer.Waits, Limits, question.Correction?.Content, question.Correction?.Problem);
+                AndroidPlacementModelAnswer.Waits, Limits, question.Correction?.Content, question.Correction?.Problem, cached);
             var (hash, content) = model.Get(request, $"where is the phone, decision {Now!.Id}" + (question.Correction is null ? "" : ", asked again"));
             var (answer, problem) = AndroidPlacementModelAnswer.Parse(content, question.Numbers);
             return Task.FromResult<AndroidPlacementModelReply?>(new(problem, "stored")
