@@ -224,3 +224,8 @@ cases. Every check it makes holds in each case except L14, which has no fix
 (checked by test). On the code before the L53 fix it failed: a drawer row was
 held for the word of the sheet row under it, and the tester was asked twice
 (checked by test). What it does not copy is listed in the fixture's README.
+
+L14 was built after this review, in a commit of its own: a tab Back moved is
+tapped back where a person can see and tap it, and Back is not sent again for
+it. The twin's L14 test and a new one with three variants of the card pass,
+and failed before the fix (checked by test). See the ledger, L14.

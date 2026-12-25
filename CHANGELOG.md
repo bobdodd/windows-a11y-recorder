@@ -8,6 +8,25 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: a tab Back moved is tapped back (L14)
+
+- When Back on a panel leaves the panel open and moves the tab selected under
+  it, the recorder now taps the tab that was selected before, read from the
+  trees before and after Back, and does not send Back again for the change.
+  Back again could move the tab further, or put it back only by chance when
+  Back toggles it (L14, J4, conflict 5).
+- Only a tab a person can see and tap is tapped: found once in the tree,
+  enabled, in the app's window and under no other window, outside the panel,
+  not drawn under another item, not on a drawing surface, with a control at
+  its middle that declares a touch and no tap restriction. A tab that cannot
+  be tapped, or whose tap leaves it still moved, is treated as any other state
+  Back only changed, and Back is sent again as before (J11).
+- Back is recorded as staying on the panel, and the tab tap as the way back,
+  so a tab tap that also closes the panel is recorded as the tap's return.
+- The test-side twin of the explore fixture has three new variants of the
+  card: Back toggling the tab, the card over the tab bar, and a tab tap that
+  closes the card. Not checked on the phone.
+
 ### Exploration: fixes from the fourth fixture round (L5, L38, L45, L50 to L53)
 
 Each fix is written for the condition behind the fault, with tests for its

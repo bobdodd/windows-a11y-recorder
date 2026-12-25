@@ -384,6 +384,57 @@ internal static class AndroidInWindow
     }
 
     /// <summary>
+    /// The tab that was selected in <paramref name="before"/> and no longer is in <paramref name="after"/>, as the way to put
+    /// the selection back, when an input other than a tap on a tab moved it, such as Back on a panel over the tabs (L14).
+    /// With no tapped control to start from, the row is found from the trees alone, by the tab rule's own evidence: the one
+    /// item selected before, of a kind with another of its kind in the same holder; that holder still in place after; the
+    /// item still shown and no longer selected; and one other item of its kind in the holder now selected, which was not
+    /// before. Android's selected state is read first, then the checked state of a row of checkable items, as in
+    /// <see cref="Tab(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidNavigationControl, IReadOnlyList{AndroidTreeNode}, IReadOnlyList{AndroidTreeNode})"/>.
+    /// Null when no row shows that, or when more than one does, as which to put back is not guessed.
+    /// </summary>
+    internal static AndroidNavigationControl? TabLeft(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after) =>
+        before.App.Items?.Nodes is not { } was || after.App.Items?.Nodes is not { } now ? null :
+        TabLeft(was, now, entry => entry.Selected) ?? TabLeft(was, now, entry => entry.Checkable && entry.Checked == "checked");
+
+    private static AndroidNavigationControl? TabLeft(IReadOnlyList<AndroidTreeNode> was, IReadOnlyList<AndroidTreeNode> now,
+        Func<AndroidTreeNode, bool> on)
+    {
+        AndroidTreeNode? Once(IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode of) => nodes.Where(entry => entry.VisibleToUser &&
+            entry.ClassName == of.ClassName && entry.ViewId == of.ViewId && entry.Text == of.Text &&
+            entry.ContentDescription == of.ContentDescription).Take(2).ToArray() is [var only] ? only : null;
+        var found = new List<AndroidTreeNode>();
+        foreach (var holder in was)
+        {
+            var row = was.Where(entry => entry.Parent == holder.Index && entry.VisibleToUser).ToArray();
+            if (row.Where(on).Take(2).ToArray() is not [var previous] || row.Count(entry => entry.ClassName == previous.ClassName) < 2)
+            {
+                continue;
+            }
+            var holderNow = now.FirstOrDefault(entry => entry.ClassName == holder.ClassName && entry.ViewId == holder.ViewId &&
+                entry.Bounds == holder.Bounds);
+            if (holderNow is null || Once(now, previous) is not { } previousNow || on(previousNow) || previousNow.Parent != holderNow.Index)
+            {
+                continue;
+            }
+            var chosen = now.Where(entry => entry.Parent == holderNow.Index && entry.VisibleToUser && entry.ClassName == previous.ClassName &&
+                on(entry)).Take(2).ToArray();
+            if (chosen is [var selected] && Once(was, selected) is { } selectedBefore && !on(selectedBefore) &&
+                selectedBefore.Parent == holder.Index)
+            {
+                found.Add(previous);
+            }
+        }
+        return found is [var tab] ? new AndroidNavigationControl(Words(tab) ?? Kind(tab), tab.Bounds)
+        {
+            ClassName = tab.ClassName,
+            ViewId = tab.ViewId,
+            Text = tab.Text,
+            Description = tab.ContentDescription
+        } : null;
+    }
+
+    /// <summary>
     /// The tab rule, first by Android's selected state, as tab rows report the tab shown, then by its checked state, as a row
     /// of radio buttons or single-choice chips reports the one chosen: such a row used as tabs changes the content beside it
     /// when another is checked, and Android leaves every item of it selected or none.

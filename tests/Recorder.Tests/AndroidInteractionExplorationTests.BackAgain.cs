@@ -9,7 +9,8 @@ public sealed partial class AndroidInteractionExplorationTests
 {
     /// <summary>
     /// A screen with a row of two tabs and a button that opens a panel over it. A tab row whose items take no tap of their
-    /// own keeps the tabs out of the walk. The panel is shown with the first tab selected, or with the second.
+    /// own keeps the tabs out of the walk; they are checkable, so a tap on one is sent, and changes nothing. The panel is
+    /// shown with the first tab selected, or with the second.
     /// </summary>
     private static InWindowApp TabbedPanelApp(Rig rig)
     {
@@ -50,13 +51,18 @@ public sealed partial class AndroidInteractionExplorationTests
         var graph = report.Graph!;
         var status = string.Join(" | ", graph.Describe()) + " | " + string.Join(" | ", rig.Markers);
         Assert.True(graph.Home.Progress == AndroidScreenProgress.Investigated, status);
-        Assert.Contains(rig.Markers, marker => marker.Contains("Back sent again on", StringComparison.Ordinal) &&
-            marker.Contains("with only its state changed, from tab Fixture tab one to tab Fixture tab two", StringComparison.Ordinal));
+        Assert.True(rig.Markers.Any(marker => marker.Contains("Back sent again on", StringComparison.Ordinal) &&
+            marker.Contains("with only its state changed, from tab Fixture tab one to tab Fixture tab two", StringComparison.Ordinal)), status);
         var visit = report.Screens.First(entry => ReferenceEquals(entry.Screen, graph.Home));
         Assert.DoesNotContain("The starting screen was not confirmed", visit.Input!.Status ?? "", StringComparison.Ordinal);
         var opening = visit.Input.Findings.Single(finding => finding.Item.Label.Contains("Fixture open panel", StringComparison.Ordinal));
         Assert.Contains(opening.DirectTouch, line => line.Contains("Back was then sent again on", StringComparison.Ordinal));
         Assert.True(backs >= 2, status);
+        // The tab selected before is tapped back first (L14); its row ignores the tap, so the change is then any other state.
+        Assert.True(rig.Markers.Any(marker => marker.Contains("tapped \"Fixture tab one\" on", StringComparison.Ordinal)), status);
+        Assert.True(rig.Markers.Any(marker => marker.Contains("the tap on \"Fixture tab one\" left the tab selected under", StringComparison.Ordinal) &&
+            marker.Contains("still moved (observation from the trees), so the change is treated as any other state Back only changed",
+                StringComparison.Ordinal)), status);
     }
 
     [Fact]

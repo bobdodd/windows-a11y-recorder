@@ -185,14 +185,14 @@ commit replaced.
 | J1 | The return to the place under test is by Back, never through the launcher's home, and arrival is checked. | 9f317b9 | AndroidAppExploration.ReturnAsync, line 2498 | Checked in code |
 | J2 | When Back closes the app, it is reopened once from the launcher. The launcher entry and a restart are also ways off a place with no known way off (J17). | 68c7cf9 | AndroidAppExploration | Commit text |
 | J3 | Another app's screen inside the app's task is left by one Back per page. | 3b7f665 | AndroidAppExploration.LeaveOtherAppAsync, line 1720 | Checked in code |
-| J4 | A tab change is undone by tapping the previous tab, never by Back. | 6adbd9b, 2b281ac | AndroidAppExploration | Commit text |
+| J4 | A tab change is undone by tapping the previous tab, never by Back. This holds for a tab a tap moved, and for a tab Back moved under the panel it was sent on, found from the trees before and after Back (L14). Only a tab a person can see and tap is tapped: found once in the tree, enabled, in the app's window under no other window, outside the panel, not drawn under another item, not on a drawing surface, with a control there that declares a touch and no tap restriction (H9). | 6adbd9b, 2b281ac, L14 fix | AndroidAppExploration, ReturnAsync and TabBackAsync; AndroidInWindow.TabLeft | Commit text; checked by test for the L14 part |
 | J5 | A Back that opens a dialog is a route to that dialog. | eb1a9c9 | AndroidAppExploration | Commit text |
 | J6 | A place is left by a known tap further down, or Back to a screen further down. | 5e71f88, 54a693c | AndroidAppExploration | Commit text |
 | J7 | Landing on a known screen off the way goes on by known steps. | 22b35e9 | AndroidAppExploration | Commit text |
 | J8 | A new place after a test tap is left by one Back and placed again. | 6f94863 | AndroidAppExploration.LeftByTestAsync, line 1646 | Checked in code |
 | J9 | Back to the screen below a closed drawer is accepted, and the drawer is reopened by its route. | 3c6681b | AndroidAppExploration | Commit text |
 | J10 | Back from another window to an overlay that was placed is accepted. | d0988f9 | AndroidAppExploration | Commit text |
-| J11 | When Back changed only a state, Back is sent again while the state keeps changing. | 0feffcc | AndroidAppExploration.BackAgainAsync, line 2594 | Checked in code |
+| J11 | When Back changed only a state, Back is sent again while the state keeps changing. A tab Back moved is tapped back first (J4), and Back is not sent again for it; Back again is sent for a moved tab only when the tab cannot be tapped, or its tap left it moved. | 0feffcc, L14 fix | AndroidAppExploration.BackAgainAsync and TabStillMovedAsync | Checked in code; checked by test for the tab |
 | J12 | A picker's Back is repeated only after a Back that closed another window. | 5b962ea | AndroidExplorationPickers.CancelPickerAsync, line 82 | Checked in code |
 | J13 | A window that mapping opened is closed by Back or by a tap outside. | 6ca4ca5, a72d318 | AndroidAppExploration.UndoSetupWindowAsync, lines 1159 and 1205; OutsideTapAsync, line 1005 | Checked in code |
 | J14 | A keyboard that testing raised is closed by Back. | 3d9c738 | AndroidKeyboard.CloseKeyboardAsync, line 257 | Checked in code |
@@ -384,6 +384,21 @@ does not tap the tab back afterwards.
 - Fixture: a tab bar whose tabs change state rather than screen, with a switch
   for whether Back changes the tab.
 
+Status: built as the L14 fix. When Back leaves the phone on the place it was
+sent on with the selected tab moved, as the trees before and after Back show,
+the tab selected before is tapped, and Back is not sent again for the change.
+The Back is recorded as staying on the place, and the tab tap is the return to
+confirm, so a tab tap that also closes the panel is recorded as the tap's way
+back, not Back's. A tab a person cannot see or tap is never tapped. Then, or
+when the tap leaves the tab still moved, the change is treated as any other
+state Back only changed, and J11 sends Back again, as Decision 1 step 1
+allows. Checked by tests on the fixture twin with Back moving the tab one way,
+with Back toggling it, with the card over the tab bar, and with a tab tap that
+closes the card, and by the Back-again tests, whose tab row ignores taps. Not
+checked on the phone. Not built at the other places Back is sent: the mapping
+undo, the return after a test tap, a route's Back step and the picker's Back
+(checked in code), where Back that moves a tab is not looked for.
+
 ### 6. Different tolerances for "the content is back where it was"
 
 The same question is answered with different tolerances in different places:
@@ -559,7 +574,8 @@ Exploration is to be as automated as possible. When the recorder has to leave
 a place and Back does not do it, it tries every way out it has, in this order,
 and checks the arrival after each:
 
-1. Back, and for a state that Back only changes, Back again (J11).
+1. Back, and for a state that Back only changes, Back again (J11), except a
+   tab Back moved, which is tapped back where a person can see and tap it (J4).
 2. The place's own close control, where it has one. It is a part the model
    named on the place whose name or role says close or cancel, or an X, and
    it must match exactly one node of the tree, taken as the control that

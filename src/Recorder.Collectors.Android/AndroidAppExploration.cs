@@ -2450,6 +2450,9 @@ public sealed partial class AndroidInteractionExploration
             Arrival = null;
             staying = null;
             backStates.Clear();
+            backTree = null;
+            tabTap = null;
+            tabTried = false;
             var after = await owner.SettledAsync(token).ConfigureAwait(false);
             if (after is null)
             {
@@ -2629,6 +2632,7 @@ public sealed partial class AndroidInteractionExploration
             BackWindow = (after.App.Window.Id, after.App.Window.DisplayId);
             backStates.Clear();
             backStates.Add(owner._places?.Facts(after) ?? "");
+            backTree = after;
             return new(null, "Android accepted the Back key.")
             {
                 Way = "sent Back on the screen the tap opened",
@@ -2691,9 +2695,55 @@ public sealed partial class AndroidInteractionExploration
         private readonly List<string> backStates = [];
         private (AndroidInteractionSnapshot Tree, AndroidScreenNode? At)? lastCheck;
 
+        // The tree the last Back of the return not yet confirmed was sent on, for the tab it showed selected (L14); the tab
+        // tapped back after that Back, with what to take up again should the tap not put the tab back; and whether a tab
+        // was tapped back in this return, so it is tried once.
+        private AndroidInteractionSnapshot? backTree;
+        private TabTap? tabTap;
+        private bool tabTried;
+
+        private sealed record TabTap(
+            (AndroidScreenNode From, AndroidNavigationMethod Method, string Action, AndroidNavigationControl? Control) Back,
+            AndroidInteractionSnapshot SentOn, AndroidNavigationControl Tab, AndroidScreenNode At, AndroidNavigationEdge Stayed,
+            string[] States, (int Id, int DisplayId)? Window);
+
+        /// <summary>
+        /// Whether the tab tapped back after Back left the selection still moved, with the phone still on the place Back was
+        /// sent on. Then the tap is recorded as staying there, the Back is taken up again as the return not yet confirmed,
+        /// and the change is treated as any other state Back only changed (J11).
+        /// </summary>
+        private async Task<bool> TabStillMovedAsync(TabTap tried, AndroidInteractionSnapshot current, AndroidExplorerPlaces places,
+            CancellationToken token)
+        {
+            tabTap = null;
+            var at = await owner.FindAsync(graph, current, package, $"the check where the tap on \"{tried.Tab.Label}\" left the phone",
+                token).ConfigureAwait(false);
+            lastCheck = (current, at);
+            if (at is null || !ReferenceEquals(places.PlaceOf(at), places.PlaceOf(tried.At)) || AndroidInWindow.TabLeft(tried.SentOn, current) is null)
+            {
+                return false;
+            }
+            graph.Record(tried.At, tried.Tab.Label, AndroidNavigationMethod.Touch, at, control: tried.Tab);
+            graph.Withdraw(tried.Stayed);
+            Unconfirmed = tried.Back;
+            BackWindow = tried.Window;
+            backStates.Clear();
+            backStates.AddRange(tried.States);
+            backTree = current;
+            marker($"Recorder app exploration {tag}: the tap on \"{tried.Tab.Label}\" left the tab selected under {tried.Back.From.Name} " +
+                "still moved (observation from the trees), so the change is treated as any other state Back only changed.");
+            return true;
+        }
+
         public async Task<AndroidReopenResult?> BackAgainAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot current,
             CancellationToken token)
         {
+            if (tabTap is { } tried && Unconfirmed is { Method: AndroidNavigationMethod.Touch } && owner._places is { } known &&
+                !await TabStillMovedAsync(tried, current, known, token).ConfigureAwait(false))
+            {
+                // The tab tap put the tab back, or left the place: Back is not sent again for the change.
+                return null;
+            }
             if (Unconfirmed is not { Method: AndroidNavigationMethod.Back } sent || backStates.Count == 0 || owner._places is not { } places)
             {
                 return null;
@@ -2707,6 +2757,13 @@ public sealed partial class AndroidInteractionExploration
             {
                 // The phone is elsewhere: Back left the place it was sent on, so the return is judged as it is.
                 return null;
+            }
+            if (backTree is { } sentOn && !tabTried && AndroidInWindow.TabLeft(sentOn, current) is { } tab &&
+                await TabBackAsync(sent, at, tab, current, token).ConfigureAwait(false) is { } tapped)
+            {
+                // Back moved the selected tab (J4, conflict 5): a tab change is undone by tapping the tab selected before,
+                // not by Back, which moved it and may move it further or only toggle it back by chance.
+                return tapped;
             }
             var state = places.Facts(current);
             var was = backStates[^1];
@@ -2722,6 +2779,7 @@ public sealed partial class AndroidInteractionExploration
                 return new(problem, "");
             }
             backStates.Add(state);
+            backTree = current;
             BackWindow = (current.App.Window.Id, current.App.Window.DisplayId);
             var why = $"the Back before it left the phone on {sent.From.Name}, with only its state changed, from {StateWords(was)} to " +
                 $"{StateWords(state)} (observation from the placement), so that Back closed something inside the place, not the place";
@@ -2731,6 +2789,67 @@ public sealed partial class AndroidInteractionExploration
                 Way = $"sent Back again on {sent.From.Name}, as {why}",
                 Then = $"Back was then sent again on {sent.From.Name}, as {why}",
                 ByBack = true
+            };
+        }
+
+        /// <summary>
+        /// After Back on the place a tap opened left the phone on it with the selected tab moved, taps the tab selected
+        /// before, so the place is left as testing found it, and Back is not sent again for the change (L14). The Back is
+        /// recorded at once as staying on the place, as observed, and the tab tap becomes the return not yet confirmed, so
+        /// the check that follows records where the tap went, the screen under test included when the tap also closed the
+        /// panel. Only a tab a person can see and tap is tapped: one found once in the tree, enabled, inside the app's window
+        /// and under no other window, outside the panel Back was sent on, not drawn under the item on top at its middle, not
+        /// on a drawing surface, with a control there that declares a touch, and with no tap restriction there (H9). For any
+        /// other, nothing is sent and null is returned, and the state change is treated as any other state Back only
+        /// changed (J11).
+        /// </summary>
+        private async Task<AndroidReopenResult?> TabBackAsync(
+            (AndroidScreenNode From, AndroidNavigationMethod Method, string Action, AndroidNavigationControl? Control) sent,
+            AndroidScreenNode at, AndroidNavigationControl tab, AndroidInteractionSnapshot current, CancellationToken token)
+        {
+            var changed = $"Back on {sent.From.Name} left the phone there with the tab selected under it moved from \"{tab.Label}\" " +
+                "(observation from the trees)";
+            var nodes = current.App.Items?.Nodes ?? [];
+            var node = tab.NodeIn(nodes);
+            var box = node is null ? null : Locate(current, tab);
+            var point = default(AndroidInteractionPoint);
+            var hidden = node is null || box is null ? "it was not found once in the tree" :
+                !node.Enabled ? "Android reports it disabled" :
+                !TryPoint(current, box, out point) ? "its middle is outside the app's window or under another window" :
+                sent.From.Panel is { } panel && point.X >= panel.Left && point.X < panel.Right && point.Y >= panel.Top &&
+                    point.Y < panel.Bottom ? $"its middle is inside the panel of {sent.From.Name}, which covers it" :
+                DrawnUnderAt(nodes, point.X, point.Y).Contains(node.Index) ? "the tree shows it drawn under the item on top at its middle" :
+                DrawnTapProblem(current, point) is not null ? "its middle is on a drawing surface" :
+                !TouchDeclaredAt(current, (point.X, point.Y)) ? "no control at its middle declares a touch" :
+                TreeTapRestriction(current, (point.X, point.Y)) is { } restriction ? restriction.Reason : null;
+            if (hidden is not null)
+            {
+                marker($"Recorder app exploration {tag}: {changed}. That tab was not tapped, as a person cannot see or tap it there: " +
+                    $"{hidden}. The change is treated as any other state Back only changed.");
+                return null;
+            }
+            var windowKept = BackWindow is { } sentIn && current.App.Window.Id == sentIn.Id && current.App.Window.DisplayId == sentIn.DisplayId;
+            var stayed = graph.Record(sent.From, sent.Action, sent.Method, at, expected: ExpectedBack ?? screen, windowKept: windowKept);
+            // Back is not sent again for a tab it moved and that the tap puts back.
+            tabTried = true;
+            tabTap = new(sent, backTree!, tab, at, stayed, [.. backStates], BackWindow);
+            backTree = null;
+            backStates.Clear();
+            var reply = await owner.SendAsync(current, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+            if (reply.Status != "dispatched" || reply.Started <= 0)
+            {
+                Unconfirmed = null;
+                return new(InputProblem(reply.Status), "");
+            }
+            await owner._settle(token).ConfigureAwait(false);
+            Unconfirmed = (at, AndroidNavigationMethod.Touch, tab.Label, tab);
+            BackWindow = null;
+            var why = $"{changed}, and a tab change is undone by tapping the tab selected before, not by Back";
+            marker($"Recorder app exploration {tag}: tapped \"{tab.Label}\" on {at.Name}, as {why}.");
+            return new(null, "Android accepted the tap.")
+            {
+                Way = $"tapped \"{tab.Label}\", the tab selected before, as {why}",
+                Then = $"\"{tab.Label}\", the tab selected before, was then tapped, as {why}"
             };
         }
 
@@ -2761,6 +2880,9 @@ public sealed partial class AndroidInteractionExploration
                 Unconfirmed = null;
                 BackWindow = null;
                 backStates.Clear();
+                backTree = null;
+                tabTap = null;
+                tabTried = false;
             }
         }
     }

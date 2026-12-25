@@ -79,6 +79,38 @@ public sealed class AndroidInWindowArrivalTests
     }
 
     [Fact]
+    public void TheTabSelectedBeforeAnInputThatMovedTheSelectionIsFoundFromTheTwoTreesAlone()
+    {
+        // Back, not a tap, moved the selection, so no tapped control says which row it is: the row is found from the trees.
+        var left = AndroidInWindow.TabLeft(Snapshot(Tabs(first: true), Plain(200)), Snapshot(Tabs(first: false), Plain(200)));
+        Assert.Equal("Summary", left!.Text);
+        Assert.Equal("android.app.ActionBar$Tab", left.ClassName);
+        // Nothing moved, so there is nothing to put back.
+        Assert.Null(AndroidInWindow.TabLeft(Snapshot(Tabs(first: true), Plain(200)), Snapshot(Tabs(first: true), Plain(200))));
+        // Two selected before: which was the tab shown is not guessed.
+        var both = Tabs(first: true).Select(node => node.Index == 5 ? node with { Selected = true } : node).ToArray();
+        Assert.Null(AndroidInWindow.TabLeft(Snapshot(both, Plain(200)), Snapshot(Tabs(first: false), Plain(200))));
+        // The row moved, so it is not shown to be the same row.
+        var moved = Tabs(first: false).Select(node => node.Index == 3 ? node with { Bounds = new(0, 300, 360, 348) } : node).ToArray();
+        Assert.Null(AndroidInWindow.TabLeft(Snapshot(Tabs(first: true), Plain(200)), Snapshot(moved, Plain(200))));
+        // The tab selected before is no longer shown to a person, so it is not given as a tab to tap.
+        var gone = Tabs(first: false).Select(node => node.Index == 4 ? node with { VisibleToUser = false } : node).ToArray();
+        Assert.Null(AndroidInWindow.TabLeft(Snapshot(Tabs(first: true), Plain(200)), Snapshot(gone, Plain(200))));
+        // A lone selected item with no row of its kind beside it is not a tab.
+        var lone = Tabs(first: true).Where(node => node.Index != 5).ToArray();
+        var loneAfter = lone.Select(node => node.Index == 4 ? node with { Selected = false } : node).ToArray();
+        Assert.Null(AndroidInWindow.TabLeft(Snapshot(lone, Plain(200)), Snapshot(loneAfter, Plain(200))));
+        // A row of radio buttons used as tabs is read by its checked state.
+        AndroidTreeNode[] Row(int chosen) =>
+        [
+            Root(), Column(), Node(3, 1, "android.view.ViewGroup") with { Bounds = new(0, 200, 360, 248) },
+            Choice(4, "First", chosen == 4, false) with { Bounds = new(0, 200, 180, 248) },
+            Choice(5, "Second", chosen == 5, false) with { Bounds = new(180, 200, 360, 248) }
+        ];
+        Assert.Equal("First", AndroidInWindow.TabLeft(Snapshot(Row(4), Plain(200)), Snapshot(Row(5), Plain(200)))!.Text);
+    }
+
+    [Fact]
     public void OtherContentInTheSameWindowIsAScreenOfItsOwnAndContentThatOnlyGrewIsNot()
     {
         var before = Snapshot(Screen(), Plain(200));

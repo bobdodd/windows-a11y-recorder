@@ -73,12 +73,59 @@ public sealed partial class AndroidInteractionExplorationTests
 
         Assert.Contains("card", twin.BackOn);
         Assert.True(twin.Tapped.Contains(("card-lines", "Nearby")), string.Join("\n", graph.Describe()));
+        Assert.False(twin.BackAgainAfterTabChange, string.Join("\n", twin.Log));
+        Assert.Contains(twin.Markers, marker => marker.Contains("tapped \"Nearby\" on", StringComparison.Ordinal) &&
+            marker.Contains("a tab change is undone by tapping the tab selected before, not by Back", StringComparison.Ordinal));
     }
 
-    private static async Task<(FixtureTwin Twin, AndroidNavigationGraph Graph)> ExploreTwinAsync(int quietMs, int settleMs, int top)
+    /// <summary>
+    /// Nearby cases of L14. When Back toggles the tab, the tab is still put back by tapping it, and Back is not sent again,
+    /// which would put it back only by chance. When the card covers the tab bar, the tab a person cannot see is never
+    /// tapped; the change is then any other state Back only changed (J11). When the tab tap also closes the card, the
+    /// return is reached by that tap and recorded as the tap's, not as Back's.
+    /// </summary>
+    [Theory(Timeout = 240_000)]
+    [InlineData(150, 20, 0)]
+    [InlineData(60, 5, 12)]
+    public async Task ATabBackChangedIsPutBackOnlyByATapOnTheTabAPersonCanSee(int quietMs, int settleMs, int top)
+    {
+        var failed = new List<string>();
+        void Check(bool met, string rule)
+        {
+            if (!met)
+            {
+                failed.Add(rule);
+            }
+        }
+        var (toggles, _) = await ExploreTwinAsync(quietMs, settleMs, top, backToggles: true);
+        Check(toggles.Tapped.Contains(("card-lines", "Nearby")), "Back toggles: Nearby was not tapped on the card");
+        Check(!toggles.BackAgainAfterTabChange, "Back toggles: Back was sent again after it changed the tab");
+
+        var (covered, _) = await ExploreTwinAsync(quietMs, settleMs, top, cardOverTabs: true);
+        Check(covered.BackOn.Contains("card"), "card over the tabs: Back was not sent on the card");
+        Check(covered.CoveredTaps == 0, $"card over the tabs: {covered.CoveredTaps} taps landed on the card over a control it covers");
+        Check(!covered.Tapped.Contains(("card-lines", "Nearby")), "card over the tabs: Nearby, covered by the card, was tapped");
+        Check(covered.Markers.Any(marker => marker.Contains("That tab was not tapped, as a person cannot see or tap it there: its " +
+            "middle is inside the panel of", StringComparison.Ordinal)), "card over the tabs: the tab was not left untapped for being under the card");
+
+        var (closes, graph) = await ExploreTwinAsync(quietMs, settleMs, top, tabClosesCard: true);
+        Check(closes.Tapped.Contains(("card-lines", "Nearby")), "tab tap closes the card: Nearby was not tapped on the card");
+        Check(!closes.BackAgainAfterTabChange, "tab tap closes the card: Back was sent again after it changed the tab");
+        var fromCard = graph.Edges.Where(edge => edge.From.Relation == AndroidScreenRelation.Overlay &&
+            edge.From.Name.Contains("card", StringComparison.Ordinal)).ToArray();
+        Check(fromCard.Any(edge => edge.Method == AndroidNavigationMethod.Touch && edge.Action == "Nearby" &&
+            ReferenceEquals(edge.To, graph.Home)), "tab tap closes the card: the tap on Nearby was not recorded as leading home");
+        Check(!fromCard.Any(edge => edge.Method == AndroidNavigationMethod.Back && ReferenceEquals(edge.To, graph.Home)),
+            "tab tap closes the card: Back on the card was recorded as leading home");
+        Assert.True(failed.Count == 0, string.Join("\n", failed) + "\n\n" + string.Join("\n", toggles.Log) + "\n\n" +
+            string.Join("\n", covered.Log) + "\n\n" + string.Join("\n", closes.Log));
+    }
+
+    private static async Task<(FixtureTwin Twin, AndroidNavigationGraph Graph)> ExploreTwinAsync(int quietMs, int settleMs, int top,
+        bool backToggles = false, bool cardOverTabs = false, bool tabClosesCard = false)
     {
         var rig = new Rig();
-        var twin = new FixtureTwin(rig, top);
+        var twin = new FixtureTwin(rig, top, backToggles, cardOverTabs, tabClosesCard);
         var modes = new ModeRig { OnBack = twin.Back, OnReopen = twin.Reopen, OnRestart = twin.Restart, FrontTask = twin.FrontTask };
         var report = await twin.ExploreAsync(modes, quietMs, settleMs, TestContext.Current.CancellationToken);
         return (twin, report.Graph!);
@@ -117,10 +164,29 @@ public sealed partial class AndroidInteractionExplorationTests
         public List<string> Taps { get; } = [];
         public List<string> BackOn { get; } = [];
 
-        public FixtureTwin(Rig rig, int top)
+        /// <summary>Each Back and each tap that reached a control, in order, with the place it was sent on.</summary>
+        public List<string> Log { get; } = [];
+
+        public IReadOnlyList<string> Markers => _rig.Markers;
+
+        /// <summary>Whether Back was sent on the card with the Lines tab under it straight after Back on the card moved the tab there.</summary>
+        public bool BackAgainAfterTabChange => Log.Zip(Log.Skip(1)).Any(pair => pair == ("back card", "back card-lines"));
+
+        private readonly bool _backToggles;
+        private readonly bool _cardOverTabs;
+        private readonly bool _tabClosesCard;
+
+        /// <summary>
+        /// The fixture with its default switches, and three variants of the card: Back toggles the tab under it, the card
+        /// covers the tab bar, or a tap on a tab closes the card as it changes the tab.
+        /// </summary>
+        public FixtureTwin(Rig rig, int top, bool backToggles = false, bool cardOverTabs = false, bool tabClosesCard = false)
         {
             _rig = rig;
             _top = top;
+            _backToggles = backToggles;
+            _cardOverTabs = cardOverTabs;
+            _tabClosesCard = tabClosesCard;
             AddHome("home", tab: 0);
             AddHome("lines", tab: 1);
             AddCard("card", "home");
@@ -215,20 +281,22 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             // In the same window as home: home's nodes stay in the tree, and the card covers both round buttons.
             var under = _places[below];
-            var panel = At(180, 130, 300, 260);
+            var panel = _cardOverTabs ? new AndroidNodeBounds(0, 130 + _top, 300, 500) : At(180, 130, 300, 260);
             var card = Node(_nextIndex++, panel) with { WindowId = HomeWindow, Parent = 0, DrawingOrder = 20, ClassName = "android.widget.LinearLayout" };
             AndroidTreeNode Layer(int at) => Control(HomeWindow, "layer_switch", $"Fixture layer {at}", At(190, 140 + (at - 1) * 55, 290, 185 + (at - 1) * 55),
                 0, card.Index, "android.widget.Switch") with { Checkable = true };
             var place = new Place(HomeWindow, [.. under.Nodes, card, Layer(1), Layer(2)],
-                // Back moves the tab from Nearby to Lines and leaves the card open; on Lines it changes nothing.
-                "card-lines", Panel: panel);
+                // Back moves the tab from Nearby to Lines and leaves the card open; on Lines it changes nothing, or, when it
+                // toggles, moves the tab back to Nearby.
+                _backToggles && name == "card-lines" ? "card" : "card-lines", Panel: panel);
             foreach (var (control, to) in under.Opens)
             {
-                // The top bar and the sheet still answer a tap; the tabs change the tab under the card, which stays open.
+                // The top bar and the sheet still answer a tap; the tabs change the tab under the card, which stays open
+                // unless a tab tap closes it.
                 place.Opens[control] = control switch
                 {
-                    "Lines" => "card-lines",
-                    "Nearby" => "card",
+                    "Lines" => _tabClosesCard ? "lines" : "card-lines",
+                    "Nearby" => _tabClosesCard ? "home" : "card",
                     _ => to,
                 };
             }
@@ -374,6 +442,7 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             var words = Words(top) ?? "";
             Tapped.Add((Current, words));
+            Log.Add($"tap {Current} {words}");
             if (top.Checkable)
             {
                 _layers[Key(top)] = !_layers.GetValueOrDefault(Key(top));
@@ -387,6 +456,7 @@ public sealed partial class AndroidInteractionExplorationTests
         public void Back()
         {
             BackOn.Add(Current);
+            Log.Add($"back {Current}");
             if (_places[Current].Back is { } back)
             {
                 Go(back);
