@@ -36,25 +36,47 @@ public static class AnthropicMessages
     /// output limit, the effort where the profile gives one, the step's
     /// schema as structured output, and a streamed answer. No temperature,
     /// seed or sampling options are sent: the API refuses them.
+    /// A request in parts (<see cref="ModelRequest.Parts"/>) is sent in its
+    /// parts' order, each picture after its line. Each of its cache points
+    /// is a <c>cache_control</c> of the default five minutes on the last
+    /// block of its part, or on the system prompt, which is then sent as one
+    /// text block. A request not in parts is sent as it was before prompt
+    /// caching, with no cache point (prompt caching documentation, checked
+    /// 2026-12-25).
     /// </summary>
     public static string Build(ModelProfile profile, ModelRequest request)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(request);
-        var content = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = request.Input });
-        foreach (var image in request.Images)
+        var content = new JsonArray();
+        foreach (var part in request.SentParts())
         {
-            content.Add(new JsonObject { ["type"] = "text", ["text"] = $"Picture {image.Reference}:" });
-            content.Add(new JsonObject
+            JsonObject last;
+            if (part.Image is { } image)
             {
-                ["type"] = "image",
-                ["source"] = new JsonObject
+                content.Add(new JsonObject { ["type"] = "text", ["text"] = $"Picture {image.Reference}:" });
+                last = new JsonObject
                 {
-                    ["type"] = "base64",
-                    ["media_type"] = image.MediaType,
-                    ["data"] = Convert.ToBase64String(image.Content)
-                }
-            });
+                    ["type"] = "image",
+                    ["source"] = new JsonObject
+                    {
+                        ["type"] = "base64",
+                        ["media_type"] = image.MediaType,
+                        ["data"] = Convert.ToBase64String(image.Content)
+                    }
+                };
+            }
+            else
+            {
+                last = new JsonObject { ["type"] = "text", ["text"] = part.Text };
+            }
+
+            if (part.CachePoint)
+            {
+                last["cache_control"] = CacheControl();
+            }
+
+            content.Add(last);
         }
 
         var outputConfig = new JsonObject();
@@ -73,7 +95,9 @@ public static class AnthropicMessages
         {
             ["model"] = profile.Model,
             ["max_tokens"] = profile.Generation.MaxTokens,
-            ["system"] = request.Instructions,
+            ["system"] = request.CacheInstructions
+                ? new JsonArray(new JsonObject { ["type"] = "text", ["text"] = request.Instructions, ["cache_control"] = CacheControl() })
+                : request.Instructions,
             ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = content }),
             ["output_config"] = outputConfig,
             // Streamed, so that the worker can stop an answer that repeats
@@ -81,6 +105,10 @@ public static class AnthropicMessages
             ["stream"] = true
         }.ToJsonString();
     }
+
+    // A cache point: the default five minutes, refreshed free on each read,
+    // as the Explore app asks about the same place every few seconds.
+    private static JsonObject CacheControl() => new() { ["type"] = "ephemeral" };
 
     /// <summary>What "Check the profile" asks: one short question, without a recording.</summary>
     public const string CheckQuestion = "Answer with the one word: ready.";
@@ -130,7 +158,35 @@ public static class AnthropicMessages
             ["output_format"] = "json_schema",
             ["sections"] = new JsonArray([.. request.Sections.Select(section => JsonValue.Create(section))]),
             ["images"] = request.Images.Count
-        }.WithAnswers(request);
+        }.WithCachePoints(request).WithAnswers(request);
+    }
+
+    /// <summary>
+    /// The attempt's recorded settings with where its cache points were:
+    /// "instructions" and the number of each part, from 0, that has one.
+    /// A request with none records its settings as before prompt caching,
+    /// so that an earlier answer to it is still reused.
+    /// </summary>
+    internal static JsonObject WithCachePoints(this JsonObject parameters, ModelRequest request)
+    {
+        if (request.CachePoints == 0)
+        {
+            return parameters;
+        }
+
+        var points = new JsonArray();
+        if (request.CacheInstructions)
+        {
+            points.Add("instructions");
+        }
+
+        foreach (var (part, at) in request.Parts!.Select((part, at) => (part, at)).Where(item => item.part.CachePoint))
+        {
+            points.Add(at);
+        }
+
+        parameters["cache_points"] = points;
+        return parameters;
     }
 
     /// <summary>
@@ -258,7 +314,7 @@ public static class AnthropicMessages
         var content = new StringBuilder();
         var thinking = new StringBuilder();
         string? model = null, stopReason = null;
-        int? inputTokens = null, outputTokens = null;
+        int? inputTokens = null, outputTokens = null, cacheRead = null, cacheWritten = null;
         double? firstBlock = null;
         var stopped = false;
         ModelResponse Answer(string? finish, string? stoppedBecause) =>
@@ -267,7 +323,9 @@ public static class AnthropicMessages
             {
                 Reasoning = thinking.Length == 0 ? null : thinking.ToString(),
                 RequestId = requestId,
-                ResponseModel = model
+                ResponseModel = model,
+                CacheReadTokens = cacheRead,
+                CacheWriteTokens = cacheWritten
             };
 
         try
@@ -301,6 +359,8 @@ public static class AnthropicMessages
                         {
                             inputTokens = InputTokens(startUsage);
                             outputTokens = Int(startUsage, "output_tokens") ?? outputTokens;
+                            cacheRead = Int(startUsage, "cache_read_input_tokens") ?? cacheRead;
+                            cacheWritten = Int(startUsage, "cache_creation_input_tokens") ?? cacheWritten;
                         }
 
                         break;
@@ -336,6 +396,8 @@ public static class AnthropicMessages
                         {
                             outputTokens = Int(deltaUsage, "output_tokens") ?? outputTokens;
                             inputTokens = InputTokens(deltaUsage) ?? inputTokens;
+                            cacheRead = Int(deltaUsage, "cache_read_input_tokens") ?? cacheRead;
+                            cacheWritten = Int(deltaUsage, "cache_creation_input_tokens") ?? cacheWritten;
                         }
 
                         break;
@@ -410,7 +472,9 @@ public static class AnthropicMessages
             {
                 Reasoning = thinking.Length == 0 ? null : thinking.ToString(),
                 RequestId = RequestId(response),
-                ResponseModel = String(root, "model")
+                ResponseModel = String(root, "model"),
+                CacheReadTokens = usage.ValueKind == JsonValueKind.Object ? Int(usage, "cache_read_input_tokens") : null,
+                CacheWriteTokens = usage.ValueKind == JsonValueKind.Object ? Int(usage, "cache_creation_input_tokens") : null
             };
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
@@ -420,7 +484,8 @@ public static class AnthropicMessages
     }
 
     // The input tokens, with those read from or written to the prompt cache,
-    // which the worker does not ask for but which are counted apart if used.
+    // which Anthropic counts apart from input_tokens; each is also given on
+    // its own, as CacheReadTokens and CacheWriteTokens.
     private static int? InputTokens(JsonElement usage)
     {
         if (usage.ValueKind != JsonValueKind.Object)

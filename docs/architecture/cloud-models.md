@@ -157,8 +157,10 @@ of version is a change of the recorder. The schema is the step's
 object and `minLength` removed; the worker's own check of the answer
 still refuses an empty statement, as it does now.
 
-Prompt caching is not asked for. The Batch API is left for later: its
-half price suits whole reports, but its answers can take hours.
+Prompt caching was not asked for at first. It is now asked for only by a
+request that names its own cache points; see "As built: prompt caching in
+the request (2026-12-25)". The Batch API is left for later: its half price
+suits whole reports, but its answers can take hours.
 
 ### 4. The answer
 
@@ -416,10 +418,51 @@ based interface."
   own Opus 5.5. Local models are still set up with "Set up models..." in
   the Analysis menu, with that window's settings.
 
+## As built: prompt caching in the request (2026-12-25)
+
+Phase P of the [plan before the next phone test](android-exploration-pre-retest-plan.md),
+first part: the request and the answer. Checked by unit tests against a
+stand-in for Anthropic's API; not yet sent to Anthropic.
+
+- **A request may be in parts.** `ModelRequest.InParts` takes the input as
+  texts and pictures in the order they are sent, each with or without a
+  cache point after it, and whether a cache point follows the
+  instructions. The request's input is the parts' texts joined and its
+  pictures the parts' pictures, so it is hashed, counted and checked as any
+  other. A request whose parts do not agree with its input and pictures is
+  not built.
+- **Cache points.** For a profile that sends to Anthropic, each cache point
+  is a `cache_control` of type `ephemeral`, the default five minutes, on
+  the last block of its part: a text block, or a picture's image block.
+  A cache point after the instructions sends `system` as one text block
+  that has one. At most 4 cache points are built, as Anthropic refuses
+  more ([Anthropic's prompt caching documentation](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+  read 2026-12-25). The same page gives a minimum of 512 tokens for Claude
+  Opus 5.5, Sonnet 5.5 and Haiku 5.5, below which a cache point is ignored
+  without an error.
+- **A request not in parts is unchanged.** Its body is byte for byte what it
+  was, with no cache point, and its recorded settings are unchanged, so a
+  stored answer to it is still reused. A request in parts records its cache
+  points with its settings as `cache_points`.
+- **A local model.** llama.cpp is sent the parts in the same order, with no
+  cache point, and `cache_prompt` still false.
+- **The answer.** The input tokens are still the total, now also given
+  apart as the tokens read from the cache (`cache_read_input_tokens`) and
+  written to it (`cache_creation_input_tokens`), from a streamed or a whole
+  answer, where Anthropic gives them.
+- **The question's hash.** The hash a replay finds stored answers by holds,
+  for a request in parts, the order of its texts and pictures, and not its
+  cache points: a cache point changes what is paid, not what is asked.
+- **Not built yet.** No question is in parts yet, so nothing is cached. The
+  Explore app's questions are to be put in the order of 19 December, the
+  cache reads and writes recorded per question and per run, and the cost
+  estimate given the cache prices (writes at 1.25 times the input price,
+  reads at 0.05 times for Opus 5.5 and Sonnet 5.5, from the same page).
+
 ## Not covered here
 
 - Other cloud services. Each needs its own decision, and code, as this
   one did.
-- The Batch API and prompt caching, until the costs of real reports are
-  known.
+- The Batch API, and prompt caching for the report steps, until the costs
+  of real reports are known.
 - The Android checks; see [their plan](android-checks.md).

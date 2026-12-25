@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Models: prompt caching in the request (phase P, first part)
+
+- A model request may be sent in parts, texts and pictures in a set order,
+  with a cache point after any part or after the instructions, at most 4.
+  To Anthropic each cache point is a five-minute `cache_control` on the
+  part's last block; a local model is sent the same parts in the same order
+  without them. A request not in parts is sent and recorded exactly as
+  before, so stored answers are still reused.
+- An answer from Anthropic gives the tokens read from and written to the
+  prompt cache apart, within its input tokens.
+- The question hash a replay uses holds the order of a request's parts, not
+  its cache points.
+- No question uses parts yet, so nothing is cached. Checked by unit tests
+  against a stand-in for Anthropic's API; not yet sent to Anthropic.
+
 ### Exploration: fixture hazard review and plan before the next phone test (L61 to L68)
 
 - A review of each part of the explore fixture against the recorder's code

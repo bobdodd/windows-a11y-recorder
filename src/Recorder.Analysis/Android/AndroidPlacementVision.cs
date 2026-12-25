@@ -175,7 +175,9 @@ public static class AndroidPlacementVision
 
     /// <summary>
     /// The hash of a request's question, whatever the model's provider: its prompt template and version, instructions,
-    /// input, and each picture's own hash. A replay finds a stored answer by it.
+    /// input, and each picture's own hash, and, for a request in parts, the order of its texts and pictures, so that the
+    /// same words and pictures in another order are another question. Cache points are not part of it: they change what
+    /// is paid, not what is asked. A request not in parts has the hash it had before. A replay finds a stored answer by it.
     /// </summary>
     public static string QuestionSha256(ModelRequest request)
     {
@@ -187,6 +189,15 @@ public static class AndroidPlacementVision
         {
             text.Append('\n').Append(image.Reference).Append(' ').Append(image.MediaType).Append(' ')
                 .Append(Convert.ToHexStringLower(SHA256.HashData(image.Content)));
+        }
+        if (request.Parts is { } parts)
+        {
+            // Each part's kind and, for a text, its length, which places every picture among the words.
+            text.Append("\nparts");
+            foreach (var part in parts)
+            {
+                text.Append(' ').Append(part.Image is null ? "text " + part.Text!.Length.ToString(CultureInfo.InvariantCulture) : "picture");
+            }
         }
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }

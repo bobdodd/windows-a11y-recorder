@@ -13,7 +13,7 @@ namespace Recorder.Tests;
 /// stand-in for Anthropic's API, so that no key or network is needed. See
 /// docs/architecture/cloud-models.md.
 /// </summary>
-public sealed class AnthropicTests
+public sealed partial class AnthropicTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 

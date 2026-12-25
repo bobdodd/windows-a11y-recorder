@@ -55,6 +55,8 @@ Every model question in the Explore app goes to the complex vision model, and th
 - Tests, with a stub server: the order, the cache points, a question that changes only after the last cache point, and the counts in the report.
 - The offline estimate on the 18 Dec real-app run was about 21% less for placement questions (inferred from measured cache reads on another route to the model). The recorder's own client must confirm it.
 
+Status on 25 Dec: the request and the answer are built (see [cloud models](cloud-models.md), "As built: prompt caching in the request"). A request may be sent in parts in a set order with up to 4 cache points; a request not in parts is sent byte for byte as before; the answer's cache reads and writes are read apart. Checked by unit tests against a stand-in for Anthropic; not yet sent to Anthropic. Still to build: the Explore app's questions in the 19 Dec order, the counts recorded per question and per run, and the cost estimate at the cache prices.
+
 The new order changes every question's hash, so the replay corpus's stored answers must be asked again, and the replay must score as before. Phase 1 may also change what the model is asked. So the corpus is re-asked once, after Phase 1's question changes, not after each phase. This is the plan's one paid step before the phone. Its cost is stated before it runs.
 
 ## Phase 1: the shared means

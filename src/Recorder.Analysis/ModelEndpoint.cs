@@ -12,6 +12,50 @@ namespace Recorder.Analysis;
 public sealed record ModelImage(string Reference, string MediaType, byte[] Content);
 
 /// <summary>
+/// One part of a request's input, in the order it is sent: a text, or a
+/// picture with its evidence reference. Where <see cref="CachePoint"/> is
+/// set, a provider that caches prompts is asked to cache everything up to
+/// and including this part (Anthropic's prompt caching; a provider that
+/// does not cache sends the part the same without it).
+/// </summary>
+public sealed record ModelPart
+{
+    private ModelPart(string? text, ModelImage? image, bool cachePoint)
+    {
+        Text = text;
+        Image = image;
+        CachePoint = cachePoint;
+    }
+
+    /// <summary>The part's text, or null for a picture.</summary>
+    public string? Text { get; }
+
+    /// <summary>The part's picture, or null for a text.</summary>
+    public ModelImage? Image { get; }
+
+    /// <summary>Whether a cache point follows this part.</summary>
+    public bool CachePoint { get; }
+
+    /// <summary>A text part; an empty text cannot be sent.</summary>
+    public static ModelPart Words(string text, bool cachePoint = false)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(text);
+        return new(text, null, cachePoint);
+    }
+
+    // The input of a request not in parts, sent as it always was, even
+    // where it is empty.
+    internal static ModelPart Input(string text) => new(text, null, false);
+
+    /// <summary>A picture part, sent after a line "Picture reference:" as every picture is.</summary>
+    public static ModelPart Picture(ModelImage image, bool cachePoint = false)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        return new(null, image, cachePoint);
+    }
+}
+
+/// <summary>
 /// One request a step makes: its prompt template and version, the
 /// instructions, the input, the pictures, the sections the output must
 /// have, and the evidence references the input contains.
@@ -112,6 +156,95 @@ public sealed record ModelRequest(
     /// </summary>
     public byte[]? Signature { get; init; }
 
+    /// <summary>
+    /// The input in the order it is sent, with its cache points, or null
+    /// for the input and then each picture, as every request was before
+    /// prompt caching. Where given, <see cref="ModelRequest.Input"/> is its
+    /// texts joined and <see cref="ModelRequest.Images"/> its pictures in
+    /// order, as <see cref="InParts"/> makes them, so that a request in
+    /// parts is hashed, counted and checked as any other.
+    /// </summary>
+    public IReadOnlyList<ModelPart>? Parts { get; init; }
+
+    /// <summary>Whether a cache point follows the instructions.</summary>
+    public bool CacheInstructions { get; init; }
+
+    /// <summary>
+    /// The most cache points one request may have: Anthropic refuses a
+    /// request with more (prompt caching documentation, checked
+    /// 2026-12-25).
+    /// </summary>
+    public const int MaxCachePoints = 4;
+
+    /// <summary>The request's cache points: after the instructions, and after each part that has one.</summary>
+    public int CachePoints => (CacheInstructions ? 1 : 0) + (Parts?.Count(part => part.CachePoint) ?? 0);
+
+    /// <summary>
+    /// A request whose input is sent in parts, in their order: its input
+    /// is the parts' texts joined, and its pictures the parts' pictures.
+    /// </summary>
+    public static ModelRequest InParts(
+        string promptTemplate,
+        int promptTemplateVersion,
+        string instructions,
+        IReadOnlyList<ModelPart> parts,
+        IReadOnlyList<string> sections,
+        IReadOnlySet<string> inputReferences,
+        bool cacheInstructions = false)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+        if (parts.Count == 0)
+        {
+            throw new ArgumentException("A request in parts needs at least one part.", nameof(parts));
+        }
+
+        return new ModelRequest(
+            promptTemplate,
+            promptTemplateVersion,
+            instructions,
+            string.Concat(parts.Where(part => part.Text is not null).Select(part => part.Text)),
+            [.. parts.Where(part => part.Image is not null).Select(part => part.Image!)],
+            sections,
+            inputReferences)
+        {
+            Parts = parts,
+            CacheInstructions = cacheInstructions
+        };
+    }
+
+    /// <summary>
+    /// The request's parts in the order they are sent: its own where it is
+    /// in parts, which must agree with its input and pictures and have at
+    /// most <see cref="MaxCachePoints"/> cache points, or else its input
+    /// and then each picture.
+    /// </summary>
+    public IReadOnlyList<ModelPart> SentParts()
+    {
+        if (Parts is not { } parts)
+        {
+            if (CacheInstructions)
+            {
+                throw new InvalidOperationException("Only a request in parts may ask for a cache point.");
+            }
+
+            return [ModelPart.Input(Input), .. Images.Select(image => ModelPart.Picture(image))];
+        }
+
+        if (CachePoints > MaxCachePoints)
+        {
+            throw new InvalidOperationException($"A request has {CachePoints} cache points; at most {MaxCachePoints} may be sent.");
+        }
+
+        var texts = string.Concat(parts.Where(part => part.Text is not null).Select(part => part.Text));
+        var pictures = parts.Where(part => part.Image is not null).Select(part => part.Image!).ToList();
+        if (!string.Equals(texts, Input, StringComparison.Ordinal) || !pictures.SequenceEqual(Images))
+        {
+            throw new InvalidOperationException("A request's parts do not agree with its input and pictures; build it with ModelRequest.InParts.");
+        }
+
+        return parts;
+    }
+
     private static readonly IReadOnlySet<string> NoOptions = new HashSet<string>(StringComparer.Ordinal);
 }
 
@@ -142,6 +275,20 @@ public sealed record ModelResponse(
 
     /// <summary>The model the service says wrote the answer, where it says (Anthropic's <c>model</c>).</summary>
     public string? ResponseModel { get; init; }
+
+    /// <summary>
+    /// Of <see cref="PromptTokens"/>, those read from the prompt cache, where
+    /// the service says (Anthropic's <c>cache_read_input_tokens</c>); null
+    /// where it does not.
+    /// </summary>
+    public int? CacheReadTokens { get; init; }
+
+    /// <summary>
+    /// Of <see cref="PromptTokens"/>, those written to the prompt cache,
+    /// where the service says (Anthropic's
+    /// <c>cache_creation_input_tokens</c>); null where it does not.
+    /// </summary>
+    public int? CacheWriteTokens { get; init; }
 }
 
 /// <summary>A failure reported by, or in reaching, a model server.</summary>
@@ -239,9 +386,17 @@ public static class ChatRequest
                 : AnthropicMessages.Build(profile, request);
         }
 
-        var content = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = request.Input });
-        foreach (var image in request.Images)
+        // The parts in their order. llama.cpp is asked not to cache the
+        // prompt, so the cache points are not sent.
+        var content = new JsonArray();
+        foreach (var part in request.SentParts())
         {
+            if (part.Image is not { } image)
+            {
+                content.Add(new JsonObject { ["type"] = "text", ["text"] = part.Text });
+                continue;
+            }
+
             content.Add(new JsonObject { ["type"] = "text", ["text"] = $"Picture {image.Reference}:" });
             content.Add(new JsonObject
             {
