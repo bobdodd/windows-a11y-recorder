@@ -506,9 +506,8 @@ public sealed partial class AndroidInteractionExploration
                 progress?.Report($"Testing TalkBack Explore by Touch at {explorePoints.Length} points. Leave the phone untouched.");
                 _lastAction = "the switch to TalkBack on";
                 _pass = "the switch to TalkBack on";
-                Doing(AndroidExplorerRecords.PreparingModes);
                 Sending();
-                mode = await modes.SetTalkBackAsync(true, token).ConfigureAwait(false);
+                mode = await modes.SetTalkBackAsync(true, Preparing(), token).ConfigureAwait(false);
                 Sent();
                 if (mode is null)
                 {
@@ -527,7 +526,6 @@ public sealed partial class AndroidInteractionExploration
                     var retriedMode = false;
                     talkBack = exploreRuns ? "Interrupted before a point was tested." : NotThisVisit;
                     _pass = ExplorePass;
-                    Doing(AndroidExplorerRecords.TestingByExploreByTouch);
                     begun |= exploreRuns ? AndroidInvestigationPasses.ExploreByTouch : AndroidInvestigationPasses.None;
                     // Recomputed after skips too, so trailing skipped points are not
                     // reported as still to be sampled.
@@ -592,7 +590,9 @@ public sealed partial class AndroidInteractionExploration
                             NoteExplore(targets, $"Skipped: {problem}.", AndroidReachOutcome.Skipped, problem);
                             continue;
                         }
-                        var reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
+                        var touch = new AndroidInputDecision(AndroidExplorerRecords.TestingByExploreByTouch, null,
+                            AndroidExplorerRules.ExploreByTouchPass, Planned(targets, box));
+                        var reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, touch, token).ConfigureAwait(false);
                         // Starting a service is asynchronous. Retry only a positive refusal
                         // that cannot have sent any input, and recheck the frozen scope.
                         if (sent == 0 && !retriedMode && reply.Status == "talkback-unavailable")
@@ -606,7 +606,8 @@ public sealed partial class AndroidInteractionExploration
                                 NoteExplore(targets, $"Skipped: {retryProblem}.", AndroidReachOutcome.Skipped, retryProblem);
                                 continue;
                             }
-                            reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
+                            reply = await SendAsync(before, point, AndroidInvestigationInput.Explore, touch.Aimed(Planned(targets, box)), token)
+                                .ConfigureAwait(false);
                         }
                         if (reply.Status != "dispatched" || reply.Started <= 0)
                         {
@@ -725,7 +726,6 @@ public sealed partial class AndroidInteractionExploration
                     else if (_investigationSwipe is not null)
                     {
                         _pass = SwipePass;
-                        Doing(AndroidExplorerRecords.TestingBySwipe);
                         begun |= AndroidInvestigationPasses.Swipe;
                         // What TalkBack spoke during the pass, for check B: utterances after the latest one before it.
                         var spokenBefore = _speech?.Invoke() is { Count: > 0 } earlier ? earlier[^1] : null;
@@ -758,9 +758,8 @@ public sealed partial class AndroidInteractionExploration
             token.ThrowIfCancellationRequested();
             _lastAction = !tabRuns ? "the switch to TalkBack off for direct taps" : "the switch to TalkBack off for keyboard testing";
             _pass = "the switch to TalkBack off";
-            Doing(AndroidExplorerRecords.PreparingModes);
             Sending();
-            mode = await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
+            mode = await modes.SetTalkBackAsync(false, Preparing(), token).ConfigureAwait(false);
             Sent();
             if (mode is null && _talkBackOn.Count > 0 && _talkBackOn[^1].Until is null)
             {
@@ -814,7 +813,6 @@ public sealed partial class AndroidInteractionExploration
                         "Why it went is not known: no scroll of the mapped list and no content that changes by itself were seen.";
                 keyboard = !tabRuns ? NotThisVisit : "No Tab key sent.";
                 _pass = TabPass;
-                Doing(AndroidExplorerRecords.TestingByTab);
                 begun |= tabRuns ? AndroidInvestigationPasses.Tab : AndroidInvestigationPasses.None;
                 if (tabRuns)
                 {
@@ -832,12 +830,12 @@ public sealed partial class AndroidInteractionExploration
                         keyboard = "The app window or display could not be verified for Tab.";
                         break;
                     }
-                    var reply = await SendAsync(before, point, AndroidInvestigationInput.Tab, token).ConfigureAwait(false);
+                    var reply = await TabReadyAsync(before, point, token).ConfigureAwait(false);
                     if (sent == 0 && reply.Status == "direct-touch-unavailable")
                     {
                         await _modeSettle(token).ConfigureAwait(false);
                         before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
-                        reply = await SendAsync(before, point, AndroidInvestigationInput.Tab, token).ConfigureAwait(false);
+                        reply = await TabReadyAsync(before, point, token).ConfigureAwait(false);
                     }
                     if (reply.Status != "ready" || reply.Started <= 0)
                     {
@@ -856,7 +854,8 @@ public sealed partial class AndroidInteractionExploration
                     // The mode implementation has its own short ADB timeout.
                     _lastAction = $"Tab {step}";
                     _lastWay = (_lastAction, 1);
-                    var keyProblem = await modes.TabAsync(CancellationToken.None).ConfigureAwait(false);
+                    var keyProblem = await modes.TabAsync(Decide(AndroidExplorerRecords.TestingByTab, AndroidExplorerRules.TabPass),
+                        CancellationToken.None).ConfigureAwait(false);
                     Sent();
                     token.ThrowIfCancellationRequested();
                     if (keyProblem is { } problem)
@@ -1124,7 +1123,6 @@ public sealed partial class AndroidInteractionExploration
                     ToastWaits() + Returns(stopped);
                 direct = touchRuns ? "No direct-tap points were available." : NotThisVisit;
                 _pass = TouchPass;
-                Doing(AndroidExplorerRecords.TestingByDirectTouch);
                 begun |= touchRuns ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.None;
                 foreach (var (planned, targets) in touchRuns ? tapPoints : [])
                 {
@@ -1248,7 +1246,9 @@ public sealed partial class AndroidInteractionExploration
                         continue;
                     }
                     var beforeMotion = viewport.Motion;
-                    var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+                    var tap = new AndroidInputDecision(AndroidExplorerRecords.TestingByDirectTouch, null, AndroidExplorerRules.DirectTouchPass,
+                        Planned(targets, box));
+                    var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, tap, token).ConfigureAwait(false);
                     if (reply.Status != "dispatched" || reply.Started <= 0)
                     {
                         var unavailable = InputProblem(reply.Status);
@@ -1350,6 +1350,8 @@ public sealed partial class AndroidInteractionExploration
                         target.Touch.Add($"At ({point.X}, {point.Y}): {evidence}{toast}{focusNote}");
                         target.Touched(outcome, reason);
                     }
+                    // What came of the tap as judged once the screen was read after it; a return may add to it later.
+                    Judged(tap, string.Join("; ", targets.Select(target => $"{TargetName(target)}: {target.Touch[^1]}")));
                     direct = Direct();
                     var control = host is null ? null : ControlOf(targets[0], original, planned);
                 leave:
@@ -1588,8 +1590,7 @@ public sealed partial class AndroidInteractionExploration
                 if (modes is not null && modeTouched)
                 {
                     progress?.Report("Verifying restoration of the original TalkBack setting.");
-                    Doing(AndroidExplorerRecords.PreparingModes, "testing is over");
-                    restoration = await modes.RestoreAsync().ConfigureAwait(false) ??
+                    restoration = await modes.RestoreAsync(Preparing(AndroidExplorerRules.ModesRestored, "testing is over")).ConfigureAwait(false) ??
                         (modelProposalsOnly ? "The original TalkBack setting was verified or no setting change was made." : null);
                 }
                 if (await ShowKeyboardAsync(CancellationToken.None).ConfigureAwait(false) is { } keyboardLeft)
@@ -1857,7 +1858,7 @@ public sealed partial class AndroidInteractionExploration
     /// an app. The app is never force-stopped. Each step is written to the recording markers.
     /// </summary>
     private async ValueTask<(AndroidInteractionSnapshot Verified, AndroidReopenResult Way)> ReturnAsync(InvestigationViewport viewport,
-        IAndroidInvestigationModes? modes, AndroidInteractionSnapshot before, AndroidInteractionPoint point, AndroidNodeBounds box,
+        IAndroidExplorerInputs? modes, AndroidInteractionSnapshot before, AndroidInteractionPoint point, AndroidNodeBounds box,
         long? click, string tag, Func<string, bool> marker, IProgress<string>? progress, CancellationToken token,
         IAndroidNavigationHost? host = null, AndroidNavigationControl? control = null, bool inWindow = false, Action? arrived = null)
     {
@@ -1886,7 +1887,8 @@ public sealed partial class AndroidInteractionExploration
             marker($"Recorder screen investigation {tag}: a direct tap left the screen under test; opening the app again from its launcher entry.");
             _lastAction = $"opening the app again after the direct tap at ({point.X}, {point.Y})";
             Sending();
-            reopened = await modes.ReopenAsync(viewport.Start.PackageName, token).ConfigureAwait(false);
+            reopened = await modes.ReopenAsync(viewport.Start.PackageName, Decide(AndroidExplorerRecords.Returning,
+                AndroidExplorerRules.ReturnByLauncher, $"to return after the direct tap at ({point.X}, {point.Y})"), token).ConfigureAwait(false);
             Sent();
         }
         if (reopened.Problem is { } problem)
@@ -2792,8 +2794,27 @@ public sealed partial class AndroidInteractionExploration
         return batch.Events.OfType<AndroidAccessibilityEvent>().ToArray();
     }
 
-    private async Task<CompanionNavigationReply> SendAsync(AndroidInteractionSnapshot current, AndroidInteractionPoint point,
-        AndroidInvestigationInput input, CancellationToken token)
+    /// <summary>
+    /// The Tab guard: checks the window before a Tab key and sends no input, so it states no decision; the key itself is
+    /// sent through <see cref="IAndroidExplorerInputs.TabAsync"/> with its own.
+    /// </summary>
+    private Task<CompanionNavigationReply> TabReadyAsync(AndroidInteractionSnapshot current, AndroidInteractionPoint point,
+        CancellationToken token) => DispatchAsync(current, point, AndroidInvestigationInput.Tab, null, token);
+
+    /// <summary>Sends a tap or an Explore by Touch at a point, recorded with the decision behind it.</summary>
+    private Task<CompanionNavigationReply> SendAsync(AndroidInteractionSnapshot current, AndroidInteractionPoint point,
+        AndroidInvestigationInput input, AndroidInputDecision decision, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        if (input == AndroidInvestigationInput.Tab)
+        {
+            throw new ArgumentException("A Tab key is sent through the explorer's inputs, after its guard.", nameof(input));
+        }
+        return DispatchAsync(current, point, input, decision, token);
+    }
+
+    private async Task<CompanionNavigationReply> DispatchAsync(AndroidInteractionSnapshot current, AndroidInteractionPoint point,
+        AndroidInvestigationInput input, AndroidInputDecision? decision, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         // Do not change the accessibility mode while a dispatched finger
@@ -2808,10 +2829,11 @@ public sealed partial class AndroidInteractionExploration
             }
             token.ThrowIfCancellationRequested();
             // The Tab guard checks the window before a Tab key and sends no input; the key itself is recorded where it is sent.
-            var reply = input == AndroidInvestigationInput.Tab
+            var reply = decision is null
                 ? await _investigationDispatch!(current.Scope, point, input, timeout.Token).ConfigureAwait(false)
                 : await StepAsync(input == AndroidInvestigationInput.Explore ? AndroidExplorerRecords.ExploreByTouch : AndroidExplorerRecords.Tap,
-                    point, null, null, null, () => _investigationDispatch!(current.Scope, point, input, timeout.Token)).ConfigureAwait(false);
+                    point, null, null, null, decision, () => _investigationDispatch!(current.Scope, point, input, timeout.Token))
+                    .ConfigureAwait(false);
             Sent(reply.Started);
             token.ThrowIfCancellationRequested();
             return reply;
@@ -5633,7 +5655,8 @@ public sealed partial class AndroidInteractionExploration
         }
         phase = await VerifyAsync(viewport, phase.Cursor, token).ConfigureAwait(false);
         _lastAction = $"the move of the content back to where it was when testing began, before {next}";
-        var (current, restored, ended, inputs, steps, off) = await RestoreLayoutAsync(phase, startNodes, moved.Target, moved.Axis, token)
+        var (current, restored, ended, inputs, steps, off) = await RestoreLayoutAsync(phase, startNodes, moved.Target, moved.Axis,
+            $"the layout the investigation started from, before {next}", token)
             .ConfigureAwait(false);
         var sent = inputs == 1 ? "1 setup input" : $"{inputs} setup inputs";
         // Back exactly: no item first seen more than a pixel or two from where it was, as the movement check allows.

@@ -15,9 +15,9 @@ public static class ExplorerTimeline
         string.Equals(channel, AndroidExplorerRecords.Channel, StringComparison.Ordinal);
 
     /// <summary>The payload properties the summary reads, which playback must keep.</summary>
-    public static IReadOnlyList<string> SummaryProperties { get; } = ["intent", "reply", "place", "verdict", "by", "note"];
+    public static IReadOnlyList<string> SummaryProperties { get; } = ["intent", "reply", "place", "verdict", "by", "note", "outcome"];
 
-    /// <summary>The record in one line: a step's intent and reply, a decision's place and verdict, or a note.</summary>
+    /// <summary>The record in one line: a step's intent and reply, a decision's place and verdict, a step's outcome, or a note.</summary>
     public static string Summary(string eventType, JsonElement payload)
     {
         var intent = Read(payload, "intent");
@@ -28,6 +28,7 @@ public static class ExplorerTimeline
             AndroidExplorerRecords.PlaceEventType =>
                 $"Placement: {Read(payload, "place") ?? "a new place, not learnt"}, {Read(payload, "verdict") ?? "no verdict"} by the {Read(payload, "by") ?? "unknown"} channel",
             AndroidExplorerRecords.NoteEventType when Read(payload, "note") is { } note => note,
+            AndroidExplorerRecords.OutcomeEventType when Read(payload, "outcome") is { } outcome => $"Outcome: {outcome}",
             _ => eventType
         };
     }
@@ -75,6 +76,22 @@ public static class ExplorerTimeline
                     reply += $" ({detail})";
                 }
                 lines.Add(reply);
+                if (Read(payload, "rule") is { } rule)
+                {
+                    lines.Add($"Rule: {rule}" + (Read(payload, "ruleForm") is { } form ? $" ({form})" : ""));
+                }
+                if (payload.TryGetProperty("planned", out var planned) && Read(planned, "words") is { } words)
+                {
+                    lines.Add($"Planned target: {words}, from {Read(planned, "by") ?? "an unrecorded source"}");
+                }
+                if (payload.TryGetProperty("putBack", out var putBack) && Read(putBack, "reference") is { } reference)
+                {
+                    lines.Add($"Putting back to {reference}; closest so far: {Read(putBack, "closest") ?? "not recorded"}");
+                }
+                break;
+            case AndroidExplorerRecords.OutcomeEventType:
+                lines.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"Outcome of explorer step {ReadLong(payload, "step")?.ToString(CultureInfo.InvariantCulture) ?? "?"}: {Read(payload, "outcome") ?? "not recorded"}"));
                 break;
             case AndroidExplorerRecords.PlaceEventType:
                 lines.Add(Summary(eventType, payload));

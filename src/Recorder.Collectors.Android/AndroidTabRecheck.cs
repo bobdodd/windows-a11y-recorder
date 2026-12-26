@@ -17,9 +17,10 @@ public sealed partial class AndroidInteractionExploration
 
     private async Task<(AndroidInteractionSnapshot Current, string? Summary)> TabToShownAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot current, List<Finding> rows, AndroidLiveTreeItems original, IReadOnlyList<NodeKey> order,
-        IAndroidInvestigationModes modes, IProgress<string>? progress, CancellationToken token)
+        IAndroidExplorerInputs modes, IProgress<string>? progress, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.TestingByTab, "to reach a control the Tab pass had not shown");
+        var tab = Decide(AndroidExplorerRecords.TestingByTab, AndroidExplorerRules.TabToShown,
+            "to reach a control the Tab pass had not shown");
         var due = rows.Where(row => !row.TabReached && row.Candidate.Item.NodeIndex is not null && row.Candidate.Item.Boxes.Count > 0 &&
                 SlideUnder(viewport, row.Candidate.Item.Boxes[0]) is not null)
             .Select(row => (Row: row, Key: original.Nodes.FirstOrDefault(node => node.Index == row.Candidate.Item.NodeIndex) is { } node ?
@@ -50,7 +51,7 @@ public sealed partial class AndroidInteractionExploration
                 var most = 2 * order.Count;
                 while (!lost && Focused(viewport, current) != before && keys < most)
                 {
-                    var sent = await TabKeyAsync(viewport, current, modes, $"Tab to the stop before {TargetName(row)}", token)
+                    var sent = await TabKeyAsync(viewport, current, modes, $"Tab to the stop before {TargetName(row)}", tab, token)
                         .ConfigureAwait(false);
                     lost = sent is null;
                     if (sent is { } done)
@@ -83,7 +84,7 @@ public sealed partial class AndroidInteractionExploration
                         "to (observation from the tree).");
                     break;
                 }
-                if (await TabKeyAsync(viewport, current, modes, $"Tab to {TargetName(row)}", token).ConfigureAwait(false) is not
+                if (await TabKeyAsync(viewport, current, modes, $"Tab to {TargetName(row)}", tab, token).ConfigureAwait(false) is not
                     { } last)
                 {
                     row.Tab.Add(opening + "the Tab key could not be sent.");
@@ -124,14 +125,14 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>One Tab key, as the Tab pass sends it, and the screen read after it; null when it could not be sent.</summary>
     private async Task<(AndroidInteractionSnapshot After, AndroidInteractionSnapshot Before, long Started)?> TabKeyAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current,
-        IAndroidInvestigationModes modes, string action, CancellationToken token)
+        IAndroidExplorerInputs modes, string action, AndroidInputDecision decision, CancellationToken token)
     {
         var before = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
         if (!TryPoint(before, before.App.Window.Bounds, out var point, checkOverlay: false))
         {
             return null;
         }
-        var reply = await SendAsync(before, point, AndroidInvestigationInput.Tab, token).ConfigureAwait(false);
+        var reply = await TabReadyAsync(before, point, token).ConfigureAwait(false);
         if (reply.Status != "ready" || reply.Started <= 0)
         {
             if (UnsafeReply(reply))
@@ -142,7 +143,7 @@ public sealed partial class AndroidInteractionExploration
         }
         before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
         _lastAction = action;
-        var problem = await modes.TabAsync(CancellationToken.None).ConfigureAwait(false);
+        var problem = await modes.TabAsync(decision, CancellationToken.None).ConfigureAwait(false);
         Sent();
         token.ThrowIfCancellationRequested();
         if (problem is not null)

@@ -195,6 +195,9 @@ public sealed partial class AndroidInteractionExploration
         var id = Guid.NewGuid().ToString("N")[..8];
         var began = false;
         AndroidInteractionTapResult result = new("Observation ended before a result could be verified.");
+        // The tester's probe of one candidate: its box is the candidate's, chosen by the tester.
+        var tap = new AndroidInputDecision(AndroidExplorerRecords.TestingByDirectTouch, $"the tester's probe of candidate {candidateNumber}",
+            AndroidExplorerRules.TesterProbe, new AndroidPlannedTarget($"candidate {candidateNumber}", box, "the tester's choice of candidate"));
         try
         {
             cancellation.ThrowIfCancellationRequested();
@@ -212,9 +215,8 @@ public sealed partial class AndroidInteractionExploration
             }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
-            Doing(AndroidExplorerRecords.TestingByDirectTouch);
             AndroidInteractionPoint probe = new(x, y, before.Width, before.Height, snapshot.Display!.Rotation);
-            var reply = await StepAsync(AndroidExplorerRecords.Tap, probe, null, null, null,
+            var reply = await StepAsync(AndroidExplorerRecords.Tap, probe, null, null, null, tap,
                 () => _dispatch(snapshot.Scope, probe, timeout.Token)).ConfigureAwait(false);
             if (reply.Status != "dispatched" || reply.Started <= 0)
             {
@@ -284,6 +286,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 recordMarker($"Recorder interaction probe {id}: ended. {result.Evidence}");
             }
+            Judged(tap, result.Evidence);
             Volatile.Write(ref _probing, 0);
         }
     }

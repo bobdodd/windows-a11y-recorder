@@ -32,7 +32,6 @@ public sealed partial class AndroidInteractionExploration
         AndroidInteractionSnapshot current, AndroidInteractionPoint point, AndroidNodeBounds box, IReadOnlyList<Finding> targets,
         string? picker, string tag, Func<string, bool> marker, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.PuttingValueBack);
         var name = TargetName(targets[0]);
         var was = before.App.Items?.SnapshotIndex;
         var changes = AndroidValueControls.Changes(before.App.Items?.Nodes ?? [], current.App.Items?.Nodes ?? [], viewport.WatchedAreas);
@@ -71,7 +70,10 @@ public sealed partial class AndroidInteractionExploration
         marker($"Recorder screen investigation {tag}: {cause} changed {words}; putting it back by {plan.How}.");
         _lastAction = $"putting back {plan.Control} at ({at.X}, {at.Y})";
         _activating = true;
-        var reply = await SendAsync(current, at, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+        var putBack = new AndroidInputDecision(AndroidExplorerRecords.PuttingValueBack, $"to put back {words}", AndroidExplorerRules.ValueBack,
+            new AndroidPlannedTarget(plan.Control, plan.Box ?? box, plan.Box is null ? "the tapped control, by the value change it made" :
+                "the control the value change names, in the tree read after the tap"));
+        var reply = await SendAsync(current, at, AndroidInvestigationInput.Tap, putBack, token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
         {
             var unavailable = InputProblem(reply.Status);
@@ -114,6 +116,8 @@ public sealed partial class AndroidInteractionExploration
                     "was left with that value.");
             }
         }
+        Judged(putBack, still.Length == 0 ? $"put back, as tree {after} shows" :
+            $"not put back: tree {after} still shows {string.Join("; ", still.Select(change => change.Words))}");
         marker($"Recorder screen investigation {tag}: " + (still.Length == 0 ? $"{words}: put back, as tree {after} shows." :
             $"not put back: tree {after} still shows {string.Join("; ", still.Select(change => change.Words))}."));
         return restored;

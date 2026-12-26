@@ -627,7 +627,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var map = new AndroidScreenMap(AndroidMapEnd.PanelOpened, "the list", [], [new("to scroll forward", "slow drag up", "dispatched",
             AndroidScrollOutcome.Stopped, 0, 0, 0, 0, null, null, true)]) { OpenedPanel = (Dropdown, key.Bounds, key.ClassName) };
 
-        var undo = await service.UndoSetupWindowAsync(graph, screen, before, map, modes, PackageName, () => { }, token);
+        var undo = await service.UndoSetupWindowAsync(graph, screen, before, map, service.Recorded(modes), PackageName, () => { }, token);
 
         var tap = Assert.Single(taps);
         Assert.False(tap.X >= Dropdown.Left && tap.X < Dropdown.Right && tap.Y >= Dropdown.Top && tap.Y < Dropdown.Bottom, $"tap at {tap.X}, {tap.Y}");
@@ -658,7 +658,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var modes = new ModeRig();
         var map = new AndroidScreenMap(AndroidMapEnd.PanelOpened, "the list", [], []) { OpenedPanel = (Dropdown, Dropdown, "android.app.AlertDialog") };
 
-        Assert.Null(await service.UndoSetupWindowAsync(graph, graph.Home, before, map, modes, PackageName, () => { },
+        Assert.Null(await service.UndoSetupWindowAsync(graph, graph.Home, before, map, service.Recorded(modes), PackageName, () => { },
             TestContext.Current.CancellationToken));
         Assert.Equal(0, modes.Backs);
         Assert.Null(service.SetupWindowProblem);
@@ -691,7 +691,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var key = unlike switch { "item" => (item, "android.app.AlertDialog"), "class" => (Dropdown, (string?)null), _ => (Dropdown, "android.app.AlertDialog") };
         var map = new AndroidScreenMap(AndroidMapEnd.PanelOpened, "the list", [], []) { OpenedPanel = (Dropdown, key.Item1, key.Item2) };
 
-        Assert.Null(await service.UndoSetupWindowAsync(graph, graph.Home, before, map, new ModeRig(), PackageName, () => { }, token));
+        Assert.Null(await service.UndoSetupWindowAsync(graph, graph.Home, before, map, service.Recorded(new ModeRig()), PackageName, () => { }, token));
         Assert.Equal(0, taps);
         Assert.Null(service.SetupWindowProblem);
     }
@@ -714,7 +714,7 @@ public sealed partial class AndroidInteractionExplorationTests
         list.OpenPopup(new(40, 200, 260, 300));
         var map = new AndroidScreenMap(AndroidMapEnd.PanelOpened, "the list", [], []) { OpenedPanel = (Dropdown, Dropdown, "android.app.AlertDialog") };
 
-        var undo = await service.UndoSetupWindowAsync(graph, graph.Home, before, map, new ModeRig(), PackageName, () => { }, token);
+        var undo = await service.UndoSetupWindowAsync(graph, graph.Home, before, map, service.Recorded(new ModeRig()), PackageName, () => { }, token);
 
         Assert.Equal(1, taps);
         Assert.Contains("a window titled \"Choices\"", undo);

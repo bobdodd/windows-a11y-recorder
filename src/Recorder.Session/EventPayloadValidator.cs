@@ -325,9 +325,41 @@ internal static class EventPayloadValidator
                         RequiredEnum("reply", [.. Recorder.Contracts.AndroidExplorerRecords.Replies]),
                         NullableText("detail"),
                         NullableInteger("phoneStartedNanoseconds", nonnegative: true),
-                        RequiredInteger("endedAtNanoseconds")
+                        RequiredInteger("endedAtNanoseconds"),
+                        // Decision records (phase 1, step 3): optional, as steps recorded before them have none.
+                        OptionalNullableText("rule"),
+                        OptionalNullableText("ruleForm"),
+                        OptionalNullableObject("planned"),
+                        OptionalNullableText("onTopByReading"),
+                        OptionalNullableText("reading"),
+                        OptionalNullableText("pictureMatch"),
+                        OptionalNullableText("treeRefusal"),
+                        OptionalNullableObject("putBack")
                     ],
                     issues);
+                if (payload.TryGetProperty("planned", out var planned) && planned.ValueKind == JsonValueKind.Object)
+                {
+                    ValidateShape(
+                        planned,
+                        [
+                            RequiredString("words"),
+                            RequiredString("by"),
+                            NullableInteger("left"),
+                            NullableInteger("top"),
+                            NullableInteger("right"),
+                            NullableInteger("bottom"),
+                            NullableInteger("node")
+                        ],
+                        issues,
+                        "#/payload/planned");
+                }
+                if (payload.TryGetProperty("putBack", out var putBack) && putBack.ValueKind == JsonValueKind.Object)
+                {
+                    ValidateShape(putBack, [RequiredString("reference"), RequiredString("closest")], issues, "#/payload/putBack");
+                }
+                break;
+            case (Recorder.Contracts.AndroidExplorerRecords.Channel, Recorder.Contracts.AndroidExplorerRecords.OutcomeEventType):
+                ValidateShape(payload, [RequiredInteger("step", positive: true), RequiredString("outcome")], issues);
                 break;
             case (Recorder.Contracts.AndroidExplorerRecords.Channel, Recorder.Contracts.AndroidExplorerRecords.PlaceEventType):
                 ValidateShape(

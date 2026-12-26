@@ -4,26 +4,83 @@ using Recorder.Contracts;
 namespace Recorder.Collectors.Android;
 
 /// <summary>
-/// What the explorer is doing, set where a piece of work starts: a test pass, mapping, a return, a route, finding where the
-/// phone is, or a put back. Every input sent while it is set carries it, so no call site has to describe its own input.
+/// The decision behind one input (Rule D of docs/architecture/android-exploration-failure-review-f5.md, phase 1, step 3 of
+/// the pre-retest plan): what the explorer is doing, what for, the rule of the register that placed the input, and what it
+/// was meant to reach. Every send takes one as a required argument, so an input never takes its purpose from the work
+/// around it, as the Back sent again inside a direct-touch test once did (L59), and a send that states none does not
+/// build. The evidence the choice used is added where it was used; null means none was used.
 /// </summary>
 /// <param name="Activity">One of <see cref="AndroidExplorerRecords.Activities"/>.</param>
 /// <param name="Purpose">The work's own words, such as a mapping step's purpose, or null.</param>
-internal sealed record AndroidExplorerDoing(string Activity, string? Purpose = null);
+/// <param name="Rule">The rule's id in the register and its words, as "J4: a tab change is undone by tapping the previous tab".</param>
+/// <param name="Planned">What the input was meant to reach, or null for an input with no target, such as a key.</param>
+internal sealed class AndroidInputDecision(string activity, string? purpose, string rule, AndroidPlannedTarget? planned)
+{
+    public string Activity { get; } = activity;
+
+    public string? Purpose { get; } = purpose;
+
+    public string Rule { get; } = rule;
+
+    public AndroidPlannedTarget? Planned { get; } = planned;
+
+    /// <summary>Which form of the rule placed the input; "only" while no rule has a second form.</summary>
+    public string RuleForm { get; init; } = AndroidExplorerRecords.OnlyForm;
+
+    /// <summary>The model reading the choice used, in words, or null.</summary>
+    public string? Reading { get; init; }
+
+    /// <summary>The picture match the choice used, with its score, or null.</summary>
+    public string? PictureMatch { get; init; }
+
+    /// <summary>Why the tree refused a point the choice considered, or null.</summary>
+    public string? TreeRefusal { get; init; }
+
+    /// <summary>For an input that puts content back, the layout it puts back to and the closest so far, or null.</summary>
+    public AndroidExplorerPutBack? PutBack { get; init; }
+
+    /// <summary>The number of the last step sent with this decision, or null before any; set as the step is written.</summary>
+    public long? Step { get; set; }
+
+    /// <summary>The same decision aimed at another target.</summary>
+    public AndroidInputDecision Aimed(AndroidPlannedTarget? target) => new(Activity, Purpose, Rule, target)
+    {
+        RuleForm = RuleForm, Reading = Reading, PictureMatch = PictureMatch, TreeRefusal = TreeRefusal, PutBack = PutBack
+    };
+
+    /// <summary>The same decision with the layouts of a put-back.</summary>
+    public AndroidInputDecision Putting(AndroidExplorerPutBack layouts) => new(Activity, Purpose, Rule, Planned)
+    {
+        RuleForm = RuleForm, Reading = Reading, PictureMatch = PictureMatch, TreeRefusal = TreeRefusal, PutBack = layouts
+    };
+}
+
+/// <summary>What an input was meant to reach: its words, its box, where the target came from and its node, when known.</summary>
+internal sealed record AndroidPlannedTarget(string Words, AndroidNodeBounds? Box, string By, int? Node = null)
+{
+    /// <summary>A target from a tree node: its words as a step names them, its box and its index.</summary>
+    public static AndroidPlannedTarget Of(AndroidTreeNode node, string by) =>
+        new(AndroidInteractionExploration.NodeWords(node), node.Bounds, by, node.Index);
+
+    /// <summary>A target that is a point the explorer chose, such as a point outside a panel or a drag's start.</summary>
+    public static AndroidPlannedTarget Point(string words, string by) => new(words, null, by);
+
+    internal AndroidExplorerPlanned Record() => new(Words, By, Box?.Left, Box?.Top, Box?.Right, Box?.Bottom, Node);
+}
 
 /// <summary>
 /// The explorer on the recording's timeline: one record for each input it sends, written through the recording's explorer
-/// channel (<see cref="AndroidExplorerRecords"/>), with the activity set where the work started, the place last decided,
-/// the item under the point and the input's intent in one sentence. An input sent with no activity set is recorded as
-/// activity not known, and counted for the report, so a call site that sets none shows up instead of hiding.
+/// channel (<see cref="AndroidExplorerRecords"/>), with the decision the send stated, the place last decided, the item the
+/// tree shows on top at the point, what the latest placement's reading shows there, and the input's intent in one
+/// sentence; and one record of what came of an input, where the work that sent it judged that.
 /// </summary>
 public sealed partial class AndroidInteractionExploration
 {
-    private static readonly AsyncLocal<AndroidExplorerDoing?> CurrentDoing = new();
     private Func<long?>? _explorerNow;
     private Func<string, object, long?, bool>? _explorerWrite;
     private long _explorerSteps;
     private string? _explorerPlace;
+    private (AndroidPlaceReading? Reading, string? Place) _explorerReading;
     private readonly object _unknownGate = new();
     private readonly Dictionary<string, int> _unknownActivity = new(StringComparer.Ordinal);
 
@@ -34,7 +91,10 @@ public sealed partial class AndroidInteractionExploration
     public void ConfigureExplorerLog(Func<long?> now, Func<string, object, long?, bool> write) =>
         (_explorerNow, _explorerWrite) = (now, write);
 
-    /// <summary>The inputs sent since the run began with no activity set, by input, for the report; empty when none.</summary>
+    /// <summary>
+    /// The inputs sent since the run began whose decision named activity not known, by input, for the report; empty when
+    /// none. Every send states its decision, so this is a check that none states that it does not know.
+    /// </summary>
     internal IReadOnlyDictionary<string, int> InputsWithoutActivity()
     {
         lock (_unknownGate)
@@ -43,7 +103,7 @@ public sealed partial class AndroidInteractionExploration
         }
     }
 
-    /// <summary>Starts a run's count of inputs with no activity, and its place.</summary>
+    /// <summary>Starts a run's count of inputs with no activity, its place and its reading.</summary>
     private void BeginExplorerLog()
     {
         lock (_unknownGate)
@@ -51,23 +111,26 @@ public sealed partial class AndroidInteractionExploration
             _unknownActivity.Clear();
         }
         _explorerPlace = null;
+        _explorerReading = (null, null);
     }
 
     /// <summary>
-    /// Sets what the explorer is doing, for the inputs sent from here to the end of the calling async method, which is when
-    /// the activity before it is in force again. Call it only in an async method.
+    /// Turns TalkBack off for the decision given, the failure words, or null. A long method that needs TalkBack off for
+    /// one step states that step's own decision, so it does not lend it to the inputs it sends later (L52).
     /// </summary>
-    private static void Doing(string activity, string? purpose = null) => CurrentDoing.Value = new(activity, purpose);
+    private static Task<string?> TalkBackOffAsync(IAndroidExplorerInputs modes, AndroidInputDecision decision, CancellationToken token) =>
+        modes.SetTalkBackAsync(false, decision, token);
 
     /// <summary>
-    /// Turns TalkBack off for the activity given, which ends with this call, so a long method that needs TalkBack off for one
-    /// step does not lend that step's activity to the inputs it sends later (L52). The failure words, or null.
+    /// Writes what came of the last step sent with <paramref name="decision"/>, in words, as the work that sent it judged
+    /// it. Nothing is written when no step was sent with it.
     /// </summary>
-    private static async Task<string?> TalkBackOffAsync(IAndroidInvestigationModes modes, string activity, string purpose,
-        CancellationToken token)
+    internal void Judged(AndroidInputDecision decision, string outcome)
     {
-        Doing(activity, purpose);
-        return await modes.SetTalkBackAsync(false, token).ConfigureAwait(false);
+        if (decision.Step is { } step && _explorerWrite is { } write && !string.IsNullOrWhiteSpace(outcome))
+        {
+            write(AndroidExplorerRecords.OutcomeEventType, new AndroidExplorerOutcome(step, outcome.Trim()), null);
+        }
     }
 
     /// <summary>Records the place the explorer decided the phone is on, and writes the decision.</summary>
@@ -78,6 +141,9 @@ public sealed partial class AndroidInteractionExploration
         {
             _explorerPlace = place;
         }
+        // The reading a later step is read against is this placement's, or none when it has none: an earlier placement's
+        // reading is not carried over as if it were current.
+        _explorerReading = (outcome.Reading, place);
         if (_explorerWrite is { } write)
         {
             write(AndroidExplorerRecords.PlaceEventType, new AndroidExplorerPlace(place, Verdict(outcome.Decision.Verdict),
@@ -93,39 +159,42 @@ public sealed partial class AndroidInteractionExploration
         _ => "undecided"
     };
 
-    /// <summary>Sends one input through <paramref name="send"/> and records it with its companion reply.</summary>
+    /// <summary>Sends one input through <paramref name="send"/> and records it with its decision and companion reply.</summary>
     private async Task<CompanionNavigationReply> StepAsync(string input, AndroidInteractionPoint? at, AndroidInteractionPoint? to,
-        string? action, string? method, Func<Task<CompanionNavigationReply>> send)
+        string? action, string? method, AndroidInputDecision decision, Func<Task<CompanionNavigationReply>> send)
     {
+        ArgumentNullException.ThrowIfNull(decision);
         var started = _explorerNow?.Invoke();
         var target = at is { } point && input is not (AndroidExplorerRecords.Drag) ? TargetAt(point.X, point.Y) : null;
         try
         {
             var reply = await send().ConfigureAwait(false);
-            Step(input, at, to, action, target, method, started, ReplyOf(reply.Status), reply.Status, reply.Started > 0 ? reply.Started : null);
+            Step(input, at, to, action, target, method, decision, started, ReplyOf(reply.Status), reply.Status,
+                reply.Started > 0 ? reply.Started : null);
             return reply;
         }
         catch (Exception ex)
         {
-            Step(input, at, to, action, target, method, started, AndroidExplorerRecords.Failed, FailureWords(ex), null);
+            Step(input, at, to, action, target, method, decision, started, AndroidExplorerRecords.Failed, FailureWords(ex), null);
             throw;
         }
     }
 
     /// <summary>Sends one ADB input, whose answer is null when it was accepted or else the problem, and records it.</summary>
-    private async Task<string?> StepAsync(string input, Func<Task<string?>> send)
+    private async Task<string?> StepAsync(string input, AndroidInputDecision decision, Func<Task<string?>> send)
     {
+        ArgumentNullException.ThrowIfNull(decision);
         var started = _explorerNow?.Invoke();
         try
         {
             var problem = await send().ConfigureAwait(false);
-            Step(input, null, null, null, null, null, started, problem is null ? AndroidExplorerRecords.Sent : AndroidExplorerRecords.Refused,
-                problem, null);
+            Step(input, null, null, null, null, null, decision, started,
+                problem is null ? AndroidExplorerRecords.Sent : AndroidExplorerRecords.Refused, problem, null);
             return problem;
         }
         catch (Exception ex)
         {
-            Step(input, null, null, null, null, null, started, AndroidExplorerRecords.Failed, FailureWords(ex), null);
+            Step(input, null, null, null, null, null, decision, started, AndroidExplorerRecords.Failed, FailureWords(ex), null);
             throw;
         }
     }
@@ -138,11 +207,10 @@ public sealed partial class AndroidInteractionExploration
     };
 
     private void Step(string input, AndroidInteractionPoint? at, AndroidInteractionPoint? to, string? action, string? target,
-        string? method, long? started, string reply, string? detail, long? phoneStarted)
+        string? method, AndroidInputDecision decision, long? started, string reply, string? detail, long? phoneStarted)
     {
-        var doing = CurrentDoing.Value;
-        var activity = doing?.Activity ?? AndroidExplorerRecords.ActivityNotKnown;
-        if (doing is null)
+        var activity = decision.Activity;
+        if (activity == AndroidExplorerRecords.ActivityNotKnown)
         {
             lock (_unknownGate)
             {
@@ -150,15 +218,37 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         var number = Interlocked.Increment(ref _explorerSteps);
+        decision.Step = number;
         if (_explorerWrite is not { } write)
         {
             return;
         }
         var place = _explorerPlace;
-        var intent = Intent(input, activity, method ?? doing?.Purpose, target, at, to, action, place);
+        var intent = Intent(input, activity, method ?? decision.Purpose, target, at, to, action, place);
+        var read = at is { } point ? ReadingAt(point.X, point.Y) : null;
         write(AndroidExplorerRecords.StepEventType, new AndroidExplorerStep(number, input, activity, IsEvidence(input, activity),
             intent, place, target, at?.X, at?.Y, to?.X, to?.Y, action, reply, detail, phoneStarted,
-            _explorerNow?.Invoke() ?? started ?? 0), started);
+            _explorerNow?.Invoke() ?? started ?? 0, decision.Rule, decision.RuleForm, decision.Planned?.Record(), read,
+            decision.Reading, decision.PictureMatch, decision.TreeRefusal, decision.PutBack), started);
+    }
+
+    /// <summary>
+    /// What the latest placement's reading shows on top at a point, in words, naming the placement it is from; null when
+    /// the latest placement has no reading. Model inference, as current as that placement.
+    /// </summary>
+    private string? ReadingAt(int x, int y)
+    {
+        if (_explorerReading is not ({ } reading, var place))
+        {
+            return null;
+        }
+        var hit = reading.At(x, y);
+        var what = hit.Outside ? "outside the app's rows, where the model read nothing" :
+            hit.Layer is { } layer ? $"{layer.Kind} \"{layer.Name}\"" + (hit.Area is { } on ? $", over drawn area \"{on.Name}\"" +
+                (hit.OnMap ? " (a map)" : "") : "") :
+            hit.Area is { } area ? $"drawn area \"{area.Name}\" on the content under every layer" + (hit.OnMap ? " (a map)" : "") :
+            "the content under every layer, with nothing drawn there";
+        return $"{what}, by the model's reading of the latest placement" + (place is null ? "" : $", on {place}");
     }
 
     /// <summary>Whether an input is part of a test whose result is reported, rather than setup.</summary>
@@ -246,14 +336,16 @@ public sealed partial class AndroidInteractionExploration
 
     internal static string? TargetAt(IReadOnlyList<AndroidTreeNode> nodes, int x, int y)
     {
-        if (TopAt(nodes, x, y) is not { } best)
+        return TopAt(nodes, x, y) is { } best ? NodeWords(best) : null;
+    }
+
+    /// <summary>A node by its words and kind, as a step names it, as "\"Save\" (Button)" or "Unlabelled ImageButton (fab)".</summary>
+    internal static string NodeWords(AndroidTreeNode node)
+    {
+        var kind = node.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : null;
+        if (StepWords(node) is not { } words)
         {
-            return null;
-        }
-        var kind = best.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : null;
-        if (StepWords(best) is not { } words)
-        {
-            var id = best.ViewId is { Length: > 0 } view ? $" ({view[(view.LastIndexOf('/') + 1)..]})" : "";
+            var id = node.ViewId is { Length: > 0 } view ? $" ({view[(view.LastIndexOf('/') + 1)..]})" : "";
             return $"Unlabelled {kind ?? "item"}{id}";
         }
         return kind is null ? $"\"{words}\"" : $"\"{words}\" ({kind})";
@@ -394,28 +486,27 @@ public sealed partial class AndroidInteractionExploration
         return line.Length <= 80 ? line : line[..79] + "…";
     }
 
-    /// <summary>The investigation modes, with each input they send recorded as a step.</summary>
-    private IAndroidInvestigationModes? Recorded(IAndroidInvestigationModes? modes) =>
-        modes is null or RecordedModes ? modes : new RecordedModes(modes, this);
+    /// <summary>The investigation modes, with each input they send recorded as a step with the decision its caller stated.</summary>
+    internal IAndroidExplorerInputs? Recorded(IAndroidInvestigationModes? modes) => modes is null ? null : new RecordedModes(modes, this);
 
-    private sealed class RecordedModes(IAndroidInvestigationModes inner, AndroidInteractionExploration owner) : IAndroidInvestigationModes
+    private sealed class RecordedModes(IAndroidInvestigationModes inner, AndroidInteractionExploration owner) : IAndroidExplorerInputs
     {
-        public Task<string?> SetTalkBackAsync(bool on, CancellationToken cancellation) =>
-            owner.StepAsync(on ? AndroidExplorerRecords.TalkBackOn : AndroidExplorerRecords.TalkBackOff,
+        public Task<string?> SetTalkBackAsync(bool on, AndroidInputDecision decision, CancellationToken cancellation) =>
+            owner.StepAsync(on ? AndroidExplorerRecords.TalkBackOn : AndroidExplorerRecords.TalkBackOff, decision,
                 () => inner.SetTalkBackAsync(on, cancellation));
 
-        public Task<string?> TabAsync(CancellationToken cancellation) =>
-            owner.StepAsync(AndroidExplorerRecords.TabKey, () => inner.TabAsync(cancellation));
+        public Task<string?> TabAsync(AndroidInputDecision decision, CancellationToken cancellation) =>
+            owner.StepAsync(AndroidExplorerRecords.TabKey, decision, () => inner.TabAsync(cancellation));
 
         public Task<string?> ShiftTabUnsupportedAsync(CancellationToken cancellation) => inner.ShiftTabUnsupportedAsync(cancellation);
 
-        public Task<string?> ShiftTabAsync(CancellationToken cancellation) =>
-            owner.StepAsync(AndroidExplorerRecords.ShiftTabKey, () => inner.ShiftTabAsync(cancellation));
+        public Task<string?> ShiftTabAsync(AndroidInputDecision decision, CancellationToken cancellation) =>
+            owner.StepAsync(AndroidExplorerRecords.ShiftTabKey, decision, () => inner.ShiftTabAsync(cancellation));
 
-        public async Task<AndroidReopenResult> ReopenAsync(string package, CancellationToken cancellation)
+        public async Task<AndroidReopenResult> ReopenAsync(string package, AndroidInputDecision decision, CancellationToken cancellation)
         {
             AndroidReopenResult? result = null;
-            await owner.StepAsync(AndroidExplorerRecords.ReopenApp, async () =>
+            await owner.StepAsync(AndroidExplorerRecords.ReopenApp, decision, async () =>
             {
                 result = await inner.ReopenAsync(package, cancellation).ConfigureAwait(false);
                 return result.Problem;
@@ -423,10 +514,10 @@ public sealed partial class AndroidInteractionExploration
             return result!;
         }
 
-        public async Task<AndroidReopenResult> RestartAsync(string package, CancellationToken cancellation)
+        public async Task<AndroidReopenResult> RestartAsync(string package, AndroidInputDecision decision, CancellationToken cancellation)
         {
             AndroidReopenResult? result = null;
-            await owner.StepAsync(AndroidExplorerRecords.RestartApp, async () =>
+            await owner.StepAsync(AndroidExplorerRecords.RestartApp, decision, async () =>
             {
                 result = await inner.RestartAsync(package, cancellation).ConfigureAwait(false);
                 return result.Problem;
@@ -434,11 +525,12 @@ public sealed partial class AndroidInteractionExploration
             return result!;
         }
 
-        public Task<string?> BackAsync(CancellationToken cancellation) =>
-            owner.StepAsync(AndroidExplorerRecords.BackKey, () => inner.BackAsync(cancellation));
+        public Task<string?> BackAsync(AndroidInputDecision decision, CancellationToken cancellation) =>
+            owner.StepAsync(AndroidExplorerRecords.BackKey, decision, () => inner.BackAsync(cancellation));
 
         public Task<AndroidFrontTask?> FrontTaskAsync(CancellationToken cancellation) => inner.FrontTaskAsync(cancellation);
 
-        public Task<string?> RestoreAsync() => owner.StepAsync(AndroidExplorerRecords.RestoreModes, inner.RestoreAsync);
+        public Task<string?> RestoreAsync(AndroidInputDecision decision) =>
+            owner.StepAsync(AndroidExplorerRecords.RestoreModes, decision, inner.RestoreAsync);
     }
 }

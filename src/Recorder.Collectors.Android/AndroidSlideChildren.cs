@@ -146,7 +146,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<(AndroidWindowAppearance? Appeared, (AndroidScreenNode From, AndroidNavigationMethod Method, string Action,
         AndroidNavigationControl? Control)? Unconfirmed)> SlidesAsync(AndroidNavigationGraph graph, AndroidScreenNode parent,
         AndroidScreenVisit visit, List<AndroidScreenNode> stack, Dictionary<AndroidScreenNode, AndroidScreenVisit> visits,
-        List<AndroidScreenNode> order, IAndroidInvestigationModes modes,
+        List<AndroidScreenNode> order, IAndroidExplorerInputs modes,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover, string package,
         Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
     {
@@ -189,7 +189,7 @@ public sealed partial class AndroidInteractionExploration
     private async Task<(AndroidWindowAppearance? Appeared, (AndroidScreenNode From, AndroidNavigationMethod Method, string Action,
         AndroidNavigationControl? Control)? Unconfirmed, bool Left)> ShowRunAsync(AndroidNavigationGraph graph, AndroidScreenNode parent,
         SlideShowRun run, IReadOnlyList<AndroidScreenNode> slides, AndroidScreenVisit visit, List<AndroidScreenNode> stack,
-        Dictionary<AndroidScreenNode, AndroidScreenVisit> visits, List<AndroidScreenNode> order, IAndroidInvestigationModes modes,
+        Dictionary<AndroidScreenNode, AndroidScreenVisit> visits, List<AndroidScreenNode> order, IAndroidExplorerInputs modes,
         Func<AndroidInteractionSnapshot, CancellationToken, Task<AndroidScreenDiscovery>> discover, string package,
         Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
     {
@@ -344,12 +344,12 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>With TalkBack off, whether the phone is still on the screen the slides are shown on.</summary>
-    private async Task<bool> OnParentAsync(AndroidNavigationGraph graph, AndroidScreenNode parent, IAndroidInvestigationModes modes,
+    private async Task<bool> OnParentAsync(AndroidNavigationGraph graph, AndroidScreenNode parent, IAndroidExplorerInputs modes,
         string package, Action touched, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.FindingPlace, "to check the phone is still on the screen the slides are shown on");
         touched();
-        if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+        if (await modes.SetTalkBackAsync(false, Decide(AndroidExplorerRecords.FindingPlace, AndroidExplorerRules.ModesForRoute,
+                "to check the phone is still on the screen the slides are shown on"), token).ConfigureAwait(false) is { } off)
         {
             throw new InvestigationStop(off + " The exploration needs TalkBack off to show each slide.");
         }
@@ -394,7 +394,6 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<AndroidInteractionSnapshot?> ShowSlideAsync(SlideShowRun run, AndroidScreenNode slide, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.FollowingRoute, "to show a slide to test");
         // The picture shows the slide; the tree is then read again while the area is still on it, as a page turn can end
         // with no Android event and leave the last read on the slide before (fixes after run 115204, E and F).
         run.NoFreshTree = false;
@@ -430,7 +429,8 @@ public sealed partial class AndroidInteractionExploration
         var taps = 0;
         while (run.Steps.Count > 0 && taps < 2 * run.Kept + 2)
         {
-            var (outcome, after, now) = await StepOnceAsync(run, run.Steps[0], snapshot, shown, $"to show {slide.Name}", token)
+            var (outcome, after, now) = await StepOnceAsync(run, run.Steps[0], snapshot, shown, $"to show {slide.Name}",
+                Decide(AndroidExplorerRecords.FollowingRoute, AndroidExplorerRules.SlideShown, "to show a slide to test"), token)
                 .ConfigureAwait(false);
             taps += outcome == StepOutcome.NotSent ? 0 : 1;
             (snapshot, shown) = (after, now);
@@ -444,7 +444,8 @@ public sealed partial class AndroidInteractionExploration
         if (run.Paused && run.Show.Pause is { } pause)
         {
             // Held still by the recorder's own tap: start it again, wait for the slide, then stop it again there.
-            if (!await TapShowControlAsync(run, pause, token).ConfigureAwait(false))
+            if (!await TapShowControlAsync(run, pause, Decide(AndroidExplorerRecords.FollowingRoute, AndroidExplorerRules.SlideShowRestarted,
+                    "to let the slide show move on to the slide to test"), token).ConfigureAwait(false))
             {
                 return null;
             }
@@ -454,7 +455,8 @@ public sealed partial class AndroidInteractionExploration
             {
                 return null;
             }
-            run.Paused = await TapShowControlAsync(run, pause, token).ConfigureAwait(false);
+            run.Paused = await TapShowControlAsync(run, pause, Decide(AndroidExplorerRecords.FollowingRoute, AndroidExplorerRules.SlideShowPaused,
+                "to stop the slide show on the slide to test"), token).ConfigureAwait(false);
             (snapshot, shown) = await StillSlideAsync(run, 3, token).ConfigureAwait(false);
             if (run.Paused && shown == target)
             {
@@ -477,7 +479,8 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task ConfirmStepsAsync(SlideShowRun run, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.MappingScreen, "to check whether a control of the slide show steps its slides");
+        var check = Decide(AndroidExplorerRecords.MappingScreen, AndroidExplorerRules.SlideControlCheck,
+            "to check whether a control of the slide show steps its slides");
         foreach (var step in run.Steps.Where(step => !run.Used.Contains(step.Label)).ToArray())
         {
             for (var attempt = 0; attempt < 2 && run.Steps.Contains(step) && !run.Used.Contains(step.Label); attempt++)
@@ -492,7 +495,7 @@ public sealed partial class AndroidInteractionExploration
                                 "own timing."));
                 }
                 run.Checked = true;
-                await StepOnceAsync(run, step, snapshot, shown, "to check whether it steps the slides", token).ConfigureAwait(false);
+                await StepOnceAsync(run, step, snapshot, shown, "to check whether it steps the slides", check, token).ConfigureAwait(false);
             }
         }
     }
@@ -541,7 +544,8 @@ public sealed partial class AndroidInteractionExploration
     /// checked, which are <paramref name="snapshot"/> and <paramref name="shown"/> when the area was not looked at again.
     /// </summary>
     private async Task<(StepOutcome Outcome, AndroidInteractionSnapshot? Snapshot, int? Shown)> StepOnceAsync(SlideShowRun run,
-        AndroidNavigationControl step, AndroidInteractionSnapshot? snapshot, int? shown, string purpose, CancellationToken token)
+        AndroidNavigationControl step, AndroidInteractionSnapshot? snapshot, int? shown, string purpose, AndroidInputDecision decision,
+        CancellationToken token)
     {
         var before = Capture();
         if (before?.Frame is not { } frame || LocateShowControl(before, step) is not { } box || !TryPoint(before, box, out var point))
@@ -552,7 +556,8 @@ public sealed partial class AndroidInteractionExploration
         }
         var crop = AndroidInvestigationPictures.Pixels(frame, run.Region);
         var was = shown;
-        var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+        var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap,
+            decision.Aimed(new AndroidPlannedTarget(step.Label, box, ShowControlBy)), token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
         {
             run.Steps.Remove(step);
@@ -787,16 +792,20 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>Taps the show's pause control so its slides hold still while they are investigated.</summary>
     private async Task<ShowTap> PauseShowAsync(SlideShowRun run, AndroidNavigationControl pause, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.FollowingRoute, "to stop the slide show while its slides are investigated");
-        return await ShowControlTapAsync(run, pause, token).ConfigureAwait(false);
+        return await ShowControlTapAsync(run, pause, Decide(AndroidExplorerRecords.FollowingRoute, AndroidExplorerRules.SlideShowPaused,
+            "to stop the slide show while its slides are investigated"), token).ConfigureAwait(false);
     }
 
     /// <summary>Taps one of the show's controls, found again as a route finds a control; false when it was not sent.</summary>
-    private async Task<bool> TapShowControlAsync(SlideShowRun run, AndroidNavigationControl control, CancellationToken token) =>
-        await ShowControlTapAsync(run, control, token).ConfigureAwait(false) == ShowTap.Control;
+    private async Task<bool> TapShowControlAsync(SlideShowRun run, AndroidNavigationControl control, AndroidInputDecision decision,
+        CancellationToken token) =>
+        await ShowControlTapAsync(run, control, decision, token).ConfigureAwait(false) == ShowTap.Control;
+
+    private const string ShowControlBy = "a control of the slide show, found again as a route finds a control";
 
     /// <summary>Taps one of the show's controls, found again as a route finds a control, and says what became of it.</summary>
-    private async Task<ShowTap> ShowControlTapAsync(SlideShowRun run, AndroidNavigationControl control, CancellationToken token)
+    private async Task<ShowTap> ShowControlTapAsync(SlideShowRun run, AndroidNavigationControl control, AndroidInputDecision decision,
+        CancellationToken token)
     {
         var snapshot = Capture();
         if (snapshot?.Frame is null || LocateShowControl(snapshot, control) is not { } box || !TryPoint(snapshot, box, out var point))
@@ -804,7 +813,8 @@ public sealed partial class AndroidInteractionExploration
             run.Notes.Add($"{Quoted(control.Label)} was not found again, so it was not tapped.");
             return ShowTap.NotSent;
         }
-        var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+        var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap,
+            decision.Aimed(new AndroidPlannedTarget(control.Label, box, ShowControlBy)), token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
         {
             run.Notes.Add($"A tap on {Quoted(control.Label)} could not be sent: {InputProblem(reply.Status).TrimEnd('.')}.");
@@ -863,19 +873,20 @@ public sealed partial class AndroidInteractionExploration
     }
 
     /// <summary>Taps the pause control again, as the screen was found, and checks by the picture that the show moves again.</summary>
-    private async Task RestartShowAsync(SlideShowRun run, AndroidNavigationControl pause, IAndroidInvestigationModes modes, Action touched,
+    private async Task RestartShowAsync(SlideShowRun run, AndroidNavigationControl pause, IAndroidExplorerInputs modes, Action touched,
         CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.PuttingContentBack, "to start the slide show again");
+        var restart = Decide(AndroidExplorerRecords.PuttingContentBack, AndroidExplorerRules.SlideShowRestarted, "to start the slide show again");
         touched();
-        if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is not null || Capture()?.Frame is not { } frame)
+        if (await modes.SetTalkBackAsync(false, Decide(AndroidExplorerRecords.PuttingContentBack, AndroidExplorerRules.ModesForRoute,
+                "to start the slide show again with TalkBack off"), token).ConfigureAwait(false) is not null || Capture()?.Frame is not { } frame)
         {
             run.Notes.Add($"The recorder could not tap {Quoted(pause.Label)} again to start it moving again.");
             return;
         }
         var crop = AndroidInvestigationPictures.Pixels(frame, run.Region);
         // The picture, not Android's click, says whether the show moves again.
-        if (await ShowControlTapAsync(run, pause, token).ConfigureAwait(false) == ShowTap.NotSent)
+        if (await ShowControlTapAsync(run, pause, restart, token).ConfigureAwait(false) == ShowTap.NotSent)
         {
             return;
         }

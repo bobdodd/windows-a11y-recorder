@@ -39,6 +39,30 @@ internal interface IAndroidInvestigationModes
 }
 
 /// <summary>
+/// The mode and key inputs as the explorer sends them: each input that reaches the phone takes the decision behind it as a
+/// required argument (see <see cref="AndroidInputDecision"/>), so a send that states none does not build. The reads, which
+/// send nothing, take none. <see cref="IAndroidInvestigationModes"/> is the phone's side, which this records.
+/// </summary>
+internal interface IAndroidExplorerInputs
+{
+    Task<string?> SetTalkBackAsync(bool on, AndroidInputDecision decision, CancellationToken cancellation);
+    Task<string?> TabAsync(AndroidInputDecision decision, CancellationToken cancellation);
+
+    /// <summary>See <see cref="IAndroidInvestigationModes.ShiftTabUnsupportedAsync"/>; sends nothing.</summary>
+    Task<string?> ShiftTabUnsupportedAsync(CancellationToken cancellation);
+    Task<string?> ShiftTabAsync(AndroidInputDecision decision, CancellationToken cancellation);
+    Task<AndroidReopenResult> ReopenAsync(string package, AndroidInputDecision decision, CancellationToken cancellation);
+
+    /// <summary>See <see cref="IAndroidInvestigationModes.RestartAsync"/>.</summary>
+    Task<AndroidReopenResult> RestartAsync(string package, AndroidInputDecision decision, CancellationToken cancellation);
+    Task<string?> BackAsync(AndroidInputDecision decision, CancellationToken cancellation);
+
+    /// <summary>See <see cref="IAndroidInvestigationModes.FrontTaskAsync"/>; sends nothing.</summary>
+    Task<AndroidFrontTask?> FrontTaskAsync(CancellationToken cancellation);
+    Task<string?> RestoreAsync(AndroidInputDecision decision);
+}
+
+/// <summary>
 /// The result of returning to the app: by default opening it again from its launcher entry, or Back where the way and
 /// <see cref="ByBack"/> say so. Problem is null when Android accepted the request; Detail states what Android reported,
 /// such as bringing the app's existing task to the front.

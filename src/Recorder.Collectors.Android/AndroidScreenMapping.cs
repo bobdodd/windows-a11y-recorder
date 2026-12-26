@@ -500,7 +500,7 @@ public sealed record AndroidScreenMap(AndroidMapEnd End, string Container, IRead
         var other => $"Not sent: the phone app answered {other}.",
     };
 
-    private static string Seen(AndroidMapStep step) => step.Outcome switch
+    internal static string Seen(AndroidMapStep step) => step.Outcome switch
     {
         AndroidScrollOutcome.NotSent => "",
         AndroidScrollOutcome.Stopped => $"Mapping stopped before what the step did could be judged: {step.Stop ?? "no reason was given"}.",
@@ -616,7 +616,7 @@ public sealed partial class AndroidInteractionExploration
 
     // The input sent last, with where Android's events stood before it, until its step is listed: when mapping stops after
     // the input and before what it did is judged, it is listed with the stop, so the report shows every input sent.
-    private (List<AndroidMapStep> Steps, int At, AndroidMapStep Step, long Cursor)? _unlisted;
+    private (AndroidMapSteps Steps, int At, AndroidMapStep Step, long Cursor)? _unlisted;
 
     // Controls a scroll step changed the value of while nothing moved, by their class, view id and place in the tree, left
     // out of mapping from then on, for the whole exploration.
@@ -680,10 +680,11 @@ public sealed partial class AndroidInteractionExploration
     /// step is listed. When the phone app does not answer, or the tester stops the run while it is being sent, the input is
     /// listed at once with that, as it may have been sent.
     /// </summary>
-    private async Task<CompanionNavigationReply> InputAsync(List<AndroidMapStep> steps, string purpose, string method,
-        (AndroidInteractionPoint From, AndroidInteractionPoint To)? points, Func<CancellationToken, Task<CompanionNavigationReply>> send,
-        CancellationToken token)
+    private async Task<CompanionNavigationReply> InputAsync(AndroidMapSteps steps, string purpose, string method,
+        (AndroidInteractionPoint From, AndroidInteractionPoint To)? points, AndroidPlannedTarget container,
+        Func<CancellationToken, Task<CompanionNavigationReply>> send, CancellationToken token, AndroidInputDecision? own = null)
     {
+        var decision = steps.Next(container, own);
         var cursor = _signals.Cursor;
         _unlisted = null;
         _stepBefore = _panelCheck && Capture() is { } shown ? (shown, cursor,
@@ -697,7 +698,7 @@ public sealed partial class AndroidInteractionExploration
         {
             // A drag has its two points; an input without them is an accessibility action sent to the container.
             var reply = await AnswerAsync(answer => StepAsync(points is null ? AndroidExplorerRecords.AccessibilityAction : AndroidExplorerRecords.Drag,
-                points?.From, points?.To, points is null ? method : null, $"{purpose}, by {method}", () => send(answer)), token).ConfigureAwait(false);
+                points?.From, points?.To, points is null ? method : null, $"{purpose}, by {method}", decision, () => send(answer)), token).ConfigureAwait(false);
             _unlisted = (steps, steps.Count, Unjudged(reply.Status), cursor);
             return reply;
         }
@@ -711,6 +712,17 @@ public sealed partial class AndroidInteractionExploration
             steps.Add(Unjudged("stopped-manually") with { Stop = "the tester stopped the exploration" });
             throw;
         }
+    }
+
+    /// <summary>The steps of work that states its decision once, for every input among them, with no layout to put back to.</summary>
+    private AndroidMapSteps Steps(string activity, string? purpose, string rule) => new(activity, purpose, rule, Judged);
+
+    /// <summary>The scroll container an input of mapping is sent to, as the tree read before it shows it.</summary>
+    private static AndroidPlannedTarget Scrolled(AndroidInteractionSnapshot before, AndroidScrollTarget target)
+    {
+        var node = Container(before, target);
+        var type = target.ClassName is { Length: > 0 } name ? name[(name.LastIndexOf('.') + 1)..] : "scroll container";
+        return new($"the {type} being scrolled", node?.Bounds ?? target.Bounds, "the scroll container found in the tree", node?.Index);
     }
 
     /// <summary>
@@ -749,7 +761,6 @@ public sealed partial class AndroidInteractionExploration
     internal async Task<(AndroidScreenMap? Map, AndroidInteractionSnapshot Current)> MapAsync(AndroidInteractionSnapshot start,
         AndroidNodeBounds? within, string name, IProgress<string>? progress, CancellationToken token, AndroidScrollTarget? panelNode = null)
     {
-        Doing(AndroidExplorerRecords.MappingScreen);
         (_panelCheck, _stepBefore, _lastRead, _openedPanel, _panelAxis, _firstSeen) = (true, null, null, null, null, start);
         try
         {
@@ -782,7 +793,7 @@ public sealed partial class AndroidInteractionExploration
         (_dragsOff, _shownAtStart, _layoutCheck, _measuredOff, _parts, _valueRestored, _unlisted) = (null, null, true, false, null, null, null);
         _heldDrags.Clear();
         _panelAxis = main.Axis;
-        var steps = new List<AndroidMapStep>();
+        var steps = Steps(AndroidExplorerRecords.MappingScreen, null, AndroidExplorerRules.Mapping);
         var segments = new List<AndroidMapSegment>();
         // Each segment's tree and the container's scroll events since the segment before, for stitching.
         var pieces = new List<AndroidScreenStitch.Piece>();
@@ -1103,7 +1114,8 @@ public sealed partial class AndroidInteractionExploration
             var rows = AndroidScrollContainers.Find(current.App.Items?.Nodes ?? items.Nodes, within, panelNode, LearntControls(current.App.Items?.Nodes ?? items.Nodes))
                 .FirstOrDefault(container => container.Node == main.Node)?.Rows ?? main.Rows;
             _unlisted = null;
-            return (new(end, described, segments, steps)
+            // The map keeps its steps as a plain list, which a saved state can hold; the list that judges them stays here.
+            return (new(end, described, segments, [.. steps])
             {
                 Others = containers.Count - 1, Behind = behind, LeftOut = leftOut, Touch = _touch?.Words, Drags = [.. _heldDrags.Distinct()], OpenedPanel = end == AndroidMapEnd.PanelOpened ? _openedPanel : null, ValueRestored = _valueRestored, Rows = rows, BackAtStart = back, BackShift = backShift, Detail = detail, Rewound = rewound,
                 NoStart = repeating, WrongWay = wrongWay, RanOn = ranOnList, List = segments.Count > 0 ? watch.Findings(answers, cameRound, notAsked, cameRoundByPositions) : null,
@@ -1124,7 +1136,7 @@ public sealed partial class AndroidInteractionExploration
     /// Android's events in words when a step moved the other way.
     /// </summary>
     private async Task<(MapStepResult? Last, AndroidInteractionSnapshot Start, int Moves, bool NothingNew, string? WrongWay)> BackAsync(
-        AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis, List<AndroidMapStep> steps, string purpose,
+        AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis, AndroidMapSteps steps, string purpose,
         AndroidInteractionSnapshot start, CancellationToken token)
     {
         var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, target);
@@ -1178,7 +1190,6 @@ public sealed partial class AndroidInteractionExploration
     internal async Task<(AndroidInteractionSnapshot Current, IReadOnlyList<AndroidMapStep> Steps)> ToStartAsync(
         AndroidInteractionSnapshot current, AndroidNodeBounds? within, CancellationToken token, AndroidScrollTarget? panelNode = null)
     {
-        Doing(AndroidExplorerRecords.PuttingContentBack, "to bring its list back to the start");
         if (_scroll is null || current.App.Items is not { } items ||
             AndroidScrollContainers.Find(items.Nodes, within, panelNode, LearntControls(items.Nodes)).FirstOrDefault(container => container.Main) is not { } main)
         {
@@ -1186,7 +1197,7 @@ public sealed partial class AndroidInteractionExploration
         }
         await ReadTouchAsync(token).ConfigureAwait(false);
         var start = current;
-        var steps = new List<AndroidMapStep>();
+        var steps = Steps(AndroidExplorerRecords.PuttingContentBack, "to bring its list back to the start", AndroidExplorerRules.MappingToStart);
         (_dragsOff, _parts) = (null, null);
         try
         {
@@ -1234,12 +1245,16 @@ public sealed partial class AndroidInteractionExploration
         // The place to bring the list to: where testing began, or a mapped segment further on (stage 3, step 6).
         var goal = destination ?? start;
         var to = place ?? "the start of testing";
-        Doing(place is null ? AndroidExplorerRecords.PuttingContentBack : AndroidExplorerRecords.ScrollingToSegment, $"to bring the list to {to}");
         var startNodes = goal.App.Items!.Nodes;
         var startPicture = Picture(goal, target);
-        var steps = new List<AndroidMapStep>();
-        _listReturnSteps = steps;
         var located = Retarget(current, target) ?? target;
+        var steps = new AndroidMapSteps(place is null ? AndroidExplorerRecords.PuttingContentBack : AndroidExplorerRecords.ScrollingToSegment,
+            $"to bring the list to {to}", place is null ? AndroidExplorerRules.MappingToStart : AndroidExplorerRules.MappingToSegment, Judged)
+        {
+            Reference = $"the list as at {to}",
+            Distance = () => Capture() is { App.Items: not null } now ? Remaining(startNodes, now, located, axis) : null
+        };
+        _listReturnSteps = steps;
         var seen = AndroidScrollMovement.Words(current.App.Items!.Nodes, located);
         // Android's item positions seen on the way, where it gives them: in a list whose labels come round again, a step
         // back brings no words not seen already but does bring items at positions not seen.
@@ -1536,7 +1551,7 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, AndroidScrollTarget Target, string? NotSent, int? Near)> ApproachAsync(
         AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis, IReadOnlyList<AndroidTreeNode> startNodes,
-        AndroidLivePreviewFrame? startPicture, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start,
+        AndroidLivePreviewFrame? startPicture, AndroidMapSteps steps, string purpose, AndroidInteractionSnapshot start,
         DragLearning learning, CancellationToken token)
     {
         var (extras, own, learnt) = (learning.Extras, learning.Own, learning.Learnt);
@@ -1614,7 +1629,7 @@ public sealed partial class AndroidInteractionExploration
             var method = (outward ? "slow drag further from the start first, " :
                     edgeward ? $"measured slow drag past the {(learning.IntoEdge > 0 ? "start" : "place")} into the list's edge, " : "measured slow drag ") +
                 $"{Way(axis, sent)} {Math.Abs(sent)} pixels, for the start's items {Math.Abs(remaining)} pixels away";
-            var reply = await InputAsync(steps, purpose, method, points,
+            var reply = await InputAsync(steps, purpose, method, points, Scrolled(current, target),
                 answer => _drag(current.Scope, points.From, points.To, duration, answer), token).ConfigureAwait(false);
             var (after, settled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
             var outcome = Judge(current, after, target, reply.Status, out var movement);
@@ -1743,7 +1758,7 @@ public sealed partial class AndroidInteractionExploration
     /// sent.
     /// </summary>
     private async Task<MapStepResult?> NearDragAsync(AndroidInteractionSnapshot current, AndroidScrollTarget target, AndroidScrollAxis axis,
-        (int First, int Count, string Source)? startAt, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start,
+        (int First, int Count, string Source)? startAt, AndroidMapSteps steps, string purpose, AndroidInteractionSnapshot start,
         CancellationToken token)
     {
         if (_drag is null || _dragsOff is not null || startAt is not { } at ||
@@ -1761,7 +1776,7 @@ public sealed partial class AndroidInteractionExploration
         var sent = axis == AndroidScrollAxis.Horizontal ? points.To.X - points.From.X : points.To.Y - points.From.Y;
         var method = $"slow drag {Way(axis, sent)}, as Android's item positions showed less than a whole step left " +
             $"(first item in view at position {now.First}, the start's at {at.First}, from {now.Source})";
-        var reply = await InputAsync(steps, purpose, method, points,
+        var reply = await InputAsync(steps, purpose, method, points, Scrolled(current, target),
             answer => _drag(current.Scope, points.From, points.To, Timed(DragLength, sent), answer), token).ConfigureAwait(false);
         var (after, settled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
         var outcome = Judge(current, after, target, reply.Status, out var movement);
@@ -1834,7 +1849,7 @@ public sealed partial class AndroidInteractionExploration
     /// step, the result says so with the events.
     /// </summary>
     private async Task<MapStepResult?> StepAsync(AndroidInteractionSnapshot before, AndroidScrollTarget target, AndroidScrollAxis axis,
-        bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token,
+        bool forward, AndroidMapSteps steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token,
         bool measured = false)
     {
         var cursor = _signals.Cursor;
@@ -1958,19 +1973,19 @@ public sealed partial class AndroidInteractionExploration
     /// items were from where they were.
     /// </summary>
     private Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int? Off)> RestoreAsync(AndroidInteractionSnapshot first,
-        AndroidInteractionSnapshot current, AndroidScrollTarget target, bool forward, AndroidScrollAxis axis, List<AndroidMapStep> steps,
+        AndroidInteractionSnapshot current, AndroidScrollTarget target, bool forward, AndroidScrollAxis axis, AndroidMapSteps steps,
         CancellationToken token) =>
         RestoreAsync(first.App.Items!.Nodes, Picture(first, Retarget(first, target) ?? target), first, current, target, forward, axis, steps,
             token);
 
     /// <summary>
-    /// <see cref="RestoreAsync(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidScrollTarget, bool, AndroidScrollAxis, List{AndroidMapStep}, CancellationToken)"/>
+    /// <see cref="RestoreAsync(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidScrollTarget, bool, AndroidScrollAxis, AndroidMapSteps, CancellationToken)"/>
     /// from the first-seen tree's nodes and, where known, its picture of the container, with each check against
     /// <paramref name="scope"/>: the same window, and no physical input since.
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int? Off)> RestoreAsync(IReadOnlyList<AndroidTreeNode> firstNodes,
         AndroidLivePreviewFrame? firstPicture, AndroidInteractionSnapshot first, AndroidInteractionSnapshot current, AndroidScrollTarget target,
-        bool forward, AndroidScrollAxis axis, List<AndroidMapStep> steps, CancellationToken token)
+        bool forward, AndroidScrollAxis axis, AndroidMapSteps steps, CancellationToken token)
     {
         const string purpose = AndroidScreenMap.RestorePurpose;
         var firstTarget = AndroidScrollContainers.Locate(firstNodes, target, exactBounds: false) is { } firstNode ?
@@ -2037,7 +2052,7 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// Outside mapping, on a screen known to change its layout, with the content of its container moved from where it was
-    /// when the screen was first seen: brings it back as mapping does after a change of layout (see <see cref="RestoreAsync(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidScrollTarget, bool, AndroidScrollAxis, List{AndroidMapStep}, CancellationToken)"/>),
+    /// when the screen was first seen: brings it back as mapping does after a change of layout (see <see cref="RestoreAsync(AndroidInteractionSnapshot, AndroidInteractionSnapshot, AndroidScrollTarget, bool, AndroidScrollAxis, AndroidMapSteps, CancellationToken)"/>),
     /// first the way that moves the content back, then the other. Each check is against the screen as read now. Returns
     /// the screen as left, settled, whether the first-seen items are back where they were, why the return ended when
     /// they are not, how many inputs were sent, the steps, with where each drag began and ended, and, when the return
@@ -2045,9 +2060,8 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     internal async Task<(AndroidInteractionSnapshot Current, bool Restored, string? Ended, int Inputs, IReadOnlyList<AndroidMapStep> Steps, int? Off)> RestoreLayoutAsync(
         AndroidInteractionSnapshot current, IReadOnlyList<AndroidTreeNode> firstNodes, AndroidScrollTarget target, AndroidScrollAxis axis,
-        CancellationToken token)
+        string reference, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.PuttingContentBack, "to move content back where it was");
         if (_scroll is null || current.App.Items is not { } items || Retarget(current, target) is not { } located)
         {
             return (current, false, "the container was not found in the Android tree", 0, [], null);
@@ -2055,7 +2069,12 @@ public sealed partial class AndroidInteractionExploration
         var shift = AndroidScrollMovement.Compare(firstNodes, items.Nodes, located) is var movement && axis == AndroidScrollAxis.Horizontal ?
             movement.ShiftX : movement.ShiftY;
         await ReadTouchAsync(token).ConfigureAwait(false);
-        var steps = new List<AndroidMapStep>();
+        var steps = new AndroidMapSteps(AndroidExplorerRecords.PuttingContentBack, "to move content back where it was", AndroidExplorerRules.PutBack,
+            Judged)
+        {
+            Reference = reference,
+            Distance = () => Capture() is { App.Items: not null } now ? Remaining(firstNodes, now, located, axis) : null
+        };
         (_dragsOff, _parts, _setupStep) = (null, null, null);
         try
         {
@@ -2091,7 +2110,7 @@ public sealed partial class AndroidInteractionExploration
         AndroidScrollContainers.Area(AndroidScrollContainers.Intersect(source.Bounds, target.Bounds)) > 0;
 
     private async Task<MapStepResult?> SendStepAsync(AndroidInteractionSnapshot before, AndroidScrollTarget target, AndroidScrollAxis axis,
-        bool forward, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token,
+        bool forward, AndroidMapSteps steps, string purpose, AndroidInteractionSnapshot start, CancellationToken token,
         bool measured = false)
     {
         token.ThrowIfCancellationRequested();
@@ -2114,7 +2133,7 @@ public sealed partial class AndroidInteractionExploration
             var duration = Timed(TimeSpan.FromMilliseconds(Math.Clamp(DragLength.TotalMilliseconds * Math.Abs(sent) / Math.Max(1, length / 2), 200, 1200)), sent);
             var measuredMethod = $"measured slow drag {Way(axis, sent)} {Math.Abs(sent)} pixels, " + (keeps ?
                 "so the last item whole in view stays in view whole" : "two thirds of the container, as no item in view could stay in view whole");
-            var measuredReply = await InputAsync(steps, purpose, measuredMethod, measuredPoints,
+            var measuredReply = await InputAsync(steps, purpose, measuredMethod, measuredPoints, Scrolled(before, target),
                 answer => _drag(before.Scope, measuredPoints.From, measuredPoints.To, duration, answer), token).ConfigureAwait(false);
             var (moved, movedSettled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
             var measuredOutcome = Judge(before, moved, target, measuredReply.Status, out var measuredMovement);
@@ -2160,7 +2179,7 @@ public sealed partial class AndroidInteractionExploration
             // held still before lifting, moves it no further than the finger.
             var nearMethod = $"slow drag {(axis == AndroidScrollAxis.Horizontal ? "right" : "down")}, as the list's first item was in view";
             var nearSent = axis == AndroidScrollAxis.Horizontal ? near.To.X - near.From.X : near.To.Y - near.From.Y;
-            var nearReply = await InputAsync(steps, purpose, nearMethod, near,
+            var nearReply = await InputAsync(steps, purpose, nearMethod, near, Scrolled(before, target),
                 answer => _drag(before.Scope, near.From, near.To, Timed(DragLength, nearSent), answer), token).ConfigureAwait(false);
             var (neared, nearSettled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
             var nearOutcome = Judge(before, neared, target, nearReply.Status, out var nearMovement);
@@ -2182,7 +2201,7 @@ public sealed partial class AndroidInteractionExploration
         }
         // An action Android does not list is still sent: an app can act on one it does not declare.
         var action = forward ? offered?.Forward ?? AndroidScrollAction.Forward : offered?.Backward ?? AndroidScrollAction.Backward;
-        var reply = await InputAsync(steps, purpose, $"scroll action {ActionWords(action)}", null,
+        var reply = await InputAsync(steps, purpose, $"scroll action {ActionWords(action)}", null, Scrolled(before, target),
             answer => _scroll!(before.Scope, target, action, answer), token).ConfigureAwait(false);
         var (after, settled) = await MapSettledAsync(target, start, token).ConfigureAwait(false);
         var outcome = Judge(before, after, target, reply.Status, out var movement);
@@ -2207,7 +2226,7 @@ public sealed partial class AndroidInteractionExploration
         }
         var way = axis == AndroidScrollAxis.Horizontal ? forward ? "left" : "right" : forward ? "up" : "down";
         var dragSent = axis == AndroidScrollAxis.Horizontal ? points.To.X - points.From.X : points.To.Y - points.From.Y;
-        var dragReply = await InputAsync(steps, purpose, $"slow drag {way}", points,
+        var dragReply = await InputAsync(steps, purpose, $"slow drag {way}", points, Scrolled(after, nextTarget),
             answer => _drag(after.Scope, points.From, points.To, Timed(DragLength, dragSent), answer), token).ConfigureAwait(false);
         if (dragReply.Status != "dispatched")
         {
@@ -2286,10 +2305,9 @@ public sealed partial class AndroidInteractionExploration
     /// with <see cref="AndroidMapEnd.ValueControl"/>.
     /// </summary>
     private async Task UndoValueAsync(AndroidInteractionSnapshot before, AndroidInteractionSnapshot after, AndroidScrollTarget target,
-        AndroidScrollAction action, string change, List<AndroidMapStep> steps, string purpose, AndroidInteractionSnapshot start,
+        AndroidScrollAction action, string change, AndroidMapSteps steps, string purpose, AndroidInteractionSnapshot start,
         CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.PuttingValueBack);
         if (after.App.Items?.Nodes is { } nodes && AndroidScrollContainers.Locate(nodes, target, exactBounds: false) is { } node)
         {
             _valueControls.Add(ValueKey(nodes, node));
@@ -2305,8 +2323,10 @@ public sealed partial class AndroidInteractionExploration
         };
         var located = Retarget(after, target) ?? target;
         var method = $"scroll action {ActionWords(opposite)}, to put back the value the step before changed";
-        var reply = await InputAsync(steps, purpose, method, null, answer => _scroll!(after.Scope, located, opposite, answer), token)
-            .ConfigureAwait(false);
+        var own = Decide(AndroidExplorerRecords.PuttingValueBack, AndroidExplorerRules.MappingValueBack,
+            $"to put back {change}");
+        var reply = await InputAsync(steps, purpose, method, null, Scrolled(after, located),
+            answer => _scroll!(after.Scope, located, opposite, answer), token, own).ConfigureAwait(false);
         var (undone, settled) = await MapSettledAsync(located, start, token).ConfigureAwait(false);
         var outcome = Judge(after, undone, located, reply.Status, out var movement);
         steps.Add(Step(purpose, method, reply.Status, outcome, movement, undone, settled));

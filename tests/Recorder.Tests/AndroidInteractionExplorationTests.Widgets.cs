@@ -267,7 +267,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var map = new AndroidScreenMap(AndroidMapEnd.LongPressed, "the list", [], [new("to scroll forward", "slow drag up", "dispatched",
             AndroidScrollOutcome.Stopped, 0, 0, 0, 0, null, null, true)]);
 
-        var undo = await service.UndoSetupWindowAsync(graph, screen, before, map, modes, PackageName, () => { }, token);
+        var undo = await service.UndoSetupWindowAsync(graph, screen, before, map, service.Recorded(modes), PackageName, () => { }, token);
 
         Assert.Equal(1, modes.Backs);
         Assert.Equal(undone, undo is not null);
@@ -288,7 +288,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var modes = new ModeRig();
         var map = new AndroidScreenMap(AndroidMapEnd.LeftScreen, "the list", [], []);
 
-        Assert.Null(await service.UndoSetupWindowAsync(graph, graph.Home, before, map, modes, PackageName, () => { },
+        Assert.Null(await service.UndoSetupWindowAsync(graph, graph.Home, before, map, service.Recorded(modes), PackageName, () => { },
             TestContext.Current.CancellationToken));
         Assert.Equal(0, modes.Backs);
     }
@@ -306,7 +306,7 @@ public sealed partial class AndroidInteractionExplorationTests
         var modes = new ModeRig();
         var map = new AndroidScreenMap(AndroidMapEnd.LeftScreen, "the list", [], []);
 
-        Assert.Null(await service.UndoSetupWindowAsync(graph, screen, before, map, modes, PackageName, () => { }, token));
+        Assert.Null(await service.UndoSetupWindowAsync(graph, screen, before, map, service.Recorded(modes), PackageName, () => { }, token));
         Assert.Equal(0, modes.Backs);
     }
 

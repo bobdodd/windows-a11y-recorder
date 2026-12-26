@@ -355,7 +355,7 @@ public sealed partial class AndroidInteractionExploration
     /// none of the segments left makes no progress, so they are finished untested, with the reason.
     /// </summary>
     private async Task<(AndroidScreenVisit Visit, AndroidWindowAppearance? Appeared)> SegmentsAsync(AndroidScreenNode screen,
-        AndroidScreenVisit visit, Navigator navigator, IAndroidInvestigationModes modes,
+        AndroidScreenVisit visit, Navigator navigator, IAndroidExplorerInputs modes,
         Func<AndroidInteractionSnapshot, IReadOnlyList<AndroidVisionProposal>, CancellationToken, Task<AndroidProposalTreeReport?>> rematch,
         string package, Func<string, bool> marker, IProgress<string>? progress, string tag, Action touched, CancellationToken token)
     {
@@ -391,8 +391,8 @@ public sealed partial class AndroidInteractionExploration
                     break;
                 }
                 touched();
-                if (await TalkBackOffAsync(modes, AndroidExplorerRecords.ScrollingToSegment, "to scroll the list to a segment to test",
-                    token).ConfigureAwait(false) is { } off)
+                if (await TalkBackOffAsync(modes, Decide(AndroidExplorerRecords.ScrollingToSegment, AndroidExplorerRules.ModesForPass,
+                    "to scroll the list to a segment to test"), token).ConfigureAwait(false) is { } off)
                 {
                     segments[at] = segment with { Done = true, InputUnavailable = "The recorder could not scroll the list to this segment, " +
                         $"because TalkBack could not be turned off for the drags that bring it there: {off}" };

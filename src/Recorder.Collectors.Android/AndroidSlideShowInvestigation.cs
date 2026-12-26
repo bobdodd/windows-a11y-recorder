@@ -193,7 +193,9 @@ public sealed partial class AndroidInteractionExploration
         long? again = null, againClick = null;
         string? problem = null;
         var before = phase;
-        var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+        var restart = new AndroidInputDecision(AndroidExplorerRecords.PuttingContentBack, "to start the moving content again",
+            AndroidExplorerRules.SlideShowRestarted, Planned([pauseTarget], box));
+        var reply = await SendAsync(before, point, AndroidInvestigationInput.Tap, restart, token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
         {
             problem = InputProblem(reply.Status).TrimEnd('.');

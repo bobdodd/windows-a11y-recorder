@@ -8,6 +8,32 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: a decision record for every input (Phase 1, step 3)
+
+- Every input the explorer sends states its decision: the activity, the
+  purpose, the rule and the planned target. A send with none does not
+  build. The activity held for the code a piece of work calls is removed,
+  so an input sent by other work inside it no longer takes that work's
+  label: returns inside a direct-touch test were recorded as tests (ledger
+  L59). Back, Back again, the tab tap back, the leave from another app and
+  the launcher reopen now state Returning themselves.
+- Each step record gains the rule by its register id and its form, the
+  planned target with its box, node and source, what the latest model
+  reading shows on top at the step's point, and for a put-back the layout
+  it puts back to and the closest layout so far. Fields for the picture
+  match and the tree's refusal are defined and not yet filled. Recordings
+  made before this change stay valid.
+- A new outcome record, `explorer-outcome`, follows a step where the
+  explorer judges what came of it, and the timeline shows it. The
+  properties panel shows each step's rule, planned target and put-back.
+- Fourteen rules the code already followed had no register id; they now
+  have ids: E10, F6, F7, G5, H12, H13, J19, J20, O4 to O7 for slide shows,
+  and a new group Q for the accessibility modes (Q1, Q2). A test checks
+  that every rule a step records names an id the register holds.
+- Tests: seven new, written first; six failed on the code before the
+  change. They include a whole exploration of the test-side twin in which
+  every input has its decision and no return is recorded as evidence.
+
 ### Exploration: picture relocation (Phase 1, step 2)
 
 - A new function finds a box from an earlier picture in the current one, by

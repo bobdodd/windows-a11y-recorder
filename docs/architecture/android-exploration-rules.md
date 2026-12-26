@@ -157,6 +157,7 @@ commit replaced.
 | E7 | One swipe right is sent from the first left stop. | 27814bf, ccc2964 | AndroidSwipeInvestigation | Commit text |
 | E8 | 6 hidden swipes in a row end the pass. | 48e0382 | HiddenRunLimit = 6, AndroidScreenInvestigation line 228, used in AndroidSwipeInvestigation line 256 | Checked in code |
 | E9 | A swipe's own scroll is named in the result. | 68d86e2 | AndroidSwipeInvestigation | Commit text |
+| E10 | Content after a list the swipes ended in is reached by swiping on from it. | Before the register; given an id in Phase 1 step 3 | AndroidAfterListChecks.SwipeCheckAsync | Checked in code |
 
 ### F. Tab pass
 
@@ -167,6 +168,8 @@ commit replaced.
 | F3 | The Tab check runs for at most two rounds. | 601c852 | TabCheckTries = 2 | Checked in code |
 | F4 | The pass ends when the order goes round on a scrolled list, when two keys hold focus, and Shift+Tab is used after an endless list. | 5e05ec9, ff0d30d, e2d38bb | AndroidTabInvestigation | Commit text |
 | F5 | The on-screen keyboard is hidden for the pass through the companion app. | e9a4cd0 | AndroidKeyboard | Commit text |
+| F6 | The Tab pass presses Tab to move input focus through the screen's stops. | Before the register; given an id in Phase 1 step 3 | AndroidScreenInvestigation, Tab pass | Checked in code |
+| F7 | Slides the Tab pass did not reach are reached by Tab again. | Before the register; given an id in Phase 1 step 3 | AndroidTabRecheck | Checked in code |
 
 ### G. Explore by Touch
 
@@ -176,6 +179,7 @@ commit replaced.
 | G2 | Inside a moving area, the stop is read as soon as the tree shows focus. | 601c852 | AndroidScreenInvestigation | Commit text |
 | G3 | Drawn points are still touched by Explore by Touch, unlike direct touch. | 8df9921 | AndroidScreenInvestigation | Commit text |
 | G4 | Points are moved with content that moved. | f7326b1 | AndroidScreenInvestigation | Commit text |
+| G5 | Each target is touched with Explore by Touch for TalkBack to read it. | Before the register; given an id in Phase 1 step 3 | AndroidScreenInvestigation, Explore by Touch pass | Checked in code |
 
 ### H. Direct touch
 
@@ -192,6 +196,8 @@ commit replaced.
 | H9 | Targets are skipped when the match is ambiguous (D1), the label holds a risky word in any of its forms (AndroidRiskyWords), or the target is covered by motion. In an exploration a target skipped for a risky word is held back for the tester's permission (J18). The nodes at a tap point that decide the risky-word hold and whether a touch was declared are those a tap there reaches: a node the tree shows drawn under the top item, in the same parent with a lower drawing order, does not (F4 fix for L53). The word is looked for first in the words a person sees and is given as the label spells it (F4 fix for L51). | several; word forms in fix 4 (1eb3a07); F4 fixes | AndroidScreenInvestigation, AndroidRiskyWords, AndroidInteractionExploration.MayReachAt | Checked by test |
 | H10 | A tap that removes its own panel is "Closed its panel" and is counted by where it went. | 122064d, 3c6681b | AndroidScreenInvestigation | Commit text |
 | H11 | Direct touch taps a place's close control last: a target whose label names closing, cancelling or dismissing, or whose node the close-control rule (J17) takes as the place's close control, comes after links and text fields, which come after other controls (F3 fix for L49). | F3 fix, 7765479 | AndroidScreenInvestigation.TapPriority, AndroidCloseControl.NamesWords | Checked by test |
+| H12 | Direct touch taps each target; groups that look like controls are among them (H2). | Before the register; given an id in Phase 1 step 3 | AndroidScreenInvestigation, direct-touch pass | Checked in code |
+| H13 | A candidate the tester asks to probe is tapped once by direct touch. | Before the register; given an id in Phase 1 step 3 | AndroidInteractionExploration.TapAsync | Checked in code |
 
 ### J. Leaving and returning
 
@@ -215,6 +221,8 @@ commit replaced.
 | J16 | Content is moved back once per placement before the tester is asked. | c07814e, 52f1d9a, d022744 | AndroidAppExploration | Commit text |
 | J17 | Before the tester is asked, the ways off the place not yet known to fail there are tried in order: its own close control (a part the model named close, cancel or X, matched to one visible node inside the place that is named Close or Cancel or is an image button with no words in its top right corner, never the opener and never a control that already stayed), then the launcher entry, then a restart (force-stop, then the launcher entry). Each arrival is checked; landing home or on a known screen with a route from home is a way off. A way that failed on a place is not tried there again, nor the launcher entry on a place it has just opened the app on. | fe0ab82 | AndroidWaysOff.WayOffAsync, AndroidCloseControl, AndroidInvestigationModes.RestartAsync | Checked by test |
 | J18 | In an exploration, a target skipped for a risky word is held back on its screen with its label and word. When no screen is left to route to, the tester is asked once about every held target not asked about before, each listed with its label, word and screen, all unchecked. An allowed target becomes a pending tap of its screen and is tapped on a visit that sends only its pending taps, where every target at the point must be allowed; what it opens is explored as usual, and a later request lists only targets not asked about before. A refused target is never tapped, and its result says so. Held targets and answers are kept in the saved state. Stop exploration on the request ends the exploration. Since the F4 fix for L51, a held target is listed by the model's name, with the tree's words added when they differ, and the tree's view id only when there is no other name. | Fix 4 (1eb3a07); F4 fix | AndroidAppExploration.AskHeldAsync, AndroidNavigationGraph.Hold and Answer, AndroidInteractionWindow.AskPermissionAsync | Checked by test, except the window's prompt, which is checked by build only |
+| J19 | Outside an exploration, a tap that left the screen under test is returned from by the app's launcher entry, not Back. | Before the register; given an id in Phase 1 step 3 | AndroidScreenInvestigation, direct-touch pass | Checked in code |
+| J20 | Another app's screen that Android does not list inside the app's task, or whose task cannot be read, is left by the app's launcher entry (J3 covers the screen inside the task). | Before the register; given an id in Phase 1 step 3 | AndroidAppExploration.LeaveOtherAppAsync | Checked in code |
 
 ### K. Routes
 
@@ -279,6 +287,10 @@ commit replaced.
 | O1 | The model decides whether moving content is a slide show. | ad42200 | AndroidSlideShow | Commit text |
 | O2 | Moving content is a drawing inside one view with no child nodes. | ad42200 and earlier | AndroidSlideShow and AndroidMovingContent | Checked in code |
 | O3 | Up to 12 slides are kept. | b4a4652 | SlideLimit = 12, AndroidSlideTracker line 85 | Checked in code |
+| O4 | A slide is shown by tapping the slide show's control that steps it. | Before the register; given an id in Phase 1 step 3 | AndroidSlideChildren.ShowSlideAsync | Checked in code |
+| O5 | The slide show is stopped by its pause control while its slides are investigated. | Before the register; given an id in Phase 1 step 3 | AndroidSlideChildren | Checked in code |
+| O6 | The slide show is started again by its control. | Before the register; given an id in Phase 1 step 3 | AndroidSlideChildren, AndroidSlideShowInvestigation | Checked in code |
+| O7 | Whether a control of the slide show steps its slides is checked by tapping it. | Before the register; given an id in Phase 1 step 3 | AndroidSlideChildren.ConfirmStepsAsync | Checked in code |
 
 ### P. Report wording
 
@@ -286,6 +298,16 @@ commit replaced.
 |----|------|--------|-------|--------|
 | P1 | A return that was not by Back is labelled "from the launcher entry". | 9f317b9 and later | AndroidScreenInvestigation, lines 1075 to 1077 | Checked in code |
 | P2 | Up to 3 alternatives are shown for an ambiguous match. | b7d9703 | ShownAlternatives = 3 | Checked in code |
+
+### Q. Accessibility modes
+
+The phone's accessibility settings the explorer changes for its own inputs.
+Route taps with TalkBack off are K1.
+
+| ID | Rule | Origin | Where | Status |
+|----|------|--------|-------|--------|
+| Q1 | TalkBack is on for the TalkBack passes and off for Tab and direct touch. | Before the register; given an id in Phase 1 step 3 | AndroidScreenInvestigation, AndroidSegmentRuns | Checked in code |
+| Q2 | The phone's accessibility modes are put back as they were when testing is over. | Before the register; given an id in Phase 1 step 3 | AndroidScreenInvestigation, AndroidAppExploration | Checked in code |
 
 ## Conflicts and overlaps
 
@@ -635,6 +657,19 @@ any work sets its activity has none (L52).
 - Fixture: none needed. The test-side twin can check that no input is recorded
   as evidence while returning, as the corpus checks do for recordings (not
   built in the twin).
+- Since Phase 1 step 3 (not yet on the phone): resolved in code. The held
+  activity is gone. Every send takes an `AndroidInputDecision` with its
+  activity, purpose, rule and planned target, so a send with none does not
+  build (checked by test). Returns state Returning themselves: Back, Back
+  again, the tab tap back, the leave from another app and the launcher
+  reopen (checked by test, including a whole exploration of the test-side
+  twin, where no return is recorded as evidence). Each step also records the
+  rule by its register id, the latest model reading of what is on top at its
+  point, and for a put-back its reference and closest layout; an outcome
+  record follows the step where the explorer judges one (checked by test).
+  Fourteen rules the code already followed had no id; they were given ids
+  in this step (E10, F6, F7, G5, H12, H13, J19, J20, O4 to O7, Q1 and Q2),
+  and a test checks that every rule a step records is in this register.
 
 ## Decisions
 

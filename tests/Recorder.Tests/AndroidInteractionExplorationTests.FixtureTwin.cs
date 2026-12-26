@@ -122,12 +122,13 @@ public sealed partial class AndroidInteractionExplorationTests
     }
 
     private static async Task<(FixtureTwin Twin, AndroidNavigationGraph Graph)> ExploreTwinAsync(int quietMs, int settleMs, int top,
-        bool backToggles = false, bool cardOverTabs = false, bool tabClosesCard = false)
+        bool backToggles = false, bool cardOverTabs = false, bool tabClosesCard = false,
+        Action<AndroidInteractionExploration>? configure = null)
     {
         var rig = new Rig();
         var twin = new FixtureTwin(rig, top, backToggles, cardOverTabs, tabClosesCard);
         var modes = new ModeRig { OnBack = twin.Back, OnReopen = twin.Reopen, OnRestart = twin.Restart, FrontTask = twin.FrontTask };
-        var report = await twin.ExploreAsync(modes, quietMs, settleMs, TestContext.Current.CancellationToken);
+        var report = await twin.ExploreAsync(modes, quietMs, settleMs, TestContext.Current.CancellationToken, configure);
         return (twin, report.Graph!);
     }
 
@@ -513,10 +514,12 @@ public sealed partial class AndroidInteractionExplorationTests
                     { Understanding = understanding, Content = content, Request = "hash" });
             });
 
-        public Task<AndroidAppExplorationReport> ExploreAsync(ModeRig modes, int quietMs, int settleMs, CancellationToken token)
+        public Task<AndroidAppExplorationReport> ExploreAsync(ModeRig modes, int quietMs, int settleMs, CancellationToken token,
+            Action<AndroidInteractionExploration>? configure = null)
         {
             var service = _rig.Service(() => throw new InvalidOperationException());
             Understand(service);
+            configure?.Invoke(service);
             service.ConfigureInvestigation((_, point, kind, _) =>
             {
                 if (kind == AndroidInvestigationInput.Tap)

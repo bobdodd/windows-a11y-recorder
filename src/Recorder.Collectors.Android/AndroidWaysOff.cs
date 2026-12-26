@@ -33,7 +33,6 @@ public sealed partial class AndroidInteractionExploration
         {
             return null;
         }
-        Doing(AndroidExplorerRecords.FindingPlace, "to leave the place by a way off it before asking the tester");
         var name = place?.Name ?? "a screen of the app not yet known";
         if (place is not null && !_waysOffFailed.Contains((place, CloseWay)) &&
             await CloseControlAsync(graph, stack, snapshot, place, modes, package, marker, progress, tag, token).ConfigureAwait(false)
@@ -57,10 +56,13 @@ public sealed partial class AndroidInteractionExploration
                     "restarting the app, closing it fully and opening it again. What the app was holding is lost."));
             progress?.Report(way == LauncherWay ? "Opening the app from its launcher entry. Leave the phone untouched." :
                 "Restarting the app. Leave the phone untouched.");
-            var result = way == LauncherWay ? await modes.ReopenAsync(package, token).ConfigureAwait(false) :
-                await modes.RestartAsync(package, token).ConfigureAwait(false);
+            var wayOff = Decide(AndroidExplorerRecords.FindingPlace,
+                way == LauncherWay ? AndroidExplorerRules.WayOffLauncher : AndroidExplorerRules.WayOffRestart, WayOffPurpose);
+            var result = way == LauncherWay ? await modes.ReopenAsync(package, wayOff, token).ConfigureAwait(false) :
+                await modes.RestartAsync(package, wayOff, token).ConfigureAwait(false);
             if (result.Problem is { } problem)
             {
+                Judged(wayOff, $"not sent: {problem}");
                 marker($"Recorder app exploration {tag}: the recorder could not " +
                     (way == LauncherWay ? "open the app from its launcher entry" : "restart the app") + $". {problem}");
                 continue;
@@ -68,11 +70,13 @@ public sealed partial class AndroidInteractionExploration
             var (after, _) = await LocateAsync(graph, package, token).ConfigureAwait(false);
             if (after is null || after.PackageName != package)
             {
+                Judged(wayOff, "the app was not in front after it");
                 marker($"Recorder app exploration {tag}: after the recorder {words}, the app was not in front.");
                 continue;
             }
             var arrived = (await ArriveAsync(graph, after, package, $"the {(way == LauncherWay ? "launcher entry" : "restart of the app")} " +
                 $"as a way off {name}", token).ConfigureAwait(false)).Screen;
+            Judged(wayOff, $"the phone was then on {arrived.Name}" + (ReferenceEquals(arrived, place) ? ", still the place it was to leave" : ""));
             if (!ReferenceEquals(arrived, place) && Placed(graph, stack, arrived))
             {
                 if (place is not null)
@@ -98,7 +102,7 @@ public sealed partial class AndroidInteractionExploration
     /// nor the control that opened the place. Null when there is none, or the tap left the phone on the place.
     /// </summary>
     private async Task<AndroidInteractionSnapshot?> CloseControlAsync(AndroidNavigationGraph graph, List<AndroidScreenNode> stack,
-        AndroidInteractionSnapshot snapshot, AndroidScreenNode place, IAndroidInvestigationModes modes, string package,
+        AndroidInteractionSnapshot snapshot, AndroidScreenNode place, IAndroidExplorerInputs modes, string package,
         Func<string, bool> marker, IProgress<string>? progress, string tag, CancellationToken token)
     {
         if (_exploreRematch is not { } rematch || place.Understanding?.Parts.Where(AndroidCloseControl.Names).ToArray() is not { Length: > 0 } parts ||
@@ -131,7 +135,8 @@ public sealed partial class AndroidInteractionExploration
                 node.ContentDescription : AndroidNavigationControl.WordsBelow(node, items.Nodes))?.Trim() ?? part.Name;
             control = control with { Label = label };
             _waysOffTouchedModes = true;
-            if (await modes.SetTalkBackAsync(false, token).ConfigureAwait(false) is { } off)
+            if (await modes.SetTalkBackAsync(false, Decide(AndroidExplorerRecords.FindingPlace, AndroidExplorerRules.WayOffClose,
+                    $"to tap the close control of {place.Name} with TalkBack off"), token).ConfigureAwait(false) is { } off)
             {
                 marker($"Recorder app exploration {tag}: the close control of {place.Name} was not tapped, because TalkBack could " +
                     $"not be turned off: {off}");
@@ -146,7 +151,9 @@ public sealed partial class AndroidInteractionExploration
             }
             progress?.Report($"Tapping the close control of {place.Name}. Leave the phone untouched.");
             _lastAction = $"the tap on the close control of {place.Name}";
-            var reply = await SendAsync(now, point, AndroidInvestigationInput.Tap, token).ConfigureAwait(false);
+            var close = new AndroidInputDecision(AndroidExplorerRecords.FindingPlace, WayOffPurpose, AndroidExplorerRules.WayOffClose,
+                new AndroidPlannedTarget(label, box, $"the model's close control, matched in the tree now ({why})", node.Index));
+            var reply = await SendAsync(now, point, AndroidInvestigationInput.Tap, close, token).ConfigureAwait(false);
             if (reply.Status != "dispatched" || reply.Started <= 0)
             {
                 throw new InvestigationStop(InputProblem(reply.Status) + " The exploration could not leave " + place.Name + ".");
@@ -160,6 +167,7 @@ public sealed partial class AndroidInteractionExploration
             var arrived = (await ArriveAsync(graph, after, package, $"the tap on the close control of {place.Name}", token)
                 .ConfigureAwait(false)).Screen;
             graph.Record(place, label, AndroidNavigationMethod.Touch, arrived, control: control);
+            Judged(close, $"the phone was then on {arrived.Name}" + (ReferenceEquals(arrived, place) ? ", still the place it was to leave" : ""));
             marker($"Recorder app exploration {tag}: tapped {label}, the close control of {place.Name} ({why}), as a way off it; " +
                 $"the phone was then on {arrived.Name}.");
             if (!ReferenceEquals(arrived, place) && after.PackageName == package && Placed(graph, stack, arrived))
@@ -171,6 +179,8 @@ public sealed partial class AndroidInteractionExploration
         }
         return null;
     }
+
+    private const string WayOffPurpose = "to leave the place by a way off it before asking the tester";
 
     /// <summary>Sets the stack to the route from home to where the phone is, when it is home or a screen with one.</summary>
     private static bool Placed(AndroidNavigationGraph graph, List<AndroidScreenNode> stack, AndroidScreenNode arrived)

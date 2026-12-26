@@ -64,11 +64,11 @@ public sealed partial class AndroidInteractionExploration
     /// Back is sent again only after a Back that closed another window, as the keyboard; otherwise the recorder does not
     /// return, and the tester is asked as for any return that fails.
     /// </summary>
-    private async Task<AndroidReopenResult> CancelPickerAsync(IAndroidInvestigationModes modes, AndroidInteractionSnapshot opened,
+    private async Task<AndroidReopenResult> CancelPickerAsync(IAndroidExplorerInputs modes, AndroidInteractionSnapshot opened,
         AndroidInteractionSnapshot? before, AndroidNodeBounds? panel, (string Words, string Evidence) picker, Func<string, bool> marker,
         string tag, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.CancellingPicker);
+        var cancel = Decide(AndroidExplorerRecords.CancellingPicker, AndroidExplorerRules.PickerBack, $"to cancel {picker.Words}");
         var window = opened.App.Window.Id;
         // In the app's window, the picker is open while any node it added is still there.
         var added = before is null ? null : AndroidPickers.Added(opened, before, panel).Select(AndroidPickers.Key).ToHashSet();
@@ -80,7 +80,7 @@ public sealed partial class AndroidInteractionExploration
         var sent = 0;
         while (true)
         {
-            if (await modes.BackAsync(token).ConfigureAwait(false) is { } problem)
+            if (await modes.BackAsync(cancel, token).ConfigureAwait(false) is { } problem)
             {
                 return new(problem, "");
             }
@@ -93,6 +93,7 @@ public sealed partial class AndroidInteractionExploration
             {
                 var backs = sent == 1 ? "Back" : $"Back {sent} times";
                 marker($"Recorder app exploration {tag}: cancelled {picker.Words} with {backs}.");
+                Judged(cancel, $"{picker.Words} was cancelled: {how}");
                 return new(null, $"It opened {picker.Words}: {picker.Evidence}. Android accepted the Back key, and {how}.")
                 {
                     Way = $"cancelled {picker.Words} with {backs}",
@@ -105,6 +106,7 @@ public sealed partial class AndroidInteractionExploration
             var gone = shown.Tree.Windows.Where(entry => now.Tree.Windows.All(other => other.Window.Id != entry.Window.Id)).ToArray();
             if (gone.Length == 0)
             {
+                Judged(cancel, $"{picker.Words} was still open and no other window had closed");
                 return new($"It opened {picker.Words}: {picker.Evidence}. After Back it was still open and no other window had closed, so " +
                     "the recorder did not return (observation from the window list and the tree).", "");
             }

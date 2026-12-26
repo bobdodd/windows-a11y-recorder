@@ -19,7 +19,6 @@ public sealed partial class AndroidInteractionExploration
     private async Task<(AndroidInteractionSnapshot Current, string? Summary)> SwipeAfterListAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot current, IReadOnlyList<Finding> rows, IProgress<string>? progress, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.TestingBySwipe, "to reach content after the list");
         var due = rows.Where(row => !row.SwipeReached && row.Candidate.Item.Boxes.Count > 0 && viewport.OutsideList(row)).ToArray();
         if (due.Length == 0)
         {
@@ -39,7 +38,8 @@ public sealed partial class AndroidInteractionExploration
                 continue;
             }
             progress?.Report($"Checking {TargetName(row)} by swipe after the pass. Leave the phone untouched.");
-            var check = await SwipeCheckAsync(viewport, current, row, opening, token).ConfigureAwait(false);
+            var check = await SwipeCheckAsync(viewport, current, row, opening, AndroidExplorerRules.SwipeAfterList,
+                "to reach content after the list", token).ConfigureAwait(false);
             current = check.Current;
             row.Swipe.Add(check.Line);
             if (check.Reached)
@@ -85,9 +85,10 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, string? Summary)> TabAfterListAsync(InvestigationViewport viewport,
         AndroidInteractionSnapshot current, List<Finding> rows, AndroidLiveTreeItems original, IReadOnlyList<NodeKey> order,
-        IAndroidInvestigationModes modes, bool proposalsOnly, IProgress<string>? progress, CancellationToken token)
+        IAndroidExplorerInputs modes, bool proposalsOnly, IProgress<string>? progress, CancellationToken token)
     {
-        Doing(AndroidExplorerRecords.TestingByTab, "to reach content after the list");
+        var shiftTab = Decide(AndroidExplorerRecords.TestingByTab, AndroidExplorerRules.TabShiftAfterEndless,
+            "to reach content after the list");
         var due = rows.Where(row => !row.TabReached && viewport.OutsideList(row) && viewport.Original(row) is { Focusable: true })
             .ToArray();
         if (due.Length == 0)
@@ -125,7 +126,7 @@ public sealed partial class AndroidInteractionExploration
                 ended = "every target checked was reached";
                 break;
             }
-            if (await ShiftTabKeyAsync(viewport, current, modes, $"Shift+Tab {keys + 1}", token).ConfigureAwait(false) is not { } sent)
+            if (await ShiftTabKeyAsync(viewport, current, modes, $"Shift+Tab {keys + 1}", shiftTab, token).ConfigureAwait(false) is not { } sent)
             {
                 ended = $"Shift+Tab {keys + 1} could not be sent";
                 break;
@@ -275,15 +276,15 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>One Shift+Tab key, sent as the Tab pass sends Tab, and the screen read after it; null when it could not be sent.</summary>
     private async Task<(AndroidInteractionSnapshot After, AndroidInteractionSnapshot Before, long Started)?> ShiftTabKeyAsync(
-        InvestigationViewport viewport, AndroidInteractionSnapshot current, IAndroidInvestigationModes modes, string action,
-        CancellationToken token)
+        InvestigationViewport viewport, AndroidInteractionSnapshot current, IAndroidExplorerInputs modes, string action,
+        AndroidInputDecision decision, CancellationToken token)
     {
         var before = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
         if (!TryPoint(before, before.App.Window.Bounds, out var point, checkOverlay: false))
         {
             return null;
         }
-        var reply = await SendAsync(before, point, AndroidInvestigationInput.Tab, token).ConfigureAwait(false);
+        var reply = await TabReadyAsync(before, point, token).ConfigureAwait(false);
         if (reply.Status != "ready" || reply.Started <= 0)
         {
             if (UnsafeReply(reply))
@@ -295,7 +296,7 @@ public sealed partial class AndroidInteractionExploration
         before = await VerifyAsync(viewport, before.Cursor, token).ConfigureAwait(false);
         _lastAction = action;
         _lastWay = (action, -1);
-        var problem = await modes.ShiftTabAsync(CancellationToken.None).ConfigureAwait(false);
+        var problem = await modes.ShiftTabAsync(decision, CancellationToken.None).ConfigureAwait(false);
         Sent();
         token.ThrowIfCancellationRequested();
         if (problem is not null)

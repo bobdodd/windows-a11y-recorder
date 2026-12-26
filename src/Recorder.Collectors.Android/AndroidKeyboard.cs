@@ -80,7 +80,7 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>How many settle times the recorder waits for the keyboard to show or to close; each also asks for a fresh tree.</summary>
     private const int KeyboardRounds = 4;
 
-    private IAndroidInvestigationModes? _keyboardModes;
+    private IAndroidExplorerInputs? _keyboardModes;
     private readonly HashSet<int> _keyboardWindows = [];
     private readonly HashSet<int> _keyboardAtStart = [];
     private readonly List<string> _keyboardNotes = [];
@@ -95,7 +95,7 @@ public sealed partial class AndroidInteractionExploration
         _softKeyboard = softKeyboard;
 
     /// <summary>Starts an investigation's keyboard handling: keyboards already open are left as they are.</summary>
-    private void BeginKeyboard(AndroidInteractionSnapshot start, IAndroidInvestigationModes? modes)
+    private void BeginKeyboard(AndroidInteractionSnapshot start, IAndroidExplorerInputs? modes)
     {
         _keyboardModes = modes;
         _keyboardWindows.Clear();
@@ -254,7 +254,8 @@ public sealed partial class AndroidInteractionExploration
             throw new ScopeStop($"{opened} The recorder could not send Back to close it. Remaining input was not sent.", false, false, since);
         }
         Sending();
-        var problem = await _keyboardModes.BackAsync(token).ConfigureAwait(false);
+        var problem = await _keyboardModes.BackAsync(Decide(AndroidExplorerRecords.Returning, AndroidExplorerRules.KeyboardBack,
+            "to close the on-screen keyboard testing raised"), token).ConfigureAwait(false);
         Sent();
         if (problem is not null)
         {

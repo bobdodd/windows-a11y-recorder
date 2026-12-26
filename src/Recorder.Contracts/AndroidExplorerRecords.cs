@@ -26,6 +26,15 @@ public static class AndroidExplorerRecords
     /// <summary>One line the explorer wrote about its work, as it wrote it.</summary>
     public const string NoteEventType = "explorer-note";
 
+    /// <summary>
+    /// What came of one step, as the explorer judged it after the input: written once the work that sent it has read the
+    /// phone again, and naming the step by its number.
+    /// </summary>
+    public const string OutcomeEventType = "explorer-outcome";
+
+    /// <summary>The form of a rule that has only one: no rule has a second form yet.</summary>
+    public const string OnlyForm = "only";
+
     /// <summary>The inputs a step can hold.</summary>
     public static IReadOnlyList<string> Inputs { get; } =
     [
@@ -150,7 +159,10 @@ public static class AndroidExplorerRecords
 /// <param name="Evidence">True when the input is part of a test, whose result is reported; false when it is setup.</param>
 /// <param name="Intent">What the input was for, in one sentence.</param>
 /// <param name="Place">The place the explorer last decided the phone is on, by number and name, or null before any.</param>
-/// <param name="Target">The item the input was aimed at, by its label, or null when none is known.</param>
+/// <param name="Target">
+/// The item the Android tree shows drawn on top at the input's point, by its label, as the input was sent, or null when none
+/// is known. Read from the tree alone, so it is not what the input was meant to reach: see <paramref name="Planned"/>.
+/// </param>
 /// <param name="X">The point's horizontal position in screen pixels, or null for an input with no point.</param>
 /// <param name="Y">The point's vertical position in screen pixels, or null for an input with no point.</param>
 /// <param name="ToX">Where a drag ended, horizontally, or null.</param>
@@ -160,6 +172,20 @@ public static class AndroidExplorerRecords
 /// <param name="Detail">What the phone or ADB answered, as it answered it, or null when it gave nothing beyond the reply.</param>
 /// <param name="PhoneStartedNanoseconds">The phone's time the input started, in nanoseconds as its app reported it, or null.</param>
 /// <param name="EndedAtNanoseconds">The session time the reply came.</param>
+/// <param name="Rule">
+/// The rule that placed the input, by its id in the rule register and its words, as "J4: a tab change is undone by tapping
+/// the previous tab". Null in recordings made before decision records.
+/// </param>
+/// <param name="RuleForm">Which form of the rule placed it, "only" while no rule has a second; null in older recordings.</param>
+/// <param name="Planned">What the input was meant to reach, and where that came from, or null for an input with no target.</param>
+/// <param name="OnTopByReading">
+/// What the model's reading of the latest placement shows on top at the input's point, in words, or null when the latest
+/// placement has no reading or the input has no point. Model inference, and only as current as that placement.
+/// </param>
+/// <param name="Reading">The model reading the input's choice used, in words, or null when none was used.</param>
+/// <param name="PictureMatch">The picture match the input's choice used, with its score, or null when none was used.</param>
+/// <param name="TreeRefusal">Why the tree refused a point the choice considered, or null when none was refused.</param>
+/// <param name="PutBack">For an input that puts content back, the layout it puts back to and the closest so far, or null.</param>
 public sealed record AndroidExplorerStep(
     long Step,
     string Input,
@@ -176,7 +202,35 @@ public sealed record AndroidExplorerStep(
     string Reply,
     string? Detail,
     long? PhoneStartedNanoseconds,
-    long EndedAtNanoseconds);
+    long EndedAtNanoseconds,
+    string? Rule = null,
+    string? RuleForm = null,
+    AndroidExplorerPlanned? Planned = null,
+    string? OnTopByReading = null,
+    string? Reading = null,
+    string? PictureMatch = null,
+    string? TreeRefusal = null,
+    AndroidExplorerPutBack? PutBack = null);
+
+/// <summary>What an input was meant to reach.</summary>
+/// <param name="Words">The target in words, as "\"Save\" (Button)" or "outside the panel".</param>
+/// <param name="By">Where the target came from, as "the model's proposal matched in the tree" or "a saved route control".</param>
+/// <param name="Left">The target's box, left edge in screen pixels, or null when the target has no box.</param>
+/// <param name="Top">The box's top edge, or null.</param>
+/// <param name="Right">The box's right edge, exclusive, or null.</param>
+/// <param name="Bottom">The box's bottom edge, exclusive, or null.</param>
+/// <param name="Node">The target's node in the tree as read when the input was placed, or null when it has none.</param>
+public sealed record AndroidExplorerPlanned(string Words, string By, int? Left, int? Top, int? Right, int? Bottom, int? Node);
+
+/// <summary>The layouts an input that puts content back is measured against.</summary>
+/// <param name="Reference">The layout it puts back to, in words, as "the screen as first seen".</param>
+/// <param name="Closest">The closest layout reached so far, in words, as "the start's items 300 pixels away".</param>
+public sealed record AndroidExplorerPutBack(string Reference, string Closest);
+
+/// <summary>What came of one step.</summary>
+/// <param name="Step">The step's number, as its step record gives it.</param>
+/// <param name="Outcome">What came of it, in words, as the explorer judged it.</param>
+public sealed record AndroidExplorerOutcome(long Step, string Outcome);
 
 /// <summary>One decision of where the phone is.</summary>
 /// <param name="Place">The place by number and name, or null when the decision found a new place and did not learn it.</param>

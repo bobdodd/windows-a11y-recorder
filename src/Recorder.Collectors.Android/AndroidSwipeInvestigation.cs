@@ -105,7 +105,8 @@ public sealed partial class AndroidInteractionExploration
                 progress?.Report($"TalkBack swipe: {step - 1} completed, {observed} verified focus stops. Leave the phone untouched.");
             }
             var unfocusedBefore = viewport.UnfocusedScrolls.Count;
-            var reply = await SendSwipeAsync(before, useRight, token).ConfigureAwait(false);
+            var reply = await SendSwipeAsync(before, useRight, Decide(AndroidExplorerRecords.TestingBySwipe, AndroidExplorerRules.SwipePass),
+                token).ConfigureAwait(false);
             if (reply.Status != "dispatched" || reply.Started <= 0)
             {
                 var problem = reply.Status == "talkback-unavailable" ?
@@ -278,7 +279,7 @@ public sealed partial class AndroidInteractionExploration
                 // began or from where an earlier touch put the focus: then they end here, and a sweep from the other end
                 // of the screen covers what they could not reach.
                 recoveries++;
-                var back = await RecoverFocusAsync(viewport, after, order, proposalsOnly, token,
+                var back = await RecoverFocusAsync(viewport, after, order, proposalsOnly, AndroidExplorerRules.SwipeFocusRecovery, token,
                     avoid: [order[0], .. recoveredTo]).ConfigureAwait(false);
                 var how = $"After swipe {step} ({(useRight ? "right" : "left")}), TalkBack's focus was " +
                     (lost.Node is { } gone ? $"on {AndroidTalkBackExploration.ItemLabel(gone)}, which Android reported as not visible on screen" :
@@ -406,7 +407,7 @@ public sealed partial class AndroidInteractionExploration
         {
             var opening = $"After the pass, the recorder put TalkBack's focus on {firstLabel}, the first stop the left swipes reached, " +
                 "to swipe right once from there to the starting focus";
-            var touched = await RecoverFocusAsync(viewport, current, [first], proposalsOnly, token).ConfigureAwait(false);
+            var touched = await RecoverFocusAsync(viewport, current, [first], proposalsOnly, AndroidExplorerRules.SwipeRightFromLeftFirst, token).ConfigureAwait(false);
             if (touched is not { Landed: true, Point: var point } landed)
             {
                 return (touched?.Current ?? current, opening + (touched is null ?
@@ -416,7 +417,7 @@ public sealed partial class AndroidInteractionExploration
             }
             var how = $"After the pass, Explore by Touch at ({point.X}, {point.Y}) put TalkBack's focus on {firstLabel}, the first stop " +
                 "the left swipes reached,";
-            var step = await SwipeStepAsync(viewport, landed.Current, true, !proposalsOnly, "to the starting focus", token).ConfigureAwait(false);
+            var step = await SwipeStepAsync(viewport, landed.Current, true, !proposalsOnly, "to the starting focus", AndroidExplorerRules.SwipeRightFromLeftFirst, token).ConfigureAwait(false);
             var nodes = step.Current.App.Items!.Nodes;
             if (step.Hit is { } hit && viewport.StopKey(hit.Node, nodes) == startKey)
             {
@@ -454,7 +455,7 @@ public sealed partial class AndroidInteractionExploration
         // touch, so the part of the screen before it is still swiped. Null when the touch did not verifiably land there.
         async Task<AndroidInteractionSnapshot?> LeftFromStartAsync(AndroidInteractionSnapshot current)
         {
-            if (await RecoverFocusAsync(viewport, current, [startKey], proposalsOnly, token).ConfigureAwait(false) is not
+            if (await RecoverFocusAsync(viewport, current, [startKey], proposalsOnly, AndroidExplorerRules.SwipePass, token).ConfigureAwait(false) is not
                 { Landed: true, Target: { } target } got)
             {
                 return null;
@@ -569,7 +570,7 @@ public sealed partial class AndroidInteractionExploration
         }
         progress?.Report($"TalkBack swipe: sweeping {Way(toward)} from the {end} of the screen past moving content. Leave the phone untouched.");
         TryPoint(current, start.Bounds, out var point);
-        var touched = await TouchFocusAsync(viewport, current, point, proposalsOnly,
+        var touched = await TouchFocusAsync(viewport, current, point, start, AndroidExplorerRules.SwipeSweep, proposalsOnly,
             $"to sweep {Way(toward)} from the {end} of the screen", token).ConfigureAwait(false);
         current = touched.Current;
         if (touched.Hit is not { } first)
@@ -622,7 +623,7 @@ public sealed partial class AndroidInteractionExploration
         string? covered = null;
         while (true)
         {
-            var step = await SwipeStepAsync(viewport, current, blockedRight, !proposalsOnly, $"to the {end} of the screen", token)
+            var step = await SwipeStepAsync(viewport, current, blockedRight, !proposalsOnly, $"to the {end} of the screen", AndroidExplorerRules.SwipeSweep, token)
                 .ConfigureAwait(false);
             current = step.Current;
             if (!step.Sent)
@@ -677,7 +678,7 @@ public sealed partial class AndroidInteractionExploration
         {
             // The focus is now among stops already reached, perhaps at the other end of the screen, so the swipes toward
             // the moving content start again from the item touched.
-            var again = await TouchFocusAsync(viewport, current, point, proposalsOnly,
+            var again = await TouchFocusAsync(viewport, current, point, start, AndroidExplorerRules.SwipeSweep, proposalsOnly,
                 $"to start the {Way(toward)} swipes of the sweep again", token).ConfigureAwait(false);
             current = again.Current;
             var turned = $"{opening}, swiped {Way(blockedRight)} until the focus reached {covered}, a stop the earlier swipes had " +
@@ -702,7 +703,7 @@ public sealed partial class AndroidInteractionExploration
         var atStart = beginning is null;
         while (ended is null && (meeting is null || !atStart))
         {
-            var step = await SwipeStepAsync(viewport, current, toward, !proposalsOnly, "past the moving content", token).ConfigureAwait(false);
+            var step = await SwipeStepAsync(viewport, current, toward, !proposalsOnly, "past the moving content", AndroidExplorerRules.SwipeSweep, token).ConfigureAwait(false);
             current = step.Current;
             if (!step.Sent)
             {
@@ -729,7 +730,7 @@ public sealed partial class AndroidInteractionExploration
                 {
                     // The touch gave the focus at the end of TalkBack's order, so one swipe back reaches it by swipe.
                     reachedOrigin = true;
-                    var back = await SwipeStepAsync(viewport, current, blockedRight, !proposalsOnly, "back to the item touched", token)
+                    var back = await SwipeStepAsync(viewport, current, blockedRight, !proposalsOnly, "back to the item touched", AndroidExplorerRules.SwipeSweep, token)
                         .ConfigureAwait(false);
                     current = back.Current;
                     swipes += back.Sent ? 1 : 0;
@@ -739,7 +740,7 @@ public sealed partial class AndroidInteractionExploration
                         atStart |= origin == beginning;
                         Credit(returned, $"a swipe {Way(blockedRight)} back from {AndroidTalkBackExploration.ItemLabel(focus.Node)} " +
                             $"during the sweep from the {end} of the screen", current.App.Items!.Nodes);
-                        var on = await SwipeStepAsync(viewport, current, toward, !proposalsOnly, "on again", token).ConfigureAwait(false);
+                        var on = await SwipeStepAsync(viewport, current, toward, !proposalsOnly, "on again", AndroidExplorerRules.SwipeSweep, token).ConfigureAwait(false);
                         current = on.Current;
                         swipes += on.Sent ? 1 : 0;
                         if (on.Hit is not { } again || viewport.StopKey(again.Node, current.App.Items!.Nodes) != key)
@@ -913,7 +914,7 @@ public sealed partial class AndroidInteractionExploration
         var tried = 0;
         foreach (var (key, _) in choices)
         {
-            var touched = await RecoverFocusAsync(viewport, current, [key], proposalsOnly, token).ConfigureAwait(false);
+            var touched = await RecoverFocusAsync(viewport, current, [key], proposalsOnly, AndroidExplorerRules.SwipeStartFocus, token).ConfigureAwait(false);
             if (touched is not { } result)
             {
                 continue;
@@ -940,7 +941,7 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, AndroidTreeNode? Target, AndroidTreeNode? Node, AndroidInteractionPoint Point, bool Landed, bool Repeat)?>
         RecoverFocusAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, IReadOnlyList<NodeKey> order,
-            bool proposalsOnly, CancellationToken token, IReadOnlyCollection<NodeKey>? avoid = null, bool quick = false)
+            bool proposalsOnly, string rule, CancellationToken token, IReadOnlyCollection<NodeKey>? avoid = null, bool quick = false)
     {
         var nodes = current.App.Items!.Nodes;
         var shown = Enumerable.Range(0, order.Count).Reverse().Select(index => order[index])
@@ -957,7 +958,7 @@ public sealed partial class AndroidInteractionExploration
         {
             return (current, target, null, point, false, true);
         }
-        var touched = await TouchFocusAsync(viewport, current, point, proposalsOnly, "to put TalkBack's focus back on screen", token,
+        var touched = await TouchFocusAsync(viewport, current, point, target, rule, proposalsOnly, "to put TalkBack's focus back on screen", token,
             quick).ConfigureAwait(false);
         return touched.Hit is { } hit && viewport.StopKey(hit.Node, touched.Current.App.Items!.Nodes) == key ?
             (touched.Current, target, hit.Node, point, true, false) : (touched.Current, target, null, point, false, false);
@@ -970,9 +971,12 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private async Task<(AndroidInteractionSnapshot Current, (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? Hit)>
         TouchFocusAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, AndroidInteractionPoint point,
-            bool proposalsOnly, string purpose, CancellationToken token, bool quick = false)
+            AndroidTreeNode target, string rule, bool proposalsOnly, string purpose, CancellationToken token, bool quick = false)
     {
-        var reply = await SendAsync(current, point, AndroidInvestigationInput.Explore, token).ConfigureAwait(false);
+        // TalkBack's focus is placed on a stop shown on screen, to swipe from it; the touch is not a test of the stop.
+        var decision = new AndroidInputDecision(AndroidExplorerRecords.TestingBySwipe, purpose, rule,
+            AndroidPlannedTarget.Of(target, "the tree's stop shown on screen, chosen to place TalkBack's focus"));
+        var reply = await SendAsync(current, point, AndroidInvestigationInput.Explore, decision, token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
         {
             if (UnsafeReply(reply))
@@ -1135,7 +1139,8 @@ public sealed partial class AndroidInteractionExploration
                         ", so it was not swiped to (observation from the tree).");
                     break;
                 }
-                var check = await SwipeCheckAsync(viewport, current, row, opening + (waited is null ? "" : waited + "; "), token)
+                var check = await SwipeCheckAsync(viewport, current, row, opening + (waited is null ? "" : waited + "; "),
+                    AndroidExplorerRules.SwipeToShown, "to reach a slide the swipes had not reached", token)
                     .ConfigureAwait(false);
                 current = check.Current;
                 if (check.Reached)
@@ -1172,7 +1177,7 @@ public sealed partial class AndroidInteractionExploration
     /// the check failed after its slide or page moved on, by the picture or by the tree; <c>Line</c> says what was seen.
     /// </summary>
     private async Task<SwipeCheck> SwipeCheckAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, Finding row,
-        string how, CancellationToken token)
+        string how, string rule, string reason, CancellationToken token)
     {
         var box = row.Candidate.Item.Boxes[0];
         var change = SlideChange(viewport, box);
@@ -1192,7 +1197,7 @@ public sealed partial class AndroidInteractionExploration
 
         var shown = viewport.Shown(row)!;
         var key = viewport.StopKey(shown, current.App.Items!.Nodes);
-        var touched = await RecoverFocusAsync(viewport, current, [key], true, token, quick: true).ConfigureAwait(false);
+        var touched = await RecoverFocusAsync(viewport, current, [key], true, rule, token, quick: true).ConfigureAwait(false);
         if (touched is not { Landed: true, Point: var point } landed)
         {
             var now = touched?.Current ?? current;
@@ -1202,7 +1207,7 @@ public sealed partial class AndroidInteractionExploration
         }
         Answered();
         how += $"Explore by Touch at ({point.X}, {point.Y}) put TalkBack's focus on it";
-        var left = await SwipeStepAsync(viewport, landed.Current, false, false, "to the item before it", token, quick: true).ConfigureAwait(false);
+        var left = await SwipeStepAsync(viewport, landed.Current, false, false, $"to the item before it, {reason}", rule, token, quick: true).ConfigureAwait(false);
         current = left.Current;
         var nodes = current.App.Items!.Nodes;
         if (left.Hit is not null || left.Hidden is not null)
@@ -1222,7 +1227,7 @@ public sealed partial class AndroidInteractionExploration
                 ", so it was not swiped to (observation from the events and tree)." + (moved ? MovedOnNote : ""), moved);
         }
         how += $" and a swipe left moved it to {AndroidTalkBackExploration.ItemLabel(from.Node)} (event {from.Event})";
-        var right = await SwipeStepAsync(viewport, current, true, false, "back to it", token, quick: true).ConfigureAwait(false);
+        var right = await SwipeStepAsync(viewport, current, true, false, $"back to it, {reason}", rule, token, quick: true).ConfigureAwait(false);
         current = right.Current;
         if (right.Hit is not null || right.Hidden is not null)
         {
@@ -1263,10 +1268,10 @@ public sealed partial class AndroidInteractionExploration
         (AndroidTreeNode Node, long Event, long Tree, FocusMatch Moved)? Hidden);
 
     private async Task<SwipeStep> SwipeStepAsync(InvestigationViewport viewport, AndroidInteractionSnapshot current, bool right,
-        bool compareLayer, string purpose, CancellationToken token, bool quick = false)
+        bool compareLayer, string purpose, string rule, CancellationToken token, bool quick = false)
     {
         var before = await VerifyAsync(viewport, current.Cursor, token).ConfigureAwait(false);
-        var reply = await SendSwipeAsync(before, right, token).ConfigureAwait(false);
+        var reply = await SendSwipeAsync(before, right, Decide(AndroidExplorerRecords.TestingBySwipe, rule, purpose), token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
         {
             if (UnsafeReply(reply))
@@ -1294,7 +1299,8 @@ public sealed partial class AndroidInteractionExploration
         return new(after, right, true, null, offScreen is { } off && !Same(off.Node) ? offScreen : null);
     }
 
-    private async Task<CompanionNavigationReply> SendSwipeAsync(AndroidInteractionSnapshot start, bool right, CancellationToken token)
+    private async Task<CompanionNavigationReply> SendSwipeAsync(AndroidInteractionSnapshot start, bool right, AndroidInputDecision decision,
+        CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -1307,7 +1313,7 @@ public sealed partial class AndroidInteractionExploration
             }
             token.ThrowIfCancellationRequested();
             var reply = await StepAsync(right ? AndroidExplorerRecords.SwipeNext : AndroidExplorerRecords.SwipePrevious, null, null,
-                null, null, () => _investigationSwipe!(right, start.Scope, timeout.Token)).ConfigureAwait(false);
+                null, null, decision, () => _investigationSwipe!(right, start.Scope, timeout.Token)).ConfigureAwait(false);
             Sending(reply.Started);
             token.ThrowIfCancellationRequested();
             return reply;
