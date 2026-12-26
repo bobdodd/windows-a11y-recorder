@@ -8,6 +8,26 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: failing tests for where input is placed (Phase 2, Rule A)
+
+- Tests only; the explorer is not changed. The test-side twin of the
+  explore fixture can publish a picture of each place and answer with the
+  model's reading of its layers, and gains hazard switches: the sheet raised
+  when the tester is asked, a control drawn with no node, the drawer's
+  backdrop as a node, the model naming controls it sees dimmed beside the
+  drawer, and the drawer's panel left out of the tree.
+- Seven new tests, 16 cases, each failing on the current code for the
+  reason it tests: held taps after the sheet moved, with a node and without;
+  controls under the drawer's backdrop, with the drawer's panel in the tree
+  and without; the tap outside the drawer; and drag starts on the map
+  showing through the sheet's container and on the open drawer. One more
+  test checks that the twin with pictures and readings is still explored
+  whole, and passes.
+- Three issues found by these tests are added to the issue ledger: L72 (the
+  backdrop dropped as a target for overlapping the controls it covers), L73
+  (an allowed held tap not sent, with no record of why) and L74 (with no
+  panel node, controls under the backdrop chosen and tapped).
+
 ### Exploration: a decision record for every input (Phase 1, step 3)
 
 Commit `1dfd286`.

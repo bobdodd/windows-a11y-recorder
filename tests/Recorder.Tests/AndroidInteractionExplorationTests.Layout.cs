@@ -799,6 +799,20 @@ public sealed partial class AndroidInteractionExplorationTests
         /// </summary>
         internal bool MapShrinks { get; init; }
 
+        /// <summary>
+        /// When true, the panel's container fills the window below the title as with <see cref="WholeWindow"/>, but the map is
+        /// not one of its items: it is drawn under the container, which is see-through above the panel, and has no click
+        /// flag. The tree then puts the container on top over the map; only the picture shows the map there, and a drag
+        /// that starts on it moves the map, not the panel (L40).
+        /// </summary>
+        internal bool SeeThrough { get; init; }
+
+        /// <summary>
+        /// When true, a drawer is open over the screen in the same window: its panel over the left two thirds and a
+        /// backdrop node that takes touches over the whole window. A drag anywhere moves nothing under it (L56).
+        /// </summary>
+        internal bool DrawerOpen { get; init; }
+
         /// <summary>When true, no drag moves the panel, wherever it starts.</summary>
         internal bool DragsMoveNothing { get; init; }
 
@@ -1046,7 +1060,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 Show();
                 return Reply("dispatched");
             }
-            if (DragsMoveNothing || Locked || (WholeWindow && from.Y < Top))
+            if (DragsMoveNothing || Locked || ((WholeWindow || SeeThrough) && from.Y < Top) || DrawerOpen)
             {
                 // A finger on the map moves the map, not the panel.
                 return Reply("dispatched");
@@ -1089,7 +1103,7 @@ public sealed partial class AndroidInteractionExplorationTests
             }
         }
 
-        private AndroidTreeNode PanelNode() => Node(3, new(0, WholeWindow ? 60 : Top, 300, Bottom)) with
+        private AndroidTreeNode PanelNode() => Node(3, new(0, WholeWindow || SeeThrough ? 60 : Top, 300, Bottom)) with
         {
             Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "org.example:id/panel", Scrollable = true,
             // As a panel that slides does, it offers to move only the ways it still can.
@@ -1169,6 +1183,27 @@ public sealed partial class AndroidInteractionExplorationTests
                 var shade = (byte)(40 + row * 37 % 200);
                 Colour(picture, box, shade, (byte)(255 - shade), 128);
                 Colour(picture, new(0, top, 300, Math.Min(Bottom, top + 2)), 0, 0, 0);
+            }
+            if (DrawerOpen)
+            {
+                // The backdrop darkens everything under the drawer and takes every touch outside it.
+                for (var at = 0; at < picture.Length; at++)
+                {
+                    picture[at] = (byte)(picture[at] * 2 / 5);
+                }
+                var scrim = nodes.Count;
+                nodes.Add(Node(scrim, Viewport) with
+                {
+                    Parent = 0, ClassName = "android.view.View", ViewId = "org.example:id/drawer_scrim", Clickable = true, DrawingOrder = 29
+                });
+                var drawer = nodes.Count;
+                nodes.Add(Node(drawer, new(0, 0, 200, 500)) with
+                {
+                    Parent = 0, ClassName = "android.widget.LinearLayout", ViewId = "org.example:id/drawer_panel", DrawingOrder = 30
+                });
+                nodes.Add(Node(nodes.Count, new(0, 70, 200, 115)) with { Parent = drawer, Text = "Fixture drawer row", Clickable = true });
+                Colour(picture, new(0, 0, 200, 500), 245, 245, 250);
+                Colour(picture, new(10, 80, 190, 105), 60, 60, 200);
             }
             Rig.Publish(++_tree, nodes: nodes, at: _treeAt, accessibilityFocused: _headingFocused, layer: _headingFocused ? 2 : 0);
             Rig.Preview.Publish(1, ++_frame, 300, 500, picture, Started - 40_000_000);

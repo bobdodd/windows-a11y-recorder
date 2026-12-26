@@ -123,17 +123,17 @@ public sealed partial class AndroidInteractionExplorationTests
 
     private static async Task<(FixtureTwin Twin, AndroidNavigationGraph Graph)> ExploreTwinAsync(int quietMs, int settleMs, int top,
         bool backToggles = false, bool cardOverTabs = false, bool tabClosesCard = false,
-        Action<AndroidInteractionExploration>? configure = null)
+        Action<AndroidInteractionExploration>? configure = null, TwinHazards? hazards = null)
     {
         var rig = new Rig();
-        var twin = new FixtureTwin(rig, top, backToggles, cardOverTabs, tabClosesCard);
+        var twin = new FixtureTwin(rig, top, backToggles, cardOverTabs, tabClosesCard, hazards);
         var modes = new ModeRig { OnBack = twin.Back, OnReopen = twin.Reopen, OnRestart = twin.Restart, FrontTask = twin.FrontTask };
         var report = await twin.ExploreAsync(modes, quietMs, settleMs, TestContext.Current.CancellationToken, configure);
         return (twin, report.Graph!);
     }
 
     /// <summary>The explore fixture's places with their default switches, as the fixture's README describes them.</summary>
-    private sealed class FixtureTwin
+    private sealed partial class FixtureTwin
     {
         private const int HomeWindow = 11;
         private const int PromptWindow = 21;
@@ -154,6 +154,9 @@ public sealed partial class AndroidInteractionExplorationTests
             AndroidNodeBounds? Panel = null, string? Outside = null, string Title = "Fixture explore")
         {
             public Dictionary<string, string> Opens { get; } = [];
+
+            /// <summary>Controls drawn with no node of their own: their words, box and drawing order (Rule A, L54).</summary>
+            public List<(string Words, AndroidNodeBounds Box, int Order)> Drawn { get; init; } = [];
         }
 
         public string Current { get; private set; } = "home";
@@ -181,10 +184,12 @@ public sealed partial class AndroidInteractionExplorationTests
         /// The fixture with its default switches, and three variants of the card: Back toggles the tab under it, the card
         /// covers the tab bar, or a tap on a tab closes the card as it changes the tab.
         /// </summary>
-        public FixtureTwin(Rig rig, int top, bool backToggles = false, bool cardOverTabs = false, bool tabClosesCard = false)
+        public FixtureTwin(Rig rig, int top, bool backToggles = false, bool cardOverTabs = false, bool tabClosesCard = false,
+            TwinHazards? hazards = null)
         {
             _rig = rig;
             _top = top;
+            _hazards = hazards ?? new();
             _backToggles = backToggles;
             _cardOverTabs = cardOverTabs;
             _tabClosesCard = tabClosesCard;
@@ -251,8 +256,19 @@ public sealed partial class AndroidInteractionExplorationTests
             opens = new() { ["Main menu"] = tab == 0 ? "drawer" : "drawer-lines", ["Search places"] = "search", ["Layers"] = tab == 0 ? "card" : "card-lines" };
             if (tab == 0)
             {
-                nodes.Add(Control(HomeWindow, "sheet_row", "Add favourite place", new(0, 330, 300, 370), 10));
-                nodes.Add(Control(HomeWindow, "sheet_row", "Stop 1, Fixture Street", new(0, 370, 300, 410), 10));
+                var rowParent = 0;
+                if (_hazards.Sheet)
+                {
+                    // The sheet's own container, which takes no tap, holds its rows (Rule A hazards).
+                    var sheet = Node(_nextIndex++, new(0, 330, 300, 450)) with
+                    {
+                        WindowId = HomeWindow, Parent = 0, ClassName = "android.widget.LinearLayout", ViewId = "fixture:id/sheet", DrawingOrder = 10
+                    };
+                    nodes.Add(sheet);
+                    rowParent = sheet.Index;
+                }
+                nodes.Add(Control(HomeWindow, "sheet_row", "Add favourite place", new(0, 330, 300, 370), 10, rowParent));
+                nodes.Add(Control(HomeWindow, "sheet_row", "Stop 1, Fixture Street", new(0, 370, 300, 410), 10, rowParent));
                 opens["Add favourite place"] = "prompt";
                 opens["Stop 1, Fixture Street"] = "stop";
             }
@@ -270,7 +286,7 @@ public sealed partial class AndroidInteractionExplorationTests
         private void AddHome(string name, int tab)
         {
             var nodes = HomeNodes(tab, out var opens);
-            var place = new Place(HomeWindow, nodes, "launcher");
+            var place = new Place(HomeWindow, nodes, "launcher") { Drawn = tab == 0 ? HomeDrawn() : [] };
             foreach (var (control, to) in opens)
             {
                 place.Opens[control] = to;
@@ -289,7 +305,7 @@ public sealed partial class AndroidInteractionExplorationTests
             var place = new Place(HomeWindow, [.. under.Nodes, card, Layer(1), Layer(2)],
                 // Back moves the tab from Nearby to Lines and leaves the card open; on Lines it changes nothing, or, when it
                 // toggles, moves the tab back to Nearby.
-                _backToggles && name == "card-lines" ? "card" : "card-lines", Panel: panel);
+                _backToggles && name == "card-lines" ? "card" : "card-lines", Panel: panel) { Drawn = under.Drawn };
             foreach (var (control, to) in under.Opens)
             {
                 // The top bar and the sheet still answer a tap; the tabs change the tab under the card, which stays open
@@ -310,14 +326,33 @@ public sealed partial class AndroidInteractionExplorationTests
             var under = _places[below];
             var panel = new AndroidNodeBounds(0, 0, 200, 500);
             var drawer = Node(_nextIndex++, panel) with { WindowId = HomeWindow, Parent = 0, DrawingOrder = 30, ClassName = "android.widget.LinearLayout" };
-            var heading = Node(_nextIndex++, At(10, 20, 190, 50)) with { WindowId = HomeWindow, Parent = drawer.Index, Text = "Fixture menu" };
+            // With the panel hidden from the tree, its heading and rows hang from the window's root, drawn in the panel's order.
+            var hidden = _hazards.DrawerPanelHidden;
+            var holds = hidden ? 0 : drawer.Index;
+            var heading = Node(_nextIndex++, At(10, 20, 190, 50)) with
+            {
+                WindowId = HomeWindow, Parent = holds, Text = "Fixture menu", DrawingOrder = hidden ? 30 : 0
+            };
             var nodes = new List<AndroidTreeNode>(under.Nodes) { drawer, heading };
-            var place = new Place(HomeWindow, [], below, Panel: panel, Outside: below);
+            if (hidden)
+            {
+                nodes.Remove(drawer);
+            }
+            if (_hazards.BackdropNode)
+            {
+                // The backdrop as a node that takes a tap over the whole window, under the drawer (Rule A hazards).
+                nodes.Insert(nodes.Count - 2, Node(_nextIndex++, Viewport) with
+                {
+                    WindowId = HomeWindow, Parent = 0, Clickable = true, ClassName = "android.view.View", ViewId = "fixture:id/drawer_scrim",
+                    DrawingOrder = 29
+                });
+            }
+            var place = new Place(HomeWindow, [], below, Panel: panel, Outside: below) { Drawn = under.Drawn };
             for (var row = 0; row < DrawerRows.Length; row++)
             {
                 // A row with no words of its own, only a text child (L5, L51).
                 var box = At(0, 70 + row * 50, 200, 115 + row * 50);
-                var holder = Control(HomeWindow, "drawer_row", null, box, 0, drawer.Index, "android.widget.LinearLayout");
+                var holder = Control(HomeWindow, "drawer_row", null, box, hidden ? 30 : 0, holds, "android.widget.LinearLayout");
                 _drawn[Key(holder)] = DrawerRows[row];
                 nodes.Add(holder);
                 nodes.Add(Node(_nextIndex++, box) with { WindowId = HomeWindow, Parent = holder.Index, Text = DrawerRows[row] });
@@ -383,6 +418,10 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             windows.Add(WindowOf(place, active: true, layer: place.Over is null ? 0 : 1, package: name == "launcher" ? LauncherPackage : PackageName));
             _rig.PublishWindows(++_index, windows);
+            if (_hazards.Pictures)
+            {
+                PublishPicture(name);
+            }
         }
 
         private static AndroidAccessibilityWindow WindowOf(Place place, bool active, int layer, string package) => App with
@@ -410,6 +449,7 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             var place = _places[Current];
             Taps.Add($"{Current} ({point.X},{point.Y})");
+            Reached.Add(null);
             // The drawer's backdrop has no node but takes every touch outside the panel, and closes the drawer.
             if (place.Outside is { } outside && place.Panel is { } drawn && !Inside(drawn, point))
             {
@@ -424,6 +464,19 @@ public sealed partial class AndroidInteractionExplorationTests
                 if (hits.Any(node => Order(place, node) < 20 && node.ClassName != "android.view.TextureView"))
                 {
                     CoveredTaps++;
+                }
+                return;
+            }
+            // A control drawn with no node takes a tap on it when nothing with a node is drawn over it there.
+            if (place.Drawn.Where(drawnControl => Inside(drawnControl.Box, point) && (top is null || Order(place, top) <= drawnControl.Order))
+                .Select(drawnControl => drawnControl.Words).FirstOrDefault() is { } drawnWords)
+            {
+                Tapped.Add((Current, drawnWords));
+                Reached[^1] = drawnWords;
+                Log.Add($"tap {Current} {drawnWords}");
+                if (place.Opens.TryGetValue(drawnWords, out var opened))
+                {
+                    Go(opened);
                 }
                 return;
             }
@@ -443,6 +496,7 @@ public sealed partial class AndroidInteractionExplorationTests
             }
             var words = Words(top) ?? "";
             Tapped.Add((Current, words));
+            Reached[^1] = words;
             Log.Add($"tap {Current} {words}");
             if (top.Checkable)
             {
@@ -479,7 +533,7 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             var place = _places[Current];
             var nodes = snapshot.App.Items!.Nodes;
-            var seen = nodes.Where(node => node.Clickable && node.ClassName != "android.view.TextureView" &&
+            var seen = nodes.Where(node => node.Clickable && node.ClassName != "android.view.TextureView" && node.ViewId != "fixture:id/drawer_scrim" &&
                 !(place.Panel is { } panel && Order(place, node) < 20 && Overlaps(panel, node.Bounds)) &&
                 !(place.Outside is not null && place.Panel is { } drawer && Order(place, node) < 20)).ToArray();
             var proposals = seen.Select(node => Proposal(Words(node), new(node.Bounds.Left + 3, node.Bounds.Top + 2, node.Bounds.Right - 3,
@@ -495,6 +549,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 proposals.Add(Proposal("Dimmed area to close menu", new(205, 100, 295, 400)));
                 matches.Add(NoMatch);
             }
+            AddHazardProposals(place, nodes, proposals, matches);
             return new(proposals.ToArray(), new("Fixture tree", matches.ToArray()), null);
         }
 
@@ -519,6 +574,10 @@ public sealed partial class AndroidInteractionExplorationTests
         {
             var service = _rig.Service(() => throw new InvalidOperationException());
             Understand(service);
+            if (_hazards.Readings)
+            {
+                Read(service);
+            }
             configure?.Invoke(service);
             service.ConfigureInvestigation((_, point, kind, _) =>
             {
@@ -543,6 +602,11 @@ public sealed partial class AndroidInteractionExplorationTests
                 askPermission: (_, items, _) =>
                 {
                     PermissionAsks++;
+                    AskedAt = Taps.Count;
+                    if (_hazards.SheetRaisedAtAsk)
+                    {
+                        RaiseSheet();
+                    }
                     return Task.FromResult<IReadOnlyList<bool>?>(items.Select(_ => true).ToArray());
                 }));
         }
