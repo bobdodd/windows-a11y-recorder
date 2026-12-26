@@ -8,6 +8,41 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: picture relocation (Phase 1, step 2)
+
+- A new function finds a box from an earlier picture in the current one, by
+  its look, which includes the words drawn in it and the rows beside it. It
+  answers found here, not unique or not found, with the place, its score,
+  the best two places and the reason in words. It searches only the app's
+  part of the screen, compares no pixel in areas left out (such as a speech
+  box), uses no tree and asks no model. Places that may match are found by
+  correlation, coarse first and then refined to the phone's own size; each
+  is then compared tile by tile and by its shade, because correlation alone
+  hardly notices one changed character and ignores a dimming backdrop. The
+  box's own tiles decide; the margin only tells apart places whose boxes
+  all match. Its values are settings. Nothing uses it yet: Phase 2 does.
+- Synthetic-picture tests at a phone's size: unchanged, moved within a
+  sheet, look-alike rows told apart by one character, twins told apart by
+  their neighbours, a neighbour's live time changing, identical twins (not
+  unique), covered by a panel, under a dimming and a light dimming backdrop,
+  no longer shown, scrolled partly out, a copy in an area left out, a box
+  with no detail, a sheet header over a changed map, and pictures of
+  different sizes. Each was written before the code it tests. Three pass on
+  a function that always answers not found (covered, no longer shown,
+  scrolled partly out), and the twins and sheet header tests passed on the
+  version before the change they guard; the rest failed first. Checked by
+  test.
+- A check with no model asked on the 25 Dec fixture recording's pictures:
+  1,224 boxes on a grid over the 45 pairs of consecutive pictures that
+  differ. Unchanged parts were identical to the pixel; 462 boxes were found
+  where they were and 59 found moved (a sample of 8 moves and every found
+  box whose pixels changed were looked at, and none was a wrong place);
+  432 were not unique, either too plain or look-alikes such as blocks of
+  the drawn street grid; 271 were not found. Each search took 41 ms at the
+  median and 275 ms at most (Release build, in the sandbox). Observed.
+- Ledger L70 and L71, predicted: a control whose own words change is not
+  found, and see-through parts over content that changed can lose a box.
+
 ### Exploration: the model's reading of a place (Phase 1, step 1)
 
 - The reading's words now ask for every layer drawn over other content or

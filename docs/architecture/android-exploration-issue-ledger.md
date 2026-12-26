@@ -39,6 +39,10 @@ screen built to show it; it does not confirm a fix on the real app.
   the replay tool sends the recording's own pictures and trees to the model
   at each recorded decision. An issue it finds is observed in the model's
   answers, not on a phone.
+- Building a Phase 1 step, `Build` in the Seen in column: an issue found while
+  building a shared means of the [plan](android-exploration-pre-retest-plan.md),
+  from its tests and from a check on a past recording's pictures with no model
+  asked. It is predicted for the explorer, which does not use the means yet.
 
 Evidence terms are those of the register: observed (seen in a report),
 inferred, checked in code, checked by test, and not checked.
@@ -124,6 +128,7 @@ which gives the build.
 | L55 | The report credited the mis-tap of L54 to the planned target: target 9, "Add favourite place", Direct touch "Click", "then tapped with the tester's permission", though its expected result was never met and the step named another control (observed). The result is filed under the planned target (inferred). | F5 | none | Open, cause not checked in code | Rule B of the F5 review, H10, conflict 2 |
 | L62 | A route step taps its control where the tree finds it again, after checking only that the point is not on drawn content (checked in code). A control under something drawn over it, such as a floating button under a raised sheet, is tapped through it, and the tap reaches the cover, which may open another place. | Review | none | Predicted, not seen on the phone. In F5 no route step went to the layers card while the sheet was raised (observed in the steps) | Rule A of the F5 review, HR3 of the hazard review |
 | L63 | A view that takes touches but has no words and no declared action counts as see-through when the recorder works out what is on top: the test counts only nodes with words, or that are clickable, long-clickable, focusable, checkable or editable (checked in code). So on a card's padding the item on top is the control under the card, and on a drawer panel's empty area it is the backdrop, whose tap closes the drawer. A tap or drag planned there reaches something else, and the step is named for it. | Review | none | Predicted, not seen on the phone. The fixture's card, drawer panel and sheet panel each take touches with no click flag (checked in the fixture's source) | Rule A of the F5 review, HR12 |
+| L70 | Picture relocation (Phase 1, step 2) finds a box only when every tile of the box is as it was. A control whose own words change while it stays shown, such as a row with a live arrival time or a counter, is then not found, so a stored reading cannot be confirmed for it (checked by test for one changed character in the box; the live-time case is inferred). Words that change in a neighbour, inside the margin only, do not lose the box (checked by test). | Build | none | Predicted, not seen on the phone. Phase 2 must say what each site does with "not found" for a control the model may still see, such as asking the model where it is now | HR4, HR10 |
 
 ### Getting back (register conflicts 3, 4, 5, 10 and 11)
 
@@ -174,6 +179,7 @@ which gives the build.
 | L65 | Drawn content is recognised from the tree: a tap is refused on a drawing surface node or a node below one (checked in code). A map drawn with no surface node, as in a web view or by ordinary views, is not seen as drawn content, and every surface is refused alike, whether or not it shows a map. | Review | none | Predicted, not seen on the phone. Decided on 25 Dec: the model's reading decides whether a drawing area shows a map, and no input lands on a map for now | H7, HR22 |
 | L66 | A drag that reaches a map pans it on a real app: the picture changes and the tree does not, so the drag can be taken as the app changing by itself, or as a drag that moved nothing. The fixture's map does not pan, so no round can show it. | Review | none | Predicted, not seen on the phone | L7, HR1 |
 | L69 | The model's reading of a place left out the place's own parts drawn over its map. In a replay of the 25 Dec fixture recording (9 placement answers, Claude Opus 5.5), the bottom sheet over the map was listed in 2 of the 9 readings where it shows, and the floating search bar was never listed (observed). Two of those pictures are byte-identical: one reading lists the sheet and the other does not (observed; same hash). The words asked for layers "over the place's own content", and a part always there is the place's own content (inferred). With no layer over a point, the reading gives the map under it (checked in code), so a tap on the search bar would read as on the map (inferred). | Replay | dcd561a | Open. Fix: the words now ask for every layer drawn over other content or over a drawing area, whether always there or opened, with a bottom sheet, a floating search bar and a floating button over a map as examples, and a part beside the rest, such as a tab bar, as not a layer; prompt version 4. A test of the words fails without it and passes with it, and a point on a listed bar over a map is not on the map (checked by test). A second replay of the same recording with version 4 (the same 9 placement and 4 naming questions) listed the sheet and the search bar in all 9 readings where they show, and the two round buttons in every reading where the layers card does not cover them (observed). The places and verdicts were the same as before (observed). Not checked on the phone | HR22 |
+| L71 | Picture relocation compares the see-through parts of a box too, so content that changes behind them counts against the box. On the 25 Dec fixture recording, the sheet header moved with its sheet, and the map showing through its rounded corners made those tiles differ by up to 17.7 levels, under the setting of 20, so it was found (observed). In a synthetic test whose map had stronger contrast, the same corners differed by 37 levels and the header was not found (observed, before the test's map was made like the fixture's). A round floating button or a pill-shaped search bar over a map that panned has larger see-through parts, so it may not be found (inferred). | Build | none | Predicted, not seen on the phone. Not found is the safe answer: nothing is sent from a stale reading | HR10, L66 |
 
 ### Explore by Touch (register group G)
 
@@ -263,9 +269,11 @@ as issues.
 - 8 more from the fixture hazard review of 25 Dec: L61, seen in F5, is open,
   and L62 to L68 are predicted, not seen on the phone.
 - 1 more from the replay of the 25 Dec fixture recording with the model
-  asked: L69, observed in the model's answers, is open. So 69 issues in all,
-  with 45 open: 37 seen in a round or found by the twin, 1 found by a replay,
-  and 7 predicted.
+  asked: L69, observed in the model's answers, is open.
+- 2 more found while building picture relocation (Phase 1, step 2) on 25 Dec:
+  L70 and L71, predicted, not seen on the phone. So 71 issues in all, with 47
+  open: 37 seen in a round or found by the twin, 1 found by a replay, and 9
+  predicted.
 
 Each round found new issues while fixing earlier ones, so the open count did
 not fall. After R9, 13 were open and 6 fixes waited for a case. F1 added 5
@@ -332,8 +340,8 @@ Issues are not spread evenly. Grouped by the register's jobs:
 |-----|--------|---------------------------------------|-------------|
 | Content position and the layout-change stop (conflicts 6, 7) | L16 to L24, L40, L41, L56 to L58, L60 | R1 to R8, F1 to F5 | 11 |
 | Getting back (conflicts 3, 4, 5, 10, 11) | L11 to L15, L39, L48, L52, L59; predicted L64, L67 | R1 to R4, R7 to R9, F1 to F5 | 6, with fe0ab82, 90a5650 and cc89abe |
-| Drawn content and taps outside (conflicts 8, 9) | L25 to L29, L46; predicted L65, L66 | R1, R7 to R9, F2 to F5 | 3 |
-| Where a tap went (conflict 2) | L7 to L10, L54, L55; predicted L62, L63 | R1, R4, R5, R7, F5 | 6 |
+| Drawn content and taps outside (conflicts 8, 9) | L25 to L29, L46; predicted L65, L66, L71 | R1, R7 to R9, F2 to F5 | 3 |
+| Where a tap went (conflict 2) | L7 to L10, L54, L55; predicted L62, L63, L70 | R1, R4, R5, R7, F5 | 6 |
 | Telling screens from overlays (C8, conflict 4) | L47, L50 | F2 to F4 | 1, 7765479 |
 | Which node is the control (conflict 1) | L4 to L6, L38, L43 | R1, R8, R9, F1 to F4 | 3, with 7765479 |
 | Putting values back (H4) | L42 | F1, F2 | 1 |
