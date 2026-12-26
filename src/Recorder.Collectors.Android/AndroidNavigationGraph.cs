@@ -208,9 +208,10 @@ public sealed class AndroidScreenNode
     /// <summary>
     /// The targets on this screen whose direct tap was skipped because their label holds a risky word, by proposal index:
     /// the label, the word in its listed form, the tester's answer (null until the tester is asked, at the end of the
-    /// exploration), and whether an allowed tap was sent (Decision 2 of the rule register).
+    /// exploration), whether an allowed tap was sent, and why an allowed tap was refused when it was not (Decision 2 of the
+    /// rule register).
     /// </summary>
-    public Dictionary<int, (string Label, string Word, bool? Allowed, bool Tapped)> Risky { get; internal set; } = [];
+    public Dictionary<int, (string Label, string Word, bool? Allowed, bool Tapped, string? NotSent)> Risky { get; internal set; } = [];
 
     /// <summary>
     /// For a screen first found in the same Android window as the screen it was reached from, whether it looks like a
@@ -1516,12 +1517,13 @@ public sealed class AndroidNavigationGraph
         }
         foreach (var screen in _screens.Where(screen => screen.Risky.Count > 0))
         {
-            foreach (var (label, word, allowed, tapped) in screen.Risky.Values)
+            foreach (var (label, word, allowed, tapped, notSent) in screen.Risky.Values)
             {
                 lines.Add($"\"{label}\" on {screen.Name} holds the risky word \"{word}\", so it was held back until nothing else was left " +
                     "to explore; " + (allowed switch
                     {
                         true when tapped => "it was then tapped with the tester's permission.",
+                        true when notSent is not null => "the tester allowed the tap, but it was not sent: " + notSent,
                         true => "the tester allowed the tap, but it was not sent before the exploration ended.",
                         false => "the tester did not allow the tap, so it was not tapped.",
                         null => "the exploration ended before it reached that point, so the tester was not asked and it was not tapped."
@@ -1656,7 +1658,7 @@ public sealed class AndroidNavigationGraph
     /// tap it (Decision 2). A target already held keeps its answer.
     /// </summary>
     public void Hold(AndroidScreenNode screen, int index, string label, string word) =>
-        screen.Risky.TryAdd(index, (label, word, null, false));
+        screen.Risky.TryAdd(index, (label, word, null, false, null));
 
     /// <summary>The held targets the tester has not been asked about, in the order their screens were found.</summary>
     public IReadOnlyList<(AndroidScreenNode Screen, int Index, string Label, string Word)> Unasked() =>
@@ -1685,7 +1687,11 @@ public sealed class AndroidNavigationGraph
 
     /// <summary>Notes that the allowed tap of a held target was sent.</summary>
     public void TappedHeld(AndroidScreenNode screen, int index) =>
-        screen.Risky[index] = screen.Risky[index] with { Tapped = true };
+        screen.Risky[index] = screen.Risky[index] with { Tapped = true, NotSent = null };
+
+    /// <summary>Notes that the allowed tap of a held target was refused on its visit, and why.</summary>
+    public void HeldNotSent(AndroidScreenNode screen, int index, string reason) =>
+        screen.Risky[index] = screen.Risky[index] with { NotSent = reason };
 
     /// <summary>Notes that Back on a screen left the app and the launcher entry then opened the app on a screen.</summary>
     public void ReopenedAfterBack(AndroidScreenNode from, AndroidScreenNode arrived) => _reopenedAfterBack.Add((from, arrived));

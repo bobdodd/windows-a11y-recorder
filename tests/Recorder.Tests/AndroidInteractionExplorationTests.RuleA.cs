@@ -104,6 +104,45 @@ public sealed partial class AndroidInteractionExplorationTests
         HeldTapsReachTheirOwnControls(log, twin, graph, "Add favourite place", "Share this stop");
     }
 
+    /// <summary>
+    /// L73: an allowed held tap that is not sent says why. With the sheet raised when the tester is asked, the visit that
+    /// sends only the held taps refuses the tap with a node, as its node no longer matches at the stored point. The refusal
+    /// is safe, but the report said only that the tap "was not sent before the exploration ended", and no record of the
+    /// exploration named it. Either the tap reaches its control, or the report and a record of the exploration give the
+    /// reason it was not sent.
+    /// </summary>
+    [Theory(Timeout = 240_000)]
+    [InlineData(150, 20, 0)]
+    [InlineData(60, 5, 12)]
+    public async Task AnAllowedHeldTapThatIsNotSentSaysWhy(int quietMs, int settleMs, int top)
+    {
+        var log = new ExplorerLog();
+        var (twin, graph) = await ExploreTwinAsync(quietMs, settleMs, top, configure: log.Attach,
+            hazards: Read with { SheetRaisedAtAsk = true });
+        var describe = graph.Describe();
+        var status = string.Join("\n", describe);
+        Assert.True(twin.AskedAt is not null, "the tester was never asked about the held taps\n\n" + status);
+        var line = Assert.Single(describe, line => line.StartsWith("\"Add favourite place\" on Screen 1, home", StringComparison.Ordinal));
+        var reached = TapsSent(log, twin).Skip(twin.AskedAt!.Value).Any(tap => tap.Reached == "Add favourite place");
+        if (line.Contains("it was then tapped with the tester's permission", StringComparison.Ordinal))
+        {
+            Assert.True(reached, "the report says the held tap was sent, but it did not reach its control\n\n" + status);
+            return;
+        }
+        var failed = new List<string>();
+        if (!line.Contains("but it was not sent: ", StringComparison.Ordinal) ||
+            line.Contains("before the exploration ended", StringComparison.Ordinal))
+        {
+            failed.Add("the report does not give the reason the allowed tap was not sent: " + line);
+        }
+        if (!twin.Markers.Any(marker => !marker.StartsWith("Explorer step", StringComparison.Ordinal) &&
+            marker.Contains("\"Add favourite place\"", StringComparison.Ordinal) && marker.Contains("was not sent", StringComparison.Ordinal)))
+        {
+            failed.Add("no record of the exploration says the allowed tap of \"Add favourite place\" was not sent");
+        }
+        Assert.True(failed.Count == 0, string.Join("\n", failed) + "\n\n" + status);
+    }
+
     private static void HeldTapsReachTheirOwnControls(ExplorerLog log, FixtureTwin twin, AndroidNavigationGraph graph, params string[] held)
     {
         var status = string.Join("\n", graph.Describe()) + "\n\n" + string.Join("\n", twin.Log) + "\n\nMarkers about the held controls:\n" +

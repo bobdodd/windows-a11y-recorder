@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: an allowed held tap that is refused says why
+
+- When the tester allows a control held back for a risky word and its tap
+  is then refused on the visit that sends it, as when its control is no
+  longer where its tap was planned, the report gives the refusal's reason
+  instead of saying the tap was not sent before the exploration ended, and
+  the exploration records the refusal when it happens (ledger L73). The
+  tap itself is still not sent; finding the control again comes with Rule
+  A's held-tap part.
+- Tests: one new, two cases, which failed on the code before the change.
+
 ### Exploration: failing tests for where input is placed (Phase 2, Rule A)
 
 - Tests only; the explorer is not changed. The test-side twin of the

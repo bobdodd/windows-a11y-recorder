@@ -683,9 +683,11 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>Whether a screen still has taps, methods, segments or a tap outside its panel left to test.</summary>
     /// <summary>
     /// Holds back each target of the visit whose direct tap was skipped for a risky word, and notes each allowed one whose
-    /// tap was sent (Decision 2).
+    /// tap was sent (Decision 2). An allowed one whose tap was refused on the visit, as by a check that its control was no
+    /// longer where it was planned, is noted with the refusal's reason, in the report and in the recording at the time.
     /// </summary>
-    private static void HoldRisky(AndroidNavigationGraph graph, AndroidScreenNode screen, AndroidInvestigationReport report)
+    private static void HoldRisky(AndroidNavigationGraph graph, AndroidScreenNode screen, AndroidInvestigationReport report,
+        Func<string, bool> marker, string tag)
     {
         foreach (var finding in report.Findings)
         {
@@ -693,16 +695,38 @@ public sealed partial class AndroidInteractionExploration
             {
                 continue;
             }
+            if (screen.Risky.TryGetValue(index, out var held) && held.Allowed == true)
+            {
+                if (finding.TouchOutcome is not (AndroidTouchOutcome.NotRun or AndroidTouchOutcome.Skipped))
+                {
+                    graph.TappedHeld(screen, index);
+                }
+                else if (finding.TouchOutcome == AndroidTouchOutcome.Skipped && !held.Tapped)
+                {
+                    var reason = NotSentReason(finding.DirectTouch);
+                    graph.HeldNotSent(screen, index, reason);
+                    marker($"Recorder app exploration {tag}: the allowed tap of \"{held.Label}\" on {screen.Name} was not sent: {reason}");
+                }
+                continue;
+            }
             if (finding.RiskWord is { } word && finding.TouchOutcome == AndroidTouchOutcome.Skipped)
             {
                 graph.Hold(screen, index, finding.Named, word);
             }
-            else if (screen.Risky.TryGetValue(index, out var held) && held.Allowed == true &&
-                finding.TouchOutcome is not (AndroidTouchOutcome.NotRun or AndroidTouchOutcome.Skipped))
-            {
-                graph.TappedHeld(screen, index);
-            }
         }
+    }
+
+    /// <summary>The reason a direct tap was skipped, from the finding's direct-touch result, as a sentence.</summary>
+    internal static string NotSentReason(IReadOnlyList<string> directTouch)
+    {
+        var text = string.Join(" ", directTouch).Trim();
+        var at = text.LastIndexOf("Skipped: ", StringComparison.Ordinal);
+        var reason = at >= 0 ? text[(at + "Skipped: ".Length)..].Trim() : text;
+        if (reason.Length == 0)
+        {
+            return "the visit gave no reason.";
+        }
+        return reason.EndsWith('.') ? reason : reason + ".";
     }
 
     /// <summary>
@@ -999,7 +1023,7 @@ public sealed partial class AndroidInteractionExploration
             passes: methods ? later : resume ? AndroidInvestigationPasses.DirectTouch : AndroidInvestigationPasses.All, host: navigator, inherited: _slideRuns.TryGetValue(screen, out var slideRun) ? slideRun.Inherited : null,
             list: AndroidTestedList.Of(visit.Map)).ConfigureAwait(false);
         graph.SeenInList(screen, report.ListSeen);
-        HoldRisky(graph, screen, report);
+        HoldRisky(graph, screen, report, marker, tag);
         if (visit.Map is { Pieces.Count: > 0, LayoutStep: null } screenMap && report.ListViews.Count > 0)
         {
             // Every view testing scrolled the list to is stitched with mapping's segments, so the stitched screen holds
