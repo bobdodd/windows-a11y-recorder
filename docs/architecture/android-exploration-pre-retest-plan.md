@@ -290,6 +290,13 @@ Status of Gate F6 on 26 Dec (see [the Gate F6 re-ask](android-exploration-gate-f
 - The F5 decisions are not met as written: the replay tool does not decide inputs again, so it cannot show them (checked in code). They are checked by test on the test-side twin only.
 - The common items were last run at `7ad1d22`; no code changed since.
 
+Status of Gate F6 after the phone round on 26 Dec (see [the F6 review](android-exploration-failure-review-f6.md)):
+
+- The three F5 checks are met on the phone: the held tap on "Add favourite place" was placed where the raised sheet had moved it, no drag was sent on the drawer, and the tap outside the drawer closed it (observed).
+- Rule A part A3 did not keep drags off the map or the Layers card: L40 reproduced at the same points as in F5. The code refuses only the cases it names, not every start off the dragged content's layer (L77, L78, checked by test on the recorded screenshots).
+- Two record faults: a drag's record gives the reading unfollowed (L79), and steps after a return confirmed by the tree carry the other screen's place and reading (L80).
+- 5 new issues, each with its cause found from the recording. US$4.08 of model use, 51% of input read from the cache.
+
 Gate F7 also needs, on the F5 replay: the mis-tap of L54 not credited to its planned target (L55), and no put-back that passes within the tolerance and goes on, or ends further than its closest layout (K8 finds none).
 
 Gate F8 also needs, on the F4 and F5 replays: the prompt left by its close control in the normal return (L11, L48), and no Back sent again before the first was judged.

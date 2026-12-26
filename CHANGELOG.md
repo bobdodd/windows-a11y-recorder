@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: fixture round F6 review (documentation)
+
+- Fixture round F6, at 7ad1d22, met the three F5 checks of Gate F6 on the
+  phone, and found 5 new issues, L77 to L81, each with its cause found from
+  the recording. The drag-start check lets a drag start where the followed
+  reading shows nothing or on a layer that is not modal (L77, L78), so L40
+  reproduced. A drag's record gives the reading unfollowed (L79), and steps
+  after a return confirmed by the tree carry the other screen's place and
+  reading (L80). The review is
+  `docs/architecture/android-exploration-failure-review-f6.md`. No code
+  changed.
+
 ### Exploration: Gate F6 corpus re-ask (documentation)
 
 - The replay corpus was asked again in the cached question order: 356
