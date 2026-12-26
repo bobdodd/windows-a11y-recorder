@@ -65,7 +65,7 @@ public sealed partial class AndroidPlacementTests
         Assert.Equal("Nearby stops", reading.At(540, 2000).Layer!.Name);
         Assert.True(reading.At(540, 300).OnMap);
         Assert.Contains("; the model read 1 layer, top first: sheet \"Nearby stops\" [0,1200,1080,2400], not modal; 1 drawing area: " +
-            "\"Street map\" [0,0,1080,2400] on the place's own content, a map", outcome.Line, StringComparison.Ordinal);
+            "\"Street map\" [0,0,1080,2400] on the content under every layer, a map", outcome.Line, StringComparison.Ordinal);
 
         // An answer to the question in the order before caching carries no reading, and its line is as it was.
         var old = await new AndroidPlacementHost(PackageName, new(), new ScriptedPhone(Answer("new", 0, 0, "screen", state: "[]")))

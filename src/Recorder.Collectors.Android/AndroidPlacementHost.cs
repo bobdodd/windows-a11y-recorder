@@ -91,7 +91,7 @@ public sealed record AndroidPlacementOutcome(AndroidPlacementObservation Seen, A
 
     /// <summary>
     /// The model's reading of the place at this decision, from its last answer, with boxes in phone pixels: the layers it
-    /// saw over the place's own content and the areas the app draws itself, marked map or not. Null when the answer carried
+    /// saw drawn over other content and the areas the app draws itself, marked map or not. Null when the answer carried
     /// no reading, as an answer to the question in the order before caching, when the model gave no usable answer, or
     /// when the windows do not give the app's rows. Phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md.
     /// </summary>

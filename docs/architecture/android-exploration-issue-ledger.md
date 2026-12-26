@@ -35,6 +35,10 @@ screen built to show it; it does not confirm a fix on the real app.
   `Review` in the Seen in column: each part of the explore fixture checked
   against the recorder's code for how the exploration may fail on it. An issue
   it finds is predicted, and its evidence is the code and the fixture's source.
+- Replays of a recording with the model asked, `Replay` in the Seen in column:
+  the replay tool sends the recording's own pictures and trees to the model
+  at each recorded decision. An issue it finds is observed in the model's
+  answers, not on a phone.
 
 Evidence terms are those of the register: observed (seen in a report),
 inferred, checked in code, checked by test, and not checked.
@@ -169,6 +173,7 @@ which gives the build.
 | L46 | A model-proposed point on the sheet's handle was skipped as drawn content, though the sheet's panel is drawn over the map there (from the fixture's code and the point). Explore by Touch at the point also reached the map. Whether the recorder's tree lists the panel at that point is not checked. | F2, F3 | none | Open, cause not checked. Reproduced in F3: the drag handle was skipped as drawn content and Explore by Touch reached the map there (observed). Reproduced in F4 the same way (observed) | H7, B5, conflict 8 |
 | L65 | Drawn content is recognised from the tree: a tap is refused on a drawing surface node or a node below one (checked in code). A map drawn with no surface node, as in a web view or by ordinary views, is not seen as drawn content, and every surface is refused alike, whether or not it shows a map. | Review | none | Predicted, not seen on the phone. Decided on 25 Dec: the model's reading decides whether a drawing area shows a map, and no input lands on a map for now | H7, HR22 |
 | L66 | A drag that reaches a map pans it on a real app: the picture changes and the tree does not, so the drag can be taken as the app changing by itself, or as a drag that moved nothing. The fixture's map does not pan, so no round can show it. | Review | none | Predicted, not seen on the phone | L7, HR1 |
+| L69 | The model's reading of a place left out the place's own parts drawn over its map. In a replay of the 25 Dec fixture recording (9 placement answers, Claude Opus 5.5), the bottom sheet over the map was listed in 2 of the 9 readings where it shows, and the floating search bar was never listed (observed). Two of those pictures are byte-identical: one reading lists the sheet and the other does not (observed; same hash). The words asked for layers "over the place's own content", and a part always there is the place's own content (inferred). With no layer over a point, the reading gives the map under it (checked in code), so a tap on the search bar would read as on the map (inferred). | Replay | uncommitted | Open. Fix: the words now ask for every layer drawn over other content or over a drawing area, whether always there or opened, with a bottom sheet, a floating search bar and a floating button over a map as examples, and a part beside the rest, such as a tab bar, as not a layer; prompt version 4. A test of the words fails without it and passes with it, and a point on a listed bar over a map is not on the map (checked by test). A second replay of the same recording with version 4 (the same 9 placement and 4 naming questions) listed the sheet and the search bar in all 9 readings where they show, and the two round buttons in every reading where the layers card does not cover them (observed). The places and verdicts were the same as before (observed). Not checked on the phone | HR22 |
 
 ### Explore by Touch (register group G)
 
@@ -256,8 +261,11 @@ as issues.
   have one, 149f8c4. These issues stay open until a round on the real app
   confirms them.
 - 8 more from the fixture hazard review of 25 Dec: L61, seen in F5, is open,
-  and L62 to L68 are predicted, not seen on the phone. So 68 issues in all,
-  with 44 open: 37 seen in a round or found by the twin, and 7 predicted.
+  and L62 to L68 are predicted, not seen on the phone.
+- 1 more from the replay of the 25 Dec fixture recording with the model
+  asked: L69, observed in the model's answers, is open. So 69 issues in all,
+  with 45 open: 37 seen in a round or found by the twin, 1 found by a replay,
+  and 7 predicted.
 
 Each round found new issues while fixing earlier ones, so the open count did
 not fall. After R9, 13 were open and 6 fixes waited for a case. F1 added 5

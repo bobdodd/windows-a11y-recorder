@@ -149,13 +149,17 @@ public static class AndroidPlacementVision
             [], new HashSet<string>()) { Use = AndroidInteractionVision.ModelUse };
     }
 
-    // The model's reading of the place (phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md), asked
-    // only in the caching order: the layers over the place's own content, top first, and the areas the app draws itself,
-    // each marked map or not, with boxes in picture 0. The words are fixed, so the cached start does not change between asks.
+    // The model's reading of the place (phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md),
+    // asked only in the caching order: the layers drawn over other content, the place's own parts as well as what was
+    // opened, top first, and the areas the app draws itself, each marked map or not, with boxes in picture 0. The words
+    // are fixed, so the cached start does not change between asks.
     private static string Reading(Limits limits) =>
-        "layers lists, from the top down, each layer you see over the place's own content: a panel, card, sheet, drawer, menu, " +
-        "dialog, banner, Android's keyboard, or a backdrop, the dimmed or shaded area an overlay puts over what is behind it, " +
-        "listed just after the layer it belongs to. It is empty when nothing is over the place's own content. Each has its kind, " +
+        "layers lists, from the top down, each layer you see drawn over other content or over a drawing area, whether it is " +
+        "always there or was opened: a panel, card, sheet, drawer, menu, dialog, banner, Android's keyboard, or a backdrop, the " +
+        "dimmed or shaded area an overlay puts over what is behind it, listed just after the layer it belongs to. A part of the " +
+        "place that is always there is a layer when it is drawn over other content, such as a bottom sheet, a floating search " +
+        "bar or a floating button over a map. A part beside the rest with nothing drawn under it, such as a tab bar or toolbar, " +
+        "is not a layer. It is empty when nothing is drawn over anything else. Each has its kind, " +
         $"one of {string.Join(", ", LayerKinds)}; a short name; its box; and modal: modal when it must be dealt with or dismissed " +
         "before what is behind it can be used, not_modal when what is behind it stays in use, as a small sheet over a map that can " +
         "still be panned, and unclear when the picture does not decide it. A backdrop takes the answer of the layer it belongs to. " +
@@ -163,7 +167,7 @@ public static class AndroidPlacementVision
         "be drawn under another layer. " +
         "drawing_areas lists each area the app draws itself rather than from separate controls, such as a map, a chart, a canvas, " +
         "a video or a game, with a short name; its box; layer, the layer it is drawn on as its number in layers counting from 1, " +
-        "or 0 for the place's own content; and map: map when it shows a map, not_map when it does not, and unclear when the " +
+        "or 0 for the content under every layer; and map: map when it shows a map, not_map when it does not, and unclear when the " +
         "picture does not decide it. It is empty when the app draws no such area. " +
         "Every box in layers and drawing_areas is the part you can see, in picture 0, as [left,top,right,bottom] in thousandths " +
         "of the picture's width and height. " +
@@ -234,7 +238,7 @@ public static class AndroidPlacementVision
         }
         parts.Add(ModelPart.Words(question.ToString()));
 
-        return ModelRequest.InParts("live-placement", 3, instructions, parts, [], new HashSet<string>()) with { Use = AndroidInteractionVision.ModelUse };
+        return ModelRequest.InParts("live-placement", 4, instructions, parts, [], new HashSet<string>()) with { Use = AndroidInteractionVision.ModelUse };
     }
 
     /// <summary>The request body for the model's provider, with the answer's schema.</summary>

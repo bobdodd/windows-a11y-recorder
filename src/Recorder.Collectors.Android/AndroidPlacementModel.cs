@@ -35,9 +35,10 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
     public sealed record StateFact(string Fact, string Value);
 
     /// <summary>
-    /// The layers the model sees over the place's own content, top first, or null when the question did not ask for them
-    /// (the question in the order before caching). An empty list is a reading: nothing is over the place's content.
-    /// Phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md.
+    /// The layers the model sees drawn over other content, the place's own parts as well as what was opened, top first,
+    /// or null when the question did not ask for them (the question in the order before caching). An empty list is a
+    /// reading: nothing is drawn over anything else. Phase 1, step 1 of
+    /// docs/architecture/android-exploration-pre-retest-plan.md.
     /// </summary>
     public IReadOnlyList<Layer>? Layers { get; init; }
 
@@ -48,15 +49,15 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
     public IReadOnlyList<DrawingArea>? DrawingAreas { get; init; }
 
     /// <summary>
-    /// A layer over the place's own content as the model read the picture: its kind, a short name, its box in picture 0 as
-    /// left, top, right and bottom in thousandths of the picture's width and height, and whether it is modal. A backdrop
-    /// takes the answer of the layer it belongs to. All model inference.
+    /// A layer drawn over other content as the model read the picture, always there or opened: its kind, a short name,
+    /// its box in picture 0 as left, top, right and bottom in thousandths of the picture's width and height, and
+    /// whether it is modal. A backdrop takes the answer of the layer it belongs to. All model inference.
     /// </summary>
     public sealed record Layer(string Kind, string Name, IReadOnlyList<int> Box, string Modal);
 
     /// <summary>
     /// An area the app draws itself as the model read the picture: a short name, its box in picture 0 in thousandths, the
-    /// layer it is drawn on as its number in <see cref="Layers"/> counting from 1, or 0 for the place's own content, and
+    /// layer it is drawn on as its number in <see cref="Layers"/> counting from 1, or 0 for the content under every layer, and
     /// whether it shows a map. All model inference.
     /// </summary>
     public sealed record DrawingArea(string Name, IReadOnlyList<int> Box, int On, string Map);
@@ -222,7 +223,7 @@ public sealed record AndroidPlacementModelAnswer(string Answer, int? Place, int?
             {
                 return (null, $"its drawing areas were not a list of at most {DrawingAreaLimit}, each with exactly the fields name, box, " +
                     $"layer and map: a name of up to {DrawingAreaWordsLimit} characters, a box of four numbers from 0 to 1000 with left " +
-                    "below right and top below bottom, layer 0 for the place's own content or the number of a layer given, counting " +
+                    "below right and top below bottom, layer 0 for the content under every layer or the number of a layer given, counting " +
                     $"from 1, and map one of {string.Join(", ", Maps)}" +
                     AndroidAnswerFaults.ListFault(areaList, DrawingAreaLimit, entry => AreaFault(entry, read.Count)));
             }

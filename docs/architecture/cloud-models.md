@@ -618,12 +618,14 @@ Phase 1, step 1 of the
 [plan before the next phone test](android-exploration-pre-retest-plan.md).
 
 - **The question.** The placement question in the caching order is prompt
-  version 3. Its fixed instructions also ask for `layers`, from the top
-  down, each with a kind (panel, card, sheet, drawer, menu, dialog, banner,
+  version 4. Its fixed instructions also ask for `layers`, from the top
+  down, every layer drawn over other content or over a drawing area,
+  whether always there or opened (version 3 said "over the place's own
+  content"; see the replay below), each with a kind (panel, card, sheet, drawer, menu, dialog, banner,
   keyboard, backdrop or other), a name, a box and `modal` (modal,
   not_modal or unclear; a backdrop takes its layer's answer), and
   `drawing_areas`, each with a name, a box, the layer it is drawn on (0 for
-  the place's own content) and `map` (map, not_map or unclear). Boxes are
+  the content under every layer) and `map` (map, not_map or unclear). Boxes are
   the visible part in thousandths of picture 0. The schema requires both.
   The words do not change between asks, so they sit in the cached start,
   before the first cache point. The words added are about 1,700
@@ -632,7 +634,7 @@ Phase 1, step 1 of the
   unit tests.
 - **The old order.** Without the caching order the question, its schema
   and its pinned hash are as before. The replay tool's `--cached-order`
-  asks version 3, so the version 2 answers of the 25 Dec run are not
+  asks the current version, so answers to an earlier version are not
   found in that order.
 - **The answer.** The reader takes both lists when asked in the caching
   order and refuses a list out of form or past its limits, naming it, so
@@ -642,6 +644,32 @@ Phase 1, step 1 of the
   placement decision and its line, and each visit keeps the reading of
   the placement it began from when that put the phone on the same screen.
   Checked by unit tests and a scripted exploration.
+- **The first replay (version 3).** The replay tool was run over the 25 Dec
+  fixture recording with the model asked: 9 placement and 4 naming
+  questions, each one fresh call to Claude Opus 5.5 from the development
+  sandbox, in the order the recorder sends them, with the recorder's
+  answer schema. Input was 145,137 tokens, all written to the cache with
+  none read back, and output 5,872 tokens, with 3,248 reasoning tokens
+  reported apart (observed in the usage). At list prices that is about
+  US$0.84 to 0.91, depending on whether reasoning is billed on top
+  (computed). The places, verdicts, maps, drawer and backdrop were read
+  right; the bottom sheet over the map was listed in 2 of the 9 readings
+  where it shows and the floating search bar in none, even for two
+  byte-identical pictures (observed). The words of version 4 are the fix.
+- **The second replay (version 4).** The same recording and the same 13
+  questions: input 145,689 tokens, again all written to the cache, and
+  output 6,577 tokens, with 3,254 reasoning tokens reported apart
+  (observed), about US$0.86 to 0.93 at list prices (computed). The places
+  and verdicts were the same as in the first replay. The sheet and the
+  search bar were listed in all 9 readings where they show, and the two
+  round buttons in every reading where the layers card does not cover
+  them (observed). Still open: the kind given to one part varies between
+  readings (the search bar as card, panel or other; the layers card as
+  card or menu), the map's box sometimes runs under the sheet rather than
+  stopping at the visible part, and the layers card's modality is unclear
+  in every reading (observed). The map's box under the sheet does not
+  change what is on top at a point there, as the sheet is listed first
+  (checked in code).
 
 ## Not covered here
 

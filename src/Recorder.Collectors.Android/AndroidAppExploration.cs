@@ -117,7 +117,7 @@ public sealed record AndroidScreenVisit(AndroidScreenNode Screen, AndroidScreenD
 {
     /// <summary>
     /// The model's reading of the place when this visit began (phase 1, step 1 of
-    /// docs/architecture/android-exploration-pre-retest-plan.md): the layers it saw over the screen's own content, top first,
+    /// docs/architecture/android-exploration-pre-retest-plan.md): the layers it saw drawn over other content, top first,
     /// and the areas the app draws itself, marked map or not, from the last placement before the visit, when that placement
     /// put the phone on this screen. Null when it put the phone elsewhere, when the model gave no usable answer or answered
     /// the question in the order before caching, or when no model was asked; never carried over from another screen or an

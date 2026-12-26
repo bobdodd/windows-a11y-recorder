@@ -6,23 +6,24 @@ using Area = (int Left, int Top, int Right, int Bottom);
 namespace Recorder.Collectors.Android;
 
 /// <summary>
-/// The model's reading of a place at one decision (phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md):
-/// the layers it sees over the place's own content, top first, and the areas the app draws itself, each marked map or not,
-/// as the placement answer gave them, with the app's rows of the phone so that its boxes are in phone pixels. It is the
-/// record a later input is placed from: what is on top at a point is the model's reading of the picture, never the tree's
+/// The model's reading of a place at one decision (phase 1, step 1 of
+/// docs/architecture/android-exploration-pre-retest-plan.md): the layers it sees drawn over other content, the place's
+/// own parts as well as what was opened, top first, and the areas the app draws itself, each marked map or not, as the
+/// placement answer gave them, with the app's rows of the phone so that its boxes are in phone pixels. It is the record
+/// a later input is placed from: what is on top at a point is the model's reading of the picture, never the tree's
 /// alone. Which controls a layer covers is worked out from the boxes, not asked for. All of it is model inference.
 /// </summary>
 public sealed record AndroidPlaceReading(IReadOnlyList<AndroidPlacementModelAnswer.Layer> Layers,
     IReadOnlyList<AndroidPlacementModelAnswer.DrawingArea> DrawingAreas, int Top, int Bottom, int Width)
 {
     /// <summary>
-    /// What is on top at a point of the phone, as the model read the picture: the top layer there, or null for the place's
-    /// own content; the drawing area there on that layer, or null for none; and whether the point is outside the app's rows,
-    /// on Android's own bars, where the model read nothing.
+    /// What is on top at a point of the phone, as the model read the picture: the top layer there, or null for the
+    /// content under every layer; the drawing area there on that layer, or null for none; and whether the point is
+    /// outside the app's rows, on Android's own bars, where the model read nothing.
     /// </summary>
     public sealed record Hit(AndroidPlacementModelAnswer.Layer? Layer, AndroidPlacementModelAnswer.DrawingArea? Area, bool Outside)
     {
-        /// <summary>Whether the point is on the place's own content, with no layer over it and nothing drawn there.</summary>
+        /// <summary>Whether the point is on the content under every layer, with no layer over it and nothing drawn there.</summary>
         public bool Plain => !Outside && Layer is null && Area is null;
 
         /// <summary>Whether the point is on an area the model read as a map. A map is not tapped or dragged for now.</summary>
@@ -57,7 +58,7 @@ public sealed record AndroidPlaceReading(IReadOnlyList<AndroidPlacementModelAnsw
 
     /// <summary>
     /// What is on top at a point in phone pixels: the first layer, top first, whose box holds it, and the first drawing area
-    /// on that layer whose box holds it; with no layer there, the first drawing area on the place's own content there.
+    /// on that layer whose box holds it; with no layer there, the first drawing area on the content under every layer there.
     /// </summary>
     public Hit At(int x, int y)
     {
@@ -83,17 +84,17 @@ public sealed record AndroidPlaceReading(IReadOnlyList<AndroidPlacementModelAnsw
         {
             if (Layers.Count == 0 && DrawingAreas.Count == 0)
             {
-                return "the model read no layer over the place's own content and no drawing area";
+                return "the model read no layer and no drawing area";
             }
             var text = new StringBuilder("the model read ");
-            text.Append(Layers.Count == 0 ? "no layer over the place's own content" :
+            text.Append(Layers.Count == 0 ? "no layer" :
                 string.Create(CultureInfo.InvariantCulture, $"{Layers.Count} layer{(Layers.Count == 1 ? "" : "s")}, top first: ") +
                 string.Join("; ", Layers.Select(layer => $"{layer.Kind} \"{layer.Name}\" {Words(PhoneBox(layer.Box))}, " +
                     (layer.Modal switch { "modal" => "modal", "not_modal" => "not modal", _ => "modal or not unclear" }))));
             text.Append("; ").Append(DrawingAreas.Count == 0 ? "no drawing area" :
                 string.Create(CultureInfo.InvariantCulture, $"{DrawingAreas.Count} drawing area{(DrawingAreas.Count == 1 ? "" : "s")}: ") +
                 string.Join("; ", DrawingAreas.Select(area => $"\"{area.Name}\" {Words(PhoneBox(area.Box))} " +
-                    (area.On == 0 ? "on the place's own content" : string.Create(CultureInfo.InvariantCulture, $"on layer {area.On}")) + ", " +
+                    (area.On == 0 ? "on the content under every layer" : string.Create(CultureInfo.InvariantCulture, $"on layer {area.On}")) + ", " +
                     (area.Map switch { "map" => "a map", "not_map" => "not a map", _ => "a map or not unclear" }))));
             return text.ToString();
         }

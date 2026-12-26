@@ -5,11 +5,12 @@ using Recorder.Collectors.Android;
 namespace Recorder.Tests;
 
 /// <summary>
-/// Phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md: the model's reading of a place, carried by
-/// the placement answer asked at every decision. The question in the caching order also asks for the layers the model sees
-/// over the place's own content, top first, and for each drawing area, marked map or not; the reader holds both to their
-/// form; and the reading says what is on top at a point of the phone, as the model read the picture. The question in the
-/// order before caching, kept for replaying past recordings, is unchanged. Everything here is synthetic.
+/// Phase 1, step 1 of docs/architecture/android-exploration-pre-retest-plan.md: the model's reading of a place, carried
+/// by the placement answer asked at every decision. The question in the caching order also asks for the layers the
+/// model sees drawn over other content, the place's own parts as well as what was opened, top first, and for each
+/// drawing area, marked map or not; the reader holds both to their form; and the reading says what is on top at a point
+/// of the phone, as the model read the picture. The question in the order before caching, kept for replaying past
+/// recordings, is unchanged. Everything here is synthetic.
 /// </summary>
 public sealed class AndroidPlaceReadingTests
 {
@@ -44,7 +45,7 @@ public sealed class AndroidPlaceReadingTests
     {
         var request = AndroidPlacementTests.Placement(cached: true, homePicture: [1, 2, 3]);
 
-        Assert.Equal(3, request.PromptTemplateVersion);
+        Assert.Equal(4, request.PromptTemplateVersion);
         Assert.Contains("\"layers\":[]", request.Instructions, StringComparison.Ordinal);
         Assert.Contains("\"drawing_areas\":[]", request.Instructions, StringComparison.Ordinal);
         Assert.Contains("layers lists, from the top down,", request.Instructions, StringComparison.Ordinal);
@@ -57,6 +58,39 @@ public sealed class AndroidPlaceReadingTests
         }
         // The new words are fixed instructions, so the cached start is still the same from one ask to the next.
         Assert.Equal(request.Instructions, AndroidPlacementTests.Placement(cached: true, homePicture: [4, 5, 6], homeState: "tab: first").Instructions);
+    }
+
+    [Fact]
+    public void ThePlacesOwnPartsDrawnOverOtherContentAreLayersWhetherAlwaysThereOrOpened()
+    {
+        // A replay of a fixture recording found the model listing a permanent bottom sheet over a map in some readings and
+        // not others, even for the same picture, and never a floating search bar over the map: the words said "over the
+        // place's own content", which a permanent part is. A point on an unlisted part over a map reads as on the map.
+        var request = AndroidPlacementTests.Placement(cached: true, homePicture: [1, 2, 3]);
+
+        Assert.Equal(4, request.PromptTemplateVersion);
+        Assert.Contains("each layer you see drawn over other content or over a drawing area", request.Instructions, StringComparison.Ordinal);
+        Assert.Contains("whether it is always there or was opened", request.Instructions, StringComparison.Ordinal);
+        Assert.Contains("a bottom sheet, a floating search bar or a floating button over a map", request.Instructions, StringComparison.Ordinal);
+        Assert.Contains("A part beside the rest with nothing drawn under it, such as a tab bar or toolbar, is not a layer.",
+            request.Instructions, StringComparison.Ordinal);
+        Assert.Contains("It is empty when nothing is drawn over anything else.", request.Instructions, StringComparison.Ordinal);
+        Assert.DoesNotContain("over the place's own content", request.Instructions, StringComparison.Ordinal);
+        // Areas not on any layer are still on the bottom content, numbered 0.
+        Assert.Contains("or 0 for the content under every layer", request.Instructions, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void APointOnAFloatingBarListedOverAMapIsNotOnTheMap()
+    {
+        // The reading's side of the same finding: once the bar is a layer, the map under it is not what a tap there hits.
+        const string bar = """{"kind":"panel","name":"Search bar","box":[20,10,980,60],"modal":"not_modal"}""";
+        var reading = Reading($"[{bar},{Sheet}]", $"[{Map}]");
+
+        var onBar = reading.At(500, 150);
+        Assert.Equal("Search bar", onBar.Layer!.Name);
+        Assert.False(onBar.OnMap);
+        Assert.True(reading.At(500, 500).OnMap);
     }
 
     [Fact]
@@ -179,7 +213,7 @@ public sealed class AndroidPlaceReadingTests
         // On the chart drawn on the sheet: the chart, on the sheet. The map under the sheet is not on top there.
         var onChart = reading.At(500, 1700);
         Assert.Equal(("Nearby stops", "Departures chart"), (onChart.Layer!.Name, onChart.Area!.Name));
-        // Above the sheet: the map, drawn on the place's own content.
+        // Above the sheet: the map, drawn on the content under every layer.
         var onMap = reading.At(500, 500);
         Assert.Null(onMap.Layer);
         Assert.Equal("map", onMap.Area!.Map);
@@ -230,9 +264,9 @@ public sealed class AndroidPlaceReadingTests
         var reading = Reading($"[{Sheet}]", $"[{Map},{Chart}]");
 
         Assert.Equal("the model read 1 layer, top first: sheet \"Nearby stops\" [0,1300,1000,2100], not modal; " +
-            "2 drawing areas: \"Street map\" [0,100,1000,2100] on the place's own content, a map; " +
+            "2 drawing areas: \"Street map\" [0,100,1000,2100] on the content under every layer, a map; " +
             "\"Departures chart\" [100,1500,900,1900] on layer 1, not a map", reading.Line);
-        Assert.Equal("the model read no layer over the place's own content and no drawing area", Reading("[]", "[]").Line);
+        Assert.Equal("the model read no layer and no drawing area", Reading("[]", "[]").Line);
     }
 
     private sealed class LayerComparer : IEqualityComparer<AndroidPlacementModelAnswer.Layer>

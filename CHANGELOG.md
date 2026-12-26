@@ -10,6 +10,22 @@ Changes on `main` since 1.1.0, not yet released.
 
 ### Exploration: the model's reading of a place (Phase 1, step 1)
 
+- The reading's words now ask for every layer drawn over other content or
+  over a drawing area, whether it is always there or was opened, such as a
+  bottom sheet, a floating search bar or a floating button over a map; a
+  part beside the rest with nothing drawn under it, such as a tab bar, is
+  not a layer. A replay of the 25 Dec fixture recording with the model
+  asked found the bottom sheet over the map in only 2 of 9 readings and
+  the floating search bar in none, even for byte-identical pictures
+  (observed), under the old words, "over the place's own content". A point
+  on an unlisted bar over a map reads as on the map (checked in code). The
+  question is now prompt version 4; the reading's marker text and the
+  answer reader's problem text say "the content under every layer" for
+  layer 0. Checked by unit tests. A second replay of the same recording
+  with version 4 listed the sheet and the search bar in all 9 readings
+  where they show, and the round buttons wherever the layers card does not
+  cover them, with the same places and verdicts as before (observed). Not
+  checked on the phone. Ledger L69.
 - The plan's Phase 2 section now says what the reading gives that phase
   (where it is kept, what it answers and how each Phase 2 item uses it)
   and what is still to settle there: a control's own layer, a reading
