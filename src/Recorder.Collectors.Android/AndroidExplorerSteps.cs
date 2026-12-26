@@ -363,6 +363,55 @@ public sealed partial class AndroidInteractionExploration
     internal static string? DrawnTapProblem(AndroidInteractionSnapshot current, AndroidInteractionPoint point) =>
         current.App.Items?.Nodes is { } nodes && DrawnAt(nodes, point.X, point.Y) ? DrawnTap : null;
 
+    /// <summary>
+    /// The problem a tap at the point has for drawn content, judged from the tree with the latest placement's reading
+    /// (Rule A): where the model reads a layer on top at the point, the point at least <see cref="LayerEdge"/> pixels
+    /// inside its box, and no drawing area on that layer there, a drawing surface the tree shows is under that layer, as
+    /// a map is under a sheet whose container the tree gives no words or actions, and the tap is not refused for it, but
+    /// only where the model also read a drawing area under that layer at the point, so the tree and the picture agree.
+    /// Otherwise, or with no reading, the tree decides as <see cref="DrawnTapProblem(AndroidInteractionSnapshot,
+    /// AndroidInteractionPoint)"/> does. Model inference, as current as that placement.
+    /// </summary>
+    internal string? DrawnTapProblemRead(AndroidInteractionSnapshot current, AndroidInteractionPoint point)
+    {
+        if (DrawnTapProblem(current, point) is not { } problem || _explorerReading is not ({ } reading, _))
+        {
+            return DrawnTapProblem(current, point);
+        }
+        var hit = reading.At(point.X, point.Y);
+        if (hit is not { Outside: false, Layer: { } layer, Area: null })
+        {
+            return problem;
+        }
+        var (left, top, right, bottom) = reading.PhoneBox(layer.Box);
+        if (point.X < left + LayerEdge || point.X >= right - LayerEdge || point.Y < top + LayerEdge || point.Y >= bottom - LayerEdge)
+        {
+            return problem;
+        }
+        // The tree and the picture must agree: the model read a drawing area under the layer at the point, as the tree's
+        // drawing surface is. Where it read none there, the reading may have left the surface out, and the tree decides.
+        var on = IndexOf(reading.Layers, layer) + 1;
+        return reading.DrawingAreas.Any(area => (area.On > on || area.On == 0) && Within(reading.PhoneBox(area.Box), point)) ? null : problem;
+    }
+
+    private static bool Within((int Left, int Top, int Right, int Bottom) box, AndroidInteractionPoint point) =>
+        point.X >= box.Left && point.X < box.Right && point.Y >= box.Top && point.Y < box.Bottom;
+
+    private static int IndexOf(IReadOnlyList<AndroidPlacementModelAnswer.Layer> layers, AndroidPlacementModelAnswer.Layer layer)
+    {
+        for (var at = 0; at < layers.Count; at++)
+        {
+            if (ReferenceEquals(layers[at], layer))
+            {
+                return at;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>How far, in phone pixels, a point must be inside a layer's box for the layer to count as on top there.</summary>
+    internal const int LayerEdge = 12;
+
     internal const string DrawnTap = "the item drawn on top at the point is a drawing surface or part of one, such as a map, " +
         "where a tap acts on what is drawn, not on a control";
 

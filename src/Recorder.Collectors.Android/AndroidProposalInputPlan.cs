@@ -21,10 +21,12 @@ public static class AndroidProposalInputPlan
     /// The plan for the model's proposals. With the model's reading of the place (Rule A, part A2), a target the reading
     /// shows covered at its tap point is never chosen: under a backdrop, only the backdrop itself is a target, and under any
     /// other layer, only a target lying on that layer. Its skip reason names the layer. Without a reading the plan is made
-    /// from the proposals and the tree as before, which the model's proposals, not the tree alone, decide.
+    /// from the proposals and the tree as before, which the model's proposals, not the tree alone, decide. With
+    /// <paramref name="only"/>, only those proposals are planned.
     /// </summary>
     public static AndroidInvestigationInventory Build(AndroidInteractionSnapshot start,
-        IReadOnlyList<AndroidVisionProposal> proposals, AndroidProposalTreeReport tree, AndroidPlaceReading? reading = null)
+        IReadOnlyList<AndroidVisionProposal> proposals, AndroidProposalTreeReport tree, AndroidPlaceReading? reading = null,
+        IReadOnlySet<int>? only = null)
     {
         if (!start.HasScreenCoordinates || start.Frame is not { } frame || start.App.Items is not { } items ||
             tree.Matches.Count != proposals.Count)
@@ -50,6 +52,9 @@ public static class AndroidProposalInputPlan
                     ? "the Android tree and the picture disagree about what is at this place" : "the Android tree match is ambiguous" :
                 item.Enabled == false ? "Android reports disabled" : null;
             reason ??= reading is null ? null : CoveredBy(reading, item.Boxes[0]);
+            // On a later visit only the taps still pending are planned; the others keep the boxes the model read, which
+            // may be stale, so they take no part in the overlap ranking.
+            reason ??= only is not null && !only.Contains(index) ? "not planned on this visit" : null;
             return new Entry(new(item, true, reason is null) { ProposalIndex = index, VisionLabel = proposal.Label,
                 OriginalProposalBox = box, TapSkipReason = reason }, box, direct);
         }).ToArray();

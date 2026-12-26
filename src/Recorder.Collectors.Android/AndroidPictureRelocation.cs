@@ -325,6 +325,64 @@ public static class AndroidPictureRelocation
         return worst;
     }
 
+    /// <summary>
+    /// Whether <paramref name="box"/> of <paramref name="reference"/>, with the margin <see cref="Find"/> grows it by, looks
+    /// the same at the same place in <paramref name="current"/>: no tile of it differs by more than
+    /// <see cref="AndroidRelocationSettings.Difference"/> and its mean brightness has not moved by more than
+    /// <see cref="AndroidRelocationSettings.Shade"/>. A box shown as it was where it was has not moved, even when it has
+    /// too little detail to be found anywhere else, or looks like other places. Measured from the pictures alone.
+    /// </summary>
+    public static bool Unchanged(AndroidLivePreviewFrame reference, AndroidNodeBounds box, AndroidLivePreviewFrame current,
+        AndroidNodeBounds within, AndroidRelocationSettings settings)
+    {
+        if ((reference.Width, reference.Height) != (current.Width, current.Height) ||
+            reference.Rgb.Length < (long)reference.Width * reference.Height * 3 || current.Rgb.Length < (long)current.Width * current.Height * 3 ||
+            AndroidInteractionInventory.Intersection(new(0, 0, reference.Width, reference.Height), within) is not { } area ||
+            AndroidInteractionInventory.Intersection(area, box) is not { } shown || shown != box)
+        {
+            return false;
+        }
+        var width = reference.Width;
+        var pad = Math.Clamp(Math.Min(width, reference.Height) / 22, 8, 48);
+        var patch = new AndroidNodeBounds(Math.Max(area.Left, box.Left - pad), Math.Max(area.Top, box.Top - pad),
+            Math.Min(area.Right, box.Right + pad), Math.Min(area.Bottom, box.Bottom + pad));
+        var patchWidth = patch.Right - patch.Left;
+        var patchHeight = patch.Bottom - patch.Top;
+        var then = Brightness(reference, width, patch);
+        var now = Brightness(current, width, patch);
+        double shift = 0;
+        for (var at = 0; at < then.Length; at++)
+        {
+            shift += now[at] - then[at];
+        }
+        if (Math.Abs(shift / Math.Max(1, then.Length)) > settings.Shade)
+        {
+            return false;
+        }
+        var tile = Math.Max(1, settings.Tile);
+        for (var top = 0; top < patchHeight; top += tile)
+        {
+            for (var left = 0; left < patchWidth; left += tile)
+            {
+                double sum = 0;
+                var count = 0;
+                for (var y = top; y < Math.Min(patchHeight, top + tile); y++)
+                {
+                    for (var x = left; x < Math.Min(patchWidth, left + tile); x++)
+                    {
+                        sum += Math.Abs(now[y * patchWidth + x] - then[y * patchWidth + x]);
+                        count++;
+                    }
+                }
+                if (count > 0 && sum / count > settings.Difference)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private static AndroidRelocation Missing(string reason) => new(AndroidRelocationOutcome.NotFound, null, 0, 0, [], reason);
 
     private static string Describe(AndroidNodeBounds box) => $"[{box.Left},{box.Top},{box.Right},{box.Bottom}]";

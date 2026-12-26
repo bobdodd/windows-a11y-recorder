@@ -1238,7 +1238,7 @@ public sealed partial class AndroidInteractionExploration
                         }
                     }
                     // A tap on a map or other drawing surface acts on what is drawn, whatever was proposed there.
-                    pointProblem ??= DrawnTapProblem(before, point);
+                    pointProblem ??= DrawnTapProblemRead(before, point);
                     if (pointProblem is not null)
                     {
                         skipped++;

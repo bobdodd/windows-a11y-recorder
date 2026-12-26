@@ -161,6 +161,31 @@ public sealed class AndroidPictureRelocationTests
     }
 
     [Fact]
+    public void AFlatControlShownAsItWasWhereItWasIsUnchangedThoughItCannotBeFoundElsewhere()
+    {
+        // Rule A, part A1: a box with too little detail to be found is still known not to have moved when its place looks
+        // the same; once the sheet moves, its place looks different.
+        var flat = new AndroidNodeBounds(100, 600, 500, 700);
+        var screen = new Picture().Fill(new(0, 0, Width, Height), 240, 240, 240);
+        Assert.Equal(AndroidRelocationOutcome.NotUnique, Find(screen, flat, screen).Outcome);
+        Assert.True(AndroidPictureRelocation.Unchanged(screen.Frame(), flat, screen.Frame(2), App, Settings));
+        Assert.True(AndroidPictureRelocation.Unchanged(Screen(1400, Stops).Frame(), RowBox(1400, 1), Screen(1400, Stops).Frame(2), App, Settings));
+        Assert.False(AndroidPictureRelocation.Unchanged(Screen(1400, Stops).Frame(), RowBox(1400, 1), Screen(1000, Stops).Frame(2), App, Settings));
+    }
+
+    [Fact]
+    public void AControlUnderANewlyDimmedBackdropIsNotUnchanged()
+    {
+        // Its look is the same but darker: the shade setting tells it has changed.
+        var dim = Screen(1400, Stops);
+        for (var at = 0; at < dim.Rgb.Length; at++)
+        {
+            dim.Rgb[at] = (byte)(dim.Rgb[at] * 2 / 5);
+        }
+        Assert.False(AndroidPictureRelocation.Unchanged(Screen(1400, Stops).Frame(), RowBox(1400, 1), dim.Frame(2), App, Settings));
+    }
+
+    [Fact]
     public void AControlMovedWithinASheetIsFoundAtItsNewPlace()
     {
         var found = Find(Screen(1400, Stops), RowBox(1400, 1), Screen(1000, Stops));

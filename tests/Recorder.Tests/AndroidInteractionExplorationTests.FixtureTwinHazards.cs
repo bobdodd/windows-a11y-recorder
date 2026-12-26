@@ -202,20 +202,26 @@ public sealed partial class AndroidInteractionExplorationTests
             }
         }
 
-        /// <summary>A control's own pattern: stripes in colours from its words, so a picture of it can be told from others.</summary>
+        /// <summary>
+        /// A control's own pattern, so a picture of it can be told from others as its drawn words would let it be: each
+        /// letter of its words, in turn across the box, is a column 4 pixels wide whose brightness comes from the letter,
+        /// with stripes across it, in a tint from the words. Picture relocation compares brightness, so two controls with
+        /// different words differ in brightness, not only in colour.
+        /// </summary>
         private static void Pattern(byte[] rgb, AndroidNodeBounds box, string words)
         {
             var hash = words.Aggregate(17, (sum, letter) => unchecked(sum * 31 + letter)) & 0x7fffffff;
-            byte Channel(int shift, int band) => (byte)(40 + (hash >> shift) % 160 + band * 25);
             for (var y = box.Top; y < box.Bottom; y++)
             {
                 for (var x = box.Left; x < box.Right; x++)
                 {
-                    var band = ((x - box.Left) / (3 + hash % 4) + (y - box.Top) / (2 + hash % 3)) % 3;
+                    var letter = words[(x - box.Left) / 4 % words.Length];
+                    var band = (y - box.Top) / (2 + hash % 3) % 2;
+                    var level = 50 + letter * 37 % 150 + band * 30;
                     var at = (y * 300 + x) * 3;
-                    rgb[at] = Channel(0, band);
-                    rgb[at + 1] = Channel(7, 2 - band);
-                    rgb[at + 2] = Channel(14, band);
+                    rgb[at] = (byte)Math.Clamp(level + hash % 31 - 15, 0, 255);
+                    rgb[at + 1] = (byte)Math.Clamp(level + (hash >> 5) % 31 - 15, 0, 255);
+                    rgb[at + 2] = (byte)Math.Clamp(level + (hash >> 10) % 31 - 15, 0, 255);
                 }
             }
         }

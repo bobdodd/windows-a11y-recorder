@@ -984,14 +984,31 @@ public sealed partial class AndroidInteractionExploration
             visit = earlier!;
             var proposals = visit.Discovery.Proposals!;
             AndroidProposalTreeReport? tree;
-            (current, tree) = await RematchShownAsync(current, visit.Discovery.Tree, proposals, rematch, progress, token)
+            // Rule A, part A1: each tap still pending is found again in the current picture before it is matched in the
+            // tree, as the content may have moved since the model read it, as a sheet raised or lowered does.
+            var again = Relocate(visit.Discovery, current, screen.Pending);
+            (current, tree) = await RematchShownAsync(current, again.Earlier, again.Proposals, rematch, progress, token)
                 .ConfigureAwait(false);
-            var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, proposals, tree, ArrivalOf(screen));
-            // A held target the tester allowed is tapped although its label holds a risky word (Decision 2).
-            plan = full with { Candidates = full.Candidates.Where(candidate => candidate.Tap &&
-                    candidate.ProposalIndex is { } index && screen.Pending.Contains(index))
+            if (again.Moved && !ReferenceEquals(current.Frame, again.Frame))
+            {
+                // The rematch waited for a newer screen: the taps are found again on that one, with no further wait.
+                again = Relocate(visit.Discovery, current, screen.Pending);
+                tree = await rematch(current, again.Proposals, token).ConfigureAwait(false) is { } found ?
+                    AndroidProposalTreeMatching.KeepPlaces(again.Earlier, found, current) : null;
+            }
+            var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, again.Proposals, tree, ArrivalOf(screen),
+                screen.Pending);
+            // A held target the tester allowed is tapped although its label holds a risky word (Decision 2). One that
+            // cannot be tapped now stays in the plan, so the reason is recorded where the tester's answer is (L73), as does
+            // a pending tap that is not found again.
+            full = full with { Candidates = full.Candidates.Where(candidate => candidate.ProposalIndex is { } index &&
+                screen.Pending.Contains(index) && (candidate.Tap || screen.Risky.TryGetValue(index, out var asked) && asked.Allowed == true))
+                .ToArray() };
+            full = again.Check(full, tree);
+            plan = full with { Candidates = full.Candidates
                 .Select(candidate => screen.Risky.TryGetValue(candidate.ProposalIndex!.Value, out var held) && held.Allowed == true ?
-                    candidate with { RiskAllowed = true } : candidate).ToArray(), ProposalFrame = visit.Discovery.Frame };
+                    candidate with { RiskAllowed = true } : candidate).ToArray(),
+                ProposalFrame = again.Moved ? current.Frame : visit.Discovery.Frame };
         }
         if (screen.Relation == AndroidScreenRelation.Overlay && screen.Panel is { } panel && screen.Parent is { } under)
         {
@@ -1219,7 +1236,7 @@ public sealed partial class AndroidInteractionExploration
                 "the phone's screen.";
             return;
         }
-        if (DrawnTapProblem(snapshot, point) is { } drawn)
+        if (DrawnTapProblemRead(snapshot, point) is { } drawn)
         {
             screen.OutsideTap = $"A tap outside the panel was not tried, because on the tree read just before it {drawn}.";
             return;
@@ -1254,6 +1271,99 @@ public sealed partial class AndroidInteractionExploration
             $"A tap outside the panel, {where}, went to {arrived.Name} (observation from the tree).";
         Judged(outside, screen.OutsideTap);
         marker($"Recorder app exploration {tag}: a tap outside the panel on {screen.Name} led to {arrived?.Name ?? "a screen that could not be read"}.");
+    }
+
+    /// <summary>The values picture relocation decides by, when a tap still pending is found again (Rule A, part A1).</summary>
+    public AndroidRelocationSettings RelocationSettings { get; set; } = new();
+
+    /// <summary>
+    /// The taps still pending on a later visit, found again: each pending proposal's box from the picture the model read is
+    /// kept where it was when the picture there is unchanged, and otherwise found in the current picture by picture
+    /// relocation, and moved there. Without both pictures, nothing is moved and
+    /// the taps are planned at their stored places, where the tree's check of the starting match still refuses a tap whose
+    /// control has moved. A box not found, or not found uniquely, is refused with the relocation's reason, and nothing is
+    /// sent for it. A proposal that moved loses its earlier match by place, so it is matched only where it is now.
+    /// </summary>
+    private Relocated Relocate(AndroidScreenDiscovery discovery, AndroidInteractionSnapshot current, IReadOnlySet<int> pending)
+    {
+        var proposals = discovery.Proposals!;
+        if (discovery.Frame is not { } before || current.Frame is not { } now || (before.Width, before.Height) != (now.Width, now.Height))
+        {
+            return new(proposals, discovery.Tree, current.Frame, false, new Dictionary<int, string>(), discovery.Tree);
+        }
+        var moved = proposals.ToArray();
+        var refused = new Dictionary<int, string>();
+        var within = current.App.Window.Bounds;
+        var changed = false;
+        foreach (var index in pending.Where(index => index >= 0 && index < proposals.Count).Order())
+        {
+            var box = proposals[index].ImageBounds(before.Width, before.Height);
+            // A control shown as it was where it was has not moved; only one whose place looks different is searched for.
+            if (AndroidPictureRelocation.Unchanged(before, box, now, within, RelocationSettings))
+            {
+                continue;
+            }
+            var found = AndroidPictureRelocation.Find(before, box, now, within, [], RelocationSettings);
+            if (found is not { Outcome: AndroidRelocationOutcome.Found, Box: { } at })
+            {
+                refused[index] = $"the control was not found again in the current picture, so nothing was sent: {found.Reason}";
+                continue;
+            }
+            if (at == box)
+            {
+                continue;
+            }
+            changed = true;
+            moved[index] = proposals[index] with { NormalizedBox = new(
+                (int)Math.Round(at.Left * 1000.0 / now.Width), (int)Math.Round(at.Top * 1000.0 / now.Height),
+                (int)Math.Round(at.Right * 1000.0 / now.Width), (int)Math.Round(at.Bottom * 1000.0 / now.Height)) };
+        }
+        var earlier = discovery.Tree;
+        if (changed && earlier is not null && earlier.Matches.Count == proposals.Count)
+        {
+            earlier = earlier with { Matches = earlier.Matches.Select((match, index) => moved[index] == proposals[index] ? match :
+                new AndroidProposalTreeMatch(AndroidProposalTreeMatchKind.NoMatch, [])).ToArray() };
+        }
+        return new(moved, earlier, now, changed, refused, discovery.Tree);
+    }
+
+    /// <summary>
+    /// Pending proposals found again (see <see cref="Relocate"/>): the proposals with their boxes where the picture shows
+    /// them now, the earlier matches to keep places by, the picture they were found on, whether any moved, the reason each
+    /// refused one was refused, and the matches of the visit the model read them on.
+    /// </summary>
+    private sealed record Relocated(IReadOnlyList<AndroidVisionProposal> Proposals, AndroidProposalTreeReport? Earlier,
+        AndroidLivePreviewFrame? Frame, bool Moved, IReadOnlyDictionary<int, string> Refused, AndroidProposalTreeReport? First)
+    {
+        /// <summary>
+        /// The plan with each refused proposal not tapped, and, where a proposal matched a node when the model read it, its
+        /// tap kept only if the tree now matches it, where the picture shows it, to a node with the same words and role:
+        /// otherwise the tree and the picture disagree about the control, and nothing is sent.
+        /// </summary>
+        public AndroidInvestigationInventory Check(AndroidInvestigationInventory plan, AndroidProposalTreeReport? now) => plan with
+        {
+            Candidates = plan.Candidates.Select(candidate => candidate.ProposalIndex is not { } index || !candidate.Tap ? candidate :
+                Refused.TryGetValue(index, out var why) ? candidate with { Tap = false, TapSkipReason = why } :
+                Disagree(index, now) is { } differs ? candidate with { Tap = false, TapSkipReason = differs } : candidate).ToArray()
+        };
+
+        private string? Disagree(int index, AndroidProposalTreeReport? now)
+        {
+            if (First is null || index >= First.Matches.Count ||
+                First.Matches[index] is not { Kind: AndroidProposalTreeMatchKind.Matched, Candidates: [var then, ..] })
+            {
+                return null;
+            }
+            if (now is null || index >= now.Matches.Count ||
+                now.Matches[index] is not { Kind: AndroidProposalTreeMatchKind.Matched, Candidates: [var match, ..] })
+            {
+                return $"the tree holds no control where the picture shows \"{then.Item.Label}\" now, so the tree and the picture " +
+                    "disagree, and nothing was sent";
+            }
+            return match.Item.Label == then.Item.Label && match.Item.Role == then.Item.Role ? null :
+                $"the tree's control where the picture shows \"{then.Item.Label}\" now is \"{match.Item.Label}\", so the tree and " +
+                "the picture disagree, and nothing was sent";
+        }
     }
 
     /// <summary>The action of the edge a tap outside a panel records, whose target is the backdrop or the place beside the panel.</summary>
@@ -2229,7 +2339,7 @@ public sealed partial class AndroidInteractionExploration
                     }
                     return (false, snapshot);
                 }
-                if (DrawnTapProblem(snapshot, point) is { } drawn)
+                if (DrawnTapProblemRead(snapshot, point) is { } drawn)
                 {
                     // Where the control was found now is drawn content, so the tap would act on that, not the control: every
                     // route through it stops, as for a control not found again, and nothing is sent.

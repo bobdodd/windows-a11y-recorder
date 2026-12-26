@@ -368,7 +368,12 @@ in some cases (A18). Rules keep being added on the tree side (6adbd9b, e7de46e,
   classifier is told that the tap reached another control, as each step names
   the item on top at its point, not the planned target (observed in the step
   records). Rules A and B of the [F5 review](android-exploration-failure-review-f5.md)
-  address this; not built.
+  address this. Rule A part A1 is built (26 Dec): on the visit that sends the
+  pending taps, each control is found again in the current picture and tapped
+  where it is now, and a control with a node is tapped only where the tree's
+  match there is the same control; otherwise nothing is sent and the reason is
+  recorded (checked by test on the twin; not run on the phone). Rule B is not
+  built.
 - Since the hazard review: the step-naming rule must change (HR2). A step now
   names the item on top at its point by the tree's drawing order, so a holder
   with an empty label is named by that empty label (L61). A step is to be named
@@ -507,6 +512,15 @@ with no child nodes. G3 still touches drawn points while H7 never taps them.
 - Proposal: one drawn-content rule with both tests, used by all. G3 and H7 are
   not in conflict, since Explore by Touch does not activate, but the register
   should say so.
+- Since Rule A part A1 (26 Dec): H7's check for a target's tap in direct touch,
+  the tap outside and a route step also uses the latest reading. Where the tree
+  shows a drawing surface at the point but the model reads a layer on top
+  there, at least 12 pixels inside its box, with no drawing area on that layer
+  and a drawing area under it at the point, the tap is not refused, as a map's
+  surface reaches under a raised sheet in the tree. Where the model read no
+  drawing area there, the tree's refusal stands, so the rule only relaxes
+  where the tree and the picture agree (checked in code). The other users of
+  the definition are unchanged.
 - Fixture: a map drawing surface with floating buttons and a card over it, and a
   custom view that draws a carousel with no child nodes.
 - Since F5: drags have no rule of what is on top at their start. Put-back drags
@@ -520,7 +534,8 @@ with no child nodes. G3 still touches drawn points while H7 never taps them.
   control or the tap outside a panel is checked against the model's latest
   reading of the place, and a target whose tap point is under a layer it does
   not lie on is never chosen; under a backdrop, only the backdrop itself is a
-  target. The skip reason names the layer. Drags (A3), held taps (A1), Explore
+  target. The skip reason names the layer. Part A1, held taps found again in
+  the current picture, is built (26 Dec). Drags (A3), Explore
   by Touch points and Tab starts are not built.
 - Decided 25 Dec (Decision 3): a drawing area and a map drawn on one are not
   the same. A map is likely to take taps and drags, so no input lands on a map

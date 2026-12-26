@@ -8,6 +8,28 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: a held tap is found again where its control is now (Rule A, part A1)
+
+- On the visit that sends the taps still pending, such as those the tester
+  allowed through the risky-word question, each control is found again in
+  the current picture before it is tapped. Where its place looks as it did
+  when the model read it, it is kept; otherwise picture relocation finds it
+  and the tap goes where it is now, as after a sheet was raised (ledger L54,
+  L73). A control not found, or not found uniquely, is not tapped, and its
+  skip reason says so.
+- A control that had a node is tapped only where the tree's match at its new
+  place has the same words and role; otherwise nothing is sent and the
+  reason says the tree and the picture disagree.
+- The drawn-content check for a tap, a route step and the tap outside a
+  panel also uses the model's latest reading: where the tree shows a drawing
+  surface reaching under a layer the model reads on top, and the model reads
+  the drawing under that layer too, the tap is not refused. Where the model
+  read no drawing there, the tree's refusal stands.
+- Tests: the two held-tap tests of Phase 2 pass, 4 cases, and 2 new unit
+  tests cover the unchanged-place check. The test-side twin now draws each
+  control's words with a brightness pattern of their own, as two of its
+  labels looked alike to relocation.
+
 ### Exploration: a control the model sees covered is never chosen (Rule A, part A2)
 
 - With the model's reading of the place, each target the explorer plans to
