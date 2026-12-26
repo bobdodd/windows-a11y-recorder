@@ -516,7 +516,12 @@ with no child nodes. G3 still touches drawn points while H7 never taps them.
   (checked in code in part). Rule A of the
   [F5 review](android-exploration-failure-review-f5.md) places every tap, Explore
   by Touch point, Tab start and drag from what is on top now, by the tree and
-  the picture; not built.
+  the picture. Part A2 is built for taps (26 Dec): a target, a route step's
+  control or the tap outside a panel is checked against the model's latest
+  reading of the place, and a target whose tap point is under a layer it does
+  not lie on is never chosen; under a backdrop, only the backdrop itself is a
+  target. The skip reason names the layer. Drags (A3), held taps (A1), Explore
+  by Touch points and Tab starts are not built.
 - Decided 25 Dec (Decision 3): a drawing area and a map drawn on one are not
   the same. A map is likely to take taps and drags, so no input lands on a map
   for now, and map handling is left for later work. Whether a drawing area
@@ -544,7 +549,11 @@ tapping outside it, and they do not share their point rules.
   the panel's node and its ancestors, so the backdrop, the panel's sibling,
   counts as a later-drawn control and covers the window, and the map under it
   counts as drawn content, so no point qualifies. Decision 4 replaces H5 and H6
-  with a point the model chooses (HR13, HR14). Not built.
+  with a point the model chooses (HR13, HR14). Built in part by Rule A part
+  A2 for a panel with a backdrop in the model's reading (see Decision 4). H8's
+  skip of a target outside the panel no longer applies to the backdrop's own
+  target, which the model's reading shows on top at its point (checked by
+  test).
 
 ### 10. Two "Back again" rules and a keyboard Back
 
@@ -805,7 +814,17 @@ opened. If something else opened, it is recorded and put back. Never onto a
 map, so a panel with only a map around it keeps its other ways off (Decision 1).
 This replaces H5 and H6 and is meant to fix L28 and L29 (HR13, HR14).
 
-Status: decided, not built.
+Status: partly built, by Rule A part A2 (26 Dec). Where the model's reading
+has a backdrop, the point is on it, at least 48 pixels from the panel, off any
+drawing area the model read on the backdrop or a layer above it, and off any
+drawing surface the tree shows on top there; a point clear of every drawing
+area is preferred, then the point deepest inside the backdrop's visible part.
+A map under the backdrop is taken as covered by it, as the backdrop takes the
+touch: this is the reading of "on the backdrop" chosen here, and it rests on
+the model reading the backdrop correctly (inferred). Where the reading has no
+backdrop, or there is no reading, the point is still chosen by H5 and H6 from
+the tree. The tap is judged by its outcome as before (checked by test on the
+twin, with the backdrop as a node and with none; not run on the phone).
 
 ## Superseded rules still described in the plan
 

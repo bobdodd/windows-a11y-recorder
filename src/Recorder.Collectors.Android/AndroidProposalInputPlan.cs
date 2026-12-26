@@ -5,8 +5,26 @@ namespace Recorder.Collectors.Android;
 /// <summary>Plans input for the original proposals only. It does not revise model or tree evidence.</summary>
 public static class AndroidProposalInputPlan
 {
+    /// <summary>
+    /// The share of a backdrop's visible part, the part no layer above it covers, that a target's box must cover to be taken
+    /// as the backdrop itself rather than a control the backdrop is drawn over.
+    /// </summary>
+    internal const double BackdropShare = 0.25;
+
+    /// <summary>
+    /// The share of a target's box that must lie inside the layer the model read on top at its point for the target to be
+    /// taken as that layer's own, rather than as content under it.
+    /// </summary>
+    internal const double OnLayerShare = 0.85;
+
+    /// <summary>
+    /// The plan for the model's proposals. With the model's reading of the place (Rule A, part A2), a target the reading
+    /// shows covered at its tap point is never chosen: under a backdrop, only the backdrop itself is a target, and under any
+    /// other layer, only a target lying on that layer. Its skip reason names the layer. Without a reading the plan is made
+    /// from the proposals and the tree as before, which the model's proposals, not the tree alone, decide.
+    /// </summary>
     public static AndroidInvestigationInventory Build(AndroidInteractionSnapshot start,
-        IReadOnlyList<AndroidVisionProposal> proposals, AndroidProposalTreeReport tree)
+        IReadOnlyList<AndroidVisionProposal> proposals, AndroidProposalTreeReport tree, AndroidPlaceReading? reading = null)
     {
         if (!start.HasScreenCoordinates || start.Frame is not { } frame || start.App.Items is not { } items ||
             tree.Matches.Count != proposals.Count)
@@ -31,6 +49,7 @@ public static class AndroidProposalInputPlan
             var reason = match.Kind == AndroidProposalTreeMatchKind.Ambiguous ? match.Note is not null
                     ? "the Android tree and the picture disagree about what is at this place" : "the Android tree match is ambiguous" :
                 item.Enabled == false ? "Android reports disabled" : null;
+            reason ??= reading is null ? null : CoveredBy(reading, item.Boxes[0]);
             return new Entry(new(item, true, reason is null) { ProposalIndex = index, VisionLabel = proposal.Label,
                 OriginalProposalBox = box, TapSkipReason = reason }, box, direct);
         }).ToArray();
@@ -66,6 +85,38 @@ public static class AndroidProposalInputPlan
             ProposalsOnly = true
         };
     }
+
+    /// <summary>
+    /// Why the model's reading shows a target's box covered at its tap point, its centre, or null when it is not: the
+    /// point is on no layer, or on the layer the target lies on, or the target is the backdrop on top there. All model
+    /// inference: the reading cannot tell a control on a layer from one wholly under it, which the tree's check of what a
+    /// tap reaches still decides.
+    /// </summary>
+    internal static string? CoveredBy(AndroidPlaceReading reading, AndroidNodeBounds box)
+    {
+        var point = AndroidInteractionExploration.Center(box);
+        if (reading.At(point.X, point.Y) is not { Layer: { } layer, Outside: false })
+        {
+            return null;
+        }
+        var layerBox = Bounds(reading.PhoneBox(layer.Box));
+        var on = AndroidInteractionInventory.Intersection(box, layerBox) is { } common ? Area(common) : 0;
+        if (layer.Kind == "backdrop")
+        {
+            // The backdrop's visible part: its box less what the layers above it cover of it.
+            var above = reading.Layers.TakeWhile(other => !ReferenceEquals(other, layer));
+            var visible = Area(layerBox) - above.Sum(other =>
+                AndroidInteractionInventory.Intersection(Bounds(reading.PhoneBox(other.Box)), layerBox) is { } hidden ? Area(hidden) : 0);
+            return visible > 0 && on >= BackdropShare * visible ? null :
+                $"it is under the backdrop \"{layer.Name}\" the model read over it, which takes any touch there; only the backdrop " +
+                "itself is tapped where it covers a point";
+        }
+        return on >= OnLayerShare * Area(box) ? null :
+            $"its point is under the {layer.Kind} \"{layer.Name}\" the model read over it, which the target does not lie on, so a tap " +
+            $"there would reach the {layer.Kind}";
+    }
+
+    private static AndroidNodeBounds Bounds((int Left, int Top, int Right, int Bottom) box) => new(box.Left, box.Top, box.Right, box.Bottom);
 
     internal static bool AcceptsTouch(AndroidTreeNode node) => node.Clickable || node.Checkable || node.Editable ||
         node.LongClickable || node.ContextClickable || node.Actions.Any(action => action.Id is 16 or 32 or 0x0102003c);

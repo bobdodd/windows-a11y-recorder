@@ -602,6 +602,59 @@ internal static class AndroidInWindow
     }
 
     /// <summary>
+    /// A point on the backdrop the model read beside the panel, for the tap outside it (Rule A, part A2), as a small box, or
+    /// null when the reading shows no backdrop or no point on one is clear. The backdrop takes any touch on it, so the
+    /// controls the tree shows behind it are no obstacle; the point is kept at least 48 pixels from the panel, off every
+    /// drawing area the model read on the backdrop or a layer above it, and off every drawing surface the tree shows on
+    /// top. A drawing area under the backdrop, such as a map it dims, is covered by it, but a point clear of every drawing
+    /// area is preferred; then the point as deep inside the backdrop's visible part as it can be, away from its edges and
+    /// the layers above it. Model inference, checked against the tree for drawing surfaces, which a tap must never reach.
+    /// </summary>
+    internal static AndroidNodeBounds? BackdropPoint(AndroidPlaceReading reading, IReadOnlyList<AndroidTreeNode> nodes,
+        AndroidNodeBounds window, AndroidNodeBounds panel)
+    {
+        var at = reading.Layers.ToList().FindIndex(layer => layer.Kind == "backdrop");
+        if (at < 0)
+        {
+            return null;
+        }
+        var backdrop = Box(reading.PhoneBox(reading.Layers[at].Box));
+        var above = reading.Layers.Take(at).Select(layer => Box(reading.PhoneBox(layer.Box))).Append(panel).ToArray();
+        // Drawing areas are numbered by layer from 1 at the top, 0 for the content under every layer.
+        var onTop = reading.DrawingAreas.Where(area => area.On >= 1 && area.On <= at + 1).Select(area => Box(reading.PhoneBox(area.Box))).ToArray();
+        var under = reading.DrawingAreas.Select(area => Box(reading.PhoneBox(area.Box))).ToArray();
+        (int X, int Y, bool Clear, double Depth)? best = null;
+        for (var y = window.Top + 48; y < window.Bottom - 48; y += 24)
+        {
+            for (var x = window.Left + 32; x < window.Right - 32; x += 24)
+            {
+                if (x >= panel.Left - 48 && x < panel.Right + 48 && y >= panel.Top - 48 && y < panel.Bottom + 48 ||
+                    reading.At(x, y) is not { Layer.Kind: "backdrop", Outside: false } ||
+                    onTop.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom) ||
+                    AndroidInteractionExploration.DrawnAt(nodes, x, y))
+                {
+                    continue;
+                }
+                var depth = Math.Min(Math.Min(x - backdrop.Left, backdrop.Right - x), Math.Min(y - backdrop.Top, backdrop.Bottom - y));
+                foreach (var box in above)
+                {
+                    var dx = Math.Max(0, Math.Max(box.Left - x, x - box.Right));
+                    var dy = Math.Max(0, Math.Max(box.Top - y, y - box.Bottom));
+                    depth = Math.Min(depth, (int)Math.Sqrt((double)dx * dx + (double)dy * dy));
+                }
+                var clear = !under.Any(box => x >= box.Left && x < box.Right && y >= box.Top && y < box.Bottom);
+                if (best is null || clear && !best.Value.Clear || clear == best.Value.Clear && depth > best.Value.Depth)
+                {
+                    best = (x, y, clear, depth);
+                }
+            }
+        }
+        return best is { } point ? new(point.X - 1, point.Y - 1, point.X + 2, point.Y + 2) : null;
+
+        static AndroidNodeBounds Box((int Left, int Top, int Right, int Bottom) box) => new(box.Left, box.Top, box.Right, box.Bottom);
+    }
+
+    /// <summary>
     /// The areas of the nodes drawn above the branch of the tree that holds the panel: at each node from the panel up to the
     /// root, its later-drawn siblings. Android sends a touch to the child drawn last that holds the point first, so a tap in
     /// one of these areas reaches it, not the panel's layer. Empty when no node has the panel's bounds, to within a pixel

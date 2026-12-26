@@ -867,7 +867,7 @@ public sealed partial class AndroidInteractionExploration
                 visit = visit with { Rematch = tree };
             }
             plan = tree is null ? new([], "The model's proposals could not be matched to the screen again.") :
-                AndroidProposalInputPlan.Build(current, proposals, tree) with { ProposalFrame = visit.Discovery.Frame };
+                AndroidProposalInputPlan.Build(current, proposals, tree, ArrivalOf(screen)) with { ProposalFrame = visit.Discovery.Frame };
         }
         else if (!resume)
         {
@@ -977,7 +977,7 @@ public sealed partial class AndroidInteractionExploration
                         $"{(tested == 1 ? "1 segment" : $"{tested} segments")} further down are tested there, each in its own section.")
                 };
             }
-            plan = AndroidProposalInputPlan.Build(current, proposals, found.Tree);
+            plan = AndroidProposalInputPlan.Build(current, proposals, found.Tree, ArrivalOf(screen));
         }
         else
         {
@@ -986,7 +986,7 @@ public sealed partial class AndroidInteractionExploration
             AndroidProposalTreeReport? tree;
             (current, tree) = await RematchShownAsync(current, visit.Discovery.Tree, proposals, rematch, progress, token)
                 .ConfigureAwait(false);
-            var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, proposals, tree);
+            var full = tree is null ? new([], "") : AndroidProposalInputPlan.Build(current, proposals, tree, ArrivalOf(screen));
             // A held target the tester allowed is tapped although its label holds a risky word (Decision 2).
             plan = full with { Candidates = full.Candidates.Where(candidate => candidate.Tap &&
                     candidate.ProposalIndex is { } index && screen.Pending.Contains(index))
@@ -995,7 +995,7 @@ public sealed partial class AndroidInteractionExploration
         }
         if (screen.Relation == AndroidScreenRelation.Overlay && screen.Panel is { } panel && screen.Parent is { } under)
         {
-            plan = OnPanel(plan, panel, under, current);
+            plan = OnPanel(plan, panel, under, current, ArrivalOf(screen));
         }
         if (visit.Elsewhere.Count > 0)
         {
@@ -1185,9 +1185,17 @@ public sealed partial class AndroidInteractionExploration
             screen.OutsideTap = last ? missed : null;
             return;
         }
-        if (AndroidInWindow.OutsidePoint(snapshot, panel) is not { } box)
+        // With the model's reading of a backdrop beside the panel, the point is on it (Rule A, part A2); otherwise it is
+        // chosen clear of the controls the tree shows behind the panel, as before.
+        var reading = ArrivalOf(screen);
+        var onBackdrop = reading?.Layers.Any(layer => layer.Kind == "backdrop") == true;
+        var choice = onBackdrop ? AndroidInWindow.BackdropPoint(reading!, snapshot.App.Items?.Nodes ?? [], snapshot.App.Window.Bounds, panel) :
+            AndroidInWindow.OutsidePoint(snapshot, panel);
+        if (choice is not { } box)
         {
-            screen.OutsideTap = "No point outside the panel was clear of the controls behind it, so a tap outside it was not tried.";
+            screen.OutsideTap = onBackdrop ? "No point on the backdrop the model read beside the panel was clear of the panel, the " +
+                "drawing areas and the layers above it, so a tap outside it was not tried." :
+                "No point outside the panel was clear of the controls behind it, so a tap outside it was not tried.";
             return;
         }
         progress?.Report($"Tapping outside the panel on {screen.Name}. Leave the phone untouched.");
@@ -1218,8 +1226,10 @@ public sealed partial class AndroidInteractionExploration
         }
         _lastAction = $"the tap outside the panel on {screen.Name}";
         var outside = new AndroidInputDecision(AndroidExplorerRecords.ClosingDialog, outsidePurpose, AndroidExplorerRules.PanelOutside,
-            new AndroidPlannedTarget("a point outside the panel where no control behind it declared a touch action", box,
-                "the explorer's point outside the panel, clear of the controls the tree shows behind it"));
+            onBackdrop ? new AndroidPlannedTarget("a point on the backdrop outside the panel", box,
+                    "the explorer's point outside the panel, on the backdrop the model read beside it") :
+                new AndroidPlannedTarget("a point outside the panel where no control behind it declared a touch action", box,
+                    "the explorer's point outside the panel, clear of the controls the tree shows behind it"));
         var reply = await SendAsync(snapshot, point, AndroidInvestigationInput.Tap, outside, token).ConfigureAwait(false);
         if (reply.Status != "dispatched" || reply.Started <= 0)
         {
@@ -1230,12 +1240,13 @@ public sealed partial class AndroidInteractionExploration
         var after = await SettledAsync(token).ConfigureAwait(false);
         var arrived = after is null ? null :
             (await ArriveAsync(graph, after, package, $"the tap outside the panel on {screen.Name}", token).ConfigureAwait(false)).Screen;
-        const string action = "Tap outside the panel";
+        const string action = OutsideTapAction;
         if (arrived is not null)
         {
             graph.Record(screen, action, AndroidNavigationMethod.Touch, arrived, control: new(action, box));
         }
-        var where = $"at ({point.X}, {point.Y}), where no control behind it declared a touch action";
+        var where = onBackdrop ? $"at ({point.X}, {point.Y}), on the backdrop the model read beside it" :
+            $"at ({point.X}, {point.Y}), where no control behind it declared a touch action";
         screen.OutsideTap = arrived is null ? $"After a tap outside the panel, {where}, the screen could not be read." :
             ReferenceEquals(arrived, screen) ? $"A tap outside the panel, {where}, left it open (observation from the tree)." :
             ReferenceEquals(arrived, screen.Parent) ? $"A tap outside the panel, {where}, closed it onto {arrived.Name} " +
@@ -1244,6 +1255,9 @@ public sealed partial class AndroidInteractionExploration
         Judged(outside, screen.OutsideTap);
         marker($"Recorder app exploration {tag}: a tap outside the panel on {screen.Name} led to {arrived?.Name ?? "a screen that could not be read"}.");
     }
+
+    /// <summary>The action of the edge a tap outside a panel records, whose target is the backdrop or the place beside the panel.</summary>
+    internal const string OutsideTapAction = "Tap outside the panel";
 
     // What the tester is told first when a window mapping opened could not be closed, or null; cleared once said.
     private string? _setupWindow;
@@ -1446,11 +1460,15 @@ public sealed partial class AndroidInteractionExploration
     /// the panel in the tree, such as the darkening layer it is drawn on, is the panel's own, not the screen behind's.
     /// </summary>
     internal static AndroidInvestigationInventory OnPanel(AndroidInvestigationInventory plan, AndroidNodeBounds panel,
-        AndroidScreenNode under, AndroidInteractionSnapshot? current = null) => plan with
+        AndroidScreenNode under, AndroidInteractionSnapshot? current = null, AndroidPlaceReading? reading = null) => plan with
     {
         Panel = panel,
         Candidates = plan.Candidates.Select(candidate => candidate.Tap && candidate.Item.Boxes.Count > 0 &&
             !candidate.Item.Boxes.Any(box => AndroidInWindow.Inside(box, panel)) &&
+            // The backdrop the model reads on top at the target's point, kept by the plan as the backdrop itself, is the
+            // panel's own: a tap there reaches the backdrop, not the screen behind (Rule A, part A2).
+            !(reading is not null && AndroidInteractionExploration.Center(candidate.Item.Boxes[0]) is var point &&
+                reading.At(point.X, point.Y).Layer is { Kind: "backdrop" }) &&
             !(current?.App.Items?.Nodes is { } nodes && candidate.Item.NodeIndex is { } index &&
                 AndroidInWindow.Holds(nodes, current.App.Window.Bounds, panel, index)) ?
             candidate with
@@ -2217,6 +2235,16 @@ public sealed partial class AndroidInteractionExploration
                     // route through it stops, as for a control not found again, and nothing is sent.
                     marker($"Recorder app exploration {tag}: {step.Action} on {top.Name} was not tapped: {drawn}.");
                     graph.GiveUpThrough(top, step.Control, $"the control on {top.Name} that leads to it was not tapped: {drawn}");
+                    return (false, snapshot);
+                }
+                if (step.Action != OutsideTapAction && ArrivalOf(top) is { } reading &&
+                    AndroidProposalInputPlan.CoveredBy(reading, box) is { } covered)
+                {
+                    // The model's reading shows a layer over the control where it was found now, so a tap would reach that
+                    // layer, not the control (Rule A, part A2): every route through it stops, and nothing is sent. The tap
+                    // outside a panel is exempt, as its target is the backdrop or the place beside the panel by design.
+                    marker($"Recorder app exploration {tag}: {step.Action} on {top.Name} was not tapped: {covered}.");
+                    graph.GiveUpThrough(top, step.Control, $"the control on {top.Name} that leads to it was not tapped: {covered}");
                     return (false, snapshot);
                 }
                 _lastAction = byModel ? $"the route tap on {top.Name} where the model located the control" : $"the route tap on {top.Name}";

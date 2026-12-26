@@ -207,8 +207,10 @@ public sealed partial class AndroidInteractionExplorationTests
         var questions = new List<AndroidPlacementQuestion>();
         var log = new ExplorerLog();
         var modes = new ModeRig { OnBack = app.Back, OnReopen = app.Reshow };
+        // The banner is read across the very top, clear of the stay control's point: a layer read over a control's point
+        // would keep it from being chosen at all (Rule A, part A2).
         var content = PlacementAnswerWithReading("new",
-            """[{"kind":"banner","name":"Offline notice","box":[0,0,1000,100],"modal":"not_modal"}]""",
+            """[{"kind":"banner","name":"Offline notice","box":[0,0,1000,25],"modal":"not_modal"}]""",
             """[{"name":"Route map","box":[0,100,1000,1000],"layer":0,"map":"map"}]""", newKind: "screen");
         var model = ModelAnswersFirst(content, questions);
         await app.ExploreAsync(modes, () => { }, configure: service =>

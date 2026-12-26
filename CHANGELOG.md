@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: a control the model sees covered is never chosen (Rule A, part A2)
+
+- With the model's reading of the place, each target the explorer plans to
+  tap is checked at its tap point. A target under a layer it does not lie on,
+  such as a control dimmed under a drawer's backdrop, is never chosen, and its
+  skip reason names the layer; under a backdrop, only the backdrop itself is
+  a target (ledger L72, L74). A route step whose control is covered is not
+  tapped (L62).
+- The tap outside a panel is placed on the backdrop the model read beside it,
+  away from the panel and off any drawing area on top, so it is tried where
+  the tree alone found no clear point (L28).
+- Without a reading the plan is made as before.
+- Tests: the four drawer tests and the tap-outside test of Phase 2 now pass,
+  and 5 new unit tests cover the two checks. One older test's made-up reading
+  put a banner over the control it taps; the banner was moved clear of it.
+
 ### Exploration: an allowed held tap that is refused says why
 
 - When the tester allows a control held back for a risky word and its tap
