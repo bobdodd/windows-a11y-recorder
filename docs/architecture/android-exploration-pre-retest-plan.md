@@ -284,6 +284,12 @@ Gate F6 also needs:
 - the replay corpus re-asked once in the cached question order, scoring as before, with the share of input read from the cache in its report;
 - on the F5 replay: the held tap placed on "Add favourite place", the drawer's put-back drags not sent, and a tap outside the drawer tried on the backdrop.
 
+Status of Gate F6 on 26 Dec (see [the Gate F6 re-ask](android-exploration-gate-f6-reask.md)):
+
+- The corpus re-ask is met. The 25 Dec fixture recording, F1 to F5 and R9 were asked again in the cached order: 356 questions to Claude Opus 5.5 for 513 decisions, 36.1% of input read from the cache, about US$16.42 at list prices against US$23.12 with no cache, computed from the tokens (observed). The 25 Dec recording gives the same 11 verdicts and places as its earlier model replay (checked). The others had no earlier model replay; their places meet the answer key and the screenshots, apart from L47's page kinds in F3 and F5 and L50's unnamed About page, both from the replay asking without the live explorer's later fixes (observed; L76). R9's decision 13, the Train page after the Bus page, is not decided. The labelled 16 Dec real-app corpus is not in the workspace and was not scored again (not checked).
+- The F5 decisions are not met as written: the replay tool does not decide inputs again, so it cannot show them (checked in code). They are checked by test on the test-side twin only.
+- The common items were last run at `7ad1d22`; no code changed since.
+
 Gate F7 also needs, on the F5 replay: the mis-tap of L54 not credited to its planned target (L55), and no put-back that passes within the tolerance and goes on, or ends further than its closest layout (K8 finds none).
 
 Gate F8 also needs, on the F4 and F5 replays: the prompt left by its close control in the normal return (L11, L48), and no Back sent again before the first was judged.

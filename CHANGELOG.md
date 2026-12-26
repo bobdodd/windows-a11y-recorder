@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: Gate F6 corpus re-ask (documentation)
+
+- The replay corpus was asked again in the cached question order: 356
+  questions, 36.1% of input read from the prompt cache, about 29% less than
+  with no cache at list prices. The report is
+  `docs/architecture/android-exploration-gate-f6-reask.md`. No code changed.
+- The replay's naming question does not ask again when its answer breaks a
+  rule of its form, unlike the live explorer (ledger L76, open).
+
 ### Exploration: a drag starts only where the dragged content is on top (Rule A, part A3)
 
 - Before each drag, the model's latest reading of the place is followed to
