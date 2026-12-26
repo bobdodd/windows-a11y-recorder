@@ -81,6 +81,7 @@ public sealed partial class AndroidInteractionExploration
     private long _explorerSteps;
     private string? _explorerPlace;
     private (AndroidPlaceReading? Reading, string? Place) _explorerReading;
+    private (IReadOnlyList<AndroidTreeNode> Nodes, AndroidLivePreviewFrame? Picture) _explorerSeen = ([], null);
     private readonly object _unknownGate = new();
     private readonly Dictionary<string, int> _unknownActivity = new(StringComparer.Ordinal);
 
@@ -112,6 +113,7 @@ public sealed partial class AndroidInteractionExploration
         }
         _explorerPlace = null;
         _explorerReading = (null, null);
+        _explorerSeen = ([], null);
     }
 
     /// <summary>
@@ -144,6 +146,8 @@ public sealed partial class AndroidInteractionExploration
         // The reading a later step is read against is this placement's, or none when it has none: an earlier placement's
         // reading is not carried over as if it were current.
         _explorerReading = (outcome.Reading, place);
+        // What the model's reading was read on, the app window's tree and the whole picture, to follow its layers by.
+        _explorerSeen = (outcome.Seen.Front?.Items?.Nodes ?? [], outcome.Seen.Whole);
         if (_explorerWrite is { } write)
         {
             write(AndroidExplorerRecords.PlaceEventType, new AndroidExplorerPlace(place, Verdict(outcome.Decision.Verdict),
@@ -407,6 +411,28 @@ public sealed partial class AndroidInteractionExploration
             }
         }
         return -1;
+    }
+
+    /// <summary>
+    /// Where a drag may start now (Rule A, part A3): the latest placement's reading, followed to where its layers are on
+    /// the current tree and picture, as a check of a start's point in phone pixels for the box of what the drag is meant to
+    /// move, giving the reason a start is refused, or null where it is allowed. Null with no reading, so starts are judged
+    /// as before. A layer that could not be followed is said in the drags' notes. Model inference, followed by the picture
+    /// first and the tree's words only where the picture cannot tell.
+    /// </summary>
+    private Func<AndroidNodeBounds, int, int, string?>? DragStarts(AndroidInteractionSnapshot current)
+    {
+        if (_explorerReading is not ({ } reading, _))
+        {
+            return null;
+        }
+        var (followed, lost) = AndroidDragStarts.Followed(reading, _explorerSeen.Nodes, _explorerSeen.Picture,
+            current.App.Items?.Nodes ?? [], current.Frame, RelocationSettings);
+        foreach (var line in lost)
+        {
+            _heldDrags.Add(line);
+        }
+        return (box, x, y) => AndroidDragStarts.Refused(followed, box, x, y);
     }
 
     /// <summary>How far, in phone pixels, a point must be inside a layer's box for the layer to count as on top there.</summary>

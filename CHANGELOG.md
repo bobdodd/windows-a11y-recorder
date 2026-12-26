@@ -8,6 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: a drag starts only where the dragged content is on top (Rule A, part A3)
+
+- Before each drag, the model's latest reading of the place is followed to
+  where its layers are now: by the picture of each layer's top edge, and by
+  the tree's words nearest that edge where the picture cannot tell. A layer
+  that moved and is not found again is left out, and the drag's notes say so.
+- A drag does not start on a backdrop, on an area the app draws itself such
+  as a map, on a modal layer what it moves is not on, such as an open drawer
+  over a sheet, or within 12 pixels of a layer's edge. A refused drag is
+  moved along its line to the nearest start the reading allows; where there
+  is none, no drag is sent and the notes say why (ledger L40, L56).
+- Without a reading, drags are placed as before.
+- Tests: the two drag tests of Phase 2 pass, and 6 new unit tests cover the
+  start check and following a layer. Predicted: a reading that leaves out a
+  sheet over a map refuses every drag on it (ledger L75).
+
 ### Exploration: a held tap is found again where its control is now (Rule A, part A1)
 
 - On the visit that sends the taps still pending, such as those the tester

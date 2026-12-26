@@ -1609,7 +1609,7 @@ public sealed partial class AndroidInteractionExploration
                 break;
             }
             var finger = outward ? -Math.Sign(remaining) * shortest : Math.Sign(remaining) * Math.Min(Math.Max(need, shortest), longest);
-            if (MeasuredDragPoints(current, target, axis, finger, _parts, _touch, _heldDrags) is not { } points)
+            if (MeasuredDragPoints(current, target, axis, finger, _parts, _touch, _heldDrags, DragStarts(current)) is not { } points)
             {
                 break;
             }
@@ -1768,7 +1768,7 @@ public sealed partial class AndroidInteractionExploration
             return null;
         }
         var forward = now.First < at.First;
-        if (DragPoints(current, target, axis, forward, _parts, _touch, _heldDrags) is not { } points)
+        if (DragPoints(current, target, axis, forward, _parts, _touch, _heldDrags, DragStarts(current)) is not { } points)
         {
             return null;
         }
@@ -2125,7 +2125,7 @@ public sealed partial class AndroidInteractionExploration
         var draggedFirst = false;
         if (measured && _drag is not null && _dragsOff is null && !_measuredOff && Length(before, target, axis) is { } length &&
             Box(before, target) is { } box && Reach(nodes, target, box, axis) is var (reach, keeps) &&
-            MeasuredDragPoints(before, target, axis, forward ? -reach : reach, _parts, _touch, _heldDrags) is { } measuredPoints)
+            MeasuredDragPoints(before, target, axis, forward ? -reach : reach, _parts, _touch, _heldDrags, DragStarts(before)) is { } measuredPoints)
         {
             // A measured slow drag, so the segments overlap: a scroll action can move the content by a whole page, as
             // Android's own lists do, leaving no item in view on both sides of the step to place the segments by.
@@ -2172,7 +2172,7 @@ public sealed partial class AndroidInteractionExploration
             return new(before, target, false);
         }
         if (!forward && first?.First == 0 && offered?.Backward is not null && _dragsOff is null && _drag is not null &&
-            DragPoints(before, target, axis, forward: false, _parts, _touch, _heldDrags) is { } near)
+            DragPoints(before, target, axis, forward: false, _parts, _touch, _heldDrags, DragStarts(before)) is { } near)
         {
             // Its first item is in view, so less than a whole step is left to its start: a scroll action of a whole step
             // would reach the edge with distance to go, where a list can be carried past it and thrown back. A slow drag,
@@ -2220,7 +2220,7 @@ public sealed partial class AndroidInteractionExploration
             return nextTarget is null ? null : new(after, nextTarget, true);
         }
         if (_drag is null || draggedFirst || (measured && _measuredOff) || nextTarget is null ||
-            DragPoints(after, nextTarget, axis, forward, _parts, _touch, _heldDrags) is not { } points)
+            DragPoints(after, nextTarget, axis, forward, _parts, _touch, _heldDrags, DragStarts(after)) is not { } points)
         {
             return nextTarget is null ? null : new(after, nextTarget, false);
         }
@@ -2636,7 +2636,7 @@ public sealed partial class AndroidInteractionExploration
     internal static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragPoints(AndroidInteractionSnapshot current,
         AndroidScrollTarget target, AndroidScrollAxis axis, bool forward,
         (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null, AndroidTouchTiming? touch = null,
-        ICollection<string>? held = null)
+        ICollection<string>? held = null, Func<AndroidNodeBounds, int, int, string?>? refused = null)
     {
         if (!current.HasScreenCoordinates || current.Frame is not { } frame || current.Display is not { } display ||
             Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is not { } box)
@@ -2653,7 +2653,7 @@ public sealed partial class AndroidInteractionExploration
         var near = (across ? box.Left : box.Top) + length / 4;
         var far = (across ? box.Left : box.Top) + length * 3 / 4;
         var (from, to) = forward ? (far, near) : (near, far);
-        return DragLine(current, box, axis, from, to, parts, touch, held, Container(current, target));
+        return DragLine(current, box, axis, from, to, parts, touch, held, Container(current, target), refused);
     }
 
     /// <summary>
@@ -2666,7 +2666,7 @@ public sealed partial class AndroidInteractionExploration
     internal static (AndroidInteractionPoint From, AndroidInteractionPoint To)? MeasuredDragPoints(AndroidInteractionSnapshot current,
         AndroidScrollTarget target, AndroidScrollAxis axis, int finger,
         (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null, AndroidTouchTiming? touch = null,
-        ICollection<string>? held = null)
+        ICollection<string>? held = null, Func<AndroidNodeBounds, int, int, string?>? refused = null)
     {
         if (!current.HasScreenCoordinates || current.Frame is not { } frame || current.Display is null || finger == 0 ||
             Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is not { } box)
@@ -2682,7 +2682,8 @@ public sealed partial class AndroidInteractionExploration
         }
         var reach = Math.Min(Math.Abs(finger), length * 3 / 4);
         var from = finger > 0 ? low + length / 8 : low + length - length / 8;
-        return DragLine(current, box, axis, from, finger > 0 ? from + reach : from - reach, parts, touch, held, Container(current, target));
+        return DragLine(current, box, axis, from, finger > 0 ? from + reach : from - reach, parts, touch, held, Container(current, target),
+            refused);
     }
 
     private static AndroidTreeNode? Container(AndroidInteractionSnapshot current, AndroidScrollTarget target) =>
@@ -2691,7 +2692,7 @@ public sealed partial class AndroidInteractionExploration
     private static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragLine(AndroidInteractionSnapshot current,
         AndroidNodeBounds box, AndroidScrollAxis axis, int from, int to,
         (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts, AndroidTouchTiming? touch,
-        ICollection<string>? held = null, AndroidTreeNode? container = null)
+        ICollection<string>? held = null, AndroidTreeNode? container = null, Func<AndroidNodeBounds, int, int, string?>? refused = null)
     {
         var frame = current.Frame!;
         var display = current.Display!;
@@ -2758,28 +2759,68 @@ public sealed partial class AndroidInteractionExploration
             var (x, y) = across ? (start, at) : (at, start);
             return CoveredFrom(nodes, container, x, y) is { } covered ? along => across ? covered(along, at) : covered(at, along) : _ => false;
         }
+        // Rule A, part A3: the drag starts only where the model's reading, followed to where its layers are now, has the
+        // dragged content's layer on top (see AndroidDragStarts). A drag whose start it refuses is moved whole along the
+        // line, keeping its length and way, by the least distance to a start it allows, within the span and, for the first
+        // choice, on no control that responds to a touch; null when there is none. Without a reading, nothing is changed.
+        string? firstRefusal = null;
+        int currentAt = 0;
+        (int From, int To)? Allowed((int From, int To) drag, bool clear)
+        {
+            if (refused is null)
+            {
+                return drag;
+            }
+            var at = currentAt;
+            string? Why(int start) => across ? refused(box, start, at) : refused(box, at, start);
+            if (Why(drag.From) is not { } why)
+            {
+                return drag;
+            }
+            firstRefusal ??= why;
+            var length = Math.Abs(span.High - span.Low);
+            for (var distance = 1; distance <= length; distance++)
+            {
+                foreach (var shift in new[] { distance, -distance })
+                {
+                    var (start, end) = (drag.From + shift, drag.To + shift);
+                    if (Math.Min(start, end) < span.Low || Math.Max(start, end) > span.High || Why(start) is not null ||
+                        (clear && Free(controls, across, at, start, end, span, parts, box) != (start, end)))
+                    {
+                        continue;
+                    }
+                    held?.Add($"a drag was moved {Math.Abs(shift)} pixels along its line, as at its first start {why}");
+                    return (start, end);
+                }
+            }
+            return null;
+        }
         foreach (var at in ordered)
         {
+            currentAt = at;
             var (start, end) = parts is { } seen ? StartOnContent(seen, box, across, at, from, to) : (from, to);
             if (touch is not null && Math.Abs(end - start) < touch.Shortest)
             {
                 // Shorter than twice the touch slop, the drag could end inside it, and a finger held still there is a touch and hold.
                 return null;
             }
-            if (Free(controls, across, at, start, end, span, parts, box, held, Over(at, start)) is { } free)
+            if (Free(controls, across, at, start, end, span, parts, box, held, Over(at, start)) is { } free &&
+                Allowed(free, clear: true) is { } allowed)
             {
-                return (Point(at, free.From), Point(at, free.To));
+                return (Point(at, allowed.From), Point(at, allowed.To));
             }
         }
         var tried = new List<string>();
         foreach (var at in ordered)
         {
+            currentAt = at;
             var (start, end) = parts is { } seen ? StartOnContent(seen, box, across, at, from, to) : (from, to);
-            if (Apart(controls, across, at, start, end, span, parts, box, tried, Over(at, start)) is not { } placed)
+            if (Apart(controls, across, at, start, end, span, parts, box, tried, Over(at, start)) is not { } apart ||
+                Allowed(apart, clear: false) is not { } placed)
             {
                 continue;
             }
-            if (placed != (start, end))
+            if (apart != (start, end))
             {
                 held?.Add(tried[^1]);
             }
@@ -2790,6 +2831,11 @@ public sealed partial class AndroidInteractionExploration
         foreach (var note in tried.Distinct())
         {
             held?.Add(note);
+        }
+        if (firstRefusal is { } why)
+        {
+            held?.Add("no drag was sent, as the model's reading of the place allowed no start along the container: at the first " +
+                $"start tried, {why}");
         }
         return null;
     }
