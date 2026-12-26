@@ -10,6 +10,8 @@ Changes on `main` since 1.1.0, not yet released.
 
 ### Exploration: a decision record for every input (Phase 1, step 3)
 
+Commit `1dfd286`.
+
 - Every input the explorer sends states its decision: the activity, the
   purpose, the rule and the planned target. A send with none does not
   build. The activity held for the code a piece of work calls is removed,
@@ -30,8 +32,9 @@ Changes on `main` since 1.1.0, not yet released.
   have ids: E10, F6, F7, G5, H12, H13, J19, J20, O4 to O7 for slide shows,
   and a new group Q for the accessibility modes (Q1, Q2). A test checks
   that every rule a step records names an id the register holds.
-- Tests: seven new, written first; six failed on the code before the
-  change. They include a whole exploration of the test-side twin in which
+- Tests: eight new. The first seven were written first, and six of them
+  failed on the code before the change; the register test fails on a rule
+  with no id and on an id the register lacks. They include a whole exploration of the test-side twin in which
   every input has its decision and no return is recorded as evidence.
 
 ### Exploration: picture relocation (Phase 1, step 2)
