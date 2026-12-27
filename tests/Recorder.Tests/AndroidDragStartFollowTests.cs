@@ -173,21 +173,6 @@ public sealed class AndroidDragStartFollowTests
     }
 
     /// <summary>
-    /// With no pictures, the tree's words alone do not place a layer that moved: it is left out, whatever the words show.
-    /// Before the fix the words placed it.
-    /// </summary>
-    [Fact]
-    public void WithNoPicturesTheTreesWordsAloneDoNotPlaceASheetThatMoved()
-    {
-        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)) };
-        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 100, 300, 140)) };
-        var (followed, lost) = AndroidDragStarts.Followed(Half(), then, null, now, null, Settings);
-
-        Assert.Contains(lost, line => line.Contains("sheet \"Nearby stops\"", StringComparison.Ordinal));
-        Assert.Null(Edges(followed));
-    }
-
-    /// <summary>
     /// The picture shows the sheet's top band at two places that look the same, the sheet at y 300 and a copy of its heading
     /// at y 150, and cannot tell which is the sheet. The tree's words, the heading found again 50 pixels lower, choose the
     /// place at y 300. A guard: the code before the fix gave the same by the words alone.

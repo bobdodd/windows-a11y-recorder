@@ -8,7 +8,7 @@ namespace Recorder.Tests;
 // the app's part of the screen. A sheet that rests on a bar of the screen itself, such as a tab bar, does not move its
 // bottom edge when it is raised or lowered: it grows or shrinks. The bottom edge stays where it was when what lies just
 // below it, off every drawing area and on no layer, is shown as it was in the picture. Otherwise the layer moves whole, as
-// before. Since L83 the tree only supports the picture, so with no pictures a layer that moved is left out.
+// before. Since L83 the tree only supports the picture, and a layer is followed only with both pictures.
 //
 // The readings here are synthetic: a 300 by 500 phone whose picture is read in thousandths, with a title bar, a map drawn
 // under every layer from y 60 to 440, a sheet over the map from y 250 to 440, and a tab bar of the screen itself from
@@ -34,17 +34,11 @@ public sealed class AndroidDragStartEdgeTests
     private static AndroidPlaceReading CardOverMap() =>
         new([Layer("card", "Route card", 0, 600, 1000, 760), Layer("other", "Title bar", 0, 0, 1000, 120)], [Map], 0, Height, Width);
 
-    private static AndroidTreeNode Node(int index, string? text, AndroidNodeBounds bounds) =>
-        new() { Index = index, Bounds = bounds, Text = text, VisibleToUser = true, ClassName = "android.widget.TextView", Checked = "unchecked" };
-
     private static (int Top, int Bottom) Edges(AndroidPlaceReading reading, string kind)
     {
         var box = reading.PhoneBox(reading.Layers.Single(layer => layer.Kind == kind).Box);
         return (box.Top, box.Bottom);
     }
-
-    private static AndroidTreeNode[] Tabs(int from) =>
-        [Node(from, "Nearby", new(0, 450, 150, 500)), Node(from + 1, "Lines", new(150, 450, 300, 500))];
 
     // A picture with the map's texture everywhere above the tab bar; a white sheet from its top edge down to the tab bar,
     // with a dark grip, a heading drawn as columns of their own brightness and rows of their own shade down to the tab
@@ -152,45 +146,5 @@ public sealed class AndroidDragStartEdgeTests
 
         Assert.Empty(lost);
         Assert.Equal((100, 290), Edges(followed, "sheet"));
-    }
-
-    private static AndroidTreeNode[] TabsFrom(int from, int top) =>
-        [Node(from, "Nearby", new(0, top, 150, 500)), Node(from + 1, "Lines", new(150, top, 300, 500))];
-
-    // Until L83, six tests here followed a layer with no pictures, by the tree's words alone: a sheet raised or lowered over
-    // tabs found again at the same place, with the tabs starting at, just above or further above its edge as read, a sheet
-    // whose own clipped row lay past its edge, and a card over the map whose words moved. The tree now only supports the
-    // picture (L83): with no pictures, a layer that moved is left out, whatever the words show, so the bottom edge check by
-    // the tree's words is gone with it. Each case is kept, with that expectation.
-    public static TheoryData<string, int, int, int, int> WordsAlone => new()
-    {
-        { "sheet raised, tabs at the edge", 250, 100, 450, 0 },
-        { "sheet raised, tabs 2 px above the edge", 250, 100, 438, 0 },
-        { "sheet lowered, tabs 1 px above the edge", 250, 350, 439, 0 },
-        { "sheet raised, tabs 13 px above the edge", 250, 100, 427, 0 },
-        { "sheet raised, its own row clipped past the edge", 250, 100, 0, 1 },
-        { "card over the map moved by its words", 300, 200, 450, 2 },
-    };
-
-    [Theory]
-    [MemberData(nameof(WordsAlone))]
-    public void WithNoPicturesALayerThatMovedIsLeftOutWhateverTheTreesWordsShow(string name, int thenTop, int nowTop, int tabsTop, int shape)
-    {
-        var heading = shape == 2 ? "Route 51" : "Nearby stops";
-        var height = shape == 2 ? 30 : 40;
-        var below = shape switch
-        {
-            1 => new[] { Node(5, "Stop 4", new(10, 430, 290, 442)), Node(6, "Stop 5", new(10, 440, 290, 442)) },
-            2 => [Node(9, "Stop marker", new(100, 390, 200, 410)), .. TabsFrom(2, tabsTop)],
-            _ => TabsFrom(2, tabsTop),
-        };
-        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, heading, new(0, thenTop, 300, thenTop + height)) }.Concat(below).ToArray();
-        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, heading, new(0, nowTop, 300, nowTop + height)) }.Concat(below).ToArray();
-        var reading = shape == 2 ? CardOverMap() : Home();
-        var kind = shape == 2 ? "card" : "sheet";
-        var (followed, lost) = AndroidDragStarts.Followed(reading, then, null, now, null, Settings);
-
-        Assert.True(lost.Any(line => line.Contains($"{kind} \"", StringComparison.Ordinal)), name);
-        Assert.DoesNotContain(followed.Layers, layer => layer.Kind == kind);
     }
 }

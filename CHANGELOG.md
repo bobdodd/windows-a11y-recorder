@@ -16,8 +16,7 @@ Changes on `main` since 1.1.0, not yet released.
   where no layer read above it covers the band.
 - Where the picture shows the band at more than one place, a move from the
   tree's words counts only where the picture confirms it.
-- A layer the picture cannot place, and every moved layer with no pictures,
-  is left out, so more drag starts are refused, not fewer. The tree-only
+- A layer the picture cannot place is left out. The tree-only
   words fallback is removed, and so is the bottom-edge check from the tree's
   words (L82).
 - A new picture check tells whether a box is shown as it was at a given
@@ -29,6 +28,9 @@ Changes on `main` since 1.1.0, not yet released.
   layer. That is a new issue, L84, with no fix yet. The live explorer
   never runs the check without pictures, as no drag is placed without the
   current picture, so only a layer the picture cannot place is left.
+- The following with no pictures is removed, with its seven test cases:
+  a layer is followed only with both pictures, and should a picture ever
+  be missing, no drag start is allowed.
 
 ### Tests: drag starts that go off a sheet (L40, L83)
 

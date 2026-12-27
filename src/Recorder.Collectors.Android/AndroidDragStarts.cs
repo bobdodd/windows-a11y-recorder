@@ -145,22 +145,26 @@ public static class AndroidDragStarts
     /// less of itself now is still found by what shows. Where the picture shows more than one place that looks the same,
     /// the tree's controls with words that lay on the layer, found again, may propose a move, which counts only where the
     /// picture confirms it; only the span of the band no layer read above it covers is looked at. The tree never places a
-    /// layer where the picture does not show it, and with no pictures a layer that moved is left out. An edge of a layer at
+    /// layer where the picture does not show it. Both pictures are needed: a drag is placed only on a current picture, and a
+    /// reading is made only from one, which is kept with it (checked in code). An edge of a layer at
     /// the edge of the app's part of the screen stays there, as a sheet's bottom does when the sheet is raised. The bottom
     /// edge is followed on its own (L82): it stays where it was when the layer rests on something that stayed, shown so in
     /// the picture, so a sheet over a bar of the screen itself, such as a tab bar, grows when raised and shrinks when
     /// lowered (see <see cref="Rests"/>). Otherwise every edge moves with the top.
     /// </summary>
     public static (AndroidPlaceReading Reading, IReadOnlyList<string> Lost) Followed(AndroidPlaceReading reading,
-        IReadOnlyList<AndroidTreeNode> then, AndroidLivePreviewFrame? thenPicture, IReadOnlyList<AndroidTreeNode> now,
-        AndroidLivePreviewFrame? nowPicture, AndroidRelocationSettings settings)
+        IReadOnlyList<AndroidTreeNode> then, AndroidLivePreviewFrame thenPicture, IReadOnlyList<AndroidTreeNode> now,
+        AndroidLivePreviewFrame nowPicture, AndroidRelocationSettings settings)
     {
         ArgumentNullException.ThrowIfNull(reading);
         ArgumentNullException.ThrowIfNull(then);
+        ArgumentNullException.ThrowIfNull(thenPicture);
         ArgumentNullException.ThrowIfNull(now);
+        ArgumentNullException.ThrowIfNull(nowPicture);
         ArgumentNullException.ThrowIfNull(settings);
-        var pictures = thenPicture is not null && nowPicture is not null &&
-            (thenPicture.Width, thenPicture.Height) == (nowPicture.Width, nowPicture.Height) ? (thenPicture, nowPicture) : default;
+        // Pictures of different sizes, as after a turn of the phone, find nothing in each other, so every layer that is
+        // not at all four edges is left out.
+        var pictures = (Then: thenPicture, Now: nowPicture);
         var within = new AndroidNodeBounds(0, reading.Top, reading.Width, reading.Bottom);
         var layers = new List<AndroidPlacementModelAnswer.Layer>();
         var areas = reading.DrawingAreas.Where(area => area.On == 0).ToList();
@@ -210,13 +214,13 @@ public static class AndroidDragStarts
     // read: a drawing area, such as a map under a card, is drawn the same whether or not the card rests on it, and what a
     // layer shows says nothing of the screen under it. The strip is shown as it was, compared within the strip alone, so
     // the layer's own rows just above the edge, which move when it is raised, are not compared. The picture alone tells:
-    // the tree only supports the picture (L83), and a layer is followed at all only with pictures.
+    // the tree only supports the picture (L83).
     private static bool Rests(AndroidPlaceReading reading, int index, (int Left, int Top, int Right, int Bottom) box,
         (AndroidLivePreviewFrame Then, AndroidLivePreviewFrame Now) pictures, AndroidRelocationSettings settings)
     {
         var strip = (Left: Math.Max(0, box.Left), Top: box.Bottom, Right: Math.Min(reading.Width, box.Right),
             Bottom: Math.Min(reading.Bottom, box.Bottom + RestStrip));
-        if (pictures.Then is null || strip.Right <= strip.Left || strip.Bottom - strip.Top < LayerEdge)
+        if (strip.Right <= strip.Left || strip.Bottom - strip.Top < LayerEdge)
         {
             return false;
         }
@@ -269,15 +273,11 @@ public static class AndroidDragStarts
     // The move of a layer's top edge by the picture (L83): for the top band, then bands shorter by the layer edge tolerance
     // each time, down to the shortest, none where the band looks as it did, the move to the one place it is shown as it was,
     // or, where the picture shows it at more than one place, the one move the tree gives that the picture confirms: a place
-    // it showed within the layer edge tolerance of the move, or the band shown as it was at the move's place. Null with no pictures, or where no band is placed: the tree never places a layer alone.
+    // it showed within the layer edge tolerance of the move, or the band shown as it was at the move's place. Null where no band is placed: the tree never places a layer alone.
     private static (int X, int Y)? Moved((int Left, int Top, int Right, int Bottom) box, AndroidNodeBounds within,
         (AndroidLivePreviewFrame Then, AndroidLivePreviewFrame Now) pictures, AndroidRelocationSettings settings,
         IReadOnlyList<(int X, int Y)> byTree)
     {
-        if (pictures.Then is null)
-        {
-            return null;
-        }
         var tallest = Math.Min(box.Bottom - box.Top, Band);
         for (var height = tallest; height > 0 && (height == tallest || height >= ShortestBand); height -= LayerEdge)
         {

@@ -485,8 +485,14 @@ public sealed partial class AndroidInteractionExploration
         {
             return null;
         }
-        var (followed, lost) = AndroidDragStarts.Followed(reading, _explorerSeen.Nodes, _explorerSeen.Picture,
-            current.App.Items?.Nodes ?? [], current.Frame, RelocationSettings);
+        if (_explorerSeen.Picture is not { } seen || current.Frame is not { } now)
+        {
+            // Not met: a drag is placed only on a current picture, and a reading is made only from one, which is kept with
+            // it (checked in code). Should it ever be, no start is allowed rather than one judged without the pictures.
+            return (_, _, _) => "no picture to follow the model's reading by, so no start can be checked against it";
+        }
+        var (followed, lost) = AndroidDragStarts.Followed(reading, _explorerSeen.Nodes, seen,
+            current.App.Items?.Nodes ?? [], now, RelocationSettings);
         foreach (var line in lost)
         {
             _heldDrags.Add(line);
