@@ -190,4 +190,41 @@ public sealed partial class AndroidInteractionExplorationTests
         Assert.True(checkedReturns > 0, "no confirmed return from a placed screen came before a test step\n\n" + Words(log.Steps));
         Assert.True(failed.Count == 0, $"{failed.Count} of {checkedReturns} returns:\n" + string.Join("\n", failed));
     }
+    /// <summary>
+    /// L82: the panel's bottom edge rests on a blank band of the screen itself, below the map, which no layer covers. Mapping
+    /// starts with the panel closed, drags it up and puts it back. Wherever the panel's top is when a drag's start is
+    /// checked, its bottom stays at the band's edge, so the reading the drag was placed from, followed to where its layers
+    /// were, has the panel's bottom there too: the panel grew, it did not move whole.
+    /// </summary>
+    [Fact(Timeout = 240_000)]
+    public async Task APanelRaisedOverABandOfTheScreenKeepsItsBottomEdgeInTheReadingEachDragIsPlacedFrom()
+    {
+        var panel = new SlidingPanel { Skips = true, SeeThrough = true };
+        panel.Slide(SlidingPanel.Closed);
+        var log = new ExplorerLog();
+        var reading = PanelReadingOf(panel, mapWhereShown: false, withSheet: true);
+        await ExploreStoppedAsync(panel, swipe: _ => { }, configure: service => { reading(service); log.Attach(service); });
+
+        var drags = log.Steps.Where(step => Text(step, "input") == AndroidExplorerRecords.Drag && Text(step, "reply") == AndroidExplorerRecords.Sent).ToArray();
+        Assert.True(panel.Starts.Any(start => start.Top < SlidingPanel.Closed - 100),
+            "no drag started with the panel raised\n\n" + string.Join("\n", panel.Inputs));
+        var failed = new List<string>();
+        foreach (var step in drags)
+        {
+            var said = Text(step, "reading") ?? "";
+            var at = said.IndexOf("sheet \"Nearby stops\" [", StringComparison.Ordinal);
+            if (at < 0)
+            {
+                failed.Add("no sheet in the reading: " + said);
+                continue;
+            }
+            var box = said[(said.IndexOf('[', at) + 1)..said.IndexOf(']', at)].Split(',').Select(int.Parse).ToArray();
+            if (box[3] != 440)
+            {
+                failed.Add($"step {step.GetProperty("step")} from y {step.GetProperty("y")}: the sheet's bottom is {box[3]}, not 440, in: {said}");
+            }
+        }
+        Assert.True(drags.Length > 0, "no drag was sent\n\n" + string.Join("\n", panel.Inputs));
+        Assert.True(failed.Count == 0, string.Join("\n", failed));
+    }
 }
