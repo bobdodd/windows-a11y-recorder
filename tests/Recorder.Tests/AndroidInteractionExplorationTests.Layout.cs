@@ -800,6 +800,26 @@ public sealed partial class AndroidInteractionExplorationTests
         internal bool MapShrinks { get; init; }
 
         /// <summary>
+        /// When true, the container fills the window below the title and holds the map and the panel as one page (L85).
+        /// Below the place first seen, the map grows as the panel falls, and its top and the <see cref="Banner"/> drawn on
+        /// it stay where they are, as a panel sliding over the map looks. Above it, the page scrolls: the map, its picture
+        /// and the banner move up with the panel and leave the top of the screen, as a map that collapses as the page
+        /// scrolls does. Either way Android sends content change events but no scroll event.
+        /// </summary>
+        internal bool Page { get; init; }
+
+        /// <summary>With <see cref="Page"/>, how far the page has scrolled past the place first seen.</summary>
+        private int Scrolled => Page ? Math.Max(0, Half - Top) : 0;
+
+        /// <summary>Where the banner is drawn now, before it is clipped to the container.</summary>
+        internal AndroidNodeBounds BannerBox => new(200, 70 - Scrolled, 290, 110 - Scrolled);
+
+        /// <summary>What a tap at <paramref name="point"/> lands on now: the banner, the panel or the map.</summary>
+        internal string At(AndroidInteractionPoint point) =>
+            Banner is not null && point.X >= BannerBox.Left && point.X < BannerBox.Right && point.Y >= Math.Max(60, BannerBox.Top) &&
+            point.Y < BannerBox.Bottom && point.Y < Top ? Banner : point.Y >= Top ? "panel" : "map";
+
+        /// <summary>
         /// When true, the panel's container fills the window below the title as with <see cref="WholeWindow"/>, but the map is
         /// not one of its items: it is drawn under the container, which is see-through above the panel, and has no click
         /// flag. The tree then puts the container on top over the map; only the picture shows the map there, and a drag
@@ -1076,7 +1096,7 @@ public sealed partial class AndroidInteractionExplorationTests
                 // A finger on the card moves nothing under it.
                 return Reply("dispatched");
             }
-            if (DragsMoveNothing || Locked || ((WholeWindow || SeeThrough) && from.Y < Top) || DrawerOpen)
+            if (DragsMoveNothing || Locked || ((WholeWindow || SeeThrough || Page) && from.Y < Top) || DrawerOpen)
             {
                 // A finger on the map moves the map, not the panel.
                 return Reply("dispatched");
@@ -1119,7 +1139,7 @@ public sealed partial class AndroidInteractionExplorationTests
             }
         }
 
-        private AndroidTreeNode PanelNode() => Node(3, new(0, WholeWindow || SeeThrough ? 60 : Top, 300, Bottom)) with
+        private AndroidTreeNode PanelNode() => Node(3, new(0, WholeWindow || SeeThrough || Page ? 60 : Top, 300, Bottom)) with
         {
             Parent = 0, ClassName = "android.widget.FrameLayout", ViewId = "org.example:id/panel", Scrollable = true,
             // As a panel that slides does, it offers to move only the ways it still can.
@@ -1136,9 +1156,10 @@ public sealed partial class AndroidInteractionExplorationTests
             {
                 Node(0, Viewport),
                 Node(1, new(0, 0, 300, 60)) with { Parent = 0, Text = "Trips", Heading = true, AccessibilityFocused = _titleFocused },
-                Node(2, new(0, 60, 300, WholeWindow && MapShrinks ? Math.Max(61, Top) : Bottom)) with
+                Node(2, new(0, 60, 300, Page ? Top : WholeWindow && MapShrinks ? Math.Max(61, Top) : Bottom)) with
                 {
-                    Parent = WholeWindow ? 3 : 0, ContentDescription = "Map", ClassName = "android.view.View", Clickable = WholeWindow
+                    Parent = WholeWindow || Page ? 3 : 0, ContentDescription = "Map", ClassName = "android.view.View",
+                    Clickable = WholeWindow || Page, VisibleToUser = !Page || Top > 60
                 },
                 PanelNode(),
                 HeadingNode(),
@@ -1150,11 +1171,36 @@ public sealed partial class AndroidInteractionExplorationTests
                     Clickable = true
                 });
             }
-            if (Banner is not null)
+            if (Banner is not null && Page)
+            {
+                // On the page, the banner is drawn on the map, moves with it and is clipped to the part of it in view.
+                var top = Math.Clamp(BannerBox.Top, 60, Top);
+                var bottom = Math.Clamp(BannerBox.Bottom, 60, Top);
+                nodes.Add(Node(nodes.Count, new(200, top, 290, bottom)) with
+                {
+                    Parent = 2, Text = Banner, Clickable = true, VisibleToUser = bottom > top
+                });
+            }
+            else if (Banner is not null)
             {
                 nodes.Add(Node(nodes.Count, new(200, 70, 290, 110)) with { Parent = 0, Text = Banner, Clickable = true });
             }
             var picture = Paint(new(0, 60, 300, Bottom), 200, 220, 200);
+            if (Page)
+            {
+                // The map's streets, carried up with the page as it scrolls, and the banner on them.
+                for (var street = 60 - Scrolled; street < Top; street += 30)
+                {
+                    if (street + 6 > 60)
+                    {
+                        Colour(picture, new(0, Math.Max(60, street), 300, Math.Min(Top, street + 6)), 150, 150, 140);
+                    }
+                }
+                if (Banner is not null && Math.Min(Top, BannerBox.Bottom) > Math.Max(60, BannerBox.Top))
+                {
+                    Colour(picture, new(200, Math.Max(60, BannerBox.Top), 290, Math.Min(Top, BannerBox.Bottom)), 30, 90, 200);
+                }
+            }
             Colour(picture, new(0, Top, 300, Bottom), 250, 250, 250);
             Colour(picture, new(0, Top, 300, Math.Min(Bottom, Top + 4)), 0, 0, 0);
             var first = Top + 40;

@@ -8,6 +8,12 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Tests: a page that grows past the screen with no scroll event (L85)
+
+- Added L85 to the issue ledger from the R10 real-app run on cab29ae: the home screen's page scrolls with no scroll event, so mapping took it as a change of layout and its long part was never mapped, and later taps went to the boxes read on the first picture.
+- The sliding panel test rig gains a page shape: below the place first seen the map grows with its button left in place; above it the page scrolls and carries the map and its button off the top. Android sends no scroll event either way.
+- New tests: the page is mapped as one long screen, and a button a testing pass carried off the top is tapped where it is. Both fail on cab29ae (mapping ends as a change of layout, and testing stops after the first Tab key). A guard, a panel over a map that grows and shrinks with it, stays a change of layout. No fix yet.
+
 ### Exploration: a moved layer is followed by the picture (L83)
 
 - The drag-start check now follows a layer the model read by the picture

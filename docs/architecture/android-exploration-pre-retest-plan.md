@@ -320,6 +320,12 @@ Predicted, from the rule's code (inferred, not checked by test):
 
 Predicted: the positive rule refuses more starts than A3 did, so a put-back may find no start on any line more often, and the explorer's handling of a failed put-back then applies (L75). Phase 4 judges where such a put-back ends.
 
+### The R10 real-app run and L85 (27 Dec)
+
+R10 was a 5 minute real-app run on cab29ae, started on screen 1, to check earlier fixture results; it ended by itself after 846 s (observed). Every placement named the home screen correctly (checked in the recording). Its main issue is L85: the home screen's page grows past the screen when it scrolls, and Android sends no scroll event, so the no-scroll-event rule (b5683db, A16) ended mapping at step 1 as a change of layout. Testing later scrolled the page, and the direct-touch visit tapped the boxes read on the first picture (observed). Tests were written first on the sliding panel rig with a page shape like the home screen's: mapping takes the page as one long screen, and a button carried off the top is tapped where it is. Both fail on cab29ae, and the guards pass (checked by test). No fix is built yet. The fix must tell a page that scrolls from a panel that slides over a still map: in a scroll, what is above the panel moves with it, and in a slide it does not; the tree's evidence must agree with the picture. Its first step, backward, looks the same as a slide, so mapping cannot judge it on that step alone (inferred).
+
+Not recorded, from R10: a mapping drag was allowed at (540, 2035), 12 pixels above the followed sheet top, where tree 40 shows the map. What moves was not known, so the container's whole box stood in and the content's layer was the screen (checked in code); the screenshot is not checked.
+
 ## Phase 3: results credited from what happened (Rule B)
 
 - A tap that reached another control is filed as that, naming what was on top, and no graph edge is credited (L55).
