@@ -8,6 +8,15 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: plan Phase 2b, the positive drag-start rule (documentation)
+
+- The pre-retest plan's F7 work now starts with Phase 2b: a drag starts only
+  where the followed reading shows the dragged content's own layer on top,
+  inside its edges, off any drawing area, and every other point is refused
+  with its reason (ledger L77 and L78, behind L40 in F6). It lists nine
+  tests, seven that must fail on the current code and two guards, written
+  before the rule, and adds the Phase 2b checks to Gate F7. No code changed.
+
 ### Exploration: counted issue statuses in the ledger (documentation)
 
 - The issue ledger gives each of its 81 issues one counted status: Confirmed,

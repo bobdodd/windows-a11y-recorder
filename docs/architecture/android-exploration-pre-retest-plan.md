@@ -8,7 +8,7 @@ This plan lists the outstanding work and how it is tested on the phone: three pa
 - the additions HR1 to HR23 of the [fixture hazard review](android-explore-fixture-hazard-review.md);
 - the order of work in the [rule register](android-exploration-rules.md).
 
-Nothing here is built yet. Each phase lists its ledger issues, so every open issue has a place. The phases are built in the order of the rounds: 0, P, 1 and 2 before F6; 3 and 4 before F7; 5 and 6 before F8. Phase 7 is split between the rounds.
+Nothing here is built yet. Each phase lists its ledger issues, so every open issue has a place. The phases are built in the order of the rounds: 0, P, 1 and 2 before F6; 2b, 3 and 4 before F7, starting with 2b; 5 and 6 before F8. Phase 7 is split between the rounds.
 
 ## Ground rules for all phases
 
@@ -182,6 +182,32 @@ Status of A3 on 26 Dec: built.
 - **Predicted.** A reading that leaves out a sheet over a map refuses every drag on the sheet (L75). L69's prompt version 4 listed the sheet in all 9 readings of its replay, but the phone has not checked it.
 - **Not done.** Explore by Touch points and Tab starts are not checked against the reading. Swipes sent as scroll actions, not drags, do not touch the screen and are not checked.
 
+## Phase 2b: the positive drag-start rule (L77, L78), first for F7
+
+Added on 26 Dec after F6. F7's work starts here, before Phase 3, because L40 reproduced under Rule A part A3 in F6 and Phase 4's put-backs send the drags this rule places. The A3 check refuses a start only for a reason it can name, so a point it has no reason for is allowed: an area a moved sheet uncovered, which the model never read (L77), and a layer that is neither modal nor the content's, such as the Layers card, read as of unclear modality (L78). Both causes were checked by test on the recorded screenshots and in code (see the [F6 review](android-exploration-failure-review-f6.md)).
+
+The rule is the one this plan gave A3, stated the other way round: a drag starts only where the followed reading shows the dragged content's own layer on top, inside that layer's edges by at least 12 pixels, and not on a drawing area. Every other point is refused, with its reason. Where the dragged content lies on no layer, its layer is the screen itself, and a start must be off every layer and drawing area the reading lists, on a part the reading accounts for.
+
+The dragged content's layer is found from what the drag is meant to move, the rows or panel that move, by the picture and the tree's words where they agree, not from the tree's container box. In F6 the sheet's container in the tree spanned the strip above its panel (observed in the trees), so a layer found from the container would have been the screen, and the start at (540, 563) would have been allowed again (inferred from the code's share rule).
+
+Tests first, each a fixture test on the test-side twin or a unit test of the start check, written before the code. Each test marked "fails" must fail on the code at 3b23e1b and pass after; each marked "guard" passes on both, and is kept so the new rule does not refuse what it should allow.
+
+1. **The uncovered strip (L77), fails.** The reading has the sheet fully raised with the map as the strip above it; the sheet is followed down, and the strip it uncovered has no layer and no drawing area in the reading. A start there is refused, with a reason that says the followed reading shows nothing there.
+2. **A card of unclear modality over the sheet (L78), fails.** A card the model read with modality unclear lies over the sheet's container on the drag's line. A start inside the card is refused, as the card, not the sheet, is on top.
+3. **A non-modal layer over the content, fails.** A floating bar read as not modal lies over a list the drag moves. A start on the bar is refused. This replaces A3's exception for non-modal layers, whose reason was that the reading cannot tell a bar from a sheet in its container; finding the content's layer from what moves answers that.
+4. **The content's layer found from what moves, fails.** With the sheet's container in the tree spanning the whole app, the content's layer is the sheet, not the screen, and the start in test 1 is still refused.
+5. **The content's own layer, guard.** A start on the sheet, inside its edges by 12 pixels or more, is allowed.
+6. **Content on the screen itself, guard.** A list with no layer over the drag's line may be dragged from any point on it off the reading's drawing areas.
+7. **A refused start moved along its line, fails.** In the case of test 1, the drag moved along its line lands inside the sheet, at least 12 pixels from its edge; where no start along any of the five lines is allowed, no drag is sent, and the notes give the first reason.
+8. **The content's layer not found, fails.** Where the reading has no layer that holds what the drag moves, as when a reading leaves out a sheet over a map (L75), no drag is sent, and the notes say why. Before, the drag was placed as if no layer was there (checked in code).
+9. **The twin as the phone was, fails.** The twin's put-back from the second tab runs with the sheet read fully raised and then lowered, with the strip it uncovers left unread, as the model's reading was in F6, and with the layers card open over the sheet on one visit. No drag starts on the map or on the card. The A3 twin test passed while the phone failed; that the twin's reading listed the map where the phone's did not is inferred, and is checked when this test is written.
+
+Also, before the phone and not committed, as recording data stays out of the repository: the new check run on the F6 recorded screenshots refuses the four starts of L40 in F6 (steps 152, 437, 440 and 442), and allows the F6 drags after which the content moved. That count is not checked yet.
+
+Build order: the tests in one commit, then the rule in its own commit, with the full suite, the replay of the past recordings F1 to F6, and the replay difference report after it. The replay does not compute drags (checked in code), so the offline run on the F6 screenshots is the check on recorded data.
+
+Predicted: the positive rule refuses more starts than A3 did, so a put-back may find no start on any line more often, and the explorer's handling of a failed put-back then applies (L75). Phase 4 judges where such a put-back ends.
+
 ## Phase 3: results credited from what happened (Rule B)
 
 - A tap that reached another control is filed as that, naming what was on top, and no graph edge is credited (L55).
@@ -257,7 +283,7 @@ So each round has these rules:
 | Round | Phases | What changes on the phone | Gate |
 |-------|--------|---------------------------|------|
 | F6 | 0, P, 1, 2, with their parts of 7 | Placement of every input (Rule A), and the cached question order | Gate F6 below |
-| F7 | 3 and 4, with their parts of 7 | Crediting of results (Rule B) and put-backs (Rule C) | Gate F7 below |
+| F7 | 2b, 3 and 4, with their parts of 7 | Drag starts by the positive rule (Rule A part A3, L77, L78), crediting of results (Rule B) and put-backs (Rule C) | Gate F7 below |
 | F8 | 5 and 6, with their parts of 7 | Returns, ways off and the other open issues | Gate F8 below |
 
 Why this order:
@@ -297,7 +323,7 @@ Status of Gate F6 after the phone round on 26 Dec (see [the F6 review](android-e
 - Two record faults: a drag's record gives the reading unfollowed (L79), and steps after a return confirmed by the tree carry the other screen's place and reading (L80).
 - 5 new issues, each with its cause found from the recording. US$4.08 of model use, 51% of input read from the cache.
 
-Gate F7 also needs, on the F5 replay: the mis-tap of L54 not credited to its planned target (L55), and no put-back that passes within the tolerance and goes on, or ends further than its closest layout (K8 finds none).
+Gate F7 also needs, from Phase 2b: on the F6 recorded screenshots, the four starts of L40 refused and the drags that moved content allowed; and on the phone, no drag that starts on the map, on a card or on any layer but the dragged content's own (L40, L77, L78), with each refused start's reason in its decision record. Gate F7 also needs, on the F5 replay: the mis-tap of L54 not credited to its planned target (L55), and no put-back that passes within the tolerance and goes on, or ends further than its closest layout (K8 finds none).
 
 Gate F8 also needs, on the F4 and F5 replays: the prompt left by its close control in the normal return (L11, L48), and no Back sent again before the first was judged.
 
