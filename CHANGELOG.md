@@ -31,6 +31,11 @@ Changes on `main` since 1.1.0, not yet released.
 - The following with no pictures is removed, with its seven test cases:
   a layer is followed only with both pictures, and should a picture ever
   be missing, no drag start is allowed.
+- Pushed to `origin/main` on 27 Dec, after a fetch showed no new commits
+  there, as six commits: the L40 sheet tests (`75fbb78`), the L83 tests
+  (`6dec6e1`), the L83 fix (`cf5985c`), the offline F6 check and L84
+  (`0a4b496`), the L84 correction (`55c4a27`) and the removal of the path
+  with no pictures (`402011e`).
 
 ### Tests: drag starts that go off a sheet (L40, L83)
 

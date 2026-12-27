@@ -299,6 +299,8 @@ The live explorer never meets the case with no pictures (checked in code). Every
 
 The path with no pictures is removed (27 Dec). `AndroidDragStarts.Followed` now takes both pictures and refuses a missing one; pictures of different sizes, as after a turn of the phone, find nothing in each other, so every layer not at all four edges is left out, as before. Its two tests are removed with it: the theory of six cases in `AndroidDragStartEdgeTests.cs` that a moved layer is left out whatever the trees' words show, and the same case in `AndroidDragStartFollowTests.cs`, with two helpers only they used. The drag-start check in the explorer, should a picture ever be missing with a reading, which the code never does, allows no start and says why, rather than judge one without the pictures (checked in code, not by test). The tree's words still propose a move where the picture shows lookalike places, as before. The full suite passes after the removal: 1961 passed, 1 skipped (checked by test).
 
+Pushed to `origin/main` on 27 Dec, after a fetch showed no new commits there: the six commits from the L40 sheet tests (`75fbb78`) to the removal of the path with no pictures (`402011e`), the L83 tests (`6dec6e1`), the L83 fix (`cf5985c`), the offline F6 check with L84 (`0a4b496`) and the L84 correction (`55c4a27`) between them. CI was not waited on.
+
 
 Predicted from the code, not checked by test: a put-back whose drag is longer than the room left on a lowered sheet keeps its length when moved along its line, so no start is allowed and no drag is sent; how a put-back should then shorten or split its drag is not decided.
 
