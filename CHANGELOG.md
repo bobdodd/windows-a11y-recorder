@@ -15,7 +15,10 @@ Changes on `main` since 1.1.0, not yet released.
   inside its edges, off any drawing area, and every other point is refused
   with its reason (ledger L77 and L78, behind L40 in F6). It lists nine
   tests, seven that must fail on the current code and two guards, written
-  before the rule, and adds the Phase 2b checks to Gate F7. No code changed.
+  before the rule, and adds the Phase 2b checks to Gate F7. Gate F7 names
+  the offline test file for the check on the F6 screenshots,
+  `tests/Recorder.Tests/ZzF6DragStartProbe.cs`, which is not committed.
+  No code changed.
 
 ### Exploration: counted issue statuses in the ledger (documentation)
 
