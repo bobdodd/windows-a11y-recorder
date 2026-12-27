@@ -22,8 +22,14 @@ Changes on `main` since 1.1.0, not yet released.
   still moves whole.
 - The tests were written first: four failed on the code before the fix and
   pass with it, and three guards pass on both. All Android tests pass. The
-  fix is not yet run on the F6 screenshots. The ledger counts L82 as a fix
-  built, not yet shown.
+  ledger counts L82 as a fix built, not yet shown.
+- Run offline on the F6 recording's trees and screenshots, the fix allows
+  all 16 drags that moved the content, including the two put-backs the
+  positive rule had refused, and still refuses the four F6 starts on the
+  map and the Layers card. From the tree's words alone, with no pictures,
+  it still refuses the two put-backs: the tab bar's words start one pixel
+  above the sheet's bottom edge as the model read it, and the fix counts
+  only words at or below the edge. That case is not fixed yet.
 
 ### Exploration: a drag starts only on the dragged content's own layer (L77, L78)
 
