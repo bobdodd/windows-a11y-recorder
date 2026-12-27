@@ -13,6 +13,11 @@ namespace Recorder.Tests;
 // The readings here are synthetic: a 300 by 500 phone whose picture is read in thousandths, with a title bar, a map drawn
 // under every layer from y 60 to 440, a sheet over the map from y 250 to 440, and a tab bar of the screen itself from
 // y 440 to 500, which the model did not read as a layer.
+//
+// The model reads a box in thousandths, so its edge can fall a pixel or two either side of where the tree places the bar
+// below it. A control with words counts as below the edge when its top lies within the layer edge tolerance (12 pixels)
+// of the edge, either side, and more of it lies below the edge than above, by at least that tolerance: a sheet's own row
+// clipped at its edge is not the bar the sheet rests on.
 public sealed class AndroidDragStartEdgeTests
 {
     private const int Width = 300;
@@ -169,6 +174,59 @@ public sealed class AndroidDragStartEdgeTests
     {
         // Another tab was chosen as the sheet rose, so the picture cannot say the sheet still rests on the bar.
         var (followed, lost) = AndroidDragStarts.Followed(Home(), [], Picture(250), [], Picture(100, 2, tabsSwapped: true), Settings);
+
+        Assert.Empty(lost);
+        Assert.Equal((100, 290), Edges(followed, "sheet"));
+    }
+
+    private static AndroidTreeNode[] TabsFrom(int from, int top) =>
+        [Node(from, "Nearby", new(0, top, 150, 500)), Node(from + 1, "Lines", new(150, top, 300, 500))];
+
+    [Fact]
+    public void WhereThePictureCannotTellASheetRaisedOverTabsThatStartJustAboveItsEdgeAsReadKeepsItsBottomEdge()
+    {
+        // The model read the sheet's bottom edge at 440; the tree places the tabs from 438, 2 pixels above it.
+        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)) }.Concat(TabsFrom(2, 438)).ToArray();
+        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 100, 300, 140)) }.Concat(TabsFrom(2, 438)).ToArray();
+        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
+
+        Assert.Empty(lost);
+        Assert.Equal((100, 440), Edges(followed, "sheet"));
+    }
+
+    [Fact]
+    public void WhereThePictureCannotTellASheetLoweredOverTabsThatStartJustAboveItsEdgeAsReadKeepsItsBottomEdge()
+    {
+        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)) }.Concat(TabsFrom(2, 439)).ToArray();
+        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 350, 300, 390)) }.Concat(TabsFrom(2, 439)).ToArray();
+        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
+
+        Assert.Empty(lost);
+        Assert.Equal((350, 440), Edges(followed, "sheet"));
+    }
+
+    [Fact]
+    public void WhereThePictureCannotTellASheetsOwnRowClippedJustPastItsEdgeAsReadDoesNotKeepItsBottomEdge()
+    {
+        // The sheet's last row is clipped at the sheet's true edge, 2 pixels below the edge as read, and is at the same
+        // place in both trees. The tree holds no other words below the sheet. A sliver that thin is not a bar to rest on.
+        var clipped = Node(5, "Stop 4", new(10, 430, 290, 442));
+        var sliver = Node(6, "Stop 5", new(10, 440, 290, 442));
+        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)), clipped, sliver };
+        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 100, 300, 140)), clipped, sliver };
+        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
+
+        Assert.Empty(lost);
+        Assert.Equal((100, 290), Edges(followed, "sheet"));
+    }
+
+    [Fact]
+    public void WhereThePictureCannotTellTabsThatStartFurtherAboveTheEdgeAsReadThanTheToleranceDoNotKeepItsBottomEdge()
+    {
+        // The tabs start 13 pixels above the edge as read: the reading and the tree disagree by more than a reading's error.
+        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)) }.Concat(TabsFrom(2, 427)).ToArray();
+        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 100, 300, 140)) }.Concat(TabsFrom(2, 427)).ToArray();
+        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
 
         Assert.Empty(lost);
         Assert.Equal((100, 290), Edges(followed, "sheet"));
