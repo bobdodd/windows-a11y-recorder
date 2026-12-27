@@ -248,7 +248,7 @@ and a fix met on the fixture that a later round shows failing is Failed.
 | L36 | A tree read used for matching was tens of seconds older than the picture. | R1 | 1dda262 | Confirmed in R2 | A20 |
 | L37 | A window event from another app for a window no tree listed stopped testing. | R4 | 8c98397 | Not reported since (not checked in detail) | A13 |
 | L61 | Steps and their intents name a clickable holder by its own empty label, as "Unlabelled LinearLayout (search_bar)" and "Unlabelled LinearLayout (drawer_row)", though it shows words in a child, while the focus results name the same holders "Unlabelled LinearLayout holding "Search places"". So one control has two names in the report. | F5 | none | Open. Observed in F5 at steps 184 and 463 to 540 (observed in the steps and the report). The step name is the item on top by the tree with its own words only (checked in code, TopAt); the model's reading is not used | P, HR2 |
-| L79 | A drag's decision record shows the reading as it was at the placement, not as followed, and leaves out the reading the check used. In F6 the records of steps 3, 5, 65, 67 and 150 say a map was on top at the start, though each started on the moved sheet and moved it (observed; step 3 at y 1268, 14 pixels inside the panel's top at 1254 in tree 7). `onTopByReading` is unfollowed by design and the `reading` field is empty for every drag (checked in code). | F6 | none | Open. Test written 26 Dec, Phase 2b test 10, failing on the code before the fix: no drag record has a reading (checked by test). The fix is planned in Phase 2b, after its tests and before the rule. | Rule D, Rule A part A3 |
+| L79 | A drag's decision record shows the reading as it was at the placement, not as followed, and leaves out the reading the check used. In F6 the records of steps 3, 5, 65, 67 and 150 say a map was on top at the start, though each started on the moved sheet and moved it (observed; step 3 at y 1268, 14 pixels inside the panel's top at 1254 in tree 7). `onTopByReading` is unfollowed by design and the `reading` field is empty for every drag (checked in code). | F6 | Phase 2b L79 fix | Fix built, not shown. Built 26 Dec in Phase 2b: the drag-start check keeps the reading it used, followed to where its layers were when the start was checked, and the drag sent next takes it, so each drag's record states that reading in its `reading` field, with any layer that could not be followed, and its `onTopByReading` is read from it, naming the place it was read on. Every drag is sent just after its start is checked, at all five places drags are sent (checked in code), and a drag sent with no reading states none. Phase 2b test 10 failed before the fix and passes after it (checked by test); on the sliding panel rig a drag at y 412 is recorded on the sheet followed to y 400, where before it read the placement's reading as it was (checked by test). Not checked on the phone | Rule D, Rule A part A3 |
 | L81 | A step's intent names the tester question where the ways off came first: step 163 in F6, turning TalkBack off, says "to ask the tester to put the app on home" under J15, but the app was opened again and restarted and the tester was not asked (observed). | F6 | none | Open | Rule D, J15 |
 
 ### Faults in the fixture
@@ -266,7 +266,7 @@ as issues.
 
 ### Counts
 
-Counted status after F6 (26 Dec), updated for the L80 fix built after it, each issue in exactly one row:
+Counted status after F6 (26 Dec), updated for the L80 and L79 fixes built after it, each issue in exactly one row:
 
 | Counted status | Count | Issues |
 |----------------|-------|--------|
@@ -274,15 +274,15 @@ Counted status after F6 (26 Dec), updated for the L80 fix built after it, each i
 | Partly or inferred | 4 | L9, L16, L18, L20 |
 | Met on the fixture | 19 | L6, L13, L14, L26 to L29, L39, L42 to L44, L47, L49, L51 to L54, L59, L73 |
 | Failed | 2 | L40, L45 |
-| Fix built, not shown | 15 | L5, L21, L22, L25, L33, L34, L37, L38, L50, L56, L62, L69, L72, L74, L80 |
+| Fix built, not shown | 16 | L5, L21, L22, L25, L33, L34, L37, L38, L50, L56, L62, L69, L72, L74, L79, L80 |
 | Needs assessment | 1 | L32 |
-| No fix | 20 | L11, L15, L23, L24, L30, L31, L35, L41, L46, L48, L55, L57, L58, L60, L61, L76 to L79, L81 |
+| No fix | 19 | L11, L15, L23, L24, L30, L31, L35, L41, L46, L48, L55, L57, L58, L60, L61, L76 to L78, L81 |
 | Predicted, no fix | 9 | L63 to L68, L70, L71, L75 |
 | All | 81 | |
 
 So 15 are closed and 66 are open. Of the 66, 19 wait only for a real-app
-round, 2 failed with their latest fix, 15 have a fix not yet shown, 1 needs
-assessment, and 29 have no fix, 20 seen and 9 predicted. 10 issues are
+round, 2 failed with their latest fix, 16 have a fix not yet shown, 1 needs
+assessment, and 28 have no fix, 19 seen and 9 predicted. 10 issues are
 predicted in all: the 9 with no fix and L62, whose fix is built.
 
 This replaces the earlier split, last given as 57 open and 24 not open. That

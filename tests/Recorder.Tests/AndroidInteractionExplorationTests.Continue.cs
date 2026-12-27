@@ -206,9 +206,10 @@ public sealed partial class AndroidInteractionExplorationTests
             "_lastTap", "_tapBeforeStop", "_inputTimes", "_lastAction", "_lastWay", "_values", "_recheckedTree",
             "_keyboardModes", "_keyboardWindows", "_keyboardAtStart", "_keyboardNotes", "_keyboardHandled",
             "_keyboardHidden", "_keyboardHiddenNote", "_windowGapsAtStart",
-            // Each mapping's own: its steps, panels, drags and the screen shown as it began.
+            // Each mapping's own: its steps, panels, drags, the reading its last drag start was checked with, and the screen
+            // shown as it began.
             "_layoutCheck", "_parts", "_unlisted", "_panelCheck", "_stepBefore", "_lastRead", "_openedPanel", "_firstSeen",
-            "_panelAxis", "_heldDrags", "_listReturnSteps", "_setupStep", "_shownAtStart", "_dragsOff", "_measuredOff",
+            "_panelAxis", "_heldDrags", "_dragReading", "_listReturnSteps", "_setupStep", "_shownAtStart", "_dragsOff", "_measuredOff",
             // Each put back's or slide show visit's own: the value being put back and the parent's watch.
             "_puttingBack", "_valueRestored", "_lastWatch"
         ]);

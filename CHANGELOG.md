@@ -8,6 +8,17 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: each drag record states the reading its start used (L79)
+
+- A drag's record now states, in its `reading` field, the model's reading
+  its start was checked against, followed to where its layers were then,
+  with any layer that could not be followed. Its `onTopByReading` is read
+  from that followed reading, so a drag that started on a moved sheet is
+  no longer recorded as on the map. Before, the field was empty for every
+  drag and what was on top was read from the placement as it was.
+- Phase 2b test 10 now passes. The ledger counts L79 as a fix built, not
+  yet shown.
+
 ### Exploration: steps after a return name the screen under test (L80)
 
 - After a return confirmed from the tree, which makes no placement, the

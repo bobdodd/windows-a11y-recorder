@@ -46,7 +46,14 @@ internal sealed class AndroidMapSteps : IReadOnlyList<AndroidMapStep>
     /// The decision for the next input, as <see cref="Next(AndroidPlannedTarget)"/>, or <paramref name="own"/> where the
     /// input is sent for other work inside these steps, as a scroll action that puts back a value a step changed.
     /// </summary>
-    public AndroidInputDecision Next(AndroidPlannedTarget planned, AndroidInputDecision? own)
+    public AndroidInputDecision Next(AndroidPlannedTarget planned, AndroidInputDecision? own) => Next(planned, own, null);
+
+    /// <summary>
+    /// The decision for the next input, as <see cref="Next(AndroidPlannedTarget, AndroidInputDecision?)"/>, with the model
+    /// reading the input's placing used, in words and as read on its place, for a drag whose start was checked against it.
+    /// </summary>
+    public AndroidInputDecision Next(AndroidPlannedTarget planned, AndroidInputDecision? own,
+        (string Words, AndroidPlaceReading Reading, string? Place)? used)
     {
         if (own is not null)
         {
@@ -66,7 +73,9 @@ internal sealed class AndroidMapSteps : IReadOnlyList<AndroidMapStep>
         }
         _pending = new AndroidInputDecision(Activity, Purpose, Rule, planned)
         {
-            PutBack = layouts is { } both ? new AndroidExplorerPutBack(both.Reference, both.Closest) : null
+            PutBack = layouts is { } both ? new AndroidExplorerPutBack(both.Reference, both.Closest) : null,
+            Reading = used?.Words,
+            ReadWith = used is ({ } _, { } reading, var place) ? (reading, place) : null
         };
         return _pending;
     }

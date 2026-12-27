@@ -684,7 +684,8 @@ public sealed partial class AndroidInteractionExploration
         (AndroidInteractionPoint From, AndroidInteractionPoint To)? points, AndroidPlannedTarget container,
         Func<CancellationToken, Task<CompanionNavigationReply>> send, CancellationToken token, AndroidInputDecision? own = null)
     {
-        var decision = steps.Next(container, own);
+        // A drag states the reading its start was checked with (L79).
+        var decision = steps.Next(container, own, points is null ? null : TakeDragReading());
         var cursor = _signals.Cursor;
         _unlisted = null;
         _stepBefore = _panelCheck && Capture() is { } shown ? (shown, cursor,

@@ -31,6 +31,12 @@ internal sealed class AndroidInputDecision(string activity, string? purpose, str
     /// <summary>The model reading the choice used, in words, or null.</summary>
     public string? Reading { get; init; }
 
+    /// <summary>
+    /// For a drag, the reading its start was checked with, followed to where its layers were then, and the place it was
+    /// read on, so the step's record reads what was on top at the start from it; null otherwise. Not written itself.
+    /// </summary>
+    internal (AndroidPlaceReading Reading, string? Place)? ReadWith { get; init; }
+
     /// <summary>The picture match the choice used, with its score, or null.</summary>
     public string? PictureMatch { get; init; }
 
@@ -46,13 +52,13 @@ internal sealed class AndroidInputDecision(string activity, string? purpose, str
     /// <summary>The same decision aimed at another target.</summary>
     public AndroidInputDecision Aimed(AndroidPlannedTarget? target) => new(Activity, Purpose, Rule, target)
     {
-        RuleForm = RuleForm, Reading = Reading, PictureMatch = PictureMatch, TreeRefusal = TreeRefusal, PutBack = PutBack
+        RuleForm = RuleForm, Reading = Reading, ReadWith = ReadWith, PictureMatch = PictureMatch, TreeRefusal = TreeRefusal, PutBack = PutBack
     };
 
     /// <summary>The same decision with the layouts of a put-back.</summary>
     public AndroidInputDecision Putting(AndroidExplorerPutBack layouts) => new(Activity, Purpose, Rule, Planned)
     {
-        RuleForm = RuleForm, Reading = Reading, PictureMatch = PictureMatch, TreeRefusal = TreeRefusal, PutBack = layouts
+        RuleForm = RuleForm, Reading = Reading, ReadWith = ReadWith, PictureMatch = PictureMatch, TreeRefusal = TreeRefusal, PutBack = layouts
     };
 }
 
@@ -97,6 +103,9 @@ public sealed partial class AndroidInteractionExploration
         public int GetHashCode((AndroidPlace Place, string? Node) key) =>
             HashCode.Combine(RuntimeHelpers.GetHashCode(key.Place), key.Node is null ? 0 : StringComparer.Ordinal.GetHashCode(key.Node));
     }
+    // The reading the last drag-start check used, followed to now, with its place and the layers it could not follow, for
+    // the drag sent next to state (L79); taken by that send.
+    private (AndroidPlaceReading Followed, string? Place, IReadOnlyList<string> Lost)? _dragReading;
     private readonly object _unknownGate = new();
     private readonly Dictionary<string, int> _unknownActivity = new(StringComparer.Ordinal);
 
@@ -274,7 +283,9 @@ public sealed partial class AndroidInteractionExploration
         }
         var place = _explorerPlace;
         var intent = Intent(input, activity, method ?? decision.Purpose, target, at, to, action, place);
-        var read = at is { } point ? ReadingAt(point.X, point.Y) : null;
+        var read = at is not { } point ? null : decision.ReadWith is ({ } used, var on) ?
+            OnTop(used, on, point.X, point.Y, "the model's reading of the latest placement, followed to where its layers were when the start was checked") :
+            ReadingAt(point.X, point.Y);
         write(AndroidExplorerRecords.StepEventType, new AndroidExplorerStep(number, input, activity, IsEvidence(input, activity),
             intent, place, target, at?.X, at?.Y, to?.X, to?.Y, action, reply, detail, phoneStarted,
             _explorerNow?.Invoke() ?? started ?? 0, decision.Rule, decision.RuleForm, decision.Planned?.Record(), read,
@@ -287,17 +298,19 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private string? ReadingAt(int x, int y)
     {
-        if (_explorerReading is not ({ } reading, var place))
-        {
-            return null;
-        }
+        return _explorerReading is ({ } reading, var place) ? OnTop(reading, place, x, y, "the model's reading of the latest placement") : null;
+    }
+
+    /// <summary>What <paramref name="reading"/>, read on <paramref name="place"/>, shows on top at a point, in words.</summary>
+    private static string OnTop(AndroidPlaceReading reading, string? place, int x, int y, string by)
+    {
         var hit = reading.At(x, y);
         var what = hit.Outside ? "outside the app's rows, where the model read nothing" :
             hit.Layer is { } layer ? $"{layer.Kind} \"{layer.Name}\"" + (hit.Area is { } on ? $", over drawn area \"{on.Name}\"" +
                 (hit.OnMap ? " (a map)" : "") : "") :
             hit.Area is { } area ? $"drawn area \"{area.Name}\" on the content under every layer" + (hit.OnMap ? " (a map)" : "") :
             "the content under every layer, with nothing drawn there";
-        return $"{what}, by the model's reading of the latest placement" + (place is null ? "" : $", on {place}");
+        return $"{what}, by {by}" + (place is null ? "" : $", on {place}");
     }
 
     /// <summary>Whether an input is part of a test whose result is reported, rather than setup.</summary>
@@ -467,7 +480,8 @@ public sealed partial class AndroidInteractionExploration
     /// </summary>
     private Func<AndroidNodeBounds, int, int, string?>? DragStarts(AndroidInteractionSnapshot current)
     {
-        if (_explorerReading is not ({ } reading, _))
+        _dragReading = null;
+        if (_explorerReading is not ({ } reading, var place))
         {
             return null;
         }
@@ -477,7 +491,27 @@ public sealed partial class AndroidInteractionExploration
         {
             _heldDrags.Add(line);
         }
+        _dragReading = (followed, place, lost);
         return (box, x, y) => AndroidDragStarts.Refused(followed, box, x, y);
+    }
+
+    /// <summary>
+    /// The reading the last drag-start check used, for the drag sent next, in words and as read, or null when that check had
+    /// no reading; taken, so a later drag never states a check it was not placed by (L79). Every drag is sent just after
+    /// its start is checked, so the reading taken is the one its start used. Model inference, followed by the picture first
+    /// and the tree's words only where the picture cannot tell.
+    /// </summary>
+    private (string Words, AndroidPlaceReading Followed, string? Place)? TakeDragReading()
+    {
+        if (_dragReading is not ({ } followed, var place, var lost))
+        {
+            return null;
+        }
+        _dragReading = null;
+        var words = $"{followed.Line}; the reading of the latest placement" + (place is null ? "" : $" on {place}") +
+            ", followed to where its layers were when the start was checked" +
+            (lost.Count == 0 ? "" : "; left out, as not found again: " + string.Join("; ", lost)) + " (model inference)";
+        return (words, followed, place);
     }
 
     /// <summary>How far, in phone pixels, a point must be inside a layer's box for the layer to count as on top there.</summary>
