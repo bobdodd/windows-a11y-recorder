@@ -29,7 +29,14 @@ Changes on `main` since 1.1.0, not yet released.
   map and the Layers card. From the tree's words alone, with no pictures,
   it still refuses the two put-backs: the tab bar's words start one pixel
   above the sheet's bottom edge as the model read it, and the fix counts
-  only words at or below the edge. That case is not fixed yet.
+  only words at or below the edge.
+- The words check now allows for a model's reading error at the edge: a
+  control with words counts when its top lies within 12 pixels of the
+  edge, either side, and more of it lies below the edge than above by at
+  least 12 pixels, so a sheet's own row clipped at its edge does not count.
+  Its tests were written first: three failed before the change and pass
+  with it, and a guard passes on both. It is not yet run on the F6
+  recording.
 
 ### Exploration: a drag starts only on the dragged content's own layer (L77, L78)
 

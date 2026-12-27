@@ -206,8 +206,9 @@ public static class AndroidDragStarts
     // read: a drawing area, such as a map under a card, is drawn the same whether or not the card rests on it, and what a
     // layer shows says nothing of the screen under it. With pictures, the strip is shown as it was, compared within the
     // strip alone, so the layer's own rows just above the edge, which move when it is raised, are not compared. Where the
-    // picture cannot tell, a shown control with words in the strip, which each tree holds once, is at the same place in
-    // both trees. The strip is judged before anything inside the layer, as a raised sheet's bottom rows move with its top.
+    // picture cannot tell, a shown control with words just below the edge, which each tree holds once, is at the same
+    // place in both trees (see Below). The strip is judged before anything inside the layer, as a raised sheet's bottom rows
+    // move with its top.
     private static bool Rests(AndroidPlaceReading reading, int index, (int Left, int Top, int Right, int Bottom) box,
         IReadOnlyList<AndroidTreeNode> then, IReadOnlyList<AndroidTreeNode> now,
         (AndroidLivePreviewFrame Then, AndroidLivePreviewFrame Now) pictures, AndroidRelocationSettings settings)
@@ -235,9 +236,19 @@ public static class AndroidDragStarts
         var once = Once(now);
         var thenOnce = Once(then);
         return then.Any(node => Key(node) is { } key && once.Contains(key) && thenOnce.Contains(key) &&
-            node.Bounds.Top >= strip.Top && node.Bounds.Top < strip.Bottom &&
-            node.Bounds.Right > strip.Left && node.Bounds.Left < strip.Right &&
+            Below(node.Bounds, strip.Top, strip.Bottom) && node.Bounds.Right > strip.Left && node.Bounds.Left < strip.Right &&
             now.First(other => Key(other) == key).Bounds == node.Bounds);
+    }
+
+    // Whether a tree control lies just below a layer's bottom edge as the model read it. The model reads a box in
+    // thousandths, so the edge can fall a pixel or two either side of where the tree places a bar below it: the control's
+    // top lies within the layer edge tolerance above the edge or in the strip below it, and more of it lies below the edge
+    // than above, by at least that tolerance, so a layer's own row clipped at its edge, a sliver, does not count.
+    private static bool Below(AndroidNodeBounds bounds, int edge, int stripBottom)
+    {
+        var below = bounds.Bottom - edge;
+        var above = Math.Max(0, edge - bounds.Top);
+        return bounds.Top >= edge - LayerEdge && bounds.Top < stripBottom && below >= LayerEdge && below > above;
     }
 
     private static string? Key(AndroidTreeNode node) =>
