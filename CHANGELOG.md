@@ -28,6 +28,12 @@ Changes on `main` since 1.1.0, not yet released.
   now reads the mapping summary, where a drag's notes are kept.
 - All Phase 2b tests and all Android tests pass. The ledger counts L77 and
   L78 as fixes built, not yet shown.
+- Run offline on the F6 recording's trees and screenshots, the rule refuses
+  the four F6 starts on the map and the Layers card, and allows 14 of the 16
+  drags that moved the content. It refuses the other 2, put-backs of a fully
+  raised sheet, as the sheet is followed as a whole and its bottom edge,
+  which rests on a tab bar, is moved up with its top. The ledger adds this
+  as L82, predicted, with no fix yet.
 
 ### Exploration: each drag record states the reading its start used (L79)
 
