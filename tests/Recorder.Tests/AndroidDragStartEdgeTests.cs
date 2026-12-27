@@ -7,17 +7,13 @@ namespace Recorder.Tests;
 // to where it is now by its top edge, and each of its other edges moves by the same shift unless it lies at the edge of
 // the app's part of the screen. A sheet that rests on a bar of the screen itself, such as a tab bar, does not move its
 // bottom edge when it is raised or lowered: it grows or shrinks. The bottom edge stays where it was when what lies just
-// below it, off every drawing area and on no layer, is shown as it was in the picture, or, where the picture cannot tell,
-// a tree control with words just below it is found again at the same place. Otherwise the layer moves whole, as before.
+// below it, off every drawing area and on no layer, is shown as it was in the picture. Otherwise the layer moves whole, as
+// before. Since L83 the tree only supports the picture, so with no pictures a layer that moved is left out.
 //
 // The readings here are synthetic: a 300 by 500 phone whose picture is read in thousandths, with a title bar, a map drawn
 // under every layer from y 60 to 440, a sheet over the map from y 250 to 440, and a tab bar of the screen itself from
 // y 440 to 500, which the model did not read as a layer.
-//
-// The model reads a box in thousandths, so its edge can fall a pixel or two either side of where the tree places the bar
-// below it. A control with words counts as below the edge when its top lies within the layer edge tolerance (12 pixels)
-// of the edge, either side, and more of it lies below the edge than above, by at least that tolerance: a sheet's own row
-// clipped at its edge is not the bar the sheet rests on.
+
 public sealed class AndroidDragStartEdgeTests
 {
     private const int Width = 300;
@@ -135,16 +131,6 @@ public sealed class AndroidDragStartEdgeTests
         Assert.Null(AndroidDragStarts.Refused(followed, lowered, 150, 410));
     }
 
-    [Fact]
-    public void WhereThePictureCannotTellASheetRaisedOverTabsFoundAgainAtTheSamePlaceKeepsItsBottomEdge()
-    {
-        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)) }.Concat(Tabs(2)).ToArray();
-        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 100, 300, 140)) }.Concat(Tabs(2)).ToArray();
-        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
-
-        Assert.Empty(lost);
-        Assert.Equal((100, 440), Edges(followed, "sheet"));
-    }
 
     [Fact]
     public void ACardOverTheMapMovesWholeThoughTheMapUnderItLooksAsItWas()
@@ -157,17 +143,6 @@ public sealed class AndroidDragStartEdgeTests
         Assert.Equal((200, 280), Edges(followed, "card"));
     }
 
-    [Fact]
-    public void ACardOverTheMapFollowedByItsWordsMovesWholeThoughWordsOnTheMapUnderItStayed()
-    {
-        var label = Node(9, "Stop marker", new(100, 390, 200, 410));
-        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Route 51", new(0, 300, 300, 330)), label }.Concat(Tabs(2)).ToArray();
-        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Route 51", new(0, 200, 300, 230)), label }.Concat(Tabs(2)).ToArray();
-        var (followed, lost) = AndroidDragStarts.Followed(CardOverMap(), then, null, now, null, Settings);
-
-        Assert.Empty(lost);
-        Assert.Equal((200, 280), Edges(followed, "card"));
-    }
 
     [Fact]
     public void ASheetRaisedOverATabBarThatLooksDifferentNowMovesWhole()
@@ -182,53 +157,40 @@ public sealed class AndroidDragStartEdgeTests
     private static AndroidTreeNode[] TabsFrom(int from, int top) =>
         [Node(from, "Nearby", new(0, top, 150, 500)), Node(from + 1, "Lines", new(150, top, 300, 500))];
 
-    [Fact]
-    public void WhereThePictureCannotTellASheetRaisedOverTabsThatStartJustAboveItsEdgeAsReadKeepsItsBottomEdge()
+    // Until L83, six tests here followed a layer with no pictures, by the tree's words alone: a sheet raised or lowered over
+    // tabs found again at the same place, with the tabs starting at, just above or further above its edge as read, a sheet
+    // whose own clipped row lay past its edge, and a card over the map whose words moved. The tree now only supports the
+    // picture (L83): with no pictures, a layer that moved is left out, whatever the words show, so the bottom edge check by
+    // the tree's words is gone with it. Each case is kept, with that expectation.
+    public static TheoryData<string, int, int, int, int> WordsAlone => new()
     {
-        // The model read the sheet's bottom edge at 440; the tree places the tabs from 438, 2 pixels above it.
-        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)) }.Concat(TabsFrom(2, 438)).ToArray();
-        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 100, 300, 140)) }.Concat(TabsFrom(2, 438)).ToArray();
-        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
+        { "sheet raised, tabs at the edge", 250, 100, 450, 0 },
+        { "sheet raised, tabs 2 px above the edge", 250, 100, 438, 0 },
+        { "sheet lowered, tabs 1 px above the edge", 250, 350, 439, 0 },
+        { "sheet raised, tabs 13 px above the edge", 250, 100, 427, 0 },
+        { "sheet raised, its own row clipped past the edge", 250, 100, 0, 1 },
+        { "card over the map moved by its words", 300, 200, 450, 2 },
+    };
 
-        Assert.Empty(lost);
-        Assert.Equal((100, 440), Edges(followed, "sheet"));
-    }
-
-    [Fact]
-    public void WhereThePictureCannotTellASheetLoweredOverTabsThatStartJustAboveItsEdgeAsReadKeepsItsBottomEdge()
+    [Theory]
+    [MemberData(nameof(WordsAlone))]
+    public void WithNoPicturesALayerThatMovedIsLeftOutWhateverTheTreesWordsShow(string name, int thenTop, int nowTop, int tabsTop, int shape)
     {
-        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)) }.Concat(TabsFrom(2, 439)).ToArray();
-        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 350, 300, 390)) }.Concat(TabsFrom(2, 439)).ToArray();
-        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
+        var heading = shape == 2 ? "Route 51" : "Nearby stops";
+        var height = shape == 2 ? 30 : 40;
+        var below = shape switch
+        {
+            1 => new[] { Node(5, "Stop 4", new(10, 430, 290, 442)), Node(6, "Stop 5", new(10, 440, 290, 442)) },
+            2 => [Node(9, "Stop marker", new(100, 390, 200, 410)), .. TabsFrom(2, tabsTop)],
+            _ => TabsFrom(2, tabsTop),
+        };
+        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, heading, new(0, thenTop, 300, thenTop + height)) }.Concat(below).ToArray();
+        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, heading, new(0, nowTop, 300, nowTop + height)) }.Concat(below).ToArray();
+        var reading = shape == 2 ? CardOverMap() : Home();
+        var kind = shape == 2 ? "card" : "sheet";
+        var (followed, lost) = AndroidDragStarts.Followed(reading, then, null, now, null, Settings);
 
-        Assert.Empty(lost);
-        Assert.Equal((350, 440), Edges(followed, "sheet"));
-    }
-
-    [Fact]
-    public void WhereThePictureCannotTellASheetsOwnRowClippedJustPastItsEdgeAsReadDoesNotKeepItsBottomEdge()
-    {
-        // The sheet's last row is clipped at the sheet's true edge, 2 pixels below the edge as read, and is at the same
-        // place in both trees. The tree holds no other words below the sheet. A sliver that thin is not a bar to rest on.
-        var clipped = Node(5, "Stop 4", new(10, 430, 290, 442));
-        var sliver = Node(6, "Stop 5", new(10, 440, 290, 442));
-        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)), clipped, sliver };
-        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 100, 300, 140)), clipped, sliver };
-        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
-
-        Assert.Empty(lost);
-        Assert.Equal((100, 290), Edges(followed, "sheet"));
-    }
-
-    [Fact]
-    public void WhereThePictureCannotTellTabsThatStartFurtherAboveTheEdgeAsReadThanTheToleranceDoNotKeepItsBottomEdge()
-    {
-        // The tabs start 13 pixels above the edge as read: the reading and the tree disagree by more than a reading's error.
-        var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)) }.Concat(TabsFrom(2, 427)).ToArray();
-        var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 100, 300, 140)) }.Concat(TabsFrom(2, 427)).ToArray();
-        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
-
-        Assert.Empty(lost);
-        Assert.Equal((100, 290), Edges(followed, "sheet"));
+        Assert.True(lost.Any(line => line.Contains($"{kind} \"", StringComparison.Ordinal)), name);
+        Assert.DoesNotContain(followed.Layers, layer => layer.Kind == kind);
     }
 }

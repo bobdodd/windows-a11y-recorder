@@ -54,7 +54,9 @@ public sealed class AndroidDragStartContentTests
             new AndroidPlacementModelAnswer.DrawingArea("Map", [0, 120, 1000, 240], 0, "map"));
         var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 120, 300, 160)), Node(2, "Stop 1", new(0, 160, 300, 210)) };
         var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 400, 300, 440)) };
-        var (followed, lost) = AndroidDragStarts.Followed(raised, then, null, now, null, Settings);
+        // Followed by the picture: the tree only supports it (L83), so with no pictures the sheet would be left out.
+        var (followed, lost) = AndroidDragStarts.Followed(raised, then, AndroidDragStartFollowTests.Picture(120), now,
+            AndroidDragStartFollowTests.Picture(400, 2), Settings);
         Assert.Empty(lost);
         var content = On(Spanning, new AndroidNodeBounds(0, 400, 300, 440));
 

@@ -93,12 +93,14 @@ public sealed class AndroidDragStartTests
         Assert.Null(AndroidDragStarts.Refused(reading, new AndroidDragContent(Box, [new AndroidNodeBounds(10, 100, 190, 400)]), 100, 330));
     }
 
+    // Until L83 this test followed the sheet by the tree's words alone, with no pictures; the tree now only supports the
+    // picture (L83), so the sheet is followed by the picture of its top edge, and what a drag may start on is unchanged.
     [Fact]
-    public void TheSheetIsFollowedByTheTreesWordsNearestItsTopEdgeWhenThePictureCannotTell()
+    public void TheSheetLoweredUntilOnlyItsHeadingShowsIsFollowedByThePicture()
     {
         var then = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 250, 300, 290)), Node(2, "Stop 1", new(0, 290, 300, 340)) };
         var now = new[] { Node(0, "Trips", new(0, 0, 300, 60)), Node(1, "Nearby stops", new(0, 400, 300, 440)) };
-        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, null, now, null, Settings);
+        var (followed, lost) = AndroidDragStarts.Followed(Home(), then, Picture(250), now, Picture(400, 2), Settings);
 
         Assert.Empty(lost);
         Assert.Equal(400, SheetTop(followed));
