@@ -8,6 +8,33 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: failing tests for Phase 2b (tests)
+
+- Eleven Phase 2b tests are written before the code, in
+  `tests/Recorder.Tests/AndroidDragStartContentTests.cs` (unit tests of the
+  drag-start check) and
+  `tests/Recorder.Tests/AndroidInteractionExplorationTests.PositiveDrag.cs`
+  (the sliding panel rig and the whole fixture twin). They cover the
+  positive drag rule (ledger L77, L78), the note when the reading has no
+  layer for what the drag moves (L75), a drag record that states its
+  followed reading (L79), and steps after a return confirmed from the tree
+  that name the screen under test, not the screen left (L80).
+- The drag-start check gains a signature that is given what the drag moves,
+  `AndroidDragStarts.Refused(reading, AndroidDragContent, x, y)`. For now it
+  passes the container's box to the existing rule, so it changes no
+  behaviour; the positive rule replaces it.
+- On the current code, the 9 tests marked as failing fail (10 cases), each
+  at its own case, and the 2 guards pass. On the rig with the map read only
+  where it showed, 1 of 4 drags started 12 pixels above the panel. On the
+  twin, 4 of 4 checked returns recorded the next test on the screen left.
+  The rest of the suite is unchanged; its other failures in this
+  environment need PostgreSQL binaries or Windows.
+- The plan's Phase 2b records these results, adds tests 10 and 11 and the
+  build order for the L80 and L79 fixes, and corrects two claims: before the
+  rule, a drag whose reading left out the sheet was refused as on the map,
+  not placed; and the A3 twin test passed because its stub reading listed
+  the map under every layer (checked in code).
+
 ### Exploration: plan Phase 2b, the positive drag-start rule (documentation)
 
 - The pre-retest plan's F7 work now starts with Phase 2b: a drag starts only

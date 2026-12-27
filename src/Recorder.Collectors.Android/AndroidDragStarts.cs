@@ -20,6 +20,18 @@ public static class AndroidDragStarts
     public const int Band = 64;
 
     /// <summary>
+    /// Why a drag of <paramref name="content"/> may not start at the point, in words, or null where the reading allows it.
+    /// Phase 2b of the pre-retest plan gives the rule what the drag moves as well as its container's box. Until the
+    /// positive rule is built this applies the rule above to the container's box alone, so the Phase 2b tests can be run
+    /// against the rule as it is.
+    /// </summary>
+    public static string? Refused(AndroidPlaceReading reading, AndroidDragContent content, int x, int y)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return Refused(reading, content.Box, x, y);
+    }
+
+    /// <summary>
     /// Why a drag may not start at the point, in words, or null where the reading allows it. <paramref name="container"/>
     /// is the box of what the drag is meant to move, in phone pixels.
     /// </summary>
@@ -187,3 +199,10 @@ public static class AndroidDragStarts
             (int)Math.Round(box.Right * 1000.0 / reading.Width), (int)Math.Round((box.Bottom - reading.Top) * 1000.0 / height)];
     }
 }
+
+/// <summary>
+/// What a drag is meant to move: its container's box, and the boxes of what moves inside it, such as its rows or a panel,
+/// in phone pixels. A container may span the whole app while what it moves lies on one layer of it, so the content's layer
+/// is found from what moves, not from the container's box.
+/// </summary>
+public sealed record AndroidDragContent(AndroidNodeBounds Box, IReadOnlyList<AndroidNodeBounds> Moves);
