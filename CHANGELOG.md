@@ -8,6 +8,18 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: steps after a return name the screen under test (L80)
+
+- After a return confirmed from the tree, which makes no placement, the
+  explorer's step records now name the screen under test and read what is on
+  top against its own last reading, not the screen the way back was sent
+  from. Each place keeps, for each of its screen nodes, such as its tab
+  states, its last placement's words, reading and what the reading was read
+  on; a node with none recorded takes the place's name and no reading.
+  Rule A's drag and drawn-tap checks after a return use the same reading.
+- Phase 2b test 11 now passes in both timing cases; no other Android test
+  changed. The ledger counts L80 as a fix built, not yet shown.
+
 ### Exploration: failing tests for Phase 2b (tests)
 
 - Eleven Phase 2b tests are written before the code, in

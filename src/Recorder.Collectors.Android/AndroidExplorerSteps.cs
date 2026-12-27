@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Recorder.Contracts;
 
 namespace Recorder.Collectors.Android;
@@ -82,6 +83,20 @@ public sealed partial class AndroidInteractionExploration
     private string? _explorerPlace;
     private (AndroidPlaceReading? Reading, string? Place) _explorerReading;
     private (IReadOnlyList<AndroidTreeNode> Nodes, AndroidLivePreviewFrame? Picture) _explorerSeen = ([], null);
+    // Each place's last placement on each of its screen nodes, such as its tab states: its words, its reading and what the
+    // reading was read on, so a return to the place that makes no placement takes its own, not the last place's (L80).
+    private readonly Dictionary<(AndroidPlace Place, string? Node), (string Place, AndroidPlaceReading? Reading,
+        (IReadOnlyList<AndroidTreeNode> Nodes, AndroidLivePreviewFrame? Picture) Seen)> _explorerByPlace = new(new PlaceAndNode());
+
+    /// <summary>A place by reference with a node's name by its words.</summary>
+    private sealed class PlaceAndNode : IEqualityComparer<(AndroidPlace Place, string? Node)>
+    {
+        public bool Equals((AndroidPlace Place, string? Node) x, (AndroidPlace Place, string? Node) y) =>
+            ReferenceEquals(x.Place, y.Place) && string.Equals(x.Node, y.Node, StringComparison.Ordinal);
+
+        public int GetHashCode((AndroidPlace Place, string? Node) key) =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(key.Place), key.Node is null ? 0 : StringComparer.Ordinal.GetHashCode(key.Node));
+    }
     private readonly object _unknownGate = new();
     private readonly Dictionary<string, int> _unknownActivity = new(StringComparer.Ordinal);
 
@@ -114,6 +129,7 @@ public sealed partial class AndroidInteractionExploration
         _explorerPlace = null;
         _explorerReading = (null, null);
         _explorerSeen = ([], null);
+        _explorerByPlace.Clear();
     }
 
     /// <summary>
@@ -148,11 +164,40 @@ public sealed partial class AndroidInteractionExploration
         _explorerReading = (outcome.Reading, place);
         // What the model's reading was read on, the app window's tree and the whole picture, to follow its layers by.
         _explorerSeen = (outcome.Seen.Front?.Items?.Nodes ?? [], outcome.Seen.Whole);
+        if (outcome.Place is { } placed && place is not null)
+        {
+            _explorerByPlace[(placed, node)] = (place, outcome.Reading, _explorerSeen);
+        }
         if (_explorerWrite is { } write)
         {
             write(AndroidExplorerRecords.PlaceEventType, new AndroidExplorerPlace(place, Verdict(outcome.Decision.Verdict),
                 outcome.Decision.By, arrival, reason, detail), null);
         }
+    }
+
+    /// <summary>
+    /// A return to <paramref name="place"/>, shown as the screen node named <paramref name="node"/>, was confirmed with no
+    /// placement, as from the tree: the steps from now on are on it, so they take its own last placement's words, reading
+    /// and what the reading was read on, to be followed from there. With no placement recorded on that node, such as another
+    /// tab state of the place, they take its name and no reading, as a reading belongs to what it was read on and another's
+    /// is not lent to it (L80). Nothing is written; the return's own steps record it.
+    /// </summary>
+    internal void Returned(AndroidPlace? place, string? node)
+    {
+        if (place is null)
+        {
+            return;
+        }
+        if (_explorerByPlace.TryGetValue((place, node), out var last))
+        {
+            _explorerPlace = last.Place;
+            _explorerReading = (last.Reading, last.Place);
+            _explorerSeen = last.Seen;
+            return;
+        }
+        _explorerPlace = node is null ? place.Named : $"{node}, {place.Named}";
+        _explorerReading = (null, null);
+        _explorerSeen = ([], null);
     }
 
     private static string Verdict(AndroidPlacementVerdict verdict) => verdict switch

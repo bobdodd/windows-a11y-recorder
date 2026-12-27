@@ -191,9 +191,10 @@ public sealed partial class AndroidInteractionExplorationTests
             "_toastWait", "_messageTimeout", "_toastWaitCap", "_speech", "_talkBackActions", "_scroll", "_drag", "_softKeyboard", "_askList",
             "_readTouch", "_understand", "_unknownGate", "_placementSkew", "<RelocationSettings>k__BackingField",
             // That run's own: whether a run is going, the state it saved, its recording's name and timeline, the latest
-            // reading its steps name, and what it tells the tester first, given again when a new recording starts on the
-            // first screen.
-            "_exploring", "<Saved>k__BackingField", "_recordingName", "_explorerSteps", "_explorerPlace", "_explorerReading", "_explorerSeen", "_unknownActivity",
+            // reading its steps name and each place's last one, and what it tells the tester first, given again when a new
+            // recording starts on the first screen.
+            "_exploring", "<Saved>k__BackingField", "_recordingName", "_explorerSteps", "_explorerPlace", "_explorerReading", "_explorerSeen",
+            "_explorerByPlace", "_unknownActivity",
             "_setupWindow",
             // That run's own: the ways off places that failed, tried again once by a run that carries on, and whether one
             // turned TalkBack off.

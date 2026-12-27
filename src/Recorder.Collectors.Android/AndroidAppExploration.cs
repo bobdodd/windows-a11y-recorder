@@ -3093,6 +3093,9 @@ public sealed partial class AndroidInteractionExploration
 
         public void Confirmed()
         {
+            // The steps from now on are on the screen under test, whatever place the way back was sent from (L80).
+            var shown = AndroidNavigationGraph.Shown(screen);
+            owner.Returned(owner._places?.PlaceOf(shown), shown.Name);
             if (Unconfirmed is { } sent)
             {
                 graph.Record(sent.From, sent.Action, sent.Method, screen, expected: screen, control: sent.Control);
