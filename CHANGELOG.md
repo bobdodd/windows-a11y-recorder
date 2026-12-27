@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Tests: drag starts that go off a sheet (L40, L83)
+
+- Seven tests run a whole exploration on a sliding sheet over a map and
+  check that no drag starts on a card over the sheet or above the sheet,
+  and that the sheet ends where it was first seen. The test-side sheet can
+  now show a card over the map and the sheet, in the tree or not.
+- With a card over the sheet, all three cases fail on the build of the
+  sixth fixture round and pass on the current code.
+- With the sheet read fully open and then lowered by mapping, the next drag
+  still starts on the map just above the sheet, on both builds. The cause is
+  a new issue, L83: when the picture cannot find the sheet, the tree's words
+  follow it by the map view under it, which did not move. No fix is built.
+  Three guard cases, with the sheet first read half open or closed, pass on
+  both builds.
+
 ### Exploration: a layer's bottom edge is followed on its own (L82)
 
 - A layer the model read is still followed by its top edge, and its bottom

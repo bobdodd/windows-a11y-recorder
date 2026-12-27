@@ -14,7 +14,8 @@ public sealed partial class AndroidInteractionExplorationTests
     /// reading may differ from the picture: the map read only where it shows, above the panel's top edge as it is when
     /// asked, as a model reads a picture; or the sheet left out of the reading.
     /// </summary>
-    private static Action<AndroidInteractionExploration> PanelReadingOf(SlidingPanel panel, bool mapWhereShown, bool withSheet) => service =>
+    private static Action<AndroidInteractionExploration> PanelReadingOf(SlidingPanel panel, bool mapWhereShown, bool withSheet,
+        AndroidNodeBounds? card = null) => service =>
     {
         int? number = null;
         service.PlaceScreensWith((question, _) =>
@@ -24,6 +25,11 @@ public sealed partial class AndroidInteractionExplorationTests
                 number = question.Numbers.Single();
             }
             var layers = new List<string>();
+            if (card is { } over)
+            {
+                // The card is on top, so it is read first; the phone is 300 by 500, read in thousandths.
+                layers.Add($$"""{"kind":"card","name":"Map layers","box":[{{over.Left * 1000 / 300}},{{over.Top * 2}},{{over.Right * 1000 / 300}},{{over.Bottom * 2}}],"modal":"not_modal"}""");
+            }
             if (withSheet)
             {
                 layers.Add($$"""{"kind":"sheet","name":"Nearby stops","box":[0,{{panel.Top * 2}},1000,880],"modal":"not_modal"}""");

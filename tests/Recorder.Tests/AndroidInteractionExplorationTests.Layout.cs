@@ -817,6 +817,17 @@ public sealed partial class AndroidInteractionExplorationTests
         internal bool DragsMoveNothing { get; init; }
 
         /// <summary>
+        /// When set, a card of the screen's own drawn over this part of the screen, over the map and the panel, as a card of
+        /// map layer switches is (L40): it stays where it is when the panel moves, and a drag that starts on it moves
+        /// nothing under it. It is in the tree only with <see cref="CardInTree"/>, as a card drawn by the app without views
+        /// for it, or in a window the tree does not hold, is not.
+        /// </summary>
+        internal AndroidNodeBounds? Card { get; init; }
+
+        /// <summary>With <see cref="Card"/>, when true the tree holds the card and its two switches.</summary>
+        internal bool CardInTree { get; init; }
+
+        /// <summary>
         /// How much further than the finger a drag down moves the panel, as a panel that carries on after the finger lifts
         /// does, or, when below zero, how much less; nothing when the finger moves less than that.
         /// </summary>
@@ -1060,6 +1071,11 @@ public sealed partial class AndroidInteractionExplorationTests
                 Show();
                 return Reply("dispatched");
             }
+            if (Card is { } card && from.X >= card.Left && from.X < card.Right && from.Y >= card.Top && from.Y < card.Bottom)
+            {
+                // A finger on the card moves nothing under it.
+                return Reply("dispatched");
+            }
             if (DragsMoveNothing || Locked || ((WholeWindow || SeeThrough) && from.Y < Top) || DrawerOpen)
             {
                 // A finger on the map moves the map, not the panel.
@@ -1183,6 +1199,23 @@ public sealed partial class AndroidInteractionExplorationTests
                 var shade = (byte)(40 + row * 37 % 200);
                 Colour(picture, box, shade, (byte)(255 - shade), 128);
                 Colour(picture, new(0, top, 300, Math.Min(Bottom, top + 2)), 0, 0, 0);
+            }
+            if (Card is { } layersCard)
+            {
+                Colour(picture, layersCard, 236, 236, 244);
+                for (var at = 0; at < 2; at++)
+                {
+                    var toggle = new AndroidNodeBounds(layersCard.Left + 10, layersCard.Top + 20 + at * 60, layersCard.Right - 10,
+                        layersCard.Top + 60 + at * 60);
+                    Colour(picture, toggle, (byte)(70 + at * 90), 70, 180);
+                    if (CardInTree)
+                    {
+                        nodes.Add(Node(nodes.Count, toggle) with
+                        {
+                            Parent = 0, ClassName = "android.widget.Switch", Text = $"Fixture layer {at + 1}", Clickable = true, Checked = "unchecked"
+                        });
+                    }
+                }
             }
             if (DrawerOpen)
             {

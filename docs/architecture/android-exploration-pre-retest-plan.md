@@ -260,6 +260,25 @@ The offline F6 check was then run again on the correction, on 0f056f4, in both m
 
 So on recorded F6 data the L82 fix now meets both criteria with or without pictures. It is not yet shown on a phone, so L82 stays a fix built, not shown.
 
+### L40: the live search tested on the twin
+
+The offline runs check the rule's verdicts at the F6 starts, not the live search that picks a start in a whole exploration. Seven tests in `AndroidInteractionExplorationTests.SheetStarts.cs` run that search on the sliding panel rig, 300 by 500, with the map drawn under the see-through container. Each checks that a drag was sent, that no drag starts on a card or less than 12 pixels inside the panel's top, and that the panel ends where it was first seen. The rig now has an optional card of its own over the map and the panel, which moves nothing under a drag that starts on it and is in the tree only when asked (test side only).
+
+- A card over the sheet, F6 step 152, in three rows: the card from y 140 to 400 out of the tree, the same in the tree, and the card from y 140 to 440, which covers the panel's whole height on the middle lines. On the F6 build, 7ad1d22, every row fails, with starts on the card and above the panel; on the current code every row passes (checked by test).
+- A drag after mapping moved the sheet, F6 steps 437, 440 and 442, in four rows by where the panel was first read. Read fully open with the map read under the whole container, mapping lowers the panel to closed and the next drag, the mapping's measured drag up, starts at y 393 with the panel's top at 400, on the map. It fails on the F6 build and on the current code alike (checked by test). The other three rows, read half open or closed, pass on both builds, as mapping raises the panel first, so they are guards that do not reproduce the F6 starts (checked by test).
+
+The cause of the failing row is a new issue, L83, found by this test and checked with the following's values printed during the run, then removed: the picture cannot find the sheet's 64 pixel top band in the new picture, as only its 40 pixel heading shows once it is closed, so the following falls back to the tree's words; the control with words nearest the sheet's top edge ties at y 60 between the sheet's heading and the map view under it, whose description is "Map" and whose box fills the sheet's; the map view comes first, did not move, and so the sheet is taken as not moved (checked in code and by test). No fix is built.
+
+The fault is the tree overriding the picture and the model's reading. The picture had already shown that the sheet's top band no longer looks as it did, and the model had read a map drawing area over the very box the map view fills; the words fallback still took the map view's place as the sheet's. Under the ground rule that the tree is never used alone, only as evidence beside the model's reading of the picture, the direction for a fix is (not decided, not built):
+
+- The picture and the model's reading lead the following. The picture looks for as much of the layer's top band as can still show, so a sheet lowered until only its heading shows is still found by its heading.
+- The tree never overrides them. A move the tree gives counts only where the picture then shows the layer there; a "not moved" from the tree is not taken where the picture shows the band changed; and a control lying where the model read a drawing area counts as part of that drawing area, not as evidence for a layer over it.
+- Where the picture and the reading cannot place the layer, it is left out of the reading the drag is placed from, which refuses more starts, not fewer, or the model is asked to read the screen again, a paid call; which of the two, and when, is not decided.
+
+Predicted from the code, not checked by test: the following has two other paths where the tree decides alone, and both need the same review. The words fallback in `AndroidDragStarts.ByWords` gives a layer's move wherever the picture cannot tell, with no check against the picture or the reading. The L82 bottom-edge check, with no pictures, keeps a layer's bottom edge on the tree's words below it alone (`Rests`). Both were built against the rule and are faults in those fixes, under L83 and L82.
+
+Predicted from the code, not checked by test: a put-back whose drag is longer than the room left on a lowered sheet keeps its length when moved along its line, so no start is allowed and no drag is sent; how a put-back should then shorten or split its drag is not decided.
+
 
 Build order: the tests in one commit (with the pass-through signature); then the L80 fix (built), which keeps each place's last placement label, reading and what it was read on, and restores them when a return to the place is confirmed; then the L79 fix (built), which records each drag's followed reading; then the rule (built) in its own commit, with the full suite, the replay of the past recordings F1 to F6, and the replay difference report after it. The replay does not compute drags (checked in code), so the offline run on the F6 screenshots is the check on recorded data.
 
