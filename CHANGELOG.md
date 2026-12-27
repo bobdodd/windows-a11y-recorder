@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: a moved layer is followed by the picture (L83)
+
+- The drag-start check now follows a layer the model read by the picture
+  alone, with the tree only proposing. The picture looks for the layer's top
+  band, then shorter bands down to 24 pixels, without neighbours, and only
+  where no layer read above it covers the band.
+- Where the picture shows the band at more than one place, a move from the
+  tree's words counts only where the picture confirms it.
+- A layer the picture cannot place, and every moved layer with no pictures,
+  is left out, so more drag starts are refused, not fewer. The tree-only
+  words fallback is removed, and so is the bottom-edge check from the tree's
+  words (L82).
+- A new picture check tells whether a box is shown as it was at a given
+  place.
+
 ### Tests: drag starts that go off a sheet (L40, L83)
 
 - Seven tests run a whole exploration on a sliding sheet over a map and
@@ -19,7 +34,8 @@ Changes on `main` since 1.1.0, not yet released.
 - With the sheet read fully open and then lowered by mapping, the next drag
   still starts on the map just above the sheet, on both builds. The cause is
   a new issue, L83: when the picture cannot find the sheet, the tree's words
-  follow it by the map view under it, which did not move. No fix is built.
+  follow it by the map view under it, which did not move. It is now fixed
+  (below).
   Three guard cases, with the sheet first read half open or closed, pass on
   both builds.
 

@@ -83,10 +83,11 @@ public static class AndroidPictureRelocation
     /// changes, and not at all under a dimming backdrop, so every such place is then compared tile by tile and by its
     /// shade: it matches only when no tile of the box differs by more than one setting and the box's mean brightness has
     /// not moved by more than another. One matching place is found; more than one is not unique; none is not found. A place the patch does not fit inside <paramref name="within"/> is never compared, so a
-    /// control scrolled partly out of view is not found.
+    /// control scrolled partly out of view is not found. With <paramref name="neighbours"/> false, the box is not grown, so
+    /// it is found by its own look alone, as a layer that moved over other content is, whose neighbours changed by design.
     /// </remarks>
     public static AndroidRelocation Find(AndroidLivePreviewFrame reference, AndroidNodeBounds box, AndroidLivePreviewFrame current,
-        AndroidNodeBounds within, IReadOnlyList<AndroidNodeBounds> leaveOut, AndroidRelocationSettings settings)
+        AndroidNodeBounds within, IReadOnlyList<AndroidNodeBounds> leaveOut, AndroidRelocationSettings settings, bool neighbours = true)
     {
         if ((reference.Width, reference.Height) != (current.Width, current.Height))
         {
@@ -103,7 +104,7 @@ public static class AndroidPictureRelocation
         {
             return Missing("the box is not wholly inside the app's part of the earlier picture");
         }
-        var pad = Math.Clamp(Math.Min(width, height) / 22, 8, 48);
+        var pad = neighbours ? Math.Clamp(Math.Min(width, height) / 22, 8, 48) : 0;
         var patch = new AndroidNodeBounds(Math.Max(area.Left, box.Left - pad), Math.Max(area.Top, box.Top - pad),
             Math.Min(area.Right, box.Right + pad), Math.Min(area.Bottom, box.Bottom + pad));
         var patchWidth = patch.Right - patch.Left;
@@ -371,6 +372,63 @@ public static class AndroidPictureRelocation
                     for (var x = left; x < Math.Min(patchWidth, left + tile); x++)
                     {
                         sum += Math.Abs(now[y * patchWidth + x] - then[y * patchWidth + x]);
+                        count++;
+                    }
+                }
+                if (count > 0 && sum / count > settings.Difference)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="box"/> of <paramref name="reference"/>, without a margin, is shown as it was at
+    /// <paramref name="place"/> of <paramref name="current"/>, a box of the same size: no tile of it differs by more than
+    /// <see cref="AndroidRelocationSettings.Difference"/> and its mean brightness has not moved by more than
+    /// <see cref="AndroidRelocationSettings.Shade"/>. Both boxes must lie wholly inside <paramref name="within"/>. It checks a
+    /// place proposed from elsewhere, such as the tree, against the pictures, which decide. Measured from the pictures alone.
+    /// </summary>
+    public static bool ShownAt(AndroidLivePreviewFrame reference, AndroidNodeBounds box, AndroidLivePreviewFrame current,
+        AndroidNodeBounds place, AndroidNodeBounds within, AndroidRelocationSettings settings)
+    {
+        if ((reference.Width, reference.Height) != (current.Width, current.Height) ||
+            reference.Rgb.Length < (long)reference.Width * reference.Height * 3 || current.Rgb.Length < (long)current.Width * current.Height * 3 ||
+            (place.Right - place.Left, place.Bottom - place.Top) != (box.Right - box.Left, box.Bottom - box.Top) ||
+            AndroidInteractionInventory.Intersection(new(0, 0, reference.Width, reference.Height), within) is not { } area ||
+            AndroidInteractionInventory.Intersection(area, box) is not { } shown || shown != box ||
+            AndroidInteractionInventory.Intersection(area, place) is not { } reached || reached != place)
+        {
+            return false;
+        }
+        var width = reference.Width;
+        var boxWidth = box.Right - box.Left;
+        var boxHeight = box.Bottom - box.Top;
+        var then = Brightness(reference, width, box);
+        var now = Brightness(current, width, place);
+        double shift = 0;
+        for (var at = 0; at < then.Length; at++)
+        {
+            shift += now[at] - then[at];
+        }
+        if (then.Length == 0 || Math.Abs(shift / then.Length) > settings.Shade)
+        {
+            return false;
+        }
+        var tile = Math.Max(1, settings.Tile);
+        for (var top = 0; top < boxHeight; top += tile)
+        {
+            for (var left = 0; left < boxWidth; left += tile)
+            {
+                double sum = 0;
+                var count = 0;
+                for (var y = top; y < Math.Min(boxHeight, top + tile); y++)
+                {
+                    for (var x = left; x < Math.Min(boxWidth, left + tile); x++)
+                    {
+                        sum += Math.Abs(now[y * boxWidth + x] - then[y * boxWidth + x]);
                         count++;
                     }
                 }

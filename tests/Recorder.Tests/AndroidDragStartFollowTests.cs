@@ -54,7 +54,8 @@ public sealed class AndroidDragStartFollowTests
 
     // A picture with the map's texture above the tab bar; a white sheet from its top edge down to the tab bar, with a dark
     // grip, a heading of 40 pixels drawn as columns of their own brightness and rows of their own shade below it; and the
-    // tab bar. With a copy, the sheet's heading is also drawn at that top, as a second sheet of the same design is.
+    // tab bar. With a copy, the sheet's heading and first row are also drawn at that top, as a second sheet of the same
+    // design is.
     internal static AndroidLivePreviewFrame Picture(int? sheetTop, ulong sequence = 1, int? copy = null)
     {
         var rgb = new byte[Width * Height * 3];
@@ -101,6 +102,7 @@ public sealed class AndroidDragStartFollowTests
         if (copy is { } second)
         {
             Heading(second);
+            Fill(0, second + 40, Width, Math.Min(TabBar, second + 90), 60, 195, 128);
         }
         Fill(0, TabBar, 150, Height, 230, 230, 230);
         Fill(150, TabBar, Width, Height, 90, 90, 90);
