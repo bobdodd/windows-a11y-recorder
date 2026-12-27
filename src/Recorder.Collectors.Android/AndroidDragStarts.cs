@@ -142,7 +142,10 @@ public static class AndroidDragStarts
     /// it, which refuses more starts, not fewer. A layer whose top edge looks as it did has not moved, whatever its content
     /// did. Otherwise its top edge is looked for in the current picture; where the picture cannot tell, the tree's control
     /// with words nearest its top edge when it was read, found again by its words, gives the move. An edge of a layer at
-    /// the edge of the app's part of the screen stays there, as a sheet's bottom does when the sheet is raised.
+    /// the edge of the app's part of the screen stays there, as a sheet's bottom does when the sheet is raised. The bottom
+    /// edge is followed on its own (L82): it stays where it was when the layer rests on something that stayed, so a sheet
+    /// over a bar of the screen itself, such as a tab bar, grows when raised and shrinks when lowered (see
+    /// <see cref="Rests"/>). Otherwise every edge moves with the top.
     /// </summary>
     public static (AndroidPlaceReading Reading, IReadOnlyList<string> Lost) Followed(AndroidPlaceReading reading,
         IReadOnlyList<AndroidTreeNode> then, AndroidLivePreviewFrame? thenPicture, IReadOnlyList<AndroidTreeNode> now,
@@ -173,8 +176,11 @@ public static class AndroidDragStarts
                     "left out of the reading the drag is placed from");
                 continue;
             }
+            // A layer that rests on something that stayed keeps its bottom edge, unless its top came down to it.
+            var keepsBottom = fixedEdges.Bottom || (dy != 0 && box.Top + dy < box.Bottom - LayerEdge &&
+                Rests(reading, index, box, then, now, pictures, settings));
             var moved = (Left: fixedEdges.Left ? box.Left : box.Left + dx, Top: fixedEdges.Top ? box.Top : box.Top + dy,
-                Right: fixedEdges.Right ? box.Right : box.Right + dx, Bottom: fixedEdges.Bottom ? box.Bottom : box.Bottom + dy);
+                Right: fixedEdges.Right ? box.Right : box.Right + dx, Bottom: keepsBottom ? box.Bottom : box.Bottom + dy);
             moved = (Math.Max(0, moved.Left), Math.Max(reading.Top, moved.Top), Math.Min(reading.Width, moved.Right),
                 Math.Min(reading.Bottom, moved.Bottom));
             if (moved.Right <= moved.Left || moved.Bottom <= moved.Top)
@@ -191,6 +197,56 @@ public static class AndroidDragStarts
         }
         return (reading with { Layers = layers, DrawingAreas = areas }, lost);
     }
+
+    /// <summary>The height, in phone pixels, of the strip below a layer's bottom edge that tells whether the layer rests there.</summary>
+    public const int RestStrip = 2 * LayerEdge;
+
+    // Whether the layer rests on what lies just below its bottom edge, and that stayed (L82). The strip below the edge,
+    // across the layer, must lie on the app's part of the screen, off every drawing area and on no other layer the model
+    // read: a drawing area, such as a map under a card, is drawn the same whether or not the card rests on it, and what a
+    // layer shows says nothing of the screen under it. With pictures, the strip is shown as it was, compared within the
+    // strip alone, so the layer's own rows just above the edge, which move when it is raised, are not compared. Where the
+    // picture cannot tell, a shown control with words in the strip, which each tree holds once, is at the same place in
+    // both trees. The strip is judged before anything inside the layer, as a raised sheet's bottom rows move with its top.
+    private static bool Rests(AndroidPlaceReading reading, int index, (int Left, int Top, int Right, int Bottom) box,
+        IReadOnlyList<AndroidTreeNode> then, IReadOnlyList<AndroidTreeNode> now,
+        (AndroidLivePreviewFrame Then, AndroidLivePreviewFrame Now) pictures, AndroidRelocationSettings settings)
+    {
+        var strip = (Left: Math.Max(0, box.Left), Top: box.Bottom, Right: Math.Min(reading.Width, box.Right),
+            Bottom: Math.Min(reading.Bottom, box.Bottom + RestStrip));
+        if (strip.Right <= strip.Left || strip.Bottom - strip.Top < LayerEdge)
+        {
+            return false;
+        }
+        var area = Area(strip);
+        bool Covers((int Left, int Top, int Right, int Bottom) other) =>
+            2 * Area((Math.Max(strip.Left, other.Left), Math.Max(strip.Top, other.Top), Math.Min(strip.Right, other.Right),
+                Math.Min(strip.Bottom, other.Bottom))) > area;
+        if (reading.DrawingAreas.Any(drawn => Covers(reading.PhoneBox(drawn.Box))) ||
+            reading.Layers.Where((_, at) => at != index).Any(layer => Covers(reading.PhoneBox(layer.Box))))
+        {
+            return false;
+        }
+        var bounds = new AndroidNodeBounds(strip.Left, strip.Top, strip.Right, strip.Bottom);
+        if (pictures.Then is not null)
+        {
+            return AndroidPictureRelocation.Unchanged(pictures.Then, bounds, pictures.Now, bounds, settings);
+        }
+        var once = Once(now);
+        var thenOnce = Once(then);
+        return then.Any(node => Key(node) is { } key && once.Contains(key) && thenOnce.Contains(key) &&
+            node.Bounds.Top >= strip.Top && node.Bounds.Top < strip.Bottom &&
+            node.Bounds.Right > strip.Left && node.Bounds.Left < strip.Right &&
+            now.First(other => Key(other) == key).Bounds == node.Bounds);
+    }
+
+    private static string? Key(AndroidTreeNode node) =>
+        node.VisibleToUser && (!string.IsNullOrEmpty(node.Text) || !string.IsNullOrEmpty(node.ContentDescription)) ?
+            $"{node.ClassName}\u001f{node.ViewId}\u001f{node.Text}\u001f{node.ContentDescription}" : null;
+
+    private static HashSet<string> Once(IReadOnlyList<AndroidTreeNode> nodes) =>
+        nodes.Select(Key).Where(key => key is not null).GroupBy(key => key).Where(group => group.Count() == 1)
+            .Select(group => group.Key!).ToHashSet(StringComparer.Ordinal);
 
     // The move of a layer's top edge by the picture: none where it looks as it did, the move to the one place it is shown
     // as it was, or null where the pictures cannot tell.
@@ -214,13 +270,8 @@ public static class AndroidDragStarts
     private static (int X, int Y)? ByWords((int Left, int Top, int Right, int Bottom) box, IReadOnlyList<AndroidTreeNode> then,
         IReadOnlyList<AndroidTreeNode> now)
     {
-        static string? Key(AndroidTreeNode node) =>
-            node.VisibleToUser && (!string.IsNullOrEmpty(node.Text) || !string.IsNullOrEmpty(node.ContentDescription)) ?
-                $"{node.ClassName}\u001f{node.ViewId}\u001f{node.Text}\u001f{node.ContentDescription}" : null;
-        var once = now.Select(Key).Where(key => key is not null).GroupBy(key => key).Where(group => group.Count() == 1)
-            .Select(group => group.Key!).ToHashSet(StringComparer.Ordinal);
-        var thenOnce = then.Select(Key).Where(key => key is not null).GroupBy(key => key).Where(group => group.Count() == 1)
-            .Select(group => group.Key!).ToHashSet(StringComparer.Ordinal);
+        var once = Once(now);
+        var thenOnce = Once(then);
         var nearest = then.Where(node => Key(node) is { } key && once.Contains(key) && thenOnce.Contains(key) && On(node.Bounds, box))
             .OrderBy(node => node.Bounds.Top).ThenBy(node => node.Bounds.Left).FirstOrDefault();
         if (nearest is null)

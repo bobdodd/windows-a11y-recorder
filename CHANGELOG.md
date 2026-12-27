@@ -8,20 +8,22 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
-### Exploration: tests for following a layer's bottom edge on its own (L82)
+### Exploration: a layer's bottom edge is followed on its own (L82)
 
-- Tests are written, before the fix, for following a layer's bottom edge on
-  its own. A sheet that rests on a bar of the screen itself, such as a tab
-  bar, should grow when raised and shrink when lowered, its bottom edge
-  staying where it is, when the strip just below that edge, off every
-  drawing area, looks as it did, or, where the picture cannot tell, when
-  words just below it are found again at the same place.
-- Four tests fail on the current code, which moves the bottom edge with the
-  top: a sheet raised and a sheet lowered over a tab bar, the same by the
-  tree's words, and a whole exploration on the sliding panel rig. Three
-  guards pass: a card over the map moves whole, by the picture and by the
-  tree, and so does a sheet whose tab bar looks different now.
-- The fix is not built. The ledger keeps L82 as predicted, with no fix.
+- A layer the model read is still followed by its top edge, and its bottom
+  edge now stays where it was when the layer rests on something that stayed.
+  A sheet over a bar of the screen itself, such as a tab bar, grows when
+  raised and shrinks when lowered, so its rows stay on it and a put-back
+  can start on them.
+- It rests when the strip just below its bottom edge, off every drawing
+  area and on no other layer, looks as it did, comparing the strip alone,
+  or, with no pictures, when words in that strip are at the same place in
+  both trees. Otherwise the layer moves whole, as before: a card over a map
+  still moves whole.
+- The tests were written first: four failed on the code before the fix and
+  pass with it, and three guards pass on both. All Android tests pass. The
+  fix is not yet run on the F6 screenshots. The ledger counts L82 as a fix
+  built, not yet shown.
 
 ### Exploration: a drag starts only on the dragged content's own layer (L77, L78)
 
