@@ -473,12 +473,12 @@ public sealed partial class AndroidInteractionExploration
 
     /// <summary>
     /// Where a drag may start now (Rule A, part A3): the latest placement's reading, followed to where its layers are on
-    /// the current tree and picture, as a check of a start's point in phone pixels for the box of what the drag is meant to
-    /// move, giving the reason a start is refused, or null where it is allowed. Null with no reading, so starts are judged
+    /// the current tree and picture, as a check of a start's point in phone pixels for what the drag is meant to move (its
+    /// container's box and the boxes that move in it), giving the reason a start is refused, or null where it is allowed. Null with no reading, so starts are judged
     /// as before. A layer that could not be followed is said in the drags' notes. Model inference, followed by the picture
     /// first and the tree's words only where the picture cannot tell.
     /// </summary>
-    private Func<AndroidNodeBounds, int, int, string?>? DragStarts(AndroidInteractionSnapshot current)
+    private Func<AndroidDragContent, int, int, string?>? DragStarts(AndroidInteractionSnapshot current)
     {
         _dragReading = null;
         if (_explorerReading is not ({ } reading, var place))
@@ -492,7 +492,7 @@ public sealed partial class AndroidInteractionExploration
             _heldDrags.Add(line);
         }
         _dragReading = (followed, place, lost);
-        return (box, x, y) => AndroidDragStarts.Refused(followed, box, x, y);
+        return (content, x, y) => AndroidDragStarts.Refused(followed, content, x, y);
     }
 
     /// <summary>

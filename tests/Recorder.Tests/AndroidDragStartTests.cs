@@ -11,7 +11,11 @@ public sealed class AndroidDragStartTests
 {
     private const int Width = 300;
     private const int Height = 500;
-    private static readonly AndroidNodeBounds Container = new(0, 60, 300, 440);
+    private static readonly AndroidNodeBounds Box = new(0, 60, 300, 440);
+
+    // The sheet's container spans the map above the sheet, as in the tree of a transit app's home screen; what the drag
+    // moves is the sheet's rows, from y 290 to 440. Since Phase 2b the rule is given what moves as well as the box.
+    private static readonly AndroidDragContent Container = new(Box, [new AndroidNodeBounds(0, 290, 300, 440)]);
     private static readonly AndroidRelocationSettings Settings = new();
 
     private static AndroidPlacementModelAnswer.Layer Layer(string kind, string name, string modal, params int[] box) =>
@@ -86,7 +90,7 @@ public sealed class AndroidDragStartTests
         Assert.Contains("backdrop \"Dimmed backdrop\"", AndroidDragStarts.Refused(reading, Container, 250, 330), StringComparison.Ordinal);
         Assert.Contains("drawer \"Menu\"", AndroidDragStarts.Refused(reading, Container, 100, 330), StringComparison.Ordinal);
         // The drawer's own list lies on the drawer, so a drag on it is the drawer's.
-        Assert.Null(AndroidDragStarts.Refused(reading, new AndroidNodeBounds(10, 100, 190, 400), 100, 330));
+        Assert.Null(AndroidDragStarts.Refused(reading, new AndroidDragContent(Box, [new AndroidNodeBounds(10, 100, 190, 400)]), 100, 330));
     }
 
     [Fact]
@@ -98,9 +102,11 @@ public sealed class AndroidDragStartTests
 
         Assert.Empty(lost);
         Assert.Equal(400, SheetTop(followed));
-        Assert.Contains("drawing area \"Map\"", AndroidDragStarts.Refused(followed, Container, 150, 380), StringComparison.Ordinal);
-        Assert.Contains("edge of the sheet", AndroidDragStarts.Refused(followed, Container, 150, 393), StringComparison.Ordinal);
-        Assert.Null(AndroidDragStarts.Refused(followed, Container, 150, 420));
+        // The sheet's rows moved down with it: what the drag moves is now from y 400 to 440.
+        var lowered = new AndroidDragContent(Box, [new AndroidNodeBounds(0, 400, 300, 440)]);
+        Assert.Contains("drawing area \"Map\"", AndroidDragStarts.Refused(followed, lowered, 150, 380), StringComparison.Ordinal);
+        Assert.Contains("edge of the sheet", AndroidDragStarts.Refused(followed, lowered, 150, 393), StringComparison.Ordinal);
+        Assert.Null(AndroidDragStarts.Refused(followed, lowered, 150, 420));
     }
 
     [Fact]

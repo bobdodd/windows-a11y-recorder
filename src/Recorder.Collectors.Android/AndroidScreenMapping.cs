@@ -2637,7 +2637,7 @@ public sealed partial class AndroidInteractionExploration
     internal static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragPoints(AndroidInteractionSnapshot current,
         AndroidScrollTarget target, AndroidScrollAxis axis, bool forward,
         (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null, AndroidTouchTiming? touch = null,
-        ICollection<string>? held = null, Func<AndroidNodeBounds, int, int, string?>? refused = null)
+        ICollection<string>? held = null, Func<AndroidDragContent, int, int, string?>? refused = null)
     {
         if (!current.HasScreenCoordinates || current.Frame is not { } frame || current.Display is not { } display ||
             Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is not { } box)
@@ -2667,7 +2667,7 @@ public sealed partial class AndroidInteractionExploration
     internal static (AndroidInteractionPoint From, AndroidInteractionPoint To)? MeasuredDragPoints(AndroidInteractionSnapshot current,
         AndroidScrollTarget target, AndroidScrollAxis axis, int finger,
         (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts = null, AndroidTouchTiming? touch = null,
-        ICollection<string>? held = null, Func<AndroidNodeBounds, int, int, string?>? refused = null)
+        ICollection<string>? held = null, Func<AndroidDragContent, int, int, string?>? refused = null)
     {
         if (!current.HasScreenCoordinates || current.Frame is not { } frame || current.Display is null || finger == 0 ||
             Clip(AndroidScrollContainers.Intersect(target.Bounds, current.App.Window.Bounds), frame) is not { } box)
@@ -2687,13 +2687,55 @@ public sealed partial class AndroidInteractionExploration
             refused);
     }
 
+    /// <summary>
+    /// What a drag of the container moves, for finding its layer (Phase 2b): the items the last step saw move with its
+    /// content, where that is known, or else the container's shown items with words, leaving out what the app draws
+    /// itself, such as a map; each cut to <paramref name="box"/>. Empty where neither is known, and the container's box
+    /// then stands for what moves. From the tree; the layer it is judged against is the model's reading.
+    /// </summary>
+    internal static IReadOnlyList<AndroidNodeBounds> Moves(IReadOnlyList<AndroidTreeNode> nodes, AndroidTreeNode? container,
+        AndroidNodeBounds box, (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts)
+    {
+        static IReadOnlyList<AndroidNodeBounds> Cut(IEnumerable<AndroidNodeBounds> boxes, AndroidNodeBounds box) =>
+            [.. boxes.Select(bounds => AndroidScrollContainers.Intersect(bounds, box)).Where(bounds => AndroidScrollContainers.Area(bounds) > 0)];
+        if (parts is { Moved: { Count: > 0 } moved } && Cut(moved, box) is { Count: > 0 } seen)
+        {
+            return seen;
+        }
+        if (container is null)
+        {
+            return [];
+        }
+        var drawn = AndroidInWindow.Drawn(nodes);
+        var byIndex = nodes.GroupBy(node => node.Index).ToDictionary(group => group.Key, group => group.First());
+        bool Under(AndroidTreeNode node)
+        {
+            var steps = 0;
+            for (var at = node.Parent; at is { } parent && byIndex.TryGetValue(parent, out var up) && steps++ < nodes.Count; at = up.Parent)
+            {
+                if (up.Index == container.Index)
+                {
+                    return true;
+                }
+                if (drawn.Contains(up.Index))
+                {
+                    return false;
+                }
+            }
+            return false;
+        }
+        return Cut(nodes.Where(node => node.VisibleToUser && !drawn.Contains(node.Index) &&
+            (!string.IsNullOrEmpty(node.Text) || !string.IsNullOrEmpty(node.ContentDescription)) && Under(node))
+            .Select(node => node.Bounds), box);
+    }
+
     private static AndroidTreeNode? Container(AndroidInteractionSnapshot current, AndroidScrollTarget target) =>
         current.App.Items?.Nodes is { } nodes ? AndroidScrollContainers.Locate(nodes, target, exactBounds: false) : null;
 
     private static (AndroidInteractionPoint From, AndroidInteractionPoint To)? DragLine(AndroidInteractionSnapshot current,
         AndroidNodeBounds box, AndroidScrollAxis axis, int from, int to,
         (IReadOnlyList<AndroidNodeBounds> Moved, IReadOnlyList<AndroidNodeBounds> Stayed)? parts, AndroidTouchTiming? touch,
-        ICollection<string>? held = null, AndroidTreeNode? container = null, Func<AndroidNodeBounds, int, int, string?>? refused = null)
+        ICollection<string>? held = null, AndroidTreeNode? container = null, Func<AndroidDragContent, int, int, string?>? refused = null)
     {
         var frame = current.Frame!;
         var display = current.Display!;
@@ -2766,6 +2808,7 @@ public sealed partial class AndroidInteractionExploration
         // choice, on no control that responds to a touch; null when there is none. Without a reading, nothing is changed.
         string? firstRefusal = null;
         int currentAt = 0;
+        AndroidDragContent? moving = null;
         (int From, int To)? Allowed((int From, int To) drag, bool clear)
         {
             if (refused is null)
@@ -2773,7 +2816,8 @@ public sealed partial class AndroidInteractionExploration
                 return drag;
             }
             var at = currentAt;
-            string? Why(int start) => across ? refused(box, start, at) : refused(box, at, start);
+            moving ??= new AndroidDragContent(box, Moves(nodes, container, box, parts));
+            string? Why(int start) => across ? refused(moving, start, at) : refused(moving, at, start);
             if (Why(drag.From) is not { } why)
             {
                 return drag;

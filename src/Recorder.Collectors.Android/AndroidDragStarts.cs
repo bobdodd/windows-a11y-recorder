@@ -3,12 +3,12 @@ using Recorder.Contracts;
 namespace Recorder.Collectors.Android;
 
 /// <summary>
-/// Rule A, part A3, of docs/architecture/android-exploration-pre-retest-plan.md: where a drag may start, judged from the
-/// model's reading of the place followed to where its layers are now. A finger that goes down acts on what is on top
-/// where it lands, so a drag starts only where the dragged content's layer is on top: never on a backdrop, which takes the
-/// touch; never on an area the app draws itself, such as a map, where a drag moves the drawing; never on a modal layer the
-/// dragged content does not lie on, such as an open drawer over a sheet; and never so near a layer's edge that the touch
-/// may reach either side. The reading is model inference; the tree is used only to follow a layer the model read, and
+/// Rule A, part A3, of docs/architecture/android-exploration-pre-retest-plan.md, as Phase 2b states it: where a drag may
+/// start, judged from the model's reading of the place followed to where its layers are now. A finger that goes down acts
+/// on what is on top where it lands, so a drag starts only where the dragged content's own layer is on top, off every
+/// area the app draws itself, such as a map, and not so near a layer's edge that the touch may reach either side. Every
+/// other point is refused: a backdrop, a card or bar of any modality over the content, and a part of the screen a moved
+/// layer uncovered, which the model never read. The reading is model inference; the tree is used only to follow a layer the model read, and
 /// only where the picture cannot tell where it went. Nothing here knows any app.
 /// </summary>
 public static class AndroidDragStarts
@@ -20,29 +20,28 @@ public static class AndroidDragStarts
     public const int Band = 64;
 
     /// <summary>
-    /// Why a drag of <paramref name="content"/> may not start at the point, in words, or null where the reading allows it.
-    /// Phase 2b of the pre-retest plan gives the rule what the drag moves as well as its container's box. Until the
-    /// positive rule is built this applies the rule above to the container's box alone, so the Phase 2b tests can be run
-    /// against the rule as it is.
+    /// Why a drag of <paramref name="content"/> may not start at the point, in phone pixels, in words, or null where the
+    /// reading allows it (Phase 2b of the pre-retest plan, the positive rule). A drag starts only where the followed
+    /// reading has the dragged content's own layer on top, at least <see cref="LayerEdge"/> pixels inside every layer edge
+    /// near the point, and not on a drawing area. Where the content lies on no layer, its layer is the screen itself, and a
+    /// start must be off every layer and drawing area the reading lists. Every other point is refused, with its reason:
+    /// the check does not look for reasons to refuse, it allows only the one place it can name. The content's layer is found
+    /// from what the drag moves (see <see cref="ContentLayer"/>), not from the container's box, which may span layers.
+    /// The reading is model inference; what moves comes from the tree.
     /// </summary>
     public static string? Refused(AndroidPlaceReading reading, AndroidDragContent content, int x, int y)
     {
-        ArgumentNullException.ThrowIfNull(content);
-        return Refused(reading, content.Box, x, y);
-    }
-
-    /// <summary>
-    /// Why a drag may not start at the point, in words, or null where the reading allows it. <paramref name="container"/>
-    /// is the box of what the drag is meant to move, in phone pixels.
-    /// </summary>
-    public static string? Refused(AndroidPlaceReading reading, AndroidNodeBounds container, int x, int y)
-    {
         ArgumentNullException.ThrowIfNull(reading);
-        ArgumentNullException.ThrowIfNull(container);
+        ArgumentNullException.ThrowIfNull(content);
         var hit = reading.At(x, y);
         if (hit.Outside)
         {
             return "the point is outside the app's part of the screen, where the model read nothing";
+        }
+        if (!ContentLayer(reading, content, out var holder))
+        {
+            return "the followed reading has no layer for what the drag moves: most of it lies on a drawing area under " +
+                "every layer the model read, so no start is on its layer";
         }
         foreach (var edged in reading.Layers)
         {
@@ -64,20 +63,78 @@ public static class AndroidDragStarts
             return $"the model read the drawing area \"{area.Name}\" on top there" + (area.Map == "map" ? ", a map," : "") +
                 " where a drag acts on what is drawn";
         }
-        if (hit.Layer is { } layer)
+        var held = holder is { } own ? $"the {own.Kind} \"{own.Name}\"" : "the screen itself, under every layer";
+        if (hit.Layer is not { } layer)
         {
-            if (layer.Kind == "backdrop")
+            return holder is null ? null :
+                $"the followed reading does not have {held}, which holds what the drag moves, on top there: the model read " +
+                "no layer there";
+        }
+        if (ReferenceEquals(layer, holder))
+        {
+            return null;
+        }
+        return $"the model read the {layer.Kind} \"{layer.Name}\" on top there" +
+            (layer.Kind == "backdrop" ? ", which takes the touch," : "") + $" and not {held}, which holds what the drag moves";
+    }
+
+    /// <summary>
+    /// Whether the reading has a layer that holds what the drag moves, and which: one of the reading's layers, or null
+    /// for the screen itself. What moves is <see cref="AndroidDragContent.Moves"/>, or the container's box when
+    /// nothing is known to move, each cut to the app's part of the screen. Its layer is the topmost layer, other than a
+    /// backdrop, that holds at least <see cref="AndroidProposalInputPlan.OnLayerShare"/> of its area, as a drawer's own
+    /// list lies on the drawer. Where no layer does, it is the screen, unless that share of it lies on drawing areas under
+    /// every layer, as rows over a map whose sheet the reading left out do: then the reading has no layer for it.
+    /// </summary>
+    internal static bool ContentLayer(AndroidPlaceReading reading, AndroidDragContent content,
+        out AndroidPlacementModelAnswer.Layer? holder)
+    {
+        holder = null;
+        var moves = content.Moves.Select(box => Shown(reading, box)).Where(box => Area(box) > 0).ToList();
+        if (moves.Count == 0 && Shown(reading, content.Box) is var whole && Area(whole) > 0)
+        {
+            moves.Add(whole);
+        }
+        var total = moves.Sum(Area);
+        if (total == 0)
+        {
+            return false;
+        }
+        long Inside((int Left, int Top, int Right, int Bottom) box) => moves.Sum(move => Area((Math.Max(move.Left, box.Left),
+            Math.Max(move.Top, box.Top), Math.Min(move.Right, box.Right), Math.Min(move.Bottom, box.Bottom))));
+        foreach (var layer in reading.Layers.Where(layer => layer.Kind != "backdrop"))
+        {
+            if (Inside(reading.PhoneBox(layer.Box)) >= AndroidProposalInputPlan.OnLayerShare * total)
             {
-                return $"the model read the backdrop \"{layer.Name}\" on top there, which takes the touch";
-            }
-            if (layer.Modal == "modal" && !Lies(reading, container, layer))
-            {
-                return $"the model read the {layer.Kind} \"{layer.Name}\" on top there, which is modal, and what the drag is " +
-                    "meant to move is not on it";
+                holder = layer;
+                return true;
             }
         }
-        return null;
+        // The share of what moves on the drawing areas under every layer, counted once where areas overlap, row by row.
+        var drawn = moves.Sum(move => Enumerable.Range(move.Top, move.Bottom - move.Top).Sum(row =>
+        {
+            var spans = reading.DrawingAreas.Where(area => area.On == 0).Select(area => reading.PhoneBox(area.Box))
+                .Where(box => box.Top <= row && row < box.Bottom)
+                .Select(box => (Left: Math.Max(box.Left, move.Left), Right: Math.Min(box.Right, move.Right)))
+                .Where(span => span.Right > span.Left).OrderBy(span => span.Left).ToList();
+            long covered = 0;
+            var reached = int.MinValue;
+            foreach (var (left, right) in spans)
+            {
+                var from = Math.Max(left, reached);
+                covered += Math.Max(0, right - from);
+                reached = Math.Max(reached, right);
+            }
+            return covered;
+        }));
+        return drawn < AndroidProposalInputPlan.OnLayerShare * total;
     }
+
+    private static (int Left, int Top, int Right, int Bottom) Shown(AndroidPlaceReading reading, AndroidNodeBounds box) =>
+        (Math.Max(0, box.Left), Math.Max(reading.Top, box.Top), Math.Min(reading.Width, box.Right), Math.Min(reading.Bottom, box.Bottom));
+
+    private static long Area((int Left, int Top, int Right, int Bottom) box) =>
+        (long)Math.Max(0, box.Right - box.Left) * Math.Max(0, box.Bottom - box.Top);
 
     /// <summary>
     /// The reading with each layer moved to where it is now, and its drawing areas with it, and a line for each layer that
@@ -181,15 +238,6 @@ public static class AndroidDragStarts
         var inside = (long)Math.Max(0, Math.Min(bounds.Right, box.Right) - Math.Max(bounds.Left, box.Left)) *
             Math.Max(0, Math.Min(bounds.Bottom, box.Bottom) - Math.Max(bounds.Top, box.Top));
         return area > 0 && inside >= AndroidProposalInputPlan.OnLayerShare * area;
-    }
-
-    // Whether what the drag is meant to move lies on the layer: most of its part on the app's part of the screen is in the
-    // layer's box, as a drawer's own list is.
-    private static bool Lies(AndroidPlaceReading reading, AndroidNodeBounds container, AndroidPlacementModelAnswer.Layer layer)
-    {
-        var shown = new AndroidNodeBounds(Math.Max(0, container.Left), Math.Max(reading.Top, container.Top),
-            Math.Min(reading.Width, container.Right), Math.Min(reading.Bottom, container.Bottom));
-        return On(shown, reading.PhoneBox(layer.Box));
     }
 
     private static IReadOnlyList<int> Thousandths(AndroidPlaceReading reading, (int Left, int Top, int Right, int Bottom) box)

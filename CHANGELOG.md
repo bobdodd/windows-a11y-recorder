@@ -8,6 +8,27 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: a drag starts only on the dragged content's own layer (L77, L78)
+
+- The drag-start check is now positive: a drag starts only where the
+  followed reading has the dragged content's own layer on top, at least 12
+  pixels inside every layer edge near the point and off every drawing area.
+  Where the content lies on no layer, a start must be off every layer and
+  drawing area the reading lists. Every other point is refused with its
+  reason, so a part of the screen a moved sheet uncovered, which the model
+  never read, and a card or bar of any modality over the content no longer
+  take a drag. The exception for non-modal layers is removed.
+- The content's layer is found from what the drag moves, not from its
+  container's box: the items the last step saw move with the content, or
+  else the container's shown items with words, leaving out drawn surfaces.
+  Where the reading has no layer for what moves, as when it leaves out a
+  sheet over a map, no drag is sent and the mapping summary says why.
+- The old check on the container's box alone is removed. Its tests now give
+  what moves, with their expectations unchanged; test 8's exploration test
+  now reads the mapping summary, where a drag's notes are kept.
+- All Phase 2b tests and all Android tests pass. The ledger counts L77 and
+  L78 as fixes built, not yet shown.
+
 ### Exploration: each drag record states the reading its start used (L79)
 
 - A drag's record now states, in its `reading` field, the model's reading

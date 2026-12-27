@@ -537,11 +537,17 @@ with no child nodes. G3 still touches drawn points while H7 never taps them.
   target. The skip reason names the layer. Part A1, held taps found again in
   the current picture, is built (26 Dec). Part A3 is built for drags (26 Dec):
   before each drag the latest reading is followed to where its layers are now,
-  by the picture and, where it cannot tell, by the tree's words, and a drag
-  does not start on a backdrop, a drawing area, a modal layer what it moves is
-  not on, or within 12 pixels of a layer's edge; a refused drag is moved along
-  its line to a start the reading allows (checked by test on the twin; not run
-  on the phone). Explore by Touch points and Tab starts are not built.
+  by the picture and, where it cannot tell, by the tree's words. Since Phase 2b
+  (26 Dec) the rule is positive: a drag starts only where the followed reading
+  has the dragged content's own layer on top, at least 12 pixels inside every
+  layer edge near the point and off every drawing area, and every other point
+  is refused with its reason. The content's layer is found from what the drag
+  moves, not from the container's box, and is the screen itself where no layer
+  holds it; where most of it lies on a drawing area under every layer, the
+  reading has no layer for it and no drag starts. The earlier exception for
+  non-modal layers is removed, so a card or bar of any modality over the
+  content refuses the start. A refused drag is moved along its line to a start
+  the reading allows (checked by test on the twin; not run on the phone). Explore by Touch points and Tab starts are not built.
 - Decided 25 Dec (Decision 3): a drawing area and a map drawn on one are not
   the same. A map is likely to take taps and drags, so no input lands on a map
   for now, and map handling is left for later work. Whether a drawing area

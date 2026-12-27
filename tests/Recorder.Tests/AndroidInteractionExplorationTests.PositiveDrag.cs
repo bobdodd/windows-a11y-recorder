@@ -72,7 +72,9 @@ public sealed partial class AndroidInteractionExplorationTests
 
         var status = string.Join("\n", panel.Inputs) + "\n\n" + string.Join("\n", run.Markers);
         Assert.True(panel.Drags.Count == 0, $"{panel.Drags.Count} drags were sent though the reading had no layer for the panel\n\n" + status);
-        Assert.True(run.Markers.Any(marker => marker.Contains("no layer for what the drag moves", StringComparison.Ordinal)),
+        // A drag's notes are in the screen's mapping summary in the report, not in the progress markers, so both are read.
+        var said = run.Markers.Concat(run.Report.Screens.Select(visit => visit.Map?.Summary ?? ""));
+        Assert.True(said.Any(line => line.Contains("no layer for what the drag moves", StringComparison.Ordinal)),
             "the run does not say the reading had no layer for what the drag moves\n\n" + status);
     }
 
