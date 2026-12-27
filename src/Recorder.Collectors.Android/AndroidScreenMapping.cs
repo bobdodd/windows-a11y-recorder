@@ -2084,16 +2084,31 @@ public sealed partial class AndroidInteractionExploration
             var (left, restored, ended, off) = await RestoreAsync(firstNodes, null, current, current, located, forward: shift < 0, axis, steps,
                 token).ConfigureAwait(false);
             await _motionSettle(token).ConfigureAwait(false);
-            return (Capture() ?? left, restored, ended, steps.Count, steps, off);
+            return (MovedBackTo(Capture() ?? left), restored, ended, steps.Count, steps, off);
         }
         catch (MapStop stop)
         {
-            return (Capture() ?? current, false, stop.Detail ?? stop.End.ToString(), steps.Count, steps, null);
+            return (MovedBackTo(Capture() ?? current), false, stop.Detail ?? stop.End.ToString(), steps.Count, steps, null);
         }
         finally
         {
             _layoutCheck = true;
         }
+    }
+
+    /// <summary>
+    /// What each move back outside mapping left the window showing, by <see cref="AndroidSettle.ContentOf"/>: a move back
+    /// does all it can, so content one left is not moved back again by a later visit (see LayoutBackForVisitAsync).
+    /// </summary>
+    private readonly HashSet<string> _movedBackTo = [];
+
+    private AndroidInteractionSnapshot MovedBackTo(AndroidInteractionSnapshot left)
+    {
+        if (left.App.Items is { } items)
+        {
+            _movedBackTo.Add(AndroidSettle.ContentOf(items.Nodes));
+        }
+        return left;
     }
 
     /// <summary>The container's layout, for telling one already seen: its bounds and the place and words of what is in it.</summary>
@@ -3090,6 +3105,13 @@ public sealed partial class AndroidInteractionExploration
     private static AndroidLivePreviewFrame? Picture(AndroidInteractionSnapshot snapshot, AndroidScrollTarget target) =>
         snapshot.HasScreenCoordinates && snapshot.Frame is { } frame && Clip(target.Bounds, frame) is { } box ?
             AndroidInvestigationPictures.Pixels(frame, box) : null;
+
+    /// <summary>
+    /// Whether the container's area of <paramref name="snapshot"/>'s picture differs from that area of an earlier picture
+    /// of the same screen; false when either cannot be cut out or compared.
+    /// </summary>
+    private static bool ContainerPictureChanged(AndroidLivePreviewFrame earlier, AndroidInteractionSnapshot snapshot, AndroidScrollTarget target) =>
+        Clip(target.Bounds, earlier) is { } box && Changed(AndroidInvestigationPictures.Pixels(earlier, box), Picture(snapshot, target)) == true;
 
     /// <summary>Whether two pictures of the container differ, or null when either is missing or their sizes differ.</summary>
     private static bool? Changed(AndroidLivePreviewFrame? before, AndroidLivePreviewFrame? after) =>

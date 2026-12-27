@@ -181,8 +181,9 @@ public sealed partial class AndroidInteractionExplorationTests
         // on, or named here as that run's own, on purpose; a field kept across screens and not saved would be lost.
         AssertFields(typeof(AndroidInteractionExploration),
         [
-            // Saved: values put back or not, value controls, slide shows' runs and notes, and the places (above).
-            "_putBack", "_putBackFailed", "_valueControls", "_slideRuns", "_noted", "_places",
+            // Saved: values put back or not, content moves back left, value controls, slide shows' runs and notes, and the
+            // places (above).
+            "_putBack", "_putBackFailed", "_movedBackTo", "_valueControls", "_slideRuns", "_noted", "_places",
             // Given again by the run that carries on: the phone, the model's questions, the timeline and the settings.
             "_exploreModes", "_exploreRematch", "_judgeFocusWith", "_judgeMovingWith", "_judgePickerWith", "_placeWith", "_placementSettings",
             "_placementWait", "_findControlWith", "_explorerNow", "_explorerWrite", "_requestTrees", "_preview", "_tree",

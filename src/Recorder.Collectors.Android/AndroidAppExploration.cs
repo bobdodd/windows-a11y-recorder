@@ -107,6 +107,13 @@ public sealed record AndroidScreenDiscovery(IReadOnlyList<AndroidVisionProposal>
 
     /// <summary>The picture the model read, kept so a later visit can tell which slide a target was seen on.</summary>
     public AndroidLivePreviewFrame? Frame { get; init; }
+
+    /// <summary>
+    /// The tree read with <see cref="Frame"/>, kept so a later visit can tell whether content testing moved is still away
+    /// from where it was when the model read the screen; null when discovery could not run, or in a state saved before it
+    /// was kept.
+    /// </summary>
+    public IReadOnlyList<AndroidTreeNode>? Nodes { get; init; }
 }
 
 /// <summary>
@@ -654,6 +661,7 @@ public sealed partial class AndroidInteractionExploration
                 NodePlaces = bindings?.Places ?? [],
                 PutBack = [.. _putBack],
                 PutBackFailed = [.. _putBackFailed],
+                MovedBackTo = [.. _movedBackTo],
                 ValueControls = [.. _valueControls]
             });
             var then = again is not null ? $"; {again.Name}, being tested when the run ended, is tested again from the start then" :
@@ -789,6 +797,39 @@ public sealed partial class AndroidInteractionExploration
         return allowed.Count > 0;
     }
 
+    /// <summary>
+    /// Before a later visit to a screen whose mapping found its layout changes, as a panel that slides or a page whose map
+    /// collapses as it scrolls: when the content of the screen's container is away from where it was when the model read
+    /// the screen, the picture of the container differing from the one the model read and its items moved together in the
+    /// tree, it is moved back once, as mapping does, so the methods and taps left are sent on what the model saw, where it
+    /// saw it. Testing can leave the content moved with nothing that puts it back, as a stop on another view's scroll event
+    /// while a pass had raised a panel over the whole screen (L85). Content the picture shows unchanged is left as it is, and
+    /// so is content a move back left, as when the content cannot be moved or the drags landed it as close as they could:
+    /// moving it again would make no progress. Returns the screen as left.
+    /// </summary>
+    private async Task<AndroidInteractionSnapshot> LayoutBackForVisitAsync(AndroidScreenNode screen, AndroidScreenDiscovery read,
+        AndroidInteractionSnapshot current, Func<string, bool> marker, string tag, CancellationToken token)
+    {
+        if (screen.LayoutTarget is not { } target || read is not { Nodes: { } seen, Frame: { } picture } ||
+            current.App.Items is not { } items || _movedBackTo.Contains(AndroidSettle.ContentOf(items.Nodes)) ||
+            AndroidScrollMovement.Split(seen, items.Nodes, target) is not { Moved.Count: > 0 } ||
+            !ContainerPictureChanged(picture, current, target))
+        {
+            return current;
+        }
+        var what = AndroidScrollMovement.Described(seen, items.Nodes) is { } words ? $" ({words})" : "";
+        marker($"Recorder app exploration {tag}: the content of {screen.Name}'s container is away from where it was when its testing " +
+            $"began, in the picture and in the tree{what}; moving it back as mapping does before going on; this input is setup, not " +
+            "test evidence.");
+        var (back, restored, ended, inputs, steps, off) = await RestoreLayoutAsync(current, seen, target, screen.LayoutAxis,
+            $"the layout {screen.Name} had when its testing began, to go on testing it", token).ConfigureAwait(false);
+        var near = off is { } pixels ? $", with the items first seen {(pixels == 1 ? "1 pixel" : $"{pixels} pixels")} from where " +
+            "they were, as close as the drags had landed them during the move back" : "";
+        marker($"Recorder app exploration {tag}: the move back ended after {(inputs == 1 ? "1 input" : $"{inputs} inputs")}" + near +
+            (restored ? "" : ended is null ? "" : $", as {ended}") + "." + StepsSent(steps));
+        return back;
+    }
+
     private static bool WorkLeft(AndroidScreenNode screen) => screen.Pending.Count > 0 ||
         screen.PendingPasses != AndroidInvestigationPasses.None || screen.SegmentsPending || screen.OutsidePending;
 
@@ -852,6 +893,10 @@ public sealed partial class AndroidInteractionExploration
             {
                 marker($"Recorder app exploration {tag}: the scroll back to the start ended.{StepsSent(toStart)}");
             }
+        }
+        if ((resume || restart) && earlier is not null)
+        {
+            current = await LayoutBackForVisitAsync(screen, earlier.Discovery, current, marker, tag, token).ConfigureAwait(false);
         }
         if (restart || methods)
         {
@@ -947,7 +992,7 @@ public sealed partial class AndroidInteractionExploration
                 marker($"Recorder app exploration {tag}: before the model reads {screen.Name}, {fresher}");
             }
             var found = await discover(current, token).ConfigureAwait(false);
-            visit = new(screen, found with { Frame = current.Frame }) { Map = map };
+            visit = new(screen, found with { Frame = current.Frame, Nodes = current.App.Items?.Nodes }) { Map = map };
             if (found.Proposals is not { } proposals || found.Tree is null ||
                 proposals.Count == 0 && map is not { Stitch: not null, Target: not null, Pieces.Count: > 1 })
             {

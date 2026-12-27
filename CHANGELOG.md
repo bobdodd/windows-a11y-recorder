@@ -8,11 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
-### Tests: a page that grows past the screen with no scroll event (L85)
+### Exploration: a later visit puts moved content back first (L85)
 
-- Added L85 to the issue ledger from the R10 real-app run on cab29ae: the home screen's page scrolls with no scroll event, so mapping took it as a change of layout and its long part was never mapped, and later taps went to the boxes read on the first picture.
+- Added L85 to the issue ledger from the R10 real-app run on cab29ae: the home screen's page scrolls with no scroll event, so mapping took it as a change of layout. Testing raised the page and stopped, and later visits tapped the boxes read on the first picture.
+- Before a later visit to a screen whose mapping found its layout changes, content of its container that is away from where it was when the model read the screen is moved back once, as mapping does. It must be away in the picture and in the tree together. The first visit's tree is kept with the model's picture for this; a state saved before has none, so nothing is moved.
+- Content a move back left is not moved back again, as when the content cannot be moved or the drags landed it as close as they could.
 - The sliding panel test rig gains a page shape: below the place first seen the map grows with its button left in place; above it the page scrolls and carries the map and its button off the top. Android sends no scroll event either way.
-- New tests: the page is mapped as one long screen, and a button a testing pass carried off the top is tapped where it is. Both fail on cab29ae (mapping ends as a change of layout, and testing stops after the first Tab key). A guard, a panel over a map that grows and shrinks with it, stays a change of layout. No fix yet.
+- New tests: a later visit puts back a page the first visit's testing left raised and taps the banner where it is (fails on cab29ae), and a later visit with nothing moved puts nothing back.
+- Withdrawn from d52b3b9: the tap test, whose Tab key moved the page without moving focus and which passes on cab29ae once focus moves as on the phone; and the test that mapped the page as one long screen, with its guard, as only the tree could tell a scrolled page from a slid panel there.
 
 ### Exploration: a moved layer is followed by the picture (L83)
 

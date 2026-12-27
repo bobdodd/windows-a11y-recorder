@@ -62,11 +62,13 @@ public sealed partial class AndroidInteractionExploration
     {
         _putBack.Clear();
         _putBackFailed.Clear();
+        _movedBackTo.Clear();
         _puttingBack = null;
         if (continuing is not null)
         {
             _putBack.UnionWith(continuing.PutBack);
             _putBackFailed.UnionWith(continuing.PutBackFailed);
+            _movedBackTo.UnionWith(continuing.MovedBackTo);
             _valueControls.UnionWith(continuing.ValueControls);
         }
         var senses = new AndroidLivePlacementSenses(_placeWith, ObserveNow, (span, wait) => _placementWait(span, wait), PlacementNow,

@@ -87,6 +87,9 @@ public sealed class AndroidSavedExploration
 
     internal HashSet<(AndroidScreenNode Screen, string Content)> PutBackFailed { get; init; } = [];
 
+    /// <summary>What each move back outside mapping left the window showing, which a later visit does not move back again.</summary>
+    internal HashSet<string> MovedBackTo { get; init; } = [];
+
     internal HashSet<string> ValueControls { get; init; } = [];
 
     /// <summary>The screen the continued run tests again from the start: the one whose testing ended without its results kept.</summary>
