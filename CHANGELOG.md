@@ -35,8 +35,12 @@ Changes on `main` since 1.1.0, not yet released.
   edge, either side, and more of it lies below the edge than above by at
   least 12 pixels, so a sheet's own row clipped at its edge does not count.
   Its tests were written first: three failed before the change and pass
-  with it, and a guard passes on both. It is not yet run on the F6
-  recording.
+  with it, and a guard passes on both.
+- Run again offline on the F6 recording, from the tree's words alone, the
+  fix now allows all 16 drags that moved the content, the two put-backs
+  among them, and still refuses the four F6 starts on the map and the
+  Layers card. With the pictures, nothing changed. The ledger still counts
+  L82 as a fix built, not yet shown on a phone.
 
 ### Exploration: a drag starts only on the dragged content's own layer (L77, L78)
 
