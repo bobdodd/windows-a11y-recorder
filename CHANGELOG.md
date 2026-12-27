@@ -26,7 +26,9 @@ Changes on `main` since 1.1.0, not yet released.
   pictures, every drag-start verdict is as before. From the tree's words
   alone, more drags that moved the content are refused, and three starts
   on the map are now allowed, as a layer left out leaves the content on no
-  layer. That is a new issue, L84, with no fix yet.
+  layer. That is a new issue, L84, with no fix yet. The live explorer
+  never runs the check without pictures, as no drag is placed without the
+  current picture, so only a layer the picture cannot place is left.
 
 ### Tests: drag starts that go off a sheet (L40, L83)
 
