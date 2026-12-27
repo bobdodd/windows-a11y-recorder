@@ -57,11 +57,15 @@ run on the F6 recording (not checked).
 | L39 | Met again: the Layers card had no known way off at 492.9 s, so the app was opened again and then restarted, and home was reached at 508.2 s with no question to the tester. The answer key gives this card's way off as an open question. | observed |
 | L40 | Reproduced under Rule A. On the put-back from Lines, steps 437, 440 and 442 at 1520.7 to 1535.7 s started at (540, 563), above the sheet's panel at y 1240 to 1254 and later 1051, on the map (observed in trees 1021, 1031 and 1041 and screenshots 316 and 320). Nothing was seen to move. These are the same points as in F5. Cause in L77. | observed |
 | L11 | Reproduced, as expected with no fix built (F8): Back on the account prompt at 1055.6 s left the prompt shown and Back was not sent again; the prompt's Close was not used in the return. | observed |
-| L45 | Failed again, as expected with no fix built: the About page's swipe pass stopped at 1815.4 s on "app picture changed substantially", 12% in (155, 1943) to (925, 2282). | observed |
+| L45 | Failed again, with its fixes 7765479 and dd51857 in place. This row first said no fix was built, which was wrong; corrected on 26 Dec. The About page's swipe pass stopped at 1815.4 s on "app picture changed substantially", 12% in (155, 1943) to (925, 2282). | observed |
 | L47 | Met: every page a screen, every overlay an overlay. | observed |
 | L50 | Not exercised: the first answer was in form. | observed |
-| L54, L55, L73 | Met for the tap: the held control was found where it had moved and tapped there. Whether its credit is right is Rule B's, for F7 (not checked here). | observed |
-| L56 | Not reproduced: no drag on the drawer or its backdrop. | observed |
+| L54, L73 | Met for the tap: the held control was found where it had moved and tapped there. | observed |
+| L55 | Not checked: whether the held tap's credit is right is Rule B's, for F7. | not checked |
+| L56 | Not reproduced: no drag on the drawer or its backdrop. No drag was sent on the drawer visit and no drag start was refused, so A3 had no case here and its fix is not shown. | observed |
+| L44 | Met again: one question at 1846.4 s for the 3 held controls, allowed at 1950.5 s. | observed |
+| L52 | Met: step 163, at 492.9 s, turned TalkBack off with the finding-place activity before the ways off, and every one of the 562 steps has an activity. Added on 26 Dec. | observed |
+| L59 | Met: all 26 returns, 23 Backs and 3 tab taps under J4, are recorded as returning with evidence false, and evidence is true only for the 389 steps of the four test passes. Added on 26 Dec. | observed |
 | L57, L58 | Reproduced twice, as expected with Rule C not built (F7). On the drawer visit, step 261 brought the content to 4 pixels off, step 262 moved nothing, and step 263, a scroll forward, moved it 1120 pixels up, ending 1124 pixels off. On Lines, step 443 brought it to 4 pixels off and step 444, a scroll forward, moved it 1120 pixels up, ending 1124 pixels off. Both returns ended on a layout seen already, not the closest. | observed |
 | L60 | Not checked. | not checked |
 | L74, L75 | Not seen: no drag start was refused at all, and no layer was lost when followed (no such line in any visit's drags). L74 not checked. | observed for L75 |
@@ -166,3 +170,10 @@ record (Rule D), with no effect on input.
 5 new issues, L77 to L81, all seen in F6 and all with their cause found. With
 the 76 before, 81 issues in all; 57 open. L28 and L29 met on the fixture for
 the first time, and L14, L39, L47 again; none is closed before the real app.
+
+By the ledger's counted statuses, added on 26 Dec after this review: L28,
+L29, L52, L54, L59 and L73 met on the fixture for the first time, and L14,
+L39, L44 and L47 again; L40 failed with its first fix and L45 again with both
+of its fixes. Of the 81, 15 are closed and 66 open: 19 met on the fixture, 2
+failed, 14 with a fix not yet shown, 1 needing assessment, and 30 with no
+fix, 21 seen and 9 predicted.

@@ -8,6 +8,21 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Exploration: counted issue statuses in the ledger (documentation)
+
+- The issue ledger gives each of its 81 issues one counted status: Confirmed,
+  Partly or inferred, Met on the fixture, Failed, Fix built but not shown,
+  Needs assessment, No fix, or Predicted with no fix. Fixture results now
+  show in the totals: after F6, 15 are closed and 66 open, of which 19 met
+  on the fixture and wait for a real-app round, and 2 failed with their
+  latest fix. This replaces the earlier split of 57 open and 24 not open,
+  which put some fixture results under open and others under not open, and
+  left out L9.
+- The F6 results for L44, L52 and L59 are added (each met on the fixture,
+  observed in the recording), and L55 and L56 are marked as not shown. The
+  F6 review's L45 row is corrected: both L45 fixes were in place when it
+  failed again. No code changed.
+
 ### Exploration: fixture round F6 review (documentation)
 
 - Fixture round F6, at 7ad1d22, met the three F5 checks of Gate F6 on the
