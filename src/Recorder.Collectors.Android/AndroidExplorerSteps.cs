@@ -475,8 +475,8 @@ public sealed partial class AndroidInteractionExploration
     /// Where a drag may start now (Rule A, part A3): the latest placement's reading, followed to where its layers are on
     /// the current tree and picture, as a check of a start's point in phone pixels for what the drag is meant to move (its
     /// container's box and the boxes that move in it), giving the reason a start is refused, or null where it is allowed. Null with no reading, so starts are judged
-    /// as before. A layer that could not be followed is said in the drags' notes. Model inference, followed by the picture
-    /// first and the tree's words only where the picture cannot tell.
+    /// as before. A layer that could not be followed is said in the drags' notes. Model inference, followed by the picture,
+    /// with the tree's words only proposing a move the picture must confirm (L83).
     /// </summary>
     private Func<AndroidDragContent, int, int, string?>? DragStarts(AndroidInteractionSnapshot current)
     {
@@ -498,8 +498,8 @@ public sealed partial class AndroidInteractionExploration
     /// <summary>
     /// The reading the last drag-start check used, for the drag sent next, in words and as read, or null when that check had
     /// no reading; taken, so a later drag never states a check it was not placed by (L79). Every drag is sent just after
-    /// its start is checked, so the reading taken is the one its start used. Model inference, followed by the picture first
-    /// and the tree's words only where the picture cannot tell.
+    /// its start is checked, so the reading taken is the one its start used. Model inference, followed by the picture,
+    /// with the tree's words only proposing a move the picture must confirm (L83).
     /// </summary>
     private (string Words, AndroidPlaceReading Followed, string? Place)? TakeDragReading()
     {

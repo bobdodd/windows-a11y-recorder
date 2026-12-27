@@ -22,6 +22,11 @@ Changes on `main` since 1.1.0, not yet released.
   words (L82).
 - A new picture check tells whether a box is shown as it was at a given
   place.
+- Run offline on the sixth fixture round's screenshots and trees: with the
+  pictures, every drag-start verdict is as before. From the tree's words
+  alone, more drags that moved the content are refused, and three starts
+  on the map are now allowed, as a layer left out leaves the content on no
+  layer. That is a new issue, L84, with no fix yet.
 
 ### Tests: drag starts that go off a sheet (L40, L83)
 

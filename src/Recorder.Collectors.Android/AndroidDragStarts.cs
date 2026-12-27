@@ -139,7 +139,7 @@ public static class AndroidDragStarts
     /// <summary>
     /// The reading with each layer moved to where it is now, and its drawing areas with it, and a line for each layer that
     /// moved and could not be found again; such a layer is left out, so its place is judged by what the model read under
-    /// it, which refuses more starts, not fewer. The picture leads and the tree only supports it (L83): a layer whose top
+    /// it; where the model read nothing under it, that can allow a start there (L84). The picture leads and the tree only supports it (L83): a layer whose top
     /// edge looks as it did has not moved, whatever its content did; otherwise its top edge is looked for in the current
     /// picture, and where that band is not shown as it was anywhere, shorter bands from the top edge, so a layer that shows
     /// less of itself now is still found by what shows. Where the picture shows more than one place that looks the same,

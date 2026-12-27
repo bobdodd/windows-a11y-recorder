@@ -277,7 +277,7 @@ The L83 fix is built (27 Dec), under the ground rule that the tree is never used
 - The picture looks only at the widest span of the band that no layer the model read above it covers: a card read over a sheet's top band hides that part of it and stays where it is when the sheet moves. With no span at least 24 pixels wide, the layer is left out.
 - A band shown as it was where it was gives no move; a band shown at one place gives the move to it.
 - Where the picture shows the band at more than one place, the tree may only propose. A move the tree gives, from a control with words that each tree holds once and that lay on the layer's box, counts only where the picture confirms it: as one of the places it showed, within 12 pixels of the move, or as the band shown as it was at the place the move gives, as for a plain heading that looks the same all along itself. Exactly one confirmed move is taken.
-- Otherwise the layer is left out of the reading the drag is placed from, which refuses more starts, not fewer. With no pictures every moved layer is left out. The model is not asked to read the screen again; that paid call is not built.
+- Otherwise the layer is left out of the reading the drag is placed from. This was meant to refuse more starts, not fewer; the offline F6 check shows it can allow a start where the model read nothing under the layer (L84, below). With no pictures every moved layer is left out. The model is not asked to read the screen again; that paid call is not built.
 - The words fallback, which placed a layer from the tree alone, is removed, and so is the L82 bottom-edge check from the tree's words below the edge, with its 12 pixel tolerance: a layer's bottom edge rests only where the picture shows the strip below it as it was.
 
 The earlier direction also counted a control lying where the model read a drawing area as part of that drawing area. It was dropped, not built: the tree only proposes moves now, and the picture must confirm each, so a control under a layer cannot place it.
@@ -289,6 +289,14 @@ Predicted, not checked by test:
 - The relocation search returns only two of the places it shows. With three or more lookalikes, the tree's move may match neither and the band may not be shown as it was at the move's place within the tolerances; the layer is then left out, which is safe but refuses more starts.
 - Each drag check makes up to four band searches per moved layer, each with a same-place comparison and a whole-picture search, a cost in time on the phone.
 - The offline F6 check from the tree's words alone will now leave out every moved layer, so its words mode no longer allows steps 65 and 150; the mode with pictures is the one that matters.
+
+The offline F6 check on the L83 fix (27 Dec), the same 20 drags of the F6 recording as before, the check run on its screenshots and trees (checked by replay on recorded data):
+
+- With the pictures, every verdict is as it was on the L82 tolerance build: all 16 drags that moved the content are allowed, steps 65 and 150 among them, and the four L40 starts, steps 152, 437, 440 and 442, are refused, step 152 as on the Layers card and the other three as on a part the reading has no layer for. One following changed: at steps 150 to 152, the reading's "Map layers and my-location buttons" layer, which the model read wholly under the Layers card, is now left out, as no part of its top band is uncovered; before, it was found not moved. It lies under the card, so no verdict changes.
+- From the tree's words alone, every moved layer is left out, as built: 7 of the 16 drags that moved the content are allowed and 9 refused, steps 3, 5, 65 to 67, 150 and 151 among them; before, all 16 were allowed. And three L40 starts, steps 437, 440 and 442, are now allowed at (540, 563) on the map, where before they were refused. With both layers of the Lines reading left out, the reading has no layer for the sheet's rows, so the content's layer is the screen, and a start off every layer and drawing area the reading lists is allowed; that reading lists no drawing area at that point. This is L84: leaving out a layer that could not be followed does not always refuse more starts.
+
+Whether the live explorer meets the case with no pictures: the drag-start check passes the current preview frame, which is null when no frame has arrived (checked in code); how often that happens on the phone is not checked.
+
 
 Predicted from the code, not checked by test: a put-back whose drag is longer than the room left on a lowered sheet keeps its length when moved along its line, so no start is allowed and no drag is sent; how a put-back should then shorten or split its drag is not decided.
 
