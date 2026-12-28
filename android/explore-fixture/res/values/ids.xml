@@ -14,6 +14,7 @@
     <item type="id" name="layer_switch" />
     <item type="id" name="sheet_container" />
     <item type="id" name="sheet_panel" />
+    <item type="id" name="sheet_grip" />
     <item type="id" name="sheet_heading" />
     <item type="id" name="sheet_row" />
     <item type="id" name="tab_bar" />

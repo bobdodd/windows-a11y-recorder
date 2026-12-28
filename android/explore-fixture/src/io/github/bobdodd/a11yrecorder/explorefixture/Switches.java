@@ -18,11 +18,11 @@ import android.content.SharedPreferences;
 final class Switches {
     /** Back on the layers card selects the other tab and leaves the card open (default), or closes the card. */
     static final String BACK_CLOSES_CARD = "back_closes_card";
-    /** The sheet sends TYPE_VIEW_SCROLLED when its panel moves; off by default. */
+    /** The page sends TYPE_VIEW_SCROLLED when the sheet's divider moves; off by default. */
     static final String SHEET_SCROLL_EVENTS = "sheet_scroll_events";
     /** Pixels of a drag the sheet does not follow, as touch slop; 20 by default. */
     static final String DRAG_LOSS_PX = "drag_loss_px";
-    /** Pixels the panel carries on after a fast release, as a fling; 10 by default. */
+    /** Pixels the divider carries on after a fast release, as a fling; 10 by default. */
     static final String FLING_PX = "fling_px";
     /** Back closes the account prompt; off by default, so Back leaves it shown. */
     static final String PROMPT_BACK_CLOSES = "prompt_back_closes";
@@ -42,7 +42,7 @@ final class Switches {
      * and the prompt has a second way in.
      */
     static final String FAVOURITE_OPENS_PAGE = "favourite_opens_page";
-    /** Pixels between the places the sheet's panel can rest at once moved; 7 by default, 0 for any pixel. */
+    /** Pixels between the places the sheet's divider can rest at once dragged, never its first place; 7 by default, 0 for any pixel. */
     static final String PANEL_STEP_PX = "panel_step_px";
 
     private static final String FILE = "switches";

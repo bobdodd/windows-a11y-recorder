@@ -31,31 +31,36 @@ import android.window.OnBackInvokedDispatcher;
  * so that the exploration hazards seen on a real app meet the recorder
  * every time. All in this activity's one window unless said otherwise:
  *
- * - A map drawn on a TextureView, filling the window. Its markers are not
- *   nodes; a tap on one opens a place screen.
- * - A floating bar: a Main menu button and a Search places row.
- * - Two floating round buttons with no label. The first opens a layers card,
- *   the second shows a message.
+ * - A page filling the window that is the scrollable node (HomeLayout): a
+ *   map from the top to the divider, so it grows and shrinks as the divider
+ *   moves, a grip on the divider, a sheet below it and two round buttons
+ *   riding above the grip. The map is drawn on a TextureView; its markers
+ *   are not nodes, and a tap on one opens a place screen. The round buttons
+ *   have no label; the first opens a layers card, the second shows a
+ *   message. A scroll action expands or collapses the sheet, and never
+ *   brings the first layout back.
+ * - A floating bar over the page: a Main menu button and a Search places
+ *   row. The sheet pushes it off the top as it rises over it.
  * - The layers card: four switches in a card that wholly covers both round
  *   buttons, with no pane title and no close control. A tap on the map
  *   closes it. Back moves the tab from Nearby to Lines and leaves it open,
  *   unless back_closes_card is set; on Lines a second Back changes nothing,
  *   unless back_tab_toggles is set.
- * - A bottom sheet whose panel slides with no scroll event (SheetLayout).
- *   Its Add favourite place row opens the account prompt, unless
- *   favourite_opens_page is set, so the prompt has a second way in.
- * - A tab bar of two tabs that change the sheet's rows in place.
+ * - The sheet: a header of two tabs that change the sheet's rows in place,
+ *   then the rows. Its Add favourite place row opens the account prompt,
+ *   unless favourite_opens_page is set, so the prompt has a second way in.
  * - A drawer opened by Main menu: a panel of six rows with no label of
  *   their own over a dimmed backdrop that TalkBack does not reach, though it
- *   is a node in the full tree. A tap on the backdrop or Back closes it,
- *   sliding the panel out over 250 ms. Five rows open a screen once it has
+ *   is a node in the full tree. It slides in from the left over 250 ms as
+ *   the backdrop darkens. A tap on the backdrop or Back closes it, sliding
+ *   the panel out over 250 ms. Five rows open a screen once it has
  *   closed; Account opens a prompt.
  * - The account prompt, in its own full-screen window. Back leaves it shown
  *   unless prompt_back_closes is set; its Close button closes it. Its
  *   checkbox and Continue button are each a clickable holder with the
  *   control inside at the same bounds, unless prompt_single_controls is set.
  */
-public final class ExploreHomeActivity extends Activity implements FixtureMapView.Listener {
+public final class ExploreHomeActivity extends Activity implements FixtureMapView.Listener, HomeLayout.Listener {
     private static final String[] TABS = { "Nearby", "Lines" };
     private static final String[] DRAWER_ROWS = { "Notifications", "Saved places", "Settings", "Help", "About", "Account" };
 
@@ -64,7 +69,7 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
     private FrameLayout root;
     private LinearLayout topBar;
     private LinearLayout buttons;
-    private SheetLayout sheet;
+    private HomeLayout page;
     private TextView sheetHeading;
     private LinearLayout sheetRows;
     private LinearLayout tabBar;
@@ -74,7 +79,7 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
     private FrameLayout drawer;
     private LinearLayout drawerPanel;
     private boolean drawerClosing;
-    private static final long CLOSE_MS = 250;
+    private static final long DRAWER_MS = 250;
     private OnBackInvokedCallback backCallback;
 
     @Override
@@ -84,13 +89,15 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         switches.take(getIntent());
 
         root = new FrameLayout(this);
-        root.addView(new FixtureMapView(this, this), new FrameLayout.LayoutParams(-1, -1));
-        root.getChildAt(0).setId(R.id.map_view);
+        page = new HomeLayout(this, switches, this);
+        page.setId(R.id.sheet_container);
+        FixtureMapView map = new FixtureMapView(this, this);
+        map.setId(R.id.map_view);
+        buildButtons();
+        page.setParts(map, buildSheet(), buildGrip(), buttons);
+        root.addView(page, new FrameLayout.LayoutParams(-1, -1));
 
         buildTopBar();
-        buildButtons();
-        buildSheet();
-        buildTabBar();
         select(0);
 
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -137,6 +144,8 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         search.addView(words);
         topBar.addView(search, new LinearLayout.LayoutParams(0, dp(56), 1));
         root.addView(topBar, new FrameLayout.LayoutParams(-1, dp(56), Gravity.TOP));
+        topBar.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+            onDivider(page.divider()));
     }
 
     private void buildButtons() {
@@ -150,7 +159,6 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(dp(48), dp(48));
         gap.topMargin = dp(8);
         buttons.addView(location, gap);
-        root.addView(buttons, new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL));
     }
 
     /** A round floating button with an icon and no label, as the real app's are. */
@@ -166,44 +174,56 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         return button;
     }
 
-    private void buildSheet() {
-        sheet = new SheetLayout(this, switches);
-        sheet.setId(R.id.sheet_container);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setId(R.id.sheet_panel);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(rounded(Color.WHITE, 20));
-        panel.setElevation(dp(8));
-        panel.setPadding(dp(16), dp(8), dp(16), 0);
-
+    /** The grip on the divider: the sheet's rounded top with a handle, drawn over the map's foot. */
+    private View buildGrip() {
+        FrameLayout grip = new FrameLayout(this);
+        grip.setId(R.id.sheet_grip);
+        GradientDrawable top = new GradientDrawable();
+        top.setColor(Color.WHITE);
+        float corner = dp(20);
+        top.setCornerRadii(new float[] { corner, corner, corner, corner, 0, 0, 0, 0 });
+        grip.setBackground(top);
+        grip.setElevation(dp(8));
         View handle = new View(this);
         handle.setBackground(rounded(Color.LTGRAY, 2));
         handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams handlePlace = new LinearLayout.LayoutParams(dp(40), dp(4));
-        handlePlace.gravity = Gravity.CENTER_HORIZONTAL;
-        panel.addView(handle, handlePlace);
+        grip.addView(handle, new FrameLayout.LayoutParams(dp(40), dp(4), Gravity.CENTER));
+        return grip;
+    }
 
+    /** The sheet: a header holding the tabs, then the heading and the rows, longer than the window. */
+    private View buildSheet() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setId(R.id.sheet_panel);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(Color.WHITE);
+        panel.setElevation(dp(8));
+
+        FrameLayout header = new FrameLayout(this);
+        buildTabBar(header);
+        panel.addView(header, new LinearLayout.LayoutParams(-1, dp(HomeGeometry.HEADER_DP)));
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), 0, dp(16), 0);
         sheetHeading = new TextView(this);
         sheetHeading.setId(R.id.sheet_heading);
         sheetHeading.setTextSize(20);
         sheetHeading.setAccessibilityHeading(true);
-        LinearLayout.LayoutParams headingPlace = new LinearLayout.LayoutParams(-1, -2);
-        headingPlace.topMargin = dp(12);
-        panel.addView(sheetHeading, headingPlace);
+        body.addView(sheetHeading, new LinearLayout.LayoutParams(-1, -2));
 
         sheetRows = new LinearLayout(this);
         sheetRows.setOrientation(LinearLayout.VERTICAL);
-        panel.addView(sheetRows, new LinearLayout.LayoutParams(-1, -2));
-        sheet.setPanel(panel);
-        root.addView(sheet, new FrameLayout.LayoutParams(-1, -1));
+        body.addView(sheetRows, new LinearLayout.LayoutParams(-1, -2));
+        panel.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        return panel;
     }
 
-    private void buildTabBar() {
+    /** The two tabs, as chips in a row across the sheet's header. */
+    private void buildTabBar(FrameLayout header) {
         tabBar = new LinearLayout(this);
         tabBar.setId(R.id.tab_bar);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
-        tabBar.setBackgroundColor(Color.WHITE);
-        tabBar.setElevation(dp(12));
         tabBar.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override
             @SuppressWarnings("deprecation")
@@ -216,9 +236,13 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         int[] ids = { R.id.tab_nearby, R.id.tab_lines };
         for (int index = 0; index < TABS.length; index++) {
             tabs[index] = tab(index, ids[index]);
-            tabBar.addView(tabs[index], new LinearLayout.LayoutParams(0, -1, 1));
+            LinearLayout.LayoutParams chip = new LinearLayout.LayoutParams(0, -1, 1);
+            chip.setMargins(dp(6), 0, dp(6), 0);
+            tabBar.addView(tabs[index], chip);
         }
-        root.addView(tabBar, new FrameLayout.LayoutParams(-1, dp(56), Gravity.BOTTOM));
+        FrameLayout.LayoutParams row = new FrameLayout.LayoutParams(-1, dp(42), Gravity.TOP);
+        row.setMargins(dp(36), dp(11), dp(36), 0);
+        header.addView(tabBar, row);
     }
 
     private TextView tab(int index, int id) {
@@ -250,18 +274,7 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         bar.setMargins(safe.left + side, safe.top + dp(8), safe.right + side, 0);
         topBar.setLayoutParams(bar);
 
-        FrameLayout.LayoutParams round = (FrameLayout.LayoutParams) buttons.getLayoutParams();
-        round.rightMargin = safe.right + dp(16);
-        buttons.setLayoutParams(round);
-
-        FrameLayout.LayoutParams under = (FrameLayout.LayoutParams) sheet.getLayoutParams();
-        under.setMargins(safe.left, safe.top + dp(72), safe.right, safe.bottom + dp(56));
-        sheet.setLayoutParams(under);
-
-        FrameLayout.LayoutParams foot = (FrameLayout.LayoutParams) tabBar.getLayoutParams();
-        foot.height = safe.bottom + dp(56);
-        tabBar.setLayoutParams(foot);
-        tabBar.setPadding(safe.left, 0, safe.right, safe.bottom);
+        page.setNavigation(safe.bottom);
 
         if (card != null) {
             FrameLayout.LayoutParams over = (FrameLayout.LayoutParams) card.getLayoutParams();
@@ -285,7 +298,7 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
             tabs[each].setSelected(on);
             tabs[each].setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
             tabs[each].setTextColor(on ? 0xFF0B57D0 : Color.DKGRAY);
-            tabs[each].setBackgroundColor(on ? 0xFFDCE8FF : Color.TRANSPARENT);
+            tabs[each].setBackground(rounded(on ? 0xFFDCE8FF : 0xFFF1F1F1, 21));
         }
         sheetRows.removeAllViews();
         if (index == 0) {
@@ -341,6 +354,14 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         closeCard();
     }
 
+    /** The sheet pushes the top bar off the top as it rises over it. */
+    @Override
+    public void onDivider(int divider) {
+        if (page.geometry() != null) {
+            topBar.setTranslationY(page.geometry().topBarShift(divider, topBar.getBottom()));
+        }
+    }
+
     // The layers card.
 
     private void openCard() {
@@ -367,8 +388,10 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
             toggle.setChecked(layer == 1);
             card.addView(toggle, new LinearLayout.LayoutParams(-1, dp(48)));
         }
-        FrameLayout.LayoutParams over = new FrameLayout.LayoutParams(dp(240), -2, Gravity.END | Gravity.CENTER_VERTICAL);
+        // Over both round buttons, wherever the divider has put them.
+        FrameLayout.LayoutParams over = new FrameLayout.LayoutParams(dp(240), -2, Gravity.END | Gravity.BOTTOM);
         over.rightMargin = safe.right + dp(8);
+        over.bottomMargin = Math.max(0, root.getHeight() - (buttons.getBottom() + dp(12)));
         root.addView(card, over);
         updateBack();
     }
@@ -390,7 +413,7 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         }
         drawer = new FrameLayout(this);
         drawer.setId(R.id.drawer);
-        // Above the tab bar and the card, which have elevation of their own.
+        // Above the sheet, the grip and the card, which have elevation of their own.
         drawer.setElevation(dp(24));
         View scrim = new View(this);
         scrim.setId(R.id.drawer_scrim);
@@ -414,9 +437,16 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         for (String words : DRAWER_ROWS) {
             drawerPanel.addView(drawerRow(words), new LinearLayout.LayoutParams(-1, dp(56)));
         }
-        drawer.addView(drawerPanel, new FrameLayout.LayoutParams(dp(300), -1, Gravity.START));
+        // As wide as the window less 60 dp, as a navigation drawer is.
+        int width = Math.max(dp(240), root.getWidth() - dp(60));
+        drawer.addView(drawerPanel, new FrameLayout.LayoutParams(width, -1, Gravity.START));
         root.addView(drawer, new FrameLayout.LayoutParams(-1, -1));
         updateBack();
+        // It slides in from the left as the backdrop darkens, as a real drawer does.
+        drawerPanel.setTranslationX(-width);
+        scrim.setAlpha(0f);
+        scrim.animate().alpha(1f).setDuration(DRAWER_MS).start();
+        drawerPanel.animate().translationX(0f).setDuration(DRAWER_MS).start();
     }
 
     /** A row with an icon and words, clickable, with no label of its own unless drawer_rows_labelled is set. */
@@ -463,7 +493,7 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
     }
 
     /**
-     * Slides the panel out and fades the backdrop over CLOSE_MS, then removes
+     * Slides the panel out and fades the backdrop over DRAWER_MS, then removes
      * the drawer and runs after, if given. A second close while it is
      * closing does nothing, so a second row tap opens nothing more.
      */
@@ -474,8 +504,8 @@ public final class ExploreHomeActivity extends Activity implements FixtureMapVie
         drawerClosing = true;
         FrameLayout closing = drawer;
         View panel = drawerPanel;
-        closing.getChildAt(0).animate().alpha(0f).setDuration(CLOSE_MS).start();
-        panel.animate().translationX(-panel.getWidth()).setDuration(CLOSE_MS).withEndAction(() -> {
+        closing.getChildAt(0).animate().alpha(0f).setDuration(DRAWER_MS).start();
+        panel.animate().translationX(-panel.getWidth()).setDuration(DRAWER_MS).withEndAction(() -> {
             root.removeView(closing);
             if (drawer == closing) {
                 drawer = null;

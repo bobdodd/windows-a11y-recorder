@@ -15,22 +15,22 @@
       "name": "sheet_scroll_events",
       "kind": "flag",
       "default": false,
-      "hazard": "the sheet's panel moves with no TYPE_VIEW_SCROLLED event",
-      "plain": "each move sends TYPE_VIEW_SCROLLED from the sheet's container"
+      "hazard": "the sheet's divider moves with no TYPE_VIEW_SCROLLED event",
+      "plain": "each move sends TYPE_VIEW_SCROLLED from the page, sheet_container"
     },
     {
       "name": "drag_loss_px",
       "kind": "number",
       "default": 20,
-      "hazard": "the panel does not follow the first 20 pixels of a drag, as touch slop",
-      "plain": "0 makes the panel follow the finger exactly"
+      "hazard": "the divider does not follow the first 20 pixels of a drag, as touch slop",
+      "plain": "0 makes the divider follow the finger exactly"
     },
     {
       "name": "fling_px",
       "kind": "number",
       "default": 10,
-      "hazard": "after a fast release the panel carries on by 10 pixels, as a fling",
-      "plain": "0 stops the panel where the finger left it"
+      "hazard": "after a fast release the divider carries on by 10 pixels, as a fling",
+      "plain": "0 stops the divider where the finger left it"
     },
     {
       "name": "prompt_back_closes",
@@ -71,8 +71,8 @@
       "name": "panel_step_px",
       "kind": "number",
       "default": 7,
-      "hazard": "once moved, the sheet's panel rests only at whole steps of 7 pixels and never at its down position again, so a put-back ends a few pixels off",
-      "plain": "0 lets the panel rest at any pixel"
+      "hazard": "once dragged, the sheet's divider rests only at whole steps of 7 pixels and never at its first place again, so a put-back ends a few pixels off",
+      "plain": "0 lets the divider rest at any pixel"
     }
   ],
   "places": [
@@ -92,7 +92,11 @@
         "L25",
         "L27",
         "L31",
-        "L44"
+        "L44",
+        "L85",
+        "L86",
+        "L87",
+        "L88"
       ],
       "targets": [
         {

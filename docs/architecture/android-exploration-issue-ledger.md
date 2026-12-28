@@ -489,6 +489,7 @@ The first fixture screens, from the open issues:
 | A map drawing surface with floating buttons, a card over it, and markers | L31 | L26, L27, L25 |
 | A screen with a bottom sheet that scrolls with no scroll event, with a switchable fling overshoot | L21, L23, L24 | L21 (f7326b1), L22 |
 | A tab bar whose tabs change state, with a panel whose Back changes the tab | L14, L35 | L13 |
+| A home screen laid out as the real app's: one scrollable page whose map runs down to the sheet's divider, scroll actions that only expand or collapse the sheet, and a drawer that slides in | L85, L86, L87, L88 | none |
 
 All five are built as one home screen and its places in the explore fixture
 app, [android/explore-fixture](../../android/explore-fixture/README.md),
@@ -497,3 +498,16 @@ target and method. Its first run, F1, with the default switches, stopped on
 the layers card (L39), so only the map, card and sheet screens were met. Its
 second run, F2, with Back closing the card, reached the drawer, the prompt,
 the tabs and the pages.
+
+After R11 the home screen was rebuilt to the layout of the real app's home
+screen, read from its recorded trees: the page filling the window is the
+scrollable node, the map runs from the top to the sheet's divider and is
+redrawn as it moves, the round buttons ride above the sheet's grip, and the
+tabs sit in the sheet's header. A scroll action forward expands the sheet to
+the window's top and backward collapses it to its header, so neither brings
+the first layout back (L88); after a collapse the map fills nearly the whole
+window, so a drag from the map's foot moves nothing (L86, L40); the map is a
+drawing surface with no nodes inside (L87); and the items paired before and
+after a scroll action are few (L85). The drawer slides in over 250 ms. Its
+numbers are checked by a check of their own; the app is compiled and not yet
+run on a phone, and the twin is not updated (see the fixture's README).

@@ -330,6 +330,12 @@ Pushed to `origin/main` on 27 Dec, after a fetch showed no new commits there: th
 
 Not recorded, from R10: a mapping drag was allowed at (540, 2035), 12 pixels above the followed sheet top, where tree 40 shows the map. What moves was not known, so the container's whole box stood in and the content's layer was the screen (checked in code); the screenshot is not checked.
 
+### R11 and the fixture's home screen rebuilt (28 Dec)
+
+R11, on f52222d, ended as R10 did: mapping's first scroll action collapsed the home screen's sheet, nothing brought back the first layout, and the L85 put-back failed (observed; ledger L85 to L88). Rather than fix from the phone, the fixture's home screen is rebuilt first to the real app's layout as its recorded trees show it, so these failures can be met and predicted offline. The page filling the window is the scrollable node; the map runs from the top to the sheet's divider and is redrawn as the divider moves; the grip, the round buttons and the top bar follow the divider; the tabs sit in the sheet's header; scroll forward expands and backward collapses, so neither returns to the first layout; and the drawer slides in over 250 ms. The numbers are in a plain Java class checked by a check of its own (checked by the check). The app is compiled and not run on a phone, and the twin is not updated.
+
+Predicted on the rebuilt fixture with today's recorder, from the code and R11 (inferred, not run): mapping's first scroll action backward collapses the sheet and mapping ends as a change of layout (L85, L88); a put-back drag can start on the stretched map and move nothing (L86, L40); Explore by Touch may touch the map (L87); and the L85 put-back has few paired items to go by.
+
 ## Phase 3: results credited from what happened (Rule B)
 
 - A tap that reached another control is filed as that, naming what was on top, and no graph edge is credited (L55).

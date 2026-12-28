@@ -17,6 +17,12 @@ import android.view.TextureView;
  * listener, which the home screen uses to close its layers card, so a tap
  * outside the card that lands on the map both closes the card and can open
  * a place.
+ *
+ * The surface runs from the window's top to the sheet's divider, so it grows
+ * and shrinks as the divider moves. As a map library does when its view is
+ * resized, the map keeps its centre: the streets and markers stay put
+ * against the surface's middle, so each marker moves by half of the change,
+ * and a marker past the surface's edge is not drawn and cannot be tapped.
  */
 final class FixtureMapView extends TextureView implements TextureView.SurfaceTextureListener {
     interface Listener {
@@ -25,8 +31,9 @@ final class FixtureMapView extends TextureView implements TextureView.SurfaceTex
         void onMapTap();
     }
 
-    /** The markers' centres, as fractions of the surface's width and height. */
-    static final float[][] MARKERS = { { 0.30f, 0.30f }, { 0.62f, 0.42f }, { 0.45f, 0.58f } };
+    /** The markers' centres: a fraction of the surface's width, and dp from its middle (as HomeGeometry.markerY). */
+    static final float[] MARKER_X = { 0.30f, 0.62f, 0.45f };
+    static final int[] MARKER_DY = { -120, -40, 60 };
 
     private final Listener listener;
     private final float density;
@@ -62,6 +69,9 @@ final class FixtureMapView extends TextureView implements TextureView.SurfaceTex
     }
 
     private void draw(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            return;
+        }
         Canvas canvas = lockCanvas();
         if (canvas == null) {
             return;
@@ -71,17 +81,23 @@ final class FixtureMapView extends TextureView implements TextureView.SurfaceTex
             Paint street = new Paint(Paint.ANTI_ALIAS_FLAG);
             street.setColor(Color.WHITE);
             street.setStrokeWidth(6 * density);
+            // The streets are laid from the middle out, so they keep their place against it.
             float step = 64 * density;
+            float middle = height / 2f;
             for (float x = step / 2; x < width; x += step) {
                 canvas.drawLine(x, 0, x + step / 3, height, street);
             }
-            for (float y = step / 2; y < height; y += step) {
+            float first = middle - (float) Math.ceil(middle / step) * step;
+            for (float y = first; y < height + step; y += step) {
                 canvas.drawLine(0, y, width, y - step / 4, street);
             }
             Paint marker = new Paint(Paint.ANTI_ALIAS_FLAG);
             marker.setColor(0xFFC62828);
-            for (float[] at : MARKERS) {
-                canvas.drawCircle(at[0] * width, at[1] * height, radius(), marker);
+            for (int index = 0; index < MARKER_X.length; index++) {
+                float y = markerY(index, height);
+                if (y >= 0 && y <= height) {
+                    canvas.drawCircle(MARKER_X[index] * width, y, radius(), marker);
+                }
             }
         } finally {
             unlockCanvasAndPost(canvas);
@@ -117,11 +133,18 @@ final class FixtureMapView extends TextureView implements TextureView.SurfaceTex
         return super.performClick();
     }
 
+    private float markerY(int index, int height) {
+        return height / 2f + MARKER_DY[index] * density;
+    }
+
     private int markerAt(float x, float y) {
         float reach = radius() * 2;
-        for (int index = 0; index < MARKERS.length; index++) {
-            float centreX = MARKERS[index][0] * getWidth();
-            float centreY = MARKERS[index][1] * getHeight();
+        for (int index = 0; index < MARKER_X.length; index++) {
+            float centreX = MARKER_X[index] * getWidth();
+            float centreY = markerY(index, getHeight());
+            if (centreY < 0 || centreY > getHeight()) {
+                continue;
+            }
             if (Math.hypot(x - centreX, y - centreY) <= reach) {
                 return index;
             }

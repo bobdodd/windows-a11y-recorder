@@ -8,6 +8,14 @@ from the product version.
 
 Changes on `main` since 1.1.0, not yet released.
 
+### Explore fixture: home screen laid out as the real app's
+
+- The home screen is one page filling the window, the scrollable node, as on the real app: a map from the top to the sheet's divider, redrawn as the divider moves and keeping its centre; a grip on the divider over the map's foot; the round buttons riding above the grip; and the sheet below with the tabs in its header. The bottom tab bar is gone. The top bar is pushed off the top as the sheet rises over it.
+- Scroll forward expands the sheet to the window's top, so the map has no height, and backward collapses it to its header, each animated over 250 ms. Neither brings back the first layout, and an action is accepted even where nothing moves. A drag on the grip or the sheet moves the divider with the switches' loss, fling and resting steps; a drag that starts on the map above the grip moves nothing.
+- The drawer is as wide as the window less 60 dp and slides in from the left over 250 ms as its backdrop darkens.
+- The layout's numbers are worked out in `HomeGeometry.java` and checked by `HomeGeometryCheck.java`, written first and failing on the old code. The app is compiled with every lint warning as an error and not run on a phone; the test-side twin is not updated.
+- The answer key now lists L85 to L88 on the home screen, and the ledger's fixture table gains the rebuilt home screen.
+
 ### Exploration: a later visit puts moved content back first (L85)
 
 - Added L85 to the issue ledger from the R10 real-app run on cab29ae: the home screen's page scrolls with no scroll event, so mapping took it as a change of layout. Testing raised the page and stopped, and later visits tapped the boxes read on the first picture.
