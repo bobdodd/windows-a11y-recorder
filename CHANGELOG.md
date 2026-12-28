@@ -16,6 +16,7 @@ Changes on `main` since 1.1.0, not yet released.
 - The sliding panel test rig gains a page shape: below the place first seen the map grows with its button left in place; above it the page scrolls and carries the map and its button off the top. Android sends no scroll event either way.
 - New tests: a later visit puts back a page the first visit's testing left raised and taps the banner where it is (fails on cab29ae), and a later visit with nothing moved puts nothing back.
 - Withdrawn from d52b3b9: the tap test, whose Tab key moved the page without moving focus and which passes on cab29ae once focus moves as on the phone; and the test that mapped the page as one long screen, with its guard, as only the tree could tell a scrolled page from a slid panel there.
+- Pushed to `origin/main` on 27 Dec, after a fetch showed no new commits there, as two commits: the L85 ledger entry and first tests (`d52b3b9`) and the later-visit put-back fix (`f52222d`).
 
 ### Exploration: a moved layer is followed by the picture (L83)
 

@@ -326,6 +326,8 @@ R10 was a 5 minute real-app run on cab29ae, started on screen 1, to check earlie
 
 The first tests (d52b3b9) were wrong in one place: the tap test's Tab key moved the page without moving focus. With focus moved as on the phone, it passed on cab29ae, as the investigation follows the page (checked by test). Mapping the page as one long screen was dropped by decision, since once the panel fills the screen only the tree tells a scrolled page from a slid panel. The fix built instead: before a later visit to a screen whose mapping found its layout changes, content away from where it was when the model read the screen, by the picture and the tree together, is moved back once as mapping does; content a move back left is not moved back again. The new test follows the phone path and fails on cab29ae; it passes with the fix, as do the Android tests (checked by test). Not checked on the phone.
 
+Pushed to `origin/main` on 27 Dec, after a fetch showed no new commits there: the L85 ledger entry and first tests (`d52b3b9`) and the later-visit put-back fix (`f52222d`). CI was not waited on.
+
 Not recorded, from R10: a mapping drag was allowed at (540, 2035), 12 pixels above the followed sheet top, where tree 40 shows the map. What moves was not known, so the container's whole box stood in and the content's layer was the screen (checked in code); the screenshot is not checked.
 
 ## Phase 3: results credited from what happened (Rule B)
