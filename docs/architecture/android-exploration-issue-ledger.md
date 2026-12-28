@@ -511,3 +511,5 @@ drawing surface with no nodes inside (L87); and the items paired before and
 after a scroll action are few (L85). The drawer slides in over 250 ms. Its
 numbers are checked by a check of their own; the app is compiled and not yet
 run on a phone, and the twin is not updated (see the fixture's README).
+Pushed to `origin/main` on 28 Dec as `16bcce8`, after a fetch showed no new
+commits there.

@@ -336,6 +336,8 @@ R11, on f52222d, ended as R10 did: mapping's first scroll action collapsed the h
 
 Predicted on the rebuilt fixture with today's recorder, from the code and R11 (inferred, not run): mapping's first scroll action backward collapses the sheet and mapping ends as a change of layout (L85, L88); a put-back drag can start on the stretched map and move nothing (L86, L40); Explore by Touch may touch the map (L87); and the L85 put-back has few paired items to go by.
 
+Pushed to `origin/main` on 28 Dec as `16bcce8`, after a fetch showed no new commits there. CI was not waited on.
+
 ## Phase 3: results credited from what happened (Rule B)
 
 - A tap that reached another control is filed as that, naming what was on top, and no graph edge is credited (L55).
